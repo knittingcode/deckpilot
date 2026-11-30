@@ -360,13 +360,15 @@ jobs:
   # release's .deb and AppImage are downloaded and checked (SHA256SUMS,
   # updater signatures with the pinned key, latest.json), the .deb is
   # installed with apt, its agent opens a copy of a fixture configuration
-  # (schema 13, the development password) on an isolated profile and
+  # (schema 13, the development password; a release with a newer schema
+  # upgrades it to its own first) on an isolated profile and
   # changes it over IPC, then this commit's .deb is installed over it with
   # apt and its agent opens the same data: the profiles, the active profile
   # and the update mode are kept, the schema is this commit's, the upgrade
   # is recorded with a backup that opens with the same key, and the agent
   # answers at this commit's protocol. The release's agent must then refuse
-  # the upgraded data and change nothing. The same with the AppImages,
+  # the upgraded data and change nothing (when this commit's schema is newer
+  # than the release's, read from the release's tag). The same with the AppImages,
   # replaced in place as the updater does. Nothing is published; no secret,
   # credential store or production service is used (the plugin registry
   # points at an unreachable loopback URL).
@@ -405,6 +407,8 @@ jobs:
         run: |
           tag=$(cat tools/release-pipeline/compat-baseline)
           echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
+          # The release's source, for its schema (tools/compat/schema-of.sh).
+          git fetch --depth=1 --no-tags origin "refs/tags/$tag:refs/tags/$tag"
           tools/ci/check-upgrade.sh download "$tag" "$RUNNER_TEMP/release"
       - name: Upgrade the release's .deb to this commit's with apt
         run: |

@@ -79,6 +79,7 @@ expect "$up" crates/deckpilot-storage/tests/fixtures/v0.14.0/deckpilot.db
 expect "$up" apps/desktop/src-tauri/src/updates.rs
 expect "$up" apps/desktop/src-tauri/src/updates_tests.rs
 expect "$up" tools/release-pipeline/compat-baseline
+expect "$up" tools/compat/schema-of.sh
 expect "$up" tools/dev/src/validation.rs
 expect "$up" tools/dev/src/main.rs crates/deckpilot-ipc/src/protocol.rs
 expect "$up" apps/agent/src/service/security.rs

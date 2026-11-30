@@ -6,7 +6,7 @@
 #   tools/ci/check-upgrade.sh download <tag> <dir>
 #   tools/ci/check-upgrade.sh deb      <tag> <release dir> <new .deb>      <deckpilot-dev>   (Ubuntu runner, sudo)
 #   tools/ci/check-upgrade.sh appimage <tag> <release dir> <new .AppImage> <deckpilot-dev>
-#   tools/ci/check-upgrade.sh agents   <old agent> <new agent> <deckpilot-dev>
+#   tools/ci/check-upgrade.sh agents   <old agent> <new agent> <deckpilot-dev>   (RELEASE_SCHEMA: the old agent's schema)
 #
 # download: the release's .deb and AppImage with SHA256SUMS
 #   (tools/release-smoke/download.sh), and their updater signatures
@@ -25,10 +25,14 @@
 #
 # The cycle, on a copy of the 0.14.0 fixture
 # (crates/deckpilot-storage/tests/fixtures/v0.14.0: three profiles, the
-# development password, update mode "install when idle"; schema 13, which
-# 0.15.0 still uses):
+# development password, update mode "install when idle"; schema 13):
 #  1. the release's agent starts, is unlocked over IPC, and makes the
-#     "Personal" profile the active one (it writes that to the database);
+#     "Personal" profile the active one (it writes that to the database).
+#     A release with a newer schema than the fixture's (0.16.0: 16) first
+#     upgrades the fixture to its own schema, as it upgrades a user's 0.14.0
+#     configuration; the release's schema (RELEASE_SCHEMA, by default read
+#     from <tag> with tools/compat/schema-of.sh, so the tag must be
+#     fetched) is where the rest of the cycle starts from;
 #  2. it is stopped (Shutdown) and the new version is installed;
 #  3. the new agent starts, answers at this commit's protocol, unlocks:
 #     the configuration has this commit's schema, the upgrade is recorded
@@ -36,8 +40,9 @@
 #     the profiles, and the profiles, the active profile and project and
 #     the update mode are the ones from before;
 #  4. downgrade protection: the release's agent, started again on the
-#     upgraded data, refuses to open it and changes nothing (only when the
-#     schema changed; going back is not promised, see docs/updates.md);
+#     upgraded data, refuses to open it and changes nothing (only when this
+#     commit's schema is newer than the release's; going back is not
+#     promised, see docs/updates.md);
 #  5. the new agent still opens it afterwards.
 #
 # Every agent runs headless with an isolated profile (HOME, XDG
@@ -174,7 +179,7 @@ sha256_of() {
 cycle() {
   local label="$1" before status stored agent_line schema_line supported old_schema
   new_profile
-  step "$label: the release's agent on the 0.14.0 fixture (schema 13)"
+  step "$label: the release's agent (schema $release_schema) on the 0.14.0 fixture (schema $fixture_schema)"
   start_agent "$label-old" "${old_agent[@]}"
   dev agent
   dev unlock
@@ -216,15 +221,21 @@ cycle() {
   schema_line=$(dev schema)
   echo "$schema_line"
   supported=$(sed -n 's/.*supported=\([0-9]*\).*/\1/p' <<< "$schema_line")
-  old_schema=$fixture_schema
-  # The release's agent must not have upgraded the fixture itself: then its
-  # schema is newer than the fixture's, and the check would no longer
-  # start from the release's own schema.
-  local history
+  old_schema=$release_schema
+  [ "$supported" -ge "$old_schema" ] \
+    || fail "this commit's schema $supported is older than the release's $old_schema"
+  # The history as the release left it: the fixture's, then the release's
+  # own upgrade of it when its schema is newer. This commit's agent adds
+  # one more upgrade only when its schema is newer still.
+  local history release_history
+  release_history=$fixture_history
+  if [ "$old_schema" -gt "$fixture_schema" ]; then
+    release_history="$fixture_history,$fixture_schema->$old_schema:ok"
+  fi
   history=$(sed -n 's/.* upgrades=\([^ ]*\) .*/\1/p' <<< "$schema_line")
   case "$history" in
-    "$fixture_history" | "$fixture_history,$old_schema->$supported:ok") ;;
-    *) fail "unexpected schema history '$history' (expected $fixture_history, then $old_schema->$supported): if the release's own schema is newer than $old_schema, add a fixture made by that release and use it here" ;;
+    "$release_history" | "$release_history,$old_schema->$supported:ok") ;;
+    *) fail "unexpected schema history '$history' (expected $release_history, then $old_schema->$supported): is RELEASE_SCHEMA ($old_schema) the release's schema?" ;;
   esac
   case "$schema_line" in
     "schema=$supported supported=$supported "*) ;;
@@ -236,12 +247,12 @@ cycle() {
   esac
   if [ "$supported" -gt "$old_schema" ]; then
     case "$schema_line" in
-      *" upgrades=$fixture_history,$old_schema->$supported:ok "*" backup=deckpilot-schema$old_schema-"*".db backup_profiles=3") ;;
+      *" upgrades=$release_history,$old_schema->$supported:ok "*" backup=deckpilot-schema$old_schema-"*".db backup_profiles=3") ;;
       *) fail "the upgrade from schema $old_schema is not recorded with a backup that opens and holds the 3 profiles: $schema_line" ;;
     esac
     ls -l "$data/backups"
   else
-    echo "this commit uses schema $old_schema as well: no upgrade, no backup expected"
+    echo "this commit uses schema $old_schema as well: no upgrade by this commit's agent expected"
   fi
   stop_agent
 
@@ -288,6 +299,13 @@ verify_signature() {
 
 # An absolute path to deckpilot-dev (set below).
 dev_bin=""
+# release_schema_of <tag>: RELEASE_SCHEMA, or the schema the release's
+# source supports (the tag must be present: a shallow checkout fetches it).
+release_schema_of() {
+  if [ -n "${RELEASE_SCHEMA:-}" ]; then echo "$RELEASE_SCHEMA"; return; fi
+  "$root/tools/compat/schema-of.sh" "$1" \
+    || fail "cannot read the schema of $1: fetch the tag (git fetch --depth=1 origin tag $1) or set RELEASE_SCHEMA"
+}
 kind="${1:?usage: check-upgrade.sh download|deb|appimage|agents ...}"
 case "$kind" in
   download)
@@ -306,6 +324,7 @@ case "$kind" in
   deb)
     tag="${2:?}" dir="${3:?}" new="${4:?}" dev_bin="${5:?}"
     version="${tag#v}"
+    release_schema=$(release_schema_of "$tag")
     old="$(cd "$dir" && pwd)/DeckPilot_${version}_amd64.deb"
     new="$(cd "$(dirname "$new")" && pwd)/$(basename "$new")"
     [ -f "$old" ] || fail "$old is missing (run download first)"
@@ -349,6 +368,7 @@ case "$kind" in
   appimage)
     tag="${2:?}" dir="${3:?}" new="${4:?}" dev_bin="${5:?}"
     version="${tag#v}"
+    release_schema=$(release_schema_of "$tag")
     old="$(cd "$dir" && pwd)/DeckPilot_${version}_amd64.AppImage"
     new="$(cd "$(dirname "$new")" && pwd)/$(basename "$new")"
     [ -f "$old" ] || fail "$old is missing (run download first)"
@@ -370,6 +390,8 @@ case "$kind" in
     ;;
   agents)
     old_agent=("${2:?usage: check-upgrade.sh agents <old agent> <new agent> <deckpilot-dev>}")
+    # The old agent's schema: RELEASE_SCHEMA, else the fixture's.
+    release_schema=${RELEASE_SCHEMA:-$fixture_schema}
     new_agent=("${3:?}")
     dev_bin="${4:?}"
     install_new() { echo "(no package: the new agent is ${new_agent[*]})"; }
