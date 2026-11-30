@@ -1,5 +1,5 @@
 {
-  "$comment": "The reviewed privileged policy (docs/marketplace/publisher-signature.md, \"Privileged plugins\"): for each of DeckPilot's own plugins that uses plugin API 1.9's privileged kinds, the one version that may be released as a signed artifact and staged as a bundled plugin, its exact `permissions` and every privileged construct it declares (`path` and `what` as Manifest::privileged_usages names them, and the JSON `value` at that path for the constructs outside `permissions`). Compiled into deckpilot-plugin-registry (privileged_policy.rs) and copied byte for byte to knittingcode/deckpilot-plugins official/privileged-policy.json. It opens nothing on its own: the gate is the compiled constant PRIVILEGED_GATE_OPEN, and an open gate also needs `review` (the independent security review's sign-off, docs/marketplace/publisher-review-request.md) with outcome `approved`. Anything not listed here exactly is refused.",
+  "$comment": "The reviewed privileged policy (docs/marketplace/publisher-signature.md, \"Privileged plugins\"): for each of DeckPilot's own plugins that uses plugin API 1.9's privileged kinds, each version that may be released as a signed artifact and staged as a bundled plugin (one entry per version: the bundled one and, reviewed before its release, the next one; the files but the module of such a version are kept, shaped like a contract, in publisher/reviewed/<id>-<version>/ until its release is locked), its exact `permissions` and every privileged construct it declares (`path` and `what` as Manifest::privileged_usages names them, and the JSON `value` at that path for the constructs outside `permissions`). Compiled into deckpilot-plugin-registry (privileged_policy.rs) and copied byte for byte to knittingcode/deckpilot-plugins official/privileged-policy.json. It opens nothing on its own: the gate is the compiled constant PRIVILEGED_GATE_OPEN, and an open gate also needs `review` (the independent security review's sign-off, docs/marketplace/publisher-review-request.md) with outcome `approved`. Anything not listed here exactly is refused.",
   "privilegedPolicyVersion": 1,
   "review": {
     "reviewer": "Independent security-review agent (Claude Code, not the implementer), commissioned under the owner's authorization; owner approval recorded 2026-11-21",
@@ -346,6 +346,105 @@
           "path": "contributes.variables[2].source",
           "what": "the host source `host:project.name`",
           "value": "host:project.name"
+        },
+        {
+          "path": "contributes.views[0].kind",
+          "what": "the `projects` view",
+          "value": "projects"
+        },
+        {
+          "path": "contributes.statusItems",
+          "what": "`statusItems`",
+          "value": ["activeProject"]
+        },
+        {
+          "path": "contributes.dashboardCards",
+          "what": "`dashboardCards`",
+          "value": ["activeProject"]
+        }
+      ]
+    },
+    {
+      "id": "deckpilot.projects",
+      "version": "0.2.0",
+      "permissions": [
+        {
+          "kind": "projectContext",
+          "select": true,
+          "justification": "t:permissions.projectContext"
+        },
+        {
+          "kind": "resources",
+          "paths": true,
+          "justification": "t:permissions.resources"
+        },
+        {
+          "kind": "profile",
+          "read": ["project"],
+          "justification": "t:permissions.profile"
+        },
+        {
+          "kind": "hostViews",
+          "justification": "t:permissions.hostViews"
+        }
+      ],
+      "constructs": [
+        {
+          "path": "permissions[0]",
+          "what": "the `projectContext` permission"
+        },
+        {
+          "path": "permissions[1]",
+          "what": "the `resources` permission"
+        },
+        {
+          "path": "permissions[3]",
+          "what": "the `hostViews` permission"
+        },
+        {
+          "path": "contributes.actions[0].node.changesContext",
+          "what": "`node.changesContext`",
+          "value": true
+        },
+        {
+          "path": "contributes.actions[1].node.changesContext",
+          "what": "`node.changesContext`",
+          "value": true
+        },
+        {
+          "path": "contributes.actions[6].node.changesContext",
+          "what": "`node.changesContext`",
+          "value": true
+        },
+        {
+          "path": "contributes.actions[7].node.changesContext",
+          "what": "`node.changesContext`",
+          "value": true
+        },
+        {
+          "path": "contributes.variables[0].source",
+          "what": "the host source `host:project.id`",
+          "value": "host:project.id"
+        },
+        {
+          "path": "contributes.variables[1].source",
+          "what": "the host source `host:project.key`",
+          "value": "host:project.key"
+        },
+        {
+          "path": "contributes.variables[2].source",
+          "what": "the host source `host:project.name`",
+          "value": "host:project.name"
+        },
+        {
+          "path": "contributes.variables[3].source",
+          "what": "the host source `host:project.repositories`",
+          "value": "host:project.repositories"
+        },
+        {
+          "path": "contributes.variables[4].source",
+          "what": "the host source `host:project.repository`",
+          "value": "host:project.repository"
         },
         {
           "path": "contributes.views[0].kind",

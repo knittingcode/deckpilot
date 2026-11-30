@@ -34,7 +34,7 @@ use std::path::{Path, PathBuf};
 
 use deckpilot_ipc::plugins as ipc;
 use deckpilot_plugin_bundled::{BundleClass, Pin, Pins, seal};
-use deckpilot_plugin_manifest::{Manifest, PluginId};
+use deckpilot_plugin_manifest::{ApiLevel, Manifest, PluginId};
 use deckpilot_plugin_store::{
     Consent, GrantKey, GrantSet, InstallSource, PluginManager, PluginRecord, Tier, UpdateOutcome,
 };
@@ -58,6 +58,10 @@ pub(super) struct Bundle {
     /// Whether files may be seeded from `dir` (the code seal on macOS);
     /// `Err` says why not. Installed copies are checked either way.
     pub trust: Result<(), String>,
+    /// The plugin API this agent provides: a bundled copy that needs more
+    /// is never installed or updated to ([`verified`]). `None` checks
+    /// nothing (unit tests of other rules).
+    pub plugin_api: Option<ApiLevel>,
 }
 
 impl Bundle {
@@ -90,7 +94,12 @@ impl Bundle {
             }
             (Some(_), None) => Err("the agent's own path is unknown".to_owned()),
         };
-        Self { dir, pins, trust }
+        Self {
+            dir,
+            pins,
+            trust,
+            plugin_api: None,
+        }
     }
 
     /// The pin of the installed copy `record`, if it is a bundled copy.
@@ -216,8 +225,20 @@ pub(super) fn verified(
         .dir
         .as_ref()
         .ok_or("the application has no bundled plugins directory")?;
-    deckpilot_plugin_bundled::verify_bundled(&dir.join(pin.id.as_str()), pin)
-        .map_err(|e| e.to_string())
+    let package = deckpilot_plugin_bundled::verify_bundled(&dir.join(pin.id.as_str()), pin)
+        .map_err(|e| e.to_string())?;
+    // Seeding, updates, migrations, restores and the user's install alike:
+    // a copy that needs a plugin API this agent lacks is never installed.
+    let needs = &package.manifest().engines.plugin_api;
+    if let Some(api) = bundle.plugin_api
+        && !needs.is_satisfied_by(api)
+    {
+        return Err(format!(
+            "{} {} needs plugin API {needs}; this DeckPilot provides {api}",
+            pin.id, pin.version
+        ));
+    }
+    Ok(package)
 }
 
 fn install(manager: &mut PluginManager, bundle: &Bundle, pin: &Pin) -> Seeded {

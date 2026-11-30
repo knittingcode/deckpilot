@@ -308,6 +308,20 @@ them), and a structured type only with a host source. A `^1.9` manifest
 without them validates exactly as before. The validator knows 1.12; the
 agent's `PLUGIN_API` stays 1.11 until the release that bundles Projects
 0.2.0, so an agent reports a `^1.12` version `incompatible` until then.
+The host side is complete: the agent's host sources build the values
+(`apps/agent/src/plugins/variables.rs`), and
+`apps/agent/tests/plugins_projects_repositories.rs` runs Projects 0.2.0 as
+reviewed (its files in
+`crates/deckpilot-plugin-registry/publisher/reviewed/deckpilot.projects-0.2.0/`
+over the released module, which 0.2.0 does not change) at 1.12 through the test-only
+`DECKPILOT_TEST_PLUGIN_API` (feature `test-hooks`, never in a release
+build), and checks that an agent of 1.11 never installs it: seeding,
+bundled updates, migrations, restores and the user's install all refuse a
+bundled copy that needs a plugin API the agent does not provide (before,
+seeding installed such a copy, which then stayed disabled). The reviewed
+privileged policy lists Projects 0.2.0 next to the bundled 0.1.1 (one
+entry per reviewed version), with the two host sources as its only new
+constructs.
 Scalar references, templates and stored `{{ … }}` texts resolve exactly as
 before; text of 7 to 9 segments under a module or plugin root, which was not
 a reference, now parses as a member reference and resolves as unknown. No

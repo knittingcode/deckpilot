@@ -250,6 +250,11 @@ jobs:
       # user's copy, grants and disable.
       - name: Bundled catalog end to end
         run: cargo test -p deckpilot-agent --features plugins --test plugins_bundled_catalog --locked -- --nocapture
+      # Plugin API 1.12 in the host: Projects 0.2.0 as reviewed (its files
+      # over the released module) at 1.12 through the test-only API
+      # override, and refused by an agent of 1.11.
+      - name: Plugin API 1.12 with Projects 0.2.0 end to end
+        run: cargo test -p deckpilot-agent --features plugins --test plugins_projects_repositories --locked -- --nocapture
       # deckpilot.notifications, the first default-class plugin: parity
       # with the built-in through the real agent, first launch on a fresh
       # data directory, the user's uninstall and disable across restarts
