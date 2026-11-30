@@ -1014,7 +1014,9 @@ pub enum Request {
     /// `deckpilot.gitlab`) a Git Providers connection, and with `token`
     /// copies its saved token into it inside the agent (Git Providers
     /// design §11.2): the user's opt-in, item by item. Importing again
-    /// changes nothing; the old plugin is never changed. Answers
+    /// changes nothing; the old plugin is never changed. Its time limit
+    /// becomes Git Providers' setting for its legacy actions (refused with
+    /// the reason `time-limit` when it cannot be kept). Answers
     /// `pluginConnection`. Since protocol [`CONNECTIONS_PROTOCOL`], with
     /// the [`plugins::feature::LEGACY_IMPORT`] feature.
     ImportPluginConnection {

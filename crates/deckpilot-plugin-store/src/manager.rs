@@ -1580,17 +1580,37 @@ impl PluginManager {
     /// named the server (and the token, with `secret_slot`); a copy of the
     /// secret is never derived. The connection is checked like one the
     /// user creates, and needs the `connections` grant.
+    ///
+    /// `settings` are values of `id`'s own settings that the old plugin's
+    /// become (owner decision A9: its time limit), validated by the caller
+    /// against the manifest; every key must be a declared setting. They
+    /// are written with the connection, in the same transaction, only when
+    /// it is created (replacing those keys' values: the user's migration
+    /// decision is the newest), never on an import that finds it.
     pub fn import_legacy_connection(
         &mut self,
         id: &PluginId,
         source: &PluginId,
         new: &crate::connections::NewConnection,
         secret_slot: Option<&str>,
+        settings: &std::collections::BTreeMap<String, serde_json::Value>,
         decided_by: &str,
     ) -> Result<crate::connections::LegacyImport> {
         let plugin = self.plugin(id)?;
         let active = active_of(&plugin)?;
         crate::connections::check(id, &active.manifest, new)?;
+        if let Some(key) = settings.keys().find(|k| {
+            !active
+                .manifest
+                .contributes
+                .settings()
+                .iter()
+                .any(|s| &s.key == *k)
+        }) {
+            return Err(StoreError::InvalidData(format!(
+                "{id} has no setting `{key}`"
+            )));
+        }
         let key = GrantKey::new(deckpilot_plugin_manifest::PermissionKind::Connections, "");
         let granted = self
             .store
@@ -1623,13 +1643,24 @@ impl PluginManager {
                 with_secret,
             } = &outcome
             {
-                // The connection, the server and the source; never the
-                // secret.
+                if !settings.is_empty() {
+                    let mut values = data::settings(tx, id)?;
+                    values.extend(settings.iter().map(|(k, v)| (k.clone(), v.clone())));
+                    data::set_settings(tx, id, &values, ctx.now)?;
+                }
+                // The connection, the server, the source and the settings
+                // carried over (their keys); never the secret.
+                let keys = settings.keys().map(String::as_str).collect::<Vec<_>>();
                 let shown = format!(
-                    "{connection} {}{} from {source}{}",
+                    "{connection} {}{} from {source}{}{}",
                     new.origin,
                     new.path_prefix.as_deref().unwrap_or(""),
-                    if *with_secret { " with its token" } else { "" }
+                    if *with_secret { " with its token" } else { "" },
+                    if keys.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" and {}", keys.join(", "))
+                    }
                 );
                 ctx.audit(
                     tx,
