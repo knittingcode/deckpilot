@@ -30,6 +30,8 @@ import {
   parameterTexts,
 } from "@/lib/system-actions"
 import { PROJECTS_PLUGIN, useIsPluginActive } from "@/lib/plugin-features"
+import { ConnectionField } from "@/plugins/connections/connection-field"
+import { useConnectionParameter } from "@/plugins/connections/connection-parameter"
 import { PROFILE_PARAMETER, ProfileField, SWITCH_PROFILE_TYPE } from "@/modules/deck/profile-field"
 import { CANDIDATES_PARAMETER, RANDOM_TYPE } from "@/modules/deck/candidates"
 import { CandidatesField } from "@/modules/deck/candidates-field"
@@ -86,6 +88,10 @@ export function ParameterField({
   onChange: (value: ParameterValue) => void
 }) {
   const { t } = useTranslation()
+  // A plugin's `connection` parameter (plugin API 1.14; builds with
+  // connections only): a picker of the user's connections, never text or
+  // a variable.
+  const connection = useConnectionParameter(actionType, spec.key)
   const id = `${idPrefix}-${spec.key}`
   const errorId = error ? `${id}-error` : undefined
   const labelId = `${id}-label`
@@ -128,7 +134,17 @@ export function ParameterField({
         {texts.label}
         {spec.required && <span className="text-destructive">*</span>}
       </Label>
-      {pick && value.type === "resource" ? (
+      {connection && spec.kind.type === "text" ? (
+        <ConnectionField
+          id={id}
+          parameter={connection}
+          value={value.type === "text" ? value.value : ""}
+          optional={!spec.required}
+          onChange={(chosen) => {
+            onChange({ type: "text", value: chosen })
+          }}
+        />
+      ) : pick && value.type === "resource" ? (
         <MachineResourceField
           id={id}
           pick={pick}

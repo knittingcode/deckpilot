@@ -515,6 +515,14 @@
       "resultWithToken": "Połączenie ma token starej wtyczki. Przetestuj je, aby sprawdzić, czy działa.",
       "resultWithoutToken": "Połączenie nie ma jeszcze tokenu: użyj Zmień token, aby go dodać, a potem je przetestuj.",
       "resultTimeLimit": "Jego akcje przeniesione ze starej wtyczki zachowują limit czasu {{seconds}} s."
+    },
+    "picker": {
+      "choose": "Wybierz połączenie",
+      "noneChosen": "Brak",
+      "loading": "Wczytywanie połączeń…",
+      "none": "Nie ma jeszcze połączenia tego rodzaju. Dodaj je w Ustawieniach › Połączenia.",
+      "gone": "Usunięte połączenie: wybierz inne",
+      "failed": "Nie udało się wyświetlić połączeń."
     }
   }
 }
