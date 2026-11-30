@@ -561,6 +561,9 @@ app, a Stream Deck control or another client; no window has to be open.
 - **Interruption.** When the agent stops, running workflows are recorded as
   interrupted. A run still marked running when the database is opened (the
   agent crashed or the computer lost power) is marked interrupted then.
+  Runs paused at a question, checklist or wait are not interrupted: they
+  are `waiting` and continue after the restart
+  ([interactive nodes](#interactive-nodes)).
 - **Safe outputs.** Reports, events and records only contain the outputs the
   node's action type declares in its node spec (for Sub-workflow and
   Outputs nodes: the workflow's declared outputs), never sensitive ones,
