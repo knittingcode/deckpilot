@@ -231,7 +231,17 @@ use crate::{connections, plugins};
 /// A client of protocol 21 or older does not receive the field
 /// ([`Response::for_protocol`], [`AgentEvent::for_protocol`]). No request
 /// changes.
-pub const PROTOCOL_VERSION: u32 = TRAY_STATUS_PROTOCOL;
+///
+/// Version 23: interactive terminal sessions (capability `terminal`,
+/// [`crate::terminal`], `docs/terminal.md`): `startTerminal`,
+/// `listTerminals`, `attachTerminal`, `detachTerminal`, `terminalInput`,
+/// `terminalSecureInput`, `resizeTerminal`, `interruptTerminal`,
+/// `terminateTerminal` and `closeTerminal`, `terminal` messages to the
+/// connections that attached, and the `terminalsChanged` event. Only
+/// desktop clients use them. A client of protocol 22 or older never sends
+/// them (refused locally, and by the agent from such a connection) and
+/// receives neither the messages nor the event.
+pub const PROTOCOL_VERSION: u32 = TERMINAL_PROTOCOL;
 
 /// The protocol of Calls ([`Capability::Calls`]).
 pub const CALLS_PROTOCOL: u32 = 19;
@@ -244,6 +254,9 @@ pub const DEVICE_STATES_PROTOCOL: u32 = 21;
 
 /// The protocol of the tray status ([`Capability::TrayStatus`]).
 pub const TRAY_STATUS_PROTOCOL: u32 = 22;
+
+/// The protocol of terminal sessions ([`Capability::Terminal`]).
+pub const TERMINAL_PROTOCOL: u32 = 23;
 
 /// Longest locale tag `setLocale` accepts (`zh-Hant-TW` is 10).
 pub const MAX_LOCALE_TAG: usize = 16;
@@ -453,10 +466,13 @@ pub enum Capability {
     DeviceStates,
     /// Tray status: `AgentStatus.tray`. Protocol [`TRAY_STATUS_PROTOCOL`].
     TrayStatus,
+    /// Interactive terminal sessions ([`crate::terminal`]). Without it the
+    /// app shows no Terminals. Protocol [`TERMINAL_PROTOCOL`].
+    Terminal,
 }
 
 impl Capability {
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::Workflows,
         Self::PrepareForUpdate,
         Self::ModuleNamespaces,
@@ -480,6 +496,7 @@ impl Capability {
         Self::PluginConnections,
         Self::DeviceStates,
         Self::TrayStatus,
+        Self::Terminal,
     ];
 
     /// The protocol that introduced the capability.
@@ -506,6 +523,7 @@ impl Capability {
             Self::PluginConnections => CONNECTIONS_PROTOCOL,
             Self::DeviceStates => DEVICE_STATES_PROTOCOL,
             Self::TrayStatus => TRAY_STATUS_PROTOCOL,
+            Self::Terminal => TERMINAL_PROTOCOL,
         }
     }
 
@@ -1242,6 +1260,59 @@ pub enum Request {
     EndCallsPreview {
         device: DeviceId,
     },
+    /// Starts a terminal session ([`crate::terminal`]). Answers
+    /// [`Response::TerminalSession`]. Since protocol
+    /// [`TERMINAL_PROTOCOL`].
+    StartTerminal {
+        start: Box<crate::terminal::TerminalStart>,
+    },
+    /// Every session the agent keeps. Answers
+    /// [`Response::TerminalSessions`]. Since protocol
+    /// [`TERMINAL_PROTOCOL`].
+    ListTerminals,
+    /// Sends this connection the session's output from its scrollback on,
+    /// as `terminal` messages. Answers [`Response::TerminalAttached`].
+    /// Since protocol [`TERMINAL_PROTOCOL`].
+    AttachTerminal {
+        session: u64,
+    },
+    /// Stops sending this connection the session's output. Answers
+    /// [`Response::Ok`]. Since protocol [`TERMINAL_PROTOCOL`].
+    DetachTerminal {
+        session: u64,
+    },
+    /// Writes text to the session's program. Answers [`Response::Ok`].
+    /// Since protocol [`TERMINAL_PROTOCOL`].
+    TerminalInput {
+        session: u64,
+        data: String,
+    },
+    /// Writes a secret to the session's program, never to a log. Answers
+    /// [`Response::Ok`]. Since protocol [`TERMINAL_PROTOCOL`].
+    TerminalSecureInput {
+        session: u64,
+        data: crate::terminal::SecureText,
+    },
+    /// Answers [`Response::Ok`]. Since protocol [`TERMINAL_PROTOCOL`].
+    ResizeTerminal {
+        session: u64,
+        size: crate::terminal::TerminalSize,
+    },
+    /// Ctrl+C. Answers [`Response::Ok`]. Since protocol
+    /// [`TERMINAL_PROTOCOL`].
+    InterruptTerminal {
+        session: u64,
+    },
+    /// Stops the program and what it started. Answers [`Response::Ok`].
+    /// Since protocol [`TERMINAL_PROTOCOL`].
+    TerminateTerminal {
+        session: u64,
+    },
+    /// Forgets an ended session and its scrollback. Answers
+    /// [`Response::Ok`]. Since protocol [`TERMINAL_PROTOCOL`].
+    CloseTerminal {
+        session: u64,
+    },
 }
 
 impl Request {
@@ -1291,6 +1362,23 @@ impl Request {
                     crate::live_preview::MAX_PAGES
                 ))
             }
+            Self::StartTerminal { start } => start.validate(),
+            Self::TerminalInput { data, .. } if data.len() > crate::terminal::MAX_INPUT => Err(
+                format!("at most {} bytes of input", crate::terminal::MAX_INPUT),
+            ),
+            Self::TerminalSecureInput { data, .. }
+                if data.expose().len() > crate::terminal::MAX_INPUT =>
+            {
+                Err(format!(
+                    "at most {} bytes of input",
+                    crate::terminal::MAX_INPUT
+                ))
+            }
+            Self::ResizeTerminal { size, .. } if !size.is_valid() => Err(format!(
+                "the size must be 1 to {} columns and 1 to {} rows",
+                crate::terminal::MAX_COLS,
+                crate::terminal::MAX_ROWS
+            )),
             Self::SetLocale { locale } if !is_locale_tag(locale) => {
                 Err("locale must be a language tag such as `en`, `pl` or `pl-PL`".into())
             }
@@ -1497,6 +1585,11 @@ pub enum ServerMessage {
     /// by itself, or the session ended. Since protocol 16.
     LivePreview {
         event: crate::live_preview::LivePreviewEvent,
+    },
+    /// Output and the end of a terminal session this connection attached
+    /// to. Since protocol [`TERMINAL_PROTOCOL`].
+    Terminal {
+        message: crate::terminal::TerminalMessage,
     },
 }
 
@@ -1763,6 +1856,24 @@ pub enum Response {
     /// Answer to `inspectMockDevice`. Since protocol 16.
     MockDevice {
         inspection: Box<crate::live_preview::MockDeviceInspection>,
+    },
+    /// Answer to `startTerminal`. Since protocol [`TERMINAL_PROTOCOL`].
+    TerminalSession {
+        session: Box<crate::terminal::TerminalSession>,
+    },
+    /// Answer to `listTerminals`, oldest first. Since protocol
+    /// [`TERMINAL_PROTOCOL`].
+    TerminalSessions {
+        sessions: Vec<crate::terminal::TerminalSession>,
+    },
+    /// Answer to `attachTerminal`: the session, and the output it still
+    /// keeps (`start`, bytes since it started) up to `end`. The output
+    /// from `start` follows as `terminal` messages. Since protocol
+    /// [`TERMINAL_PROTOCOL`].
+    TerminalAttached {
+        session: Box<crate::terminal::TerminalSession>,
+        start: u64,
+        end: u64,
     },
     Ok,
 }
@@ -2070,6 +2181,12 @@ pub enum AgentEvent {
     CallsChanged {
         status: Box<crate::calls::CallsStatus>,
     },
+    /// A terminal session started, ended, was renamed or closed: every
+    /// session the agent keeps, oldest first. Since protocol
+    /// [`TERMINAL_PROTOCOL`].
+    TerminalsChanged {
+        sessions: Vec<crate::terminal::TerminalSession>,
+    },
 }
 
 impl Request {
@@ -2160,6 +2277,16 @@ impl Request {
             | Self::RemovePluginConnection { .. }
             | Self::ImportPluginConnection { .. }
             | Self::ListRepositoryRemotes { .. } => CONNECTIONS_PROTOCOL,
+            Self::StartTerminal { .. }
+            | Self::ListTerminals
+            | Self::AttachTerminal { .. }
+            | Self::DetachTerminal { .. }
+            | Self::TerminalInput { .. }
+            | Self::TerminalSecureInput { .. }
+            | Self::ResizeTerminal { .. }
+            | Self::InterruptTerminal { .. }
+            | Self::TerminateTerminal { .. }
+            | Self::CloseTerminal { .. } => TERMINAL_PROTOCOL,
             Self::RunWorkflow { .. } | Self::PrepareForUpdate => 2,
             Self::GetStatus
             | Self::ListDevices
@@ -2195,7 +2322,10 @@ impl AgentEvent {
     /// Whether only desktop clients receive the event (Calls: whether the
     /// user is in a call is not for every client that subscribes).
     pub fn desktop_only(&self) -> bool {
-        matches!(self, Self::CallsChanged { .. })
+        matches!(
+            self,
+            Self::CallsChanged { .. } | Self::TerminalsChanged { .. }
+        )
     }
 
     /// The first protocol that has this event; clients that speak an older
@@ -2214,6 +2344,7 @@ impl AgentEvent {
             | Self::ExecutionContextChanged { .. } => 7,
             Self::WorkSessionChanged { .. } => 8,
             Self::CallsChanged { .. } => CALLS_PROTOCOL,
+            Self::TerminalsChanged { .. } => TERMINAL_PROTOCOL,
             Self::OpenWindow { .. } => 4,
             Self::State { .. }
             | Self::ActionCompleted { .. }
@@ -3421,7 +3552,7 @@ mod tests {
             serde_json::to_value(Capability::VariableRegistry).unwrap(),
             "variableRegistry"
         );
-        assert_eq!(PROTOCOL_VERSION, 22);
+        assert_eq!(PROTOCOL_VERSION, 23);
         let projects = deckpilot_core::ModuleId::new("projects").unwrap();
         let legacy = CatalogEntry {
             reference: VariableRef::System(SystemVariable::ProjectCurrentKey),
@@ -3644,6 +3775,78 @@ mod tests {
                 status: status(vec![old(connected), old(gone)]),
             }
         );
+    }
+
+    #[test]
+    fn terminal_sessions_need_protocol_23() {
+        use crate::terminal::{SecureText, TerminalSize, TerminalStart};
+        assert!(!Capability::of_protocol(22).contains(&Capability::Terminal));
+        assert!(Capability::of_protocol(23).contains(&Capability::Terminal));
+        assert_eq!(
+            serde_json::to_value(Capability::Terminal).unwrap(),
+            "terminal"
+        );
+        let start = Request::StartTerminal {
+            start: Box::new(TerminalStart {
+                program: "bonprix".into(),
+                args: vec!["start".into()],
+                cwd: None,
+                env: std::collections::BTreeMap::new(),
+                size: TerminalSize::default(),
+                title: None,
+            }),
+        };
+        let requests = [
+            start,
+            Request::ListTerminals,
+            Request::AttachTerminal { session: 1 },
+            Request::DetachTerminal { session: 1 },
+            Request::TerminalInput {
+                session: 1,
+                data: "TAK\r".into(),
+            },
+            Request::TerminalSecureInput {
+                session: 1,
+                data: SecureText::new("hunter2"),
+            },
+            Request::ResizeTerminal {
+                session: 1,
+                size: TerminalSize {
+                    cols: 120,
+                    rows: 40,
+                },
+            },
+            Request::InterruptTerminal { session: 1 },
+            Request::TerminateTerminal { session: 1 },
+            Request::CloseTerminal { session: 1 },
+        ];
+        for request in &requests {
+            assert_eq!(request.since_protocol(), 23, "{}", request.name());
+            assert!(request.validate().is_ok(), "{}", request.name());
+            let json = serde_json::to_value(request).unwrap();
+            let back: Request = serde_json::from_value(json).unwrap();
+            assert_eq!(&back, request);
+        }
+        // The secret is on the wire (to the agent) but never in Debug.
+        let debug = format!("{:?}", requests[5]);
+        assert!(!debug.contains("hunter2"), "{debug}");
+        let too_big = Request::TerminalInput {
+            session: 1,
+            data: "x".repeat(crate::terminal::MAX_INPUT + 1),
+        };
+        assert!(too_big.validate().is_err());
+        let bad_size = Request::ResizeTerminal {
+            session: 1,
+            size: TerminalSize { cols: 0, rows: 0 },
+        };
+        assert!(bad_size.validate().is_err());
+        // The event is for desktop clients of protocol 23 only.
+        let event = AgentEvent::TerminalsChanged {
+            sessions: Vec::new(),
+        };
+        assert!(event.desktop_only());
+        assert!(event.clone().for_protocol(22).is_none());
+        assert!(event.for_protocol(23).is_some());
     }
 
     #[test]

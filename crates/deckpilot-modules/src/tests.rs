@@ -44,10 +44,18 @@ fn builtin_modules_register_with_namespaced_action_types() {
             "http",
             "notifications",
             "system",
+            "terminal",
             "work-session"
         ]
     );
-    assert!(modules.iter().all(|m| m.enabled && m.supported));
+    assert!(modules.iter().all(|m| m.supported));
+    // Terminal is off until the app's Terminals view ships.
+    let disabled: Vec<_> = modules
+        .iter()
+        .filter(|m| !m.enabled)
+        .map(|m| m.manifest.id.to_string())
+        .collect();
+    assert_eq!(disabled, ["terminal"]);
 
     let types: Vec<_> = modules
         .iter()
@@ -84,10 +92,12 @@ fn builtin_modules_register_with_namespaced_action_types() {
             "system.memory",
             "system.network",
             "system.disk",
+            "terminal.run",
         ]
     );
+    // Disabled modules' types are not executable (Terminal, off by default).
     let executable = registry.action_registry().action_types().count();
-    assert_eq!(executable, types.len());
+    assert_eq!(executable, types.len() - 1);
 }
 
 #[test]

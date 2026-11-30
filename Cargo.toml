@@ -27,6 +27,7 @@ members = [
     "modules/notifications",
     "modules/work-session",
     "modules/deck",
+    "modules/terminal",
     "apps/agent",
     "apps/desktop/src-tauri",
     "tools/dev",
@@ -64,6 +65,7 @@ deckpilot-module-http = { path = "modules/http" }
 deckpilot-module-notifications = { path = "modules/notifications" }
 deckpilot-module-work-session = { path = "modules/work-session" }
 deckpilot-module-deck = { path = "modules/deck" }
+deckpilot-module-terminal = { path = "modules/terminal" }
 deckpilot-portability = { path = "crates/deckpilot-portability" }
 deckpilot-keystore = { path = "crates/deckpilot-keystore" }
 deckpilot-presence = { path = "crates/deckpilot-presence" }

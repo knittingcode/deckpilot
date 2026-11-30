@@ -20,7 +20,7 @@ page says what happens then and how it is tested.
 | Release 0.14.0 | 0.14.0 | 17 | 13 |
 | Release 0.15.0 | 0.15.0 | 17 | 13 |
 | Release 0.16.0 | 0.16.0 | 22 | 16 |
-| Current main | see `Cargo.toml` | 22 | 16 |
+| Current main | see `Cargo.toml` | 23 | 16 |
 
 Besides these, 0.10.0 provides plugin API 1.9 (0.9.0 provides 1.4): the
 permissions `tools`, `resources`, `projectContext` and `hostViews`, an
@@ -295,6 +295,24 @@ Scalar references, templates and stored `{{ … }}` texts resolve exactly as
 before; text of 7 to 9 segments under a module or plugin root, which was not
 a reference, now parses as a member reference and resolves as unknown. No
 database, document or export change.
+
+IPC protocol 23 (after 0.16.0): interactive terminal sessions
+(capability `terminal`, [terminal.md](terminal.md)): `startTerminal`,
+`listTerminals`, `attachTerminal`, `detachTerminal`, `terminalInput`,
+`terminalSecureInput`, `resizeTerminal`, `interruptTerminal`,
+`terminateTerminal` and `closeTerminal`, the `terminal` messages an
+attached connection receives (output as base64 chunks of at most 16 KiB,
+then the exit) and the `terminalsChanged` event. Only desktop clients use
+them. A client of protocol 22 or older never sends the requests (refused
+locally, `ClientError::Unsupported`; the agent refuses them from such a
+connection with `unsupported`) and receives neither the messages nor the
+event, so nothing it sees changes; an app of 23 with an older agent shows
+no Terminals. The built-in modules gain `terminal` (action `terminal.run`,
+setting `allowSessions`, machine-specific): an older version keeps a
+`terminal.run` key as unavailable (an unknown action type) and an older
+import ignores the module's setting, which is never exported anyway. No
+schema, document or export change: sessions live in the agent's memory
+only.
 
 IPC protocol 22 (0.16.0): tray status (capability `trayStatus`,
 DP-TRAY-01). `AgentStatus.tray` says whether the agent's tray icon is
@@ -601,7 +619,9 @@ schema is ahead (or the case is adjusted).
   `workSession` (8), `variableRegistry` (9), `plugins` (10), `keyStates`
   (11), `pluginDialogs` (12), `locale` (13), `simulateInput` (14),
   `restoreBundled` (15), `livePreview` (16), `displayTemplates` and
-  `keyLabels` (17). Agents
+  `keyLabels` (17), `structuredVariables` (18), `calls` (19),
+  `pluginConnections` (20), `deviceStates` (21), `trayStatus` (22),
+  `terminal` (23). Agents
   from protocol 6
   also list them in `welcome`; the client never credits an agent with more
   than its protocol has.
@@ -671,6 +691,7 @@ with schema 7 and have not been recorded again for protocol 9 and schema 9.
 | protocol 18 app or agent with a protocol 19 peer (Calls) | IPC test `a_protocol_18_agent_is_never_asked_about_calls` (`tests/peers.rs`); agent test `a_protocol_18_connection_cannot_ask_about_calls` (`tests/calls.rs`); IPC tests `calls_need_protocol_19`, `calls_requests_refuse_bad_names_and_serials`, `calls_status_and_device_entries_carry_no_private_text`, `back_to_work_is_set_in_range_only` and `a_calls_layout_without_pages_or_back_reads_as_none` | the client does not send `getCallsStatus`, `setCallsOverlay`, `restoreCallsLayout` or `setCallsBackToWork` below protocol 19 and refuses them locally; the agent refuses them from an older connection and sends it no `callsChanged`; the app's Calls settings stay hidden; everything else works as before |
 | protocol 18 app or agent with a protocol 20 peer (plugin connections) | IPC tests `a_protocol_18_agent_is_never_sent_a_connection_or_its_token` (`tests/peers.rs`) and `requests_are_checked_and_never_show_the_token` (`connections.rs`) | the client does not send the connection requests below protocol 20 and refuses them locally, so no token leaves the app; the agent refuses them from an older connection; an older app shows no Connections settings; everything else works as before |
 | protocol 16 app or agent with a protocol 17 peer (variables in key titles, key labels) | IPC test `a_protocol_16_agent_is_never_asked_to_resolve_display_templates` (`tests/peers.rs`) | the client does not send `listDisplayVariables` or `resolveDisplayTemplates` below protocol 17 and refuses them locally; the app shows titles resolved by the core alone; labels travel only as optional fields that an older peer ignores; everything else works as before |
+| protocol 22 app or agent with a protocol 23 peer (terminal sessions) | agent test `only_the_configuration_app_of_protocol_23_uses_terminals` (`tests/terminal.rs`); IPC test `terminal_sessions_need_protocol_23` (`protocol.rs`) | the client does not send the terminal requests below protocol 23 and refuses them locally; the agent refuses them from an older connection and from clients that are not the configuration app; no `terminal` message or `terminalsChanged` reaches an older connection; everything else works as before |
 | agent temporarily unavailable | desktop tests (`stopped` state), connect timeouts (`deckpilot-ipc`) | stopped state; no request hangs |
 | agent restarted during a running workflow | agent test `runs_of_a_stopped_agent_are_recorded_as_interrupted` | run recorded as interrupted; history kept |
 | agent version changed while the app stays open | bridge reconnect (negotiates again); simulated peers per version | covered by the same negotiation; not tested end to end with a running app window |

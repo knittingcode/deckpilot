@@ -70,6 +70,8 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const DEFAULT_BRIGHTNESS: u8 = 60;
 /// How long stopping waits for the IPC server to close its connections.
 const SERVER_STOP: Duration = Duration::from_secs(2);
+/// How long a stopping agent waits for its terminal sessions to end.
+const TERMINALS_STOP: Duration = Duration::from_secs(3);
 /// Detached actions (plugin actions from keys and `runAction`) that may run
 /// at the same time; more are refused at once. Each plugin also queues at
 /// most a few invocations for its host.
@@ -330,6 +332,9 @@ pub struct AgentHandle {
     /// (protocol 12).
     pub(crate) plugin_dialogs: Arc<crate::plugin_dialogs::PluginDialogs>,
     pub(crate) desktop_clients: Arc<AtomicUsize>,
+    /// Interactive terminal sessions (protocol 23), owned by the agent and
+    /// served by the connections themselves (`server.rs`).
+    pub(crate) terminals: Arc<crate::terminal::Terminals>,
     work_session: watch::Receiver<deckpilot_core::work_session::WorkSessionSnapshot>,
     /// How many redraws variable changes caused (`display_redraws.rs`).
     variable_redraws: Arc<AtomicUsize>,
@@ -983,9 +988,11 @@ impl Agent {
         let variables = Arc::new(variables::VariableStore::with_work_session(
             variables::WorkSessionSource::new(work_session.clone(), options.clock.clone()),
         ));
+        let terminals = Arc::new(crate::terminal::Terminals::new(events.clone()));
         let handle = AgentHandle {
             commands: commands_tx,
             events,
+            terminals,
             plugin_events: broadcast::channel(256).0,
             key_states: broadcast::channel(64).0,
             live_preview: broadcast::channel(256).0,
@@ -1272,6 +1279,9 @@ impl Agent {
         self.work_session_shutdown();
         self.states.reset();
         self.interrupt_executions();
+        // Terminal sessions end with the agent that owns them.
+        let terminals = self.handle.terminals.clone();
+        let _ = tokio::task::spawn_blocking(move || terminals.shutdown(TERMINALS_STOP)).await;
         let _ = self.handle.events.send(AgentEvent::ShuttingDown {
             reason: Some(reason),
         });
@@ -1781,6 +1791,20 @@ impl Agent {
                     "Calls previews belong to a connection",
                 ))
             }
+            // Served by the connection (`server.rs`).
+            Request::StartTerminal { .. }
+            | Request::ListTerminals
+            | Request::AttachTerminal { .. }
+            | Request::DetachTerminal { .. }
+            | Request::TerminalInput { .. }
+            | Request::TerminalSecureInput { .. }
+            | Request::ResizeTerminal { .. }
+            | Request::InterruptTerminal { .. }
+            | Request::TerminateTerminal { .. }
+            | Request::CloseTerminal { .. } => Err(IpcError::new(
+                ErrorCode::InvalidRequest,
+                "terminal sessions are served by the connection",
+            )),
             // Per connection: the session belongs to it (`server.rs`).
             Request::BeginLivePreview { .. }
             | Request::ApplyLivePreview { .. }
@@ -2191,6 +2215,9 @@ impl Agent {
             Engine::new(self.modules.action_registry())
                 .with_credentials(std::sync::Arc::new(credentials))
                 .with_notifier(std::sync::Arc::new(notifier))
+                .with_terminals(Arc::new(crate::terminal::ActionLauncher(
+                    self.handle.terminals.clone(),
+                )))
                 .with_variables(self.variables.clone())
                 .with_live_state(self.variables.clone())
                 .with_variable_registry(Arc::new(self.modules.variables().clone()))
@@ -3259,9 +3286,11 @@ impl AgentHandle {
     pub(crate) fn detached() -> (Self, mpsc::UnboundedReceiver<Command>) {
         let (commands, received) = mpsc::unbounded_channel();
         let (_, work_session) = work_session::WorkSessions::new(SystemTime::UNIX_EPOCH);
+        let events = broadcast::channel(16).0;
         let handle = Self {
             commands,
-            events: broadcast::channel(16).0,
+            terminals: Arc::new(crate::terminal::Terminals::new(events.clone())),
+            events,
             plugin_events: broadcast::channel(16).0,
             key_states: broadcast::channel(16).0,
             live_preview: broadcast::channel(16).0,

@@ -94,6 +94,145 @@ struct KeyWatch {
 /// (protocol 16): for every connection, only its own.
 type LiveEvents = Option<broadcast::Receiver<(u64, deckpilot_ipc::live_preview::LivePreviewEvent)>>;
 
+/// The terminal sessions a connection attached to (protocol 23): where
+/// it is in each one's output, and which may have more to send.
+#[derive(Default)]
+struct TerminalAttachments {
+    changes: Option<broadcast::Receiver<u64>>,
+    /// The next offset to send, and whether the exit was sent.
+    cursors: std::collections::BTreeMap<u64, (u64, bool)>,
+    pending: BTreeSet<u64>,
+}
+
+impl TerminalAttachments {
+    /// The next message to send, if any, for one pending session.
+    fn next(&mut self, terminals: &crate::terminal::Terminals) -> Option<ServerMessage> {
+        use crate::terminal::ReadOutcome as Read;
+        use deckpilot_ipc::terminal::{MAX_OUTPUT_CHUNK, OutputBytes, TerminalMessage};
+        while let Some(&session) = self.pending.first() {
+            let Some((next, exit_sent)) = self.cursors.get_mut(&session) else {
+                self.pending.remove(&session);
+                continue;
+            };
+            match terminals.read(session, *next, MAX_OUTPUT_CHUNK) {
+                Read::Output { offset, data, echo } => {
+                    *next = offset + data.len() as u64;
+                    return Some(ServerMessage::Terminal {
+                        message: TerminalMessage::Output {
+                            session,
+                            offset,
+                            data: OutputBytes(data),
+                            echo,
+                        },
+                    });
+                }
+                Read::Caught(Some(exit)) if !*exit_sent => {
+                    *exit_sent = true;
+                    self.pending.remove(&session);
+                    return Some(ServerMessage::Terminal {
+                        message: TerminalMessage::Exited { session, exit },
+                    });
+                }
+                Read::Caught(_) => {
+                    self.pending.remove(&session);
+                }
+                Read::Gone => {
+                    self.pending.remove(&session);
+                    self.cursors.remove(&session);
+                }
+            }
+        }
+        None
+    }
+}
+
+/// Serves the terminal requests (protocol 23) on this connection, only for
+/// the configuration app.
+fn terminal_request(
+    handle: &AgentHandle,
+    client: ClientKind,
+    attachments: &mut TerminalAttachments,
+    request: Request,
+) -> Result<Response, IpcError> {
+    use deckpilot_ipc::terminal::{TerminalOrigin, reason};
+    if client != ClientKind::Desktop {
+        return Err(IpcError::new(
+            ErrorCode::Unauthorized,
+            "only the configuration app uses terminal sessions",
+        )
+        .with_reason(reason::DESKTOP_ONLY));
+    }
+    let terminals = &handle.terminals;
+    match request {
+        Request::StartTerminal { start } => {
+            terminals
+                .start(&start, TerminalOrigin::App)
+                .map(|session| Response::TerminalSession {
+                    session: Box::new(session),
+                })
+        }
+        Request::ListTerminals => Ok(Response::TerminalSessions {
+            sessions: terminals.list(),
+        }),
+        Request::AttachTerminal { session } => {
+            // Told of changes before reading where the output is, so none
+            // after it is missed.
+            if attachments.changes.is_none() {
+                attachments.changes = Some(terminals.subscribe());
+            }
+            let attached = terminals.attach(session)?;
+            attachments.cursors.insert(session, (attached.start, false));
+            attachments.pending.insert(session);
+            Ok(Response::TerminalAttached {
+                session: Box::new(attached.session),
+                start: attached.start,
+                end: attached.end,
+            })
+        }
+        Request::DetachTerminal { session } => {
+            attachments.cursors.remove(&session);
+            attachments.pending.remove(&session);
+            Ok(Response::Ok)
+        }
+        Request::TerminalInput { session, data } => {
+            terminals.input(session, &data).map(|()| Response::Ok)
+        }
+        Request::TerminalSecureInput { session, data } => terminals
+            .secure_input(session, &data)
+            .map(|()| Response::Ok),
+        Request::ResizeTerminal { session, size } => {
+            terminals.resize(session, size).map(|()| Response::Ok)
+        }
+        Request::InterruptTerminal { session } => {
+            terminals.interrupt(session).map(|()| Response::Ok)
+        }
+        Request::TerminateTerminal { session } => {
+            terminals.terminate(session).map(|()| Response::Ok)
+        }
+        Request::CloseTerminal { session } => terminals.close(session).map(|()| Response::Ok),
+        other => Err(IpcError::new(
+            ErrorCode::InvalidRequest,
+            format!("`{}` is not a terminal request", other.name()),
+        )),
+    }
+}
+
+fn is_terminal_request(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::StartTerminal { .. }
+            | Request::ListTerminals
+            | Request::AttachTerminal { .. }
+            | Request::DetachTerminal { .. }
+            | Request::TerminalInput { .. }
+            | Request::TerminalSecureInput { .. }
+            | Request::ResizeTerminal { .. }
+            | Request::InterruptTerminal { .. }
+            | Request::TerminateTerminal { .. }
+            | Request::CloseTerminal { .. }
+    )
+}
+
 /// Counts subscribed desktop clients while alive.
 struct DesktopGuard(Arc<AtomicUsize>);
 
@@ -279,6 +418,7 @@ async fn serve_connection<R, W>(
         calls_preview: false,
     };
     let mut live: LiveEvents = None;
+    let mut terminals = TerminalAttachments::default();
     loop {
         tokio::select! {
             // Cancel safe: an event sent meanwhile loses nothing of a
@@ -293,7 +433,7 @@ async fn serve_connection<R, W>(
                             (client, protocol),
                             (&mut events, &mut plugin_events, &mut subscription),
                             &mut desktop,
-                            (&mut watch, &mut live),
+                            (&mut watch, &mut live, &mut terminals),
                         )
                         .await
                     }
@@ -367,6 +507,27 @@ async fn serve_connection<R, W>(
                 }
                 Err(broadcast::error::RecvError::Lagged(_)) => {}
                 Err(broadcast::error::RecvError::Closed) => live = None,
+            },
+            // Output of attached terminal sessions, one chunk at a time so
+            // requests and events keep their turn.
+            () = std::future::ready(()), if !terminals.pending.is_empty() => {
+                if let Some(message) = terminals.next(&handle.terminals)
+                    && !send(&mut writer, &message).await
+                {
+                    break;
+                }
+            }
+            changed = next_event(&mut terminals.changes) => match changed {
+                Ok(session) => {
+                    if terminals.cursors.contains_key(&session) {
+                        terminals.pending.insert(session);
+                    }
+                }
+                // Missed notices: every attached session may have more.
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    terminals.pending.extend(terminals.cursors.keys().copied());
+                }
+                Err(broadcast::error::RecvError::Closed) => terminals.changes = None,
             },
             _ = shutdown.changed() => {
                 // Deliver the final notifications before closing.
@@ -442,7 +603,7 @@ async fn handle_message(
         &mut PluginSubscription,
     ),
     desktop: &mut Option<DesktopGuard>,
-    (watch, live): (&mut KeyWatch, &mut LiveEvents),
+    (watch, live, terminals): (&mut KeyWatch, &mut LiveEvents, &mut TerminalAttachments),
 ) -> ServerMessage {
     let id = value.get("id").and_then(serde_json::Value::as_u64);
     let message = match serde_json::from_value::<ClientMessage>(value) {
@@ -555,6 +716,9 @@ async fn handle_message(
         }
         watch.calls_preview = true;
         return reply(id, handle.calls_preview(watch.viewer, request).await);
+    }
+    if is_terminal_request(&request) {
+        return reply(id, terminal_request(handle, client, terminals, request));
     }
     if matches!(request, Request::Subscribe) {
         if events.is_none() {

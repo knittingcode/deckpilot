@@ -108,6 +108,9 @@ pub struct AgentClient {
     key_states: VecDeque<Vec<KeyStateEntry>>,
     /// `livePreview` messages of this connection's session (protocol 16).
     live_preview: VecDeque<LivePreviewEvent>,
+    /// `terminal` messages of the sessions this connection attached to
+    /// (protocol 23).
+    terminal: VecDeque<crate::terminal::TerminalMessage>,
 }
 
 impl Drop for AgentClient {
@@ -196,6 +199,7 @@ impl AgentClient {
             plugin_events: VecDeque::new(),
             key_states: VecDeque::new(),
             live_preview: VecDeque::new(),
+            terminal: VecDeque::new(),
         };
         let hello = ClientMessage::Hello {
             protocol,
@@ -302,6 +306,7 @@ impl AgentClient {
                 ServerMessage::PluginEvent { event } => self.plugin_events.push_back(event),
                 ServerMessage::KeyStates { states } => self.key_states.push_back(states),
                 ServerMessage::LivePreview { event } => self.live_preview.push_back(event),
+                ServerMessage::Terminal { message } => self.terminal.push_back(message),
                 other => return Err(ClientError::Protocol(format!("{other:?}"))),
             }
         }
@@ -340,6 +345,7 @@ impl AgentClient {
                 ServerMessage::PluginEvent { event } => self.plugin_events.push_back(event),
                 ServerMessage::LivePreview { event } => self.live_preview.push_back(event),
                 ServerMessage::Error { error, .. } => return Err(ClientError::Agent(error)),
+                ServerMessage::Terminal { message } => self.terminal.push_back(message),
                 other => return Err(ClientError::Protocol(format!("{other:?}"))),
             }
         }
@@ -358,6 +364,27 @@ impl AgentClient {
                 ServerMessage::Event { event } => self.events.push_back(event),
                 ServerMessage::PluginEvent { event } => self.plugin_events.push_back(event),
                 ServerMessage::KeyStates { states } => self.key_states.push_back(states),
+                ServerMessage::Error { error, .. } => return Err(ClientError::Agent(error)),
+                ServerMessage::Terminal { message } => self.terminal.push_back(message),
+                other => return Err(ClientError::Protocol(format!("{other:?}"))),
+            }
+        }
+    }
+
+    /// Waits for the next `terminal` message of a session this connection
+    /// attached to (protocol 23). Other messages that arrive meanwhile are
+    /// kept for their own `next_…`.
+    pub async fn next_terminal(&mut self) -> Result<crate::terminal::TerminalMessage, ClientError> {
+        loop {
+            if let Some(message) = self.terminal.pop_front() {
+                return Ok(message);
+            }
+            match self.receive().await? {
+                ServerMessage::Terminal { message } => return Ok(message),
+                ServerMessage::Event { event } => self.events.push_back(event),
+                ServerMessage::PluginEvent { event } => self.plugin_events.push_back(event),
+                ServerMessage::KeyStates { states } => self.key_states.push_back(states),
+                ServerMessage::LivePreview { event } => self.live_preview.push_back(event),
                 ServerMessage::Error { error, .. } => return Err(ClientError::Agent(error)),
                 other => return Err(ClientError::Protocol(format!("{other:?}"))),
             }
@@ -439,6 +466,7 @@ impl AgentClient {
                 ServerMessage::KeyStates { states } => self.key_states.push_back(states),
                 ServerMessage::LivePreview { event } => self.live_preview.push_back(event),
                 ServerMessage::Error { error, .. } => return Err(ClientError::Agent(error)),
+                ServerMessage::Terminal { message } => self.terminal.push_back(message),
                 other => return Err(ClientError::Protocol(format!("{other:?}"))),
             }
         }
@@ -465,6 +493,7 @@ impl AgentClient {
                 ServerMessage::KeyStates { states } => self.key_states.push_back(states),
                 ServerMessage::LivePreview { event } => self.live_preview.push_back(event),
                 ServerMessage::Error { error, .. } => return Err(ClientError::Agent(error)),
+                ServerMessage::Terminal { message } => self.terminal.push_back(message),
                 other => return Err(ClientError::Protocol(format!("{other:?}"))),
             }
         }
@@ -499,6 +528,11 @@ impl AgentClient {
                 self.live_preview
                     .drain(..)
                     .map(|event| ServerMessage::LivePreview { event }),
+            )
+            .chain(
+                self.terminal
+                    .drain(..)
+                    .map(|message| ServerMessage::Terminal { message }),
             );
         for message in queued {
             let _ = sender.send(Ok(message));

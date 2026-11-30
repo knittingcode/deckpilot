@@ -177,6 +177,7 @@ receive through the execution context. No such handler exists yet.
 
 Action types and feature pages come from modules: `modules/deck`,
 `general`, `http`, `notifications`, `system` and `work-session`.
+`terminal` (*Run in terminal*, [terminal.md](terminal.md)) is one too.
 `deckpilot-modules` is the only crate that lists them; the agent and the app
 build their registries from it. The former built-in `github`, `gitlab`,
 `jira`, `git`, `docker`, `workspace` and `projects` modules (removed in

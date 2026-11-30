@@ -472,6 +472,8 @@ Requests (`crates/deckpilot-ipc/src/protocol.rs`):
 | `showWindow`            | Bring the configuration window to the front          |
 | `shutdown`              | Stop the agent gracefully                            |
 | `simulateInput`         | Inject input into a simulated device (`--mock-devices` only) |
+| `startTerminal` / `listTerminals` / `attachTerminal` / `detachTerminal` | Interactive terminal sessions the agent owns (protocol 23, [terminal.md](terminal.md)) |
+| `terminalInput` / `terminalSecureInput` / `resizeTerminal` / `interruptTerminal` / `terminateTerminal` / `closeTerminal` | Type into, resize, interrupt, stop and forget a session (protocol 23) |
 
 The current protocol is 9. Protocol 9 adds the unified variable registry:
 owners, module variables, canonical ids and the `unavailable` status (see

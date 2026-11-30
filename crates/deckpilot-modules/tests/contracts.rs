@@ -34,7 +34,9 @@ use deckpilot_core::{
     ParameterValue, Profile, Progress, Project, ProjectId, ProjectKey, ResourceKey, ResourceRef,
     Secret, SettingScope,
 };
-use deckpilot_modules::{builtin, deck, general, http, notifications, system, work_session};
+use deckpilot_modules::{
+    builtin, deck, general, http, notifications, system, terminal, work_session,
+};
 
 /// The planted secret: no result may ever contain it.
 const SECRET: &str = "contract-PLANTED-s3cret-7f3a9c";
@@ -59,6 +61,12 @@ const KNOWN: &[(&str, &str, &str)] = &[
         "general.delay",
         "run-denied-succeeds",
         "waiting needs no capability",
+    ),
+    (
+        "terminal.run",
+        "action-cancellable",
+        "starts a terminal session and returns at once; the session is the agent's and is \
+         stopped with Terminate, not by cancelling the run that started it",
     ),
     (
         "system.process-status",
@@ -178,6 +186,7 @@ fn modules(launcher: &Arc<RecordingLauncher>) -> Vec<Box<dyn FeatureModule>> {
         Box::new(http::HttpModule::new()),
         Box::new(notifications::NotificationsModule::new()),
         Box::new(system::SystemModule::with_launcher(opener)),
+        Box::new(terminal::TerminalModule::new()),
         Box::new(work_session::WorkSessionModule::new()),
     ]
 }
@@ -2658,6 +2667,7 @@ const CONTEXTS: &[(&str, &[ActionContext])] = {
         ("system.open-file", ANYWHERE),
         ("system.open-directory", ANYWHERE),
         ("system.run-command", ANYWHERE),
+        ("terminal.run", ANYWHERE),
         ("http.request", ANYWHERE),
         ("notifications.show", ANYWHERE),
         ("system.process-status", STEPS),

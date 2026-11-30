@@ -11,6 +11,7 @@ pub use deckpilot_module_general as general;
 pub use deckpilot_module_http as http;
 pub use deckpilot_module_notifications as notifications;
 pub use deckpilot_module_system as system;
+pub use deckpilot_module_terminal as terminal;
 pub use deckpilot_module_work_session as work_session;
 
 /// A registry with every built-in module in its default state.
@@ -38,6 +39,9 @@ pub fn builtin(os: Os) -> ModuleRegistry {
         .expect("built-in modules do not conflict");
     registry
         .register(Box::new(work_session::WorkSessionModule::new()))
+        .expect("built-in modules do not conflict");
+    registry
+        .register(Box::new(terminal::TerminalModule::new()))
         .expect("built-in modules do not conflict");
     registry
 }
