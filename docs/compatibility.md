@@ -576,16 +576,21 @@ was the compatibility baseline that `tools/compat/matrix.sh` built until
 "0.5.0" in this page means that build.
 
 The baseline is now the latest published release, named in
-`tools/release-pipeline/compat-baseline` (currently `v0.15.0`, protocol 17,
-schema 13). The Compatibility workflow, the Release workflow and
+`tools/release-pipeline/compat-baseline` (currently `v0.16.0`, protocol 22,
+schema 16). The Compatibility workflow, the Release workflow and
 `tools/release-readiness/check.sh --with-compat` all read that file, and
 `matrix.sh` reads the old agent's protocol from the tag's
-`PROTOCOL_VERSION` (override with `OLD_PROTOCOL`). After a release is
-published, move the file to its tag. The case "old agent given a database
-of this commit" expects a refusal, so it needs main's schema to be newer
-than the baseline's; right after a release that changed no schema, it
-fails until the next schema change, so move the baseline only once main's
-schema is ahead (or the case is adjusted).
+`PROTOCOL_VERSION` (override with `OLD_PROTOCOL`) and its schema from the
+number of `MIGRATIONS` entries in the tag's
+`crates/deckpilot-storage/src/sqlite.rs` (override with `OLD_SCHEMA`). It
+checks the same count for this commit against what this commit's
+`deckpilot-dev validation schema` reports. After a release is published,
+move the file to its tag. The case "old agent given a database of this
+commit" expects a refusal while main's schema is newer than the baseline's.
+Right after a release that changed no schema, both support the same schema:
+the case then expects the old agent to open the database like its own (there
+is nothing to refuse) and switches back to the refusal by itself with
+main's next schema change. A schema older than the baseline's fails.
 
 ## Protocol negotiation
 

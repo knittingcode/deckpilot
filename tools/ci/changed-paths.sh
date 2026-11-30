@@ -37,10 +37,10 @@ pattern() {
     # The upgrade from the latest published release to this commit's Linux
     # packages (Packaging, jobs "Upgrade tools" and "Upgrade from the
     # release"; tools/ci/check-upgrade.sh): the storage and its migrations,
-    # the updater, the release it starts from, the deckpilot-dev helpers it
+    # the updater, the release it starts from (and its schema), the deckpilot-dev helpers it
     # drives the agents with, and the check itself. Changes that affect
     # bundling run it too (group `packaging`).
-    upgrade) echo '^crates/deckpilot-storage/|^crates/deckpilot-update/|^apps/desktop/src-tauri/src/updates|^tools/release-pipeline/compat-baseline$|^tools/dev/src/|^crates/deckpilot-ipc/|^apps/agent/src/service/security\.rs$|^\.github/updater\.pub$|^tools/release-smoke/(download|common)\.sh$' ;;
+    upgrade) echo '^crates/deckpilot-storage/|^crates/deckpilot-update/|^apps/desktop/src-tauri/src/updates|^tools/release-pipeline/compat-baseline$|^tools/compat/schema-of\.sh$|^tools/dev/src/|^crates/deckpilot-ipc/|^apps/agent/src/service/security\.rs$|^\.github/updater\.pub$|^tools/release-smoke/(download|common)\.sh$' ;;
     # The worktree and build cache scripts of tools/dev and their tests.
     dev_tools) echo '^tools/dev/[^/]+\.sh$|^tools/dev/tests/|^\.github/workflows/ci\.yml$' ;;
   esac
