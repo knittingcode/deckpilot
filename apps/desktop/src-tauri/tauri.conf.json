@@ -38,6 +38,11 @@
     "macOS": {
       "hardenedRuntime": true
     },
+    "windows": {
+      "nsis": {
+        "installerHooks": "../../../packaging/windows/installer-hooks.nsh"
+      }
+    },
     "linux": {
       "deb": {
         "depends": ["libayatana-appindicator3-1"],

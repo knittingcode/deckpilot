@@ -79,14 +79,20 @@ pub(crate) fn command(exe: &Path, appimage: Option<PathBuf>) -> (PathBuf, Vec<St
 }
 
 /// The path as the entry records it. XDG `Exec` lines split at spaces, so a
-/// path containing one is quoted there.
+/// path containing one is quoted there. A Run value is a command line:
+/// unquoted, `C:\Program Files\DeckPilot\deckpilot-agent.exe` would first
+/// be tried as `C:\Program.exe`, so on Windows the path is always quoted
+/// (entries of 0.16.0 and earlier are not; both forms start the agent, and
+/// the NSIS uninstaller recognizes both, packaging/windows/installer-hooks.nsh).
 fn entry_path(path: &Path) -> Result<String, String> {
     let path = path.to_str().ok_or("executable path is not valid UTF-8")?;
-    Ok(if cfg!(target_os = "linux") && path.contains(' ') {
-        format!("\"{path}\"")
-    } else {
-        path.to_owned()
-    })
+    Ok(
+        if cfg!(windows) || (cfg!(target_os = "linux") && path.contains(' ')) {
+            format!("\"{path}\"")
+        } else {
+            path.to_owned()
+        },
+    )
 }
 
 impl Autostart {
@@ -246,6 +252,22 @@ mod tests {
         );
         assert_eq!(program, Path::new("/home/u/Apps/DeckPilot.AppImage"));
         assert_eq!(args, [RUN_AGENT_ARG]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn run_values_quote_the_path() {
+        assert_eq!(
+            entry_path(Path::new(r"C:\Program Files\DeckPilot\deckpilot-agent.exe")).unwrap(),
+            r#""C:\Program Files\DeckPilot\deckpilot-agent.exe""#
+        );
+        assert_eq!(
+            entry_path(Path::new(
+                r"C:\Users\u\AppData\Local\DeckPilot\deckpilot-agent.exe"
+            ))
+            .unwrap(),
+            r#""C:\Users\u\AppData\Local\DeckPilot\deckpilot-agent.exe""#
+        );
     }
 
     #[cfg(target_os = "linux")]
