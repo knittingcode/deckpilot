@@ -39,8 +39,8 @@
       "failed": "Żądanie się nie powiodło"
     },
     "hint": {
-      "agentNotRunning": "Uruchom agenta w Ustawienia › Agent w tle, a następnie spróbuj ponownie.",
-      "agentTooOld": "Uruchom ponownie agenta w Ustawienia › Agent w tle, aby działał agent z tego wydania.",
+      "agentNotRunning": "Uruchom agenta w Ustawieniach › Agent w tle, a następnie spróbuj ponownie.",
+      "agentTooOld": "Uruchom ponownie agenta w Ustawieniach › Agent w tle, aby działał agent z tego wydania.",
       "pluginsUnavailable": "Wtyczki wymagają agenta zbudowanego z funkcją `plugins` i uruchomionego bez --disable-plugins.",
       "platformUnsupported": "Wtyczki można tu instalować i przeglądać, ale uruchamiać tylko tam, gdzie piaskownica wtyczek jest zweryfikowana: w systemach macOS, Linux i Windows.",
       "locked": "Odblokuj DeckPilot, a następnie spróbuj ponownie.",

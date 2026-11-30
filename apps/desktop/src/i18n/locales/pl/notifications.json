@@ -36,7 +36,7 @@
     "versions": "Agent {{agent}}, aplikacja {{app}}.",
     "noTray": {
       "title": "Brak ikony w zasobniku",
-      "message": "DeckPilot działa dalej w tle. Zatrzymasz go w Ustawienia › Agent w tle."
+      "message": "DeckPilot działa dalej w tle. Zatrzymasz go w Ustawieniach › Agent w tle."
     }
   },
   "device": {

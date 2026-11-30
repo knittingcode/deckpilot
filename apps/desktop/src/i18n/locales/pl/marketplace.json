@@ -21,8 +21,8 @@
       "notBuilt": "Wtyczki wymagają agenta zbudowanego z funkcją cargo `plugins`.",
       "notEnabled": "Uruchom agenta bez --disable-plugins (i bez DECKPILOT_ENABLE_PLUGINS=0).",
       "unavailable": "Odblokuj DeckPilot lub sprawdź dziennik agenta.",
-      "agentNotRunning": "Uruchom go w Ustawienia › Agent w tle.",
-      "agentTooOld": "Uruchom go ponownie w Ustawienia › Agent w tle, aby działał agent z tego wydania."
+      "agentNotRunning": "Uruchom go w Ustawieniach › Agent w tle.",
+      "agentTooOld": "Uruchom go ponownie w Ustawieniach › Agent w tle, aby działał agent z tego wydania."
     }
   },
   "registry": {
@@ -244,8 +244,8 @@
     },
     "incompatibleReason": "Zgłoszone przez agenta",
     "grantedPermissions": "Uprawnienia",
-    "grantedPermissionsHint": "Co może robić zainstalowana wersja, zgodnie z Twoją zgodą. Uprawnienia przyznajesz i odbierasz w Ustawienia › Uprawnienia; odebranie działa od razu, a wywołania wymagające odebranego uprawnienia kończą się błędem.",
-    "managePermissions": "Zarządzaj w Ustawienia › Uprawnienia",
+    "grantedPermissionsHint": "Co może robić zainstalowana wersja, zgodnie z Twoją zgodą. Uprawnienia przyznajesz i odbierasz w Ustawieniach › Uprawnienia; odebranie działa od razu, a wywołania wymagające odebranego uprawnienia kończą się błędem.",
+    "managePermissions": "Zarządzaj w Ustawieniach › Uprawnienia",
     "usage": "Stan i zasoby",
     "health": "Host wtyczki",
     "healthy": "Brak awarii od uruchomienia agenta",

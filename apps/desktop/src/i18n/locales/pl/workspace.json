@@ -117,7 +117,7 @@
     },
     "settings": {
       "title": "Ustawienia wtyczki {{plugin}}",
-      "description": "Przechowywane przez agenta tylko dla tej wtyczki. Dostępne także w Ustawienia › Rozszerzenia › Wtyczki."
+      "description": "Przechowywane przez agenta tylko dla tej wtyczki. Dostępne także w Marketplace › Zainstalowane › Konfiguruj."
     }
   },
   "shell": {
@@ -300,7 +300,7 @@
     }
   },
   "workSession": {
-    "checkAgent": "Sprawdź w Ustawienia › Agent w tle, czy agent działa.",
+    "checkAgent": "Sprawdź w Ustawieniach › Agent w tle, czy agent działa.",
     "unlockNext": "Odblokuj DeckPilot, jeśli jest zablokowany, i spróbuj ponownie.",
     "loadFailed": "Nie udało się wczytać sesji pracy",
     "state": {
@@ -453,7 +453,7 @@
       "title": "Sesja pracy",
       "description": "Czas pracy rozpoczynanej i kończonej klawiszem na urządzeniu",
       "unsupportedTitle": "Sesje pracy wymagają nowszego agenta",
-      "unsupportedDescription": "Działający agent nie obsługuje sesji pracy. Uruchom ponownie agenta w Ustawienia › Agent w tle, aby działał agent zainstalowany z tą aplikacją.",
+      "unsupportedDescription": "Działający agent nie obsługuje sesji pracy. Uruchom ponownie agenta w Ustawieniach › Agent w tle, aby działał agent zainstalowany z tą aplikacją.",
       "otherProject": "Projekt innego profilu",
       "key": {
         "title": "Klawisz Sesja pracy",
@@ -495,7 +495,7 @@
       },
       "gestures": {
         "title": "Czas gestów",
-        "description": "Czas długiego naciśnięcia i dwukrotnego kliknięcia ustawia się na klawiszu, w edytorze gestów Edytora urządzenia. Klawisze bez własnych ustawień używają wartości domyślnych z Ustawienia › Urządzenia.",
+        "description": "Czas długiego naciśnięcia i dwukrotnego kliknięcia ustawia się na klawiszu, w edytorze gestów Edytora urządzenia. Klawisze bez własnych ustawień używają wartości domyślnych z Ustawień › Urządzenia.",
         "open": "Otwórz Ustawienia › Urządzenia"
       },
       "save": "Zapisz ustawienia",
