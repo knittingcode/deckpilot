@@ -2681,3 +2681,75 @@ export interface ScriptUsage {
   actionName: string
   references: ActionReference[]
 }
+
+/** A terminal's size in character cells (protocol 23). */
+export interface TerminalSize {
+  cols: number
+  rows: number
+}
+
+/** What a terminal session runs (`deckpilot_ipc::terminal::TerminalStart`). */
+export interface TerminalStart {
+  /** An absolute path or a program name on the agent's PATH; never a command line. */
+  program: string
+  args: string[]
+  cwd?: string
+  env?: Record<string, string>
+  size: TerminalSize
+  title?: string
+}
+
+/** How a terminal session ended. */
+export interface TerminalExit {
+  code?: number
+  /** The signal that ended it (Unix). */
+  signal?: string
+  /** The user stopped it, or the agent stopped. */
+  terminated: boolean
+  endedAt: number
+}
+
+/** One terminal session the agent keeps (protocol 23, docs/terminal.md). */
+export interface TerminalSession {
+  id: number
+  title: string
+  program: string
+  args: string[]
+  cwd: string
+  /** `app`: started here; `action`: by a key (`terminal.run`); `other`: unknown. */
+  origin: "app" | "action" | "other"
+  startedAt: number
+  size: TerminalSize
+  /** Absent while it runs. */
+  exit?: TerminalExit
+}
+
+/** The answer to attaching: the output from `start` follows as events. */
+export interface TerminalAttached {
+  session: TerminalSession
+  start: number
+  end: number
+}
+
+/** What the agent sends about an attached session (`agent-terminal`). */
+export type TerminalMessage =
+  | {
+      type: "output"
+      session: number
+      offset: number
+      /** Base64 of the output bytes, escape sequences that reach outside the terminal removed. */
+      data: string
+      /** Whether the terminal echoed typing when this was read; absent on Windows. */
+      echo?: boolean
+    }
+  | { type: "exited"; session: number; exit: TerminalExit }
+
+/** Which file a program is and whether terminal sessions may run it. */
+export interface TerminalProgram {
+  /** Absolute, links followed. */
+  path: string
+  /** Listed in the `terminal` module's allowed executables. */
+  allowed: boolean
+  /** Why it never runs (privilege escalation, container runtimes); it cannot be allowed. */
+  denied?: string
+}

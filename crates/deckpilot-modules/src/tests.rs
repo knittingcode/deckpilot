@@ -48,14 +48,7 @@ fn builtin_modules_register_with_namespaced_action_types() {
             "work-session"
         ]
     );
-    assert!(modules.iter().all(|m| m.supported));
-    // Terminal is off until the app's Terminals view ships.
-    let disabled: Vec<_> = modules
-        .iter()
-        .filter(|m| !m.enabled)
-        .map(|m| m.manifest.id.to_string())
-        .collect();
-    assert_eq!(disabled, ["terminal"]);
+    assert!(modules.iter().all(|m| m.enabled && m.supported));
 
     let types: Vec<_> = modules
         .iter()
@@ -95,9 +88,8 @@ fn builtin_modules_register_with_namespaced_action_types() {
             "terminal.run",
         ]
     );
-    // Disabled modules' types are not executable (Terminal, off by default).
     let executable = registry.action_registry().action_types().count();
-    assert_eq!(executable, types.len() - 1);
+    assert_eq!(executable, types.len());
 }
 
 #[test]
@@ -108,9 +100,12 @@ fn navigation_pages_come_from_enabled_modules() {
         .into_iter()
         .map(|(module, page)| format!("{module}/{}", page.id))
         .collect();
-    assert_eq!(pages, ["work-session/work-session"]);
+    assert_eq!(pages, ["work-session/work-session", "terminal/terminals"]);
     registry
         .set_enabled(&work_session::module_id(), false)
+        .unwrap();
+    registry
+        .set_enabled(&crate::terminal::module_id(), false)
         .unwrap();
     assert_eq!(registry.pages(), Vec::new());
 }

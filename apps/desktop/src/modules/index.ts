@@ -4,6 +4,7 @@ import type { ToolbarContext } from "@/lib/toolbar-context"
 import type { ModuleInfo } from "@/lib/types"
 
 import { httpModule } from "./http"
+import { terminalModule } from "./terminal"
 import type { FrontendModule } from "./types"
 import { workSessionModule } from "./work-session"
 
@@ -12,7 +13,7 @@ import { workSessionModule } from "./work-session"
  * The Projects screen, status item and card are not a module's: the
  * `deckpilot.projects` plugin activates them (`./host-views.ts`).
  */
-const FRONTEND_MODULES: FrontendModule[] = [httpModule, workSessionModule]
+const FRONTEND_MODULES: FrontendModule[] = [httpModule, workSessionModule, terminalModule]
 
 /** Page id used in navigation for a module page, e.g. `http/requests`. */
 export type ModulePageId = `${string}/${string}`

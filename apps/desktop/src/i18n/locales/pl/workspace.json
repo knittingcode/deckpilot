@@ -687,5 +687,71 @@
       "envOf": "{{command}} może ustawiać zmienne środowiskowe",
       "unrestrictedOf": "{{command}} z dowolnymi argumentami"
     }
+  },
+  "terminal": {
+    "page": {
+      "title": "Terminale",
+      "description": "Programy, które DeckPilot uruchamia w terminalu. Działają dalej, gdy opuścisz tę stronę lub zamkniesz okno."
+    },
+    "list": "Sesje",
+    "new": "Nowa sesja",
+    "newTitle": "Uruchom sesję terminala",
+    "newDescription": "Uruchamia program z argumentami, bez powłoki. Wybierz powłokę, np. /bin/sh, jako program tylko wtedy, gdy jest potrzebna.",
+    "program": "Program",
+    "programHint": "Ścieżka bezwzględna lub nazwa programu ze zmiennej PATH agenta.",
+    "args": "Argumenty",
+    "argsHint": "Jeden argument w wierszu; nic nie jest dzielone na spacjach.",
+    "cwd": "Folder roboczy",
+    "cwdHint": "Folder podany ścieżką bezwzględną; gdy puste, folder domowy.",
+    "sessionTitle": "Tytuł",
+    "sessionTitleHint": "Widoczny na tej liście; gdy puste, nazwa programu.",
+    "start": "Uruchom",
+    "cancel": "Anuluj",
+    "empty": "Brak sesji terminala",
+    "emptyBody": "Uruchom ją tutaj albo naciśnij klawisz z akcją „Uruchom w terminalu”.",
+    "choose": "Wybierz sesję, aby ją zobaczyć.",
+    "state": {
+      "running": "Działa",
+      "exited": "Zakończona z kodem {{code}}",
+      "signal": "Zakończona sygnałem {{signal}}",
+      "terminated": "Zatrzymana",
+      "ended": "Zakończona"
+    },
+    "origin": {
+      "app": "Uruchomiona tutaj",
+      "action": "Uruchomiona klawiszem",
+      "other": "Uruchomiona gdzie indziej"
+    },
+    "interrupt": "Przerwij (Ctrl+C)",
+    "terminate": "Zatrzymaj",
+    "close": "Usuń",
+    "terminateTitle": "Zatrzymać {{title}}?",
+    "terminateDescription": "Program i wszystko, co uruchomił, zostaną zakończone. Jego wyjście zostanie tutaj, dopóki nie usuniesz sesji.",
+    "secure": {
+      "label": "Ukryte dane",
+      "placeholder": "Hasło lub inny sekret",
+      "send": "Wyślij",
+      "hint": "Wysyłane do programu razem z Enterem. Nigdy nie jest pokazywane, zapisywane w dzienniku ani przechowywane.",
+      "prompt": "Program czeka na ukryte dane, np. hasło: wpisz je poniżej.",
+      "echoOn": "Program pokazuje teraz to, co jest wpisywane, więc sekret byłby widoczny na ekranie. Poczekaj na prośbę o hasło.",
+      "echoUnknown": "Ten system nie potrafi ustalić, czy program pokazałby sekret, więc ukryte dane nie są tu dostępne. Wpisz je w terminalu."
+    },
+    "outputDropped": "[wcześniejsze wyjście zostało pominięte]",
+    "keepsRunning": "Opuszczenie tej strony tylko ukrywa sesję: program działa dalej.",
+    "started": "{{title}} działa w terminalu",
+    "open": "Otwórz",
+    "loadFailed": "Nie udało się wczytać sesji terminala",
+    "startFailed": "Sesja nie została uruchomiona",
+    "inputFailed": "Dane nie zostały wysłane",
+    "interruptFailed": "Ctrl+C nie zostało wysłane",
+    "terminateFailed": "Sesja nie została zatrzymana",
+    "closeFailed": "Sesja nie została usunięta",
+    "tooOld": "Uruchomiony agent nie obsługuje sesji terminala. Uruchom go ponownie, aby z nich korzystać.",
+    "checkAgent": "Sprawdź, czy agent DeckPilot działa",
+    "notAllowed": "{{path}} nie jest dozwolonym programem.",
+    "allowExplain": "Sesje terminala uruchamiają tylko programy dozwolone na tym komputerze (Ustawienia › Moduły › Terminal). Zezwolenie pozwoli tej aplikacji i klawiszom z akcją „Uruchom w terminalu” go uruchamiać.",
+    "allowAndStart": "Zezwól i uruchom",
+    "allowFailed": "Program nie został dozwolony",
+    "denied": "{{path}} nigdy nie działa w sesji terminala: programy działające jako inny użytkownik i środowiska kontenerów są niedozwolone, nawet gdy są na liście."
   }
 }

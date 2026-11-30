@@ -35,6 +35,8 @@ pub const VARIABLES_EVENT: &str = "agent-variables";
 pub const WORK_SESSION_EVENT: &str = "agent-work-session";
 /// Calls changed (protocol 19): the new `CallsStatus`.
 pub const CALLS_EVENT: &str = "agent-calls";
+/// Every terminal session, when one starts, ends or is closed (protocol 23).
+pub const TERMINALS_EVENT: &str = "agent-terminals";
 /// Event with a plugin operation's progress or a plugin's new state: the
 /// agent's `pluginEvent` payload as it is (`progress`, `changed`,
 /// `migrationChanged`; `dialogOpened` and `dialogClosed` to the main
@@ -574,8 +576,7 @@ async fn subscribe<R: Runtime>(app: &AppHandle<R>, paths: &AgentPaths) -> Result
                 }
                 return Ok(());
             }
-            // No Terminals view yet (docs/terminal.md, "Not yet").
-            AgentEvent::ActionCompleted { .. } | AgentEvent::TerminalsChanged { .. } => {}
+            AgentEvent::ActionCompleted { .. } => {}
             event @ (AgentEvent::ExecutionStarted { .. }
             | AgentEvent::ExecutionProgress { .. }
             | AgentEvent::ExecutionFinished { .. }) => {
@@ -598,6 +599,10 @@ async fn subscribe<R: Runtime>(app: &AppHandle<R>, paths: &AgentPaths) -> Result
             // Settings is in the main window only.
             AgentEvent::CallsChanged { status } => {
                 let _ = app.emit_to(crate::windows::MAIN, CALLS_EVENT, status);
+            }
+            // The Terminals page is in the main window only.
+            AgentEvent::TerminalsChanged { sessions } => {
+                let _ = app.emit_to(crate::windows::MAIN, TERMINALS_EVENT, sessions);
             }
         }
     }
