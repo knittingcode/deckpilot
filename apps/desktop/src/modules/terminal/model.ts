@@ -115,3 +115,9 @@ export function withAllowed(config: ActionParameters, path: string): ActionParam
   if (lines.some((line) => line.trim() === path)) return config
   return { ...config, [ALLOWED_EXECUTABLES]: { type: "text", value: [...lines, path].join("\n") } }
 }
+
+/** The terminal's link handler: activating a link does nothing. */
+export const NO_LINKS = {
+  activate: () => {},
+  allowNonHttpProtocols: false,
+}

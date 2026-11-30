@@ -17,7 +17,8 @@ Plugins cannot start sessions (see [Not yet](#not-yet)).
 terminal widget (xterm.js 6, `@xterm/xterm`, MIT, with `@xterm/addon-fit`).
 
 - The page attaches to the session on screen and detaches when it goes
-  (another session, another page, a closed window); the program runs on.
+  (another session, another page, a closed window, a reload: `beforeunload`);
+  the program runs on.
   Coming back attaches again and shows what the session kept.
 - What the user types goes to the program in order (input that arrives
   while a request is under way goes with the next one); the widget's size
@@ -41,8 +42,9 @@ terminal widget (xterm.js 6, `@xterm/xterm`, MIT, with `@xterm/addon-fit`).
   program would show it), and the page says to type into the terminal.
 - A session a key starts (`terminal.run`) is chosen on the page if it is
   open, and a notification with **Open** says so on any other page.
-- The widget opens no links (`linkHandler: null`) and the page listens to no
-  title or bell; the agent has already removed the sequences that could
+- The widget opens no links: its `linkHandler` does nothing (xterm's
+  default, used when it is `null`, asks and then opens the link), and the
+  page listens to no title or bell; the agent has already removed the sequences that could
   reach outside it.
 
 In the backend (`src-tauri/src/commands/terminal.rs`) one connection, the

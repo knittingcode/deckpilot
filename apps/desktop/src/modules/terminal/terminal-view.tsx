@@ -9,7 +9,13 @@ import { api } from "@/lib/api"
 import { toastFailure } from "@/lib/failure"
 import type { TerminalMessage } from "@/lib/types"
 
-import { OutputCursor, TERMINAL_CLOSED_EVENT, TERMINAL_EVENT, decodeOutput } from "./model"
+import {
+  NO_LINKS,
+  OutputCursor,
+  TERMINAL_CLOSED_EVENT,
+  TERMINAL_EVENT,
+  decodeOutput,
+} from "./model"
 
 /**
  * One session's terminal (xterm.js). It attaches to the session while it
@@ -47,10 +53,12 @@ export function TerminalView({
       scrollback: 5000,
       fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
       fontSize: 13,
-      // Links are never opened from program output. `windowOptions` stays
-      // at its default (all off): window operations and reports that
-      // pass the agent's filter (`CSI … t`) do nothing (docs/terminal.md).
-      linkHandler: null,
+      // Links are never opened from program output: activating one does
+      // nothing (xterm's default handler, used when this is null, asks
+      // and then opens the link). `windowOptions` stays at its default
+      // (all off): window operations and reports that pass the agent's
+      // filter (`CSI … t`) do nothing (docs/terminal.md).
+      linkHandler: NO_LINKS,
     })
     const fit = new FitAddon()
     terminal.loadAddon(fit)
@@ -110,6 +118,12 @@ export function TerminalView({
     const closed = listen(TERMINAL_CLOSED_EVENT, () => {
       if (!disposed) attach()
     })
+    // A reload or a closed window does not unmount: detach then too, so
+    // the agent stops sending output nobody shows.
+    const unload = () => {
+      void api.terminalDetach(session).catch(() => {})
+    }
+    window.addEventListener("beforeunload", unload)
     // Listening first, so nothing sent right after the attach is missed.
     void Promise.all([output, closed]).then(() => {
       if (!disposed) attach()
@@ -117,6 +131,7 @@ export function TerminalView({
 
     return () => {
       disposed = true
+      window.removeEventListener("beforeunload", unload)
       observer?.disconnect()
       typing.dispose()
       resizing.dispose()

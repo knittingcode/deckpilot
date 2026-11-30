@@ -430,6 +430,8 @@ function StartDialog({
     value: form[key],
     onChange: (event: { target: { value: string } }) => {
       setForm((current) => ({ ...current, [key]: event.target.value }))
+      // An offer to allow is for the program it named only.
+      if (key === "program") setBlocked(null)
     },
   })
 

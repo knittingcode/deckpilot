@@ -138,7 +138,7 @@ impl TerminalViewer {
         state: &AppState,
         request: Request,
     ) -> CommandResult<Response> {
-        let answer = {
+        let (id, answer, pending) = {
             let mut inner = self.inner.lock().await;
             if inner
                 .as_ref()
@@ -148,20 +148,27 @@ impl TerminalViewer {
             }
             let viewer = inner.as_mut().expect("connected above");
             let (reply, answer) = oneshot::channel();
-            // Registered while the request is sent: its answer cannot
-            // arrive before the reader knows where it goes.
+            // The map stays locked while the request is sent, so its answer
+            // cannot reach the reader before the reader knows where it goes
+            // (the id is known only once sent). The reader waits for the
+            // lock meanwhile; that cannot deadlock, as the agent reads a
+            // request without waiting for its answer to be read.
             let mut pending = viewer.pending.lock().await;
             let id = viewer.writer.send(request).await.map_err(agent_error)?;
             pending.insert(id, reply);
-            answer
+            (id, answer, viewer.pending.clone())
         };
         match tokio::time::timeout(ANSWER_TIMEOUT, answer).await {
             Ok(Ok(result)) => result.map_err(agent_error),
             Ok(Err(_)) => Err(agent_error(ClientError::Closed)),
-            Err(_) => Err(CommandError::invalid(
-                "terminalAgentTimeout",
-                "the agent did not answer in time",
-            )),
+            Err(_) => {
+                // A late answer has nowhere to go.
+                pending.lock().await.remove(&id);
+                Err(CommandError::invalid(
+                    "terminalAgentTimeout",
+                    "the agent did not answer in time",
+                ))
+            }
         }
     }
 }

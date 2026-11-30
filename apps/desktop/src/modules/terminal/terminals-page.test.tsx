@@ -100,7 +100,14 @@ describe("Terminals page", () => {
     api.terminalList.mockResolvedValue([session(1)])
     const view = renderWithApp(<TerminalsPage />)
     const terminal = await attached(1)
-    expect(terminal.options.linkHandler).toBeNull()
+    // Links in program output open nothing, and nothing asks.
+    const open = vi.spyOn(window, "open").mockReturnValue(null)
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true)
+    const links = terminal.options.linkHandler as { activate: (...args: unknown[]) => void }
+    links.activate(new MouseEvent("click"), "https://example.com", {})
+    expect(open).not.toHaveBeenCalled()
+    expect(confirm).not.toHaveBeenCalled()
+    expect(terminal.options.linkHandler).toMatchObject({ allowNonHttpProtocols: false })
     act(() => {
       emitBackend(TERMINAL_EVENT, {
         type: "output",
@@ -119,6 +126,10 @@ describe("Terminals page", () => {
     await waitFor(() => {
       expect(api.terminalInput.mock.calls.map((call) => call[1]).join("")).toBe("TAK\r")
     })
+    // A reload detaches too.
+    window.dispatchEvent(new Event("beforeunload"))
+    expect(api.terminalDetach).toHaveBeenCalledWith(1)
+    api.terminalDetach.mockClear()
     view.rerender(<div />)
     expect(api.terminalDetach).toHaveBeenCalledWith(1)
     expect(terminal.disposed).toBe(true)
@@ -240,7 +251,20 @@ describe("Terminals page", () => {
     ).toBeInTheDocument()
     // Nothing is allowed until the user says so.
     expect(api.setModuleConfig).not.toHaveBeenCalled()
-    await user.click(screen.getByRole("button", { name: "Allow and start" }))
+    // Changing the program withdraws the offer; starting again brings it back.
+    await user.type(screen.getByLabelText("Program"), "x")
+    expect(screen.queryByRole("button", { name: "Allow and start" })).not.toBeInTheDocument()
+    await user.type(screen.getByLabelText("Program"), "{Backspace}")
+    api.terminalStart.mockReset()
+    api.terminalStart
+      .mockRejectedValueOnce({
+        code: "agent.failed",
+        message: "not allowed",
+        params: { reason: "terminal.notAllowed" },
+      })
+      .mockResolvedValueOnce(session(6))
+    await user.click(screen.getByRole("button", { name: "Start" }))
+    await user.click(await screen.findByRole("button", { name: "Allow and start" }))
     await waitFor(() => {
       expect(api.setModuleConfig).toHaveBeenCalledWith("terminal", {
         allowSessions: { type: "boolean", value: false },
