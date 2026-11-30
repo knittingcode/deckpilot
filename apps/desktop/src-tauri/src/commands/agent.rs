@@ -338,9 +338,9 @@ pub async fn list_executions(
     }
 }
 
-/// The paused workflow runs of the active profile (protocol 23,
+/// The paused workflow runs of the active profile (protocol 24,
 /// `docs/workflow-graphs.md` "Interactive nodes"). Empty while the agent is
-/// not running or is older than protocol 23, so the app shows no Pending
+/// not running or is older than protocol 24, so the app shows no Pending
 /// tasks then.
 #[tauri::command]
 pub async fn list_pending_interactions(

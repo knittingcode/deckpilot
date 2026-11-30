@@ -354,8 +354,8 @@ export const api = {
   getExecution: (executionId: string) => invoke<ExecutionRecord>("get_execution", { executionId }),
   clearExecutionHistory: (workflowId?: string) =>
     invoke<null>("clear_execution_history", { workflowId }),
-  // Paused workflow runs (protocol 23, docs/workflow-graphs.md "Interactive
-  // nodes"): empty without an agent of protocol 23.
+  // Paused workflow runs (protocol 24, docs/workflow-graphs.md "Interactive
+  // nodes"): empty without an agent of protocol 24.
   listPendingInteractions: () => invoke<PendingRun[]>("list_pending_interactions"),
   /** Rejects with the agent's reason when the answer does not fit. */
   answerInteraction: (executionId: string, node: string, answer: InteractionAnswer) =>

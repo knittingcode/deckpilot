@@ -21,16 +21,16 @@ import { api, errorMessage } from "@/lib/api"
 import { useAppContext } from "@/lib/app-context"
 import type { Interaction, InteractionAnswer, PendingItem, PendingRun } from "@/lib/types"
 
-/** Backend event: the paused workflow runs changed (protocol 23); ids only. */
+/** Backend event: the paused workflow runs changed (protocol 24); ids only. */
 export const PENDING_EVENT = "agent-pending-interactions"
 
 /**
- * Paused workflow runs (protocol 23, docs/workflow-graphs.md "Interactive
+ * Paused workflow runs (protocol 24, docs/workflow-graphs.md "Interactive
  * nodes"): runs that wait at a question, checklist or wait. They belong to
  * the agent and survive closing this window and restarting the agent; the
  * list is read again on every `agent-pending-interactions` event and when
  * the agent (re)connects. `supported` is false without an agent of
- * protocol 23: nothing is shown then.
+ * protocol 24: nothing is shown then.
  */
 export function usePendingRuns(): {
   supported: boolean
@@ -459,7 +459,7 @@ function QuestionAnswer({
 /**
  * The Workflows page's way to Pending tasks: a titlebar command with the
  * number of paused runs that opens the panel. Nothing without an agent of
- * protocol 23. Rendered by the Workflows page, so it appears exactly where
+ * protocol 24. Rendered by the Workflows page, so it appears exactly where
  * (and when) the Workflows screens do.
  */
 export function PendingTasksEntry() {

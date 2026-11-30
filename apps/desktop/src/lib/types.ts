@@ -1161,7 +1161,7 @@ export interface PendingItem {
   checked?: boolean
 }
 
-/** What a paused run waits for at a node, its texts resolved (protocol 23). */
+/** What a paused run waits for at a node, its texts resolved (protocol 24). */
 export type Interaction = { node: string; label?: string } & (
   | { type: "question"; prompt: string; description?: string; answer: AnswerSpec }
   | {

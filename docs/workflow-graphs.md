@@ -655,7 +655,7 @@ Workflows → a workflow opens in the graph editor (`apps/desktop/src/workflow-b
   when…* with the predicates of a Condition node), when it is complete and
   whether it continues by itself; a **Wait** its minutes (1 to 10 080).
   Their outputs appear in the output pickers of later nodes.
-- **Pending tasks.** With an agent of protocol 23, the Workflows page has
+- **Pending tasks.** With an agent of protocol 24, the Workflows page has
   *Pending tasks* in its titlebar (with the number of paused runs; in the
   overflow menu while there are none). It opens a panel with every paused
   run of the active profile — workflow, start time, whether the workflow
