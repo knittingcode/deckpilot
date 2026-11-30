@@ -262,6 +262,7 @@ pub fn handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + 
         plugins::update_plugin_connection,
         plugins::test_plugin_connection,
         plugins::remove_plugin_connection,
+        plugins::import_plugin_connection,
         plugins::list_module_migrations,
         plugins::decide_module_migration,
         plugins::retry_module_migration,

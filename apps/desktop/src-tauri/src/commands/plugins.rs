@@ -1004,6 +1004,21 @@ pub async fn test_plugin_connection(
     }
 }
 
+/// Makes the server of the old plugin `from` (`deckpilot.github`,
+/// `deckpilot.gitlab`) a Git Providers connection (`importPluginConnection`,
+/// Git Providers design §11.2), and with `token` also copies its saved
+/// token, inside the agent: no token passes through the app. The old
+/// plugin is never changed. Answers the connection, new or the one made
+/// before.
+#[tauri::command]
+pub async fn import_plugin_connection(
+    state: State<'_, AppState>,
+    from: String,
+    token: bool,
+) -> PluginResult<deckpilot_ipc::connections::PluginConnection> {
+    plugin_connection(&state, Request::ImportPluginConnection { from, token }).await
+}
+
 /// Removes a connection and its token.
 #[tauri::command]
 pub async fn remove_plugin_connection(

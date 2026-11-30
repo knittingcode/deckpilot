@@ -4267,6 +4267,10 @@ fn plugin_connection_commands() -> Vec<(&'static str, Value)> {
             json!({ "plugin": "deckpilot.git-providers",
                 "connection": "cn_01JD7Q0000000000000000000A" }),
         ),
+        (
+            "import_plugin_connection",
+            json!({ "from": "deckpilot.github", "token": true }),
+        ),
     ]
 }
 
