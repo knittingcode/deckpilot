@@ -7,9 +7,9 @@
 //! and `host:project.repository`) over the released 0.1.1 module (0.2.0
 //! changes no code), through the real agent and the real sandboxed host.
 //!
-//! The agent provides plugin API 1.11 until the release that bundles
-//! Projects 0.2.0, so these tests run it at 1.12 with the test-only
-//! `DECKPILOT_TEST_PLUGIN_API` (feature `test-hooks`):
+//! The agent provides plugin API 1.12; the refusal by an agent of 1.11 is
+//! run with the test-only `DECKPILOT_TEST_PLUGIN_API` (feature
+//! `test-hooks`):
 //!
 //! * `the_repository_variables_resolve_through_the_plugin_at_1_12`: the
 //!   plugin installs and enables; its typed variables and their legacy
@@ -17,8 +17,8 @@
 //!   member by member for the context's project, the default repository by
 //!   decision OD-3; a folder reaches the app's preview but never a key
 //!   title; a whole map previews as `structured`, never as text;
-//! * `an_agent_of_1_11_refuses_the_reviewed_0_2_0`: without the override the
-//!   same copy is not seeded (`^1.12` is incompatible) and the legacy
+//! * `an_agent_of_1_11_refuses_the_reviewed_0_2_0`: at 1.11 the same copy
+//!   is not seeded (`^1.12` is incompatible) and the legacy
 //!   spellings resolve as unavailable, as the documentation says.
 #![cfg(feature = "plugins")]
 
@@ -108,7 +108,7 @@ fn text(status: &ReferenceStatus) -> Option<String> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_repository_variables_resolve_through_the_plugin_at_1_12() {
-    let f = fixture("plugins-projects-repositories", Some("1.12"));
+    let f = fixture("plugins-projects-repositories", None);
     let agent = f.env.start().await;
     let summary = agent.seeded().await;
     assert_eq!(summary.version, "0.2.0", "{}", agent.log());
@@ -197,7 +197,7 @@ async fn the_repository_variables_resolve_through_the_plugin_at_1_12() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_agent_of_1_11_refuses_the_reviewed_0_2_0() {
-    let f = fixture("plugins-projects-repositories-1-11", None);
+    let f = fixture("plugins-projects-repositories-1-11", Some("1.11"));
     let agent = f.env.start().await;
     // Seeding refused it: nothing installed.
     let deadline = std::time::Instant::now() + first_party::SETTLE;
