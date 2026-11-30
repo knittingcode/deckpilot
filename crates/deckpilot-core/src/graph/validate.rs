@@ -1329,13 +1329,11 @@ impl<'a> Checker<'a> {
                     _ => {}
                 }
             }
-            NodeKind::Wait { minutes } => {
-                if *minutes == 0 || *minutes > MAX_WAIT_MINUTES {
-                    self.issues.push(GraphIssue::error(
-                        Some(id),
-                        "a wait lasts from 1 minute to 7 days",
-                    ));
-                }
+            NodeKind::Wait { minutes } if *minutes == 0 || *minutes > MAX_WAIT_MINUTES => {
+                self.issues.push(GraphIssue::error(
+                    Some(id),
+                    "a wait lasts from 1 minute to 7 days",
+                ));
             }
             _ => {}
         }

@@ -51,6 +51,7 @@ fn not_found() -> IpcError {
 
 impl Agent {
     /// The run's thread ended with the run paused: store it and wait.
+    #[allow(clippy::too_many_lines)] // One arm per kind of node or answer.
     pub(super) fn pause_execution(
         &mut self,
         execution: ExecutionId,
@@ -423,6 +424,7 @@ impl Agent {
 
     /// Continues a paused run with `answers`, on a new thread, with the
     /// definition it started with.
+    #[allow(clippy::too_many_lines)] // One arm per kind of node or answer.
     fn continue_run(
         &mut self,
         run: WaitingRun,

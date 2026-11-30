@@ -402,6 +402,7 @@ impl Interaction {
 
     /// Checks `answer` and works out the node's outputs and port. Messages
     /// say what is wrong without repeating the answer.
+    #[allow(clippy::too_many_lines)] // One arm per kind of node or answer.
     pub fn accept(&self, answer: &Answer) -> Result<Accepted, String> {
         let accepted = |outputs: BTreeMap<String, String>, port, message: &str| Accepted {
             outputs,
@@ -654,5 +655,11 @@ pub fn definition_version(workflow: &crate::Workflow) -> String {
     use sha2::{Digest, Sha256};
     let json = serde_json::to_vec(workflow).unwrap_or_default();
     let digest = Sha256::digest(&json);
-    digest.iter().map(|b| format!("{b:02x}")).collect()
+    digest
+        .iter()
+        .fold(String::with_capacity(64), |mut hex, byte| {
+            use std::fmt::Write as _;
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        })
 }

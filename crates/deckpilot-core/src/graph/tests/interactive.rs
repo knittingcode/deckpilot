@@ -90,6 +90,7 @@ fn the_daily_scrum_example_is_valid() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)] // One scenario, step by step.
 fn daily_scrum_yes_runs_through_question_choice_and_checklist_across_restarts() {
     let mut f = Fixture::new();
     let id = daily_scrum(&mut f);
@@ -586,6 +587,7 @@ fn waits_pause_the_run_with_their_duration() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)] // One scenario, step by step.
 fn validation_of_interactive_nodes() {
     let mut f = Fixture::new();
     let messages =

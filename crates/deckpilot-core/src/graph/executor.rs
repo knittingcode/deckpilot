@@ -360,6 +360,7 @@ struct Outcome {
 }
 
 impl Executor<'_> {
+    #[allow(clippy::too_many_lines)] // One arm per kind of node or answer.
     pub fn run(&self, context: &mut ActiveProjectContext) -> Result<GraphReport, EngineError> {
         let order: Vec<NodeId> = self
             .graph
@@ -478,6 +479,7 @@ impl Executor<'_> {
     /// are resolved — on its own thread when other nodes run or may run
     /// alongside it, at most `max_parallel` at a time — and records each node
     /// when it finishes.
+    #[allow(clippy::too_many_lines)] // One arm per kind of node or answer.
     fn schedule(&self, order: &[NodeId], state: &mut RunState) {
         std::thread::scope(|scope| {
             let (done, results) = std::sync::mpsc::channel::<Outcome>();
@@ -630,6 +632,7 @@ impl Executor<'_> {
     /// What an interactive node asks, with its texts resolved in the node's
     /// context: placeholders filled, conditional items decided, project
     /// options read from the profile.
+    #[allow(clippy::too_many_lines)] // One arm per kind of node or answer.
     fn ask(
         &self,
         node: &super::Node,

@@ -226,9 +226,8 @@ impl ExecutionRecord {
     pub fn finish(&mut self, report: GraphReport, now_ms: u64) {
         self.summary.state = report.status.into();
         self.summary.message = match report.status {
-            RunStatus::Succeeded => String::new(),
+            RunStatus::Succeeded | RunStatus::Waiting => String::new(),
             RunStatus::Cancelled => "cancelled".into(),
-            RunStatus::Waiting => String::new(),
             RunStatus::Failed => report
                 .nodes
                 .iter()
