@@ -2621,9 +2621,7 @@ impl PluginService {
         }
         let result = match what {
             FromBundle::Restore => bundled::restore(&mut self.manager, &self.bundle, id),
-            FromBundle::Install => {
-                bundled::install_by_user(&mut self.manager, &self.bundle, id)
-            }
+            FromBundle::Install => bundled::install_by_user(&mut self.manager, &self.bundle, id),
         };
         let result = result.map_err(|refusal| match refusal {
             RestoreRefusal::NotBundled(why) => {
