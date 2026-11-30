@@ -448,19 +448,18 @@ impl Agent {
             let Some(store) = self.store.as_ref() else {
                 return;
             };
-            let mut record = match store.execution(run.execution) {
-                Ok(Some(record)) => record,
-                _ => {
-                    let mut profile = deckpilot_core::Profile::new("");
-                    profile.id = run.profile;
-                    ExecutionRecord::start(
-                        run.execution,
-                        &run.definition,
-                        &profile,
-                        ExecutionTrigger::App,
-                        run.created_at,
-                    )
-                }
+            let mut record = if let Ok(Some(record)) = store.execution(run.execution) {
+                record
+            } else {
+                let mut profile = deckpilot_core::Profile::new("");
+                profile.id = run.profile;
+                ExecutionRecord::start(
+                    run.execution,
+                    &run.definition,
+                    &profile,
+                    ExecutionTrigger::App,
+                    run.created_at,
+                )
             };
             record.end(ExecutionState::Cancelled, EXPIRED, now);
             info!(execution = %run.execution, "a paused workflow run expired");
