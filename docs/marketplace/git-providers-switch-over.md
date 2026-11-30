@@ -1,9 +1,12 @@
 # Switching the old GitHub and GitLab plugins' keys to Git Providers
 
 > **Status: proposal, not implemented.** Nothing in this document exists
-> in the code yet. It describes phase 2 of the Git Providers migration
-> (`design-git-providers.md` §11.3, "PR-11": `PLUGIN_SUCCESSION` and
-> `ParamRule::InjectConnection`) for review. It follows the pattern of the
+> in the code yet. It describes phase 2 of the Git Providers migration,
+> the step after the import of an old plugin's server (phase 1): moving
+> the old plugins' keys and workflows to Git Providers' legacy actions,
+> through a succession table (`PLUGIN_SUCCESSION`) and a parameter rule
+> that injects the connection (`ParamRule::InjectConnection`). Both names
+> are proposed here; neither exists yet. It follows the pattern of the
 > module migration engine ([module-migration.md §5.6](module-migration.md#56-the-migration)
 > and [§5.9](module-migration.md#59-rollback-and-downgrade)). Binding owner
 > decisions: A9 (the time limit is kept), F2 (legacy credentials stay
@@ -12,16 +15,19 @@
 
 ## 1. Where things stand
 
-- **Phase 1 (built, behind plugin API 1.14).** `importPluginConnection`
-  makes the old `deckpilot.github` or `deckpilot.gitlab` plugin's server a
-  read-only Git Providers connection with `legacy_source` set. It copies
-  the token only when the user ticks that item, and it copies the old
-  `timeoutSeconds` into `legacyGithubTimeoutSeconds` or
-  `legacyGitlabTimeoutSeconds` (A9). The old plugin's settings,
-  credential row and consents are never changed
-  (`apps/agent/src/plugins/legacy_import.rs`; the app's flow is in
-  Settings › Connections, `plugins/connections/legacy-import-section.tsx`).
-- **The successor's targets (built).** Git Providers declares one hidden
+- **Phase 1, on main (behind plugin API 1.14).** `importPluginConnection`
+  (#494) makes the old `deckpilot.github` or `deckpilot.gitlab` plugin's
+  server a read-only Git Providers connection with `legacy_source` set. It
+  copies the token only when the user asks for it. The old plugin's
+  settings, credential row and consents are never changed
+  (`apps/agent/src/plugins/legacy_import.rs`).
+- **Phase 1, in review.**
+  - Keeping the old `timeoutSeconds` in `legacyGithubTimeoutSeconds` or
+    `legacyGitlabTimeoutSeconds` (A9): host #542; the plugin's side,
+    deckpilot-plugins #108, is merged.
+  - The app's import screen in Settings › Connections: #558.
+- **The successor's targets (merged in deckpilot-plugins, unreleased).**
+  Git Providers declares one hidden
   `legacy-<plugin>-<action>` action per old action, with exactly the old
   contract plus a `connection` parameter (deckpilot-plugins
   `official/git-providers/src/legacy`).
@@ -66,6 +72,9 @@ pub struct PluginSuccession {
     pub to: &'static str,       // "deckpilot.git-providers"
     pub params: &'static [ParamRule], // [InjectConnection("connection")]
 }
+// One entry per legacy action of Git Providers: 6 for deckpilot.github
+// and 6 for deckpilot.gitlab (deckpilot-plugins
+// official/git-providers/src/legacy/mod.rs, `ACTIONS`).
 pub const PLUGIN_SUCCESSION: &[PluginSuccession] = &[ /* 12 entries */ ];
 ```
 
@@ -73,8 +82,11 @@ pub const PLUGIN_SUCCESSION: &[PluginSuccession] = &[ /* 12 entries */ ];
 to the id of the connection whose `legacy_source` is `from`. The value
 is never stored in a document, never taken from a mapping, reference or
 workflow input, and never chosen by the plugin. That matches the agent's
-rule for `connection` parameters (`PluginActionHandler::connections`,
-`apps/agent/src/plugins/engine.rs`). When there is no such connection, or
+rule for `connection` parameters in `apps/agent/src/plugins/engine.rs`:
+`connection_spec` gives the core a plain text parameter that holds the
+connection's id, and the plugin action's handler keeps the keys of its
+`connection` parameters so that only the user's own choice reaches the
+plugin. When there is no such connection, or
 it is turned off, removed or not `ok`, the run does not reach the
 successor (see §5). The legacy actions use `GET` only, whatever the
 connection allows.
@@ -175,8 +187,9 @@ older app never sends them; an older agent refuses them.
   stored value or mapping can set it. The routing table above, row by row.
 - Store: the journal's phases. `cut_over` only through the user's
   decision. Switch back is all or nothing. The old plugin's credential,
-  settings and consents are unchanged through every phase (as
-  `crates/deckpilot-plugin-store/tests/legacy_import.rs` does for phase 1).
+  settings and consents are unchanged through every phase. The store
+  tests that #542 adds for phase 1 (in review) do the same for the
+  import.
 - Agent, against local mocks only (`apps/agent/tests/support/https.rs`):
   - a key of `deckpilot.github.pull-requests` runs on the successor with
     the connection after the switch, and on the old plugin before it and
