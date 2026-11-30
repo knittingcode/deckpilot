@@ -226,22 +226,33 @@ are not part of the default set.
 | `migration` | no | only when the user's data uses the legacy module ([§5.6](#56-the-migration)) and it is not tombstoned | `deckpilot.github` |
 
 The `migration` class makes upgrades work offline and without registry
-keys. A fresh install that wants GitHub actions gets `deckpilot.github` from
-the Marketplace. Until the registry is live, the built-in stays the
-fresh-install path ([§5.8](#58-fresh-installs)).
+keys. A fresh install that wants GitHub actions installs DeckPilot's own
+bundled copy of `deckpilot.github` from the Plugins catalog (below); a
+registry never serves a bundled id, and the built-in modules these plugins
+replaced are no longer part of the app.
 
 The class decides what is installed **automatically**, never what the user
-can see or install. Every pinned plugin is listed by `listBundledPlugins`
+can see or install. This is intended: **every `migration`-class bundled
+plugin** (today `deckpilot.docker`, `.git`, `.github`, `.gitlab`, `.jira`,
+`.projects` and `.workspace`) is manually installable on a fresh computer,
+whose data never used the built-in, from DeckPilot's own copy; the class
+only means that no fresh computer gets it without the user asking. A
+`default`-class plugin the user removed is offered the same way (a
+restore). Every pinned plugin is listed by `listBundledPlugins`
 (feature `bundledCatalog`) with its lifecycle state (`available`,
 `enabled`, `disabled`, `migrationPending`, `incompatible`, `held`), and the
 Plugins catalog offers DeckPilot's own copy of one that is not installed
 (`installBundledPlugin`): verified against the compiled pins and the code
-seal exactly as seeding verifies it, installed as source `bundled` with the
-low-tier permissions only, the rest asked for in the normal consent dialog.
+seal exactly as seeding verifies it, refused when it needs a plugin API the
+agent does not provide (the same rule the catalog shows), installed as
+source `bundled` with the low-tier permissions only, the rest asked for in
+the normal consent dialog.
 So a fresh computer can install `deckpilot.projects` without a profile that
 has projects. A migration that becomes eligible later finds the bundled
 copy installed and keeps it (§5.6 step 2): no second install, the user's
-grants and revocations stay (derived grants never overwrite a decision),
+grants and revocations stay (derived grants never overwrite a decision;
+what the user has not consented to yet is asked for in the migration's
+dialog, `awaiting_consent`),
 and a copy the user turned off (its tombstone) keeps the migration
 `not_eligible`. Seeding still installs only the `default` class.
 

@@ -220,23 +220,37 @@ pub(super) fn verified(
     bundle: &Bundle,
     pin: &Pin,
 ) -> Result<deckpilot_plugin_package::VerifiedPackage, String> {
-    bundle.trust.clone()?;
-    let dir = bundle
-        .dir
-        .as_ref()
-        .ok_or("the application has no bundled plugins directory")?;
+    checked(bundle, pin).map_err(|refusal| match refusal {
+        RestoreRefusal::Verification(why) | RestoreRefusal::Incompatible(why) => why,
+        other => format!("{other:?}"),
+    })
+}
+
+/// [`verified`] with the two refusals apart: the files do not match the
+/// pins (or the bundle is not trusted), [`RestoreRefusal::Verification`];
+/// the copy needs a plugin API this agent lacks,
+/// [`RestoreRefusal::Incompatible`]. Seeding, updates, migrations, restores
+/// and the user's install all go through it, so the one check of the API
+/// level (the agent's `plugin_api()`, set on the bundle) is the same
+/// everywhere, and the user's requests report it as `incompatible`.
+pub(super) fn checked(
+    bundle: &Bundle,
+    pin: &Pin,
+) -> Result<deckpilot_plugin_package::VerifiedPackage, RestoreRefusal> {
+    bundle.trust.clone().map_err(RestoreRefusal::Verification)?;
+    let dir = bundle.dir.as_ref().ok_or_else(|| {
+        RestoreRefusal::Verification("the application has no bundled plugins directory".into())
+    })?;
     let package = deckpilot_plugin_bundled::verify_bundled(&dir.join(pin.id.as_str()), pin)
-        .map_err(|e| e.to_string())?;
-    // Seeding, updates, migrations, restores and the user's install alike:
-    // a copy that needs a plugin API this agent lacks is never installed.
+        .map_err(|e| RestoreRefusal::Verification(e.to_string()))?;
     let needs = &package.manifest().engines.plugin_api;
     if let Some(api) = bundle.plugin_api
         && !needs.is_satisfied_by(api)
     {
-        return Err(format!(
+        return Err(RestoreRefusal::Incompatible(format!(
             "{} {} needs plugin API {needs}; this DeckPilot provides {api}",
             pin.id, pin.version
-        ));
+        )));
     }
     Ok(package)
 }
@@ -395,6 +409,9 @@ pub(super) enum RestoreRefusal {
     /// The bundle's files do not match the pins compiled into the agent
     /// (or the bundle is not trusted).
     Verification(String),
+    /// The bundled copy needs a plugin API this agent does not provide
+    /// (`installBundledPlugin` only).
+    Incompatible(String),
     /// The plugin store refused or failed.
     Store(deckpilot_plugin_store::StoreError),
 }
@@ -461,9 +478,10 @@ pub(super) fn restore(
         _ => {}
     }
     if record.is_none() {
-        return install_fresh(manager, bundle, pin, id);
+        let package = checked(bundle, pin)?;
+        return install_fresh(manager, &package, id);
     }
-    let package = verified(bundle, pin).map_err(RestoreRefusal::Verification)?;
+    let package = checked(bundle, pin)?;
     let (low, _) = split_by_tier(package.manifest());
     manager
         .reinstall_bundled_by_user(&package, &Consent::of(low, decided_by()))
@@ -496,7 +514,10 @@ pub(super) fn install_by_user(
             record.state
         )));
     }
-    install_fresh(manager, bundle, pin, id)
+    // The same rule the catalog shows (`listBundledPlugins`): a copy that
+    // needs a plugin API this agent lacks is never installed, whoever asks.
+    let package = checked(bundle, pin)?;
+    install_fresh(manager, &package, id)
 }
 
 /// The pin of the bundled plugin `id`, or why there is none.
@@ -519,14 +540,12 @@ fn pinned<'a>(bundle: &'a Bundle, id: &PluginId) -> Result<&'a Pin, RestoreRefus
 /// beyond the low tier is declared.
 fn install_fresh(
     manager: &mut PluginManager,
-    bundle: &Bundle,
-    pin: &Pin,
+    package: &deckpilot_plugin_package::VerifiedPackage,
     id: &PluginId,
 ) -> Result<Restored, RestoreRefusal> {
-    let package = verified(bundle, pin).map_err(RestoreRefusal::Verification)?;
     let (low, other) = split_by_tier(package.manifest());
     manager
-        .restore_by_user(&package, &Consent::of(low, decided_by()))
+        .restore_by_user(package, &Consent::of(low, decided_by()))
         .map_err(RestoreRefusal::Store)?;
     let restart = if other.is_empty() {
         restart(manager, id)
