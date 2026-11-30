@@ -9,8 +9,8 @@
 // jsdom has no layout: every element measures 0 × 0 and nothing is under
 // a point. The stubs below give nodes a size and say which port is under
 // the pointer, which is all React Flow needs. What jsdom cannot show
-// (where things are drawn, hit areas, the drag feel) is the manual check
-// in docs/workflows.md ("Checking the canvas by hand").
+// (where things are drawn, hit areas, the drag feel) is the check by hand
+// in docs/workflow-canvas-checks.md.
 import "@testing-library/jest-dom/vitest"
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
@@ -24,6 +24,7 @@ import { resetToasts } from "@/test/toast"
 
 import { DEFAULT_POLICY } from "./graph"
 import { WorkflowBuilder } from "./builder"
+import { loadViewport } from "./view-state"
 
 vi.mock("@/lib/api", async () => (await import("@/test/api-mock")).apiModule)
 vi.mock("sonner", async () => (await import("@/test/toast")).sonnerModule)
@@ -270,26 +271,56 @@ async function select(id: string) {
 // ------------------------------------------------------------------ tests
 
 describe("workflow canvas", () => {
-  it("drags a node to a new place", async () => {
+  it("drags a node: it follows the pointer, and one drag is one undo step", async () => {
     renderBuilder()
     await canvasReady()
+    // The first view (an animated fit) is in place: it is remembered when
+    // it ends. Pointer movements are in screen pixels, at its zoom.
+    const view = await waitFor(() => {
+      const saved = loadViewport(workflow.id)
+      if (!saved) throw new Error("the first view is not in place yet")
+      return saved
+    })
     const element = nodeElement("bye")
     send(element, "mousedown", 100, 100)
     // A browser targets pointer events at the element under the pointer
     // (here still the node); they bubble to the window, where the drag
-    // listens.
-    send(element, "mousemove", 140, 160)
-    send(element, "mousemove", 180, 220)
-    send(element, "mouseup", 180, 220)
+    // listens. React Flow starts the drag at the first move past its
+    // threshold and moves the node from there; each later move lands in
+    // its own update (a frame between them, as in a browser).
+    const path = [
+      [102, 100],
+      [140, 160],
+      [180, 220],
+      [222, 280],
+    ] as const
+    for (const [x, y] of path) {
+      send(element, "mousemove", x, y)
+      await act(
+        () =>
+          new Promise((resolve) =>
+            requestAnimationFrame(() => {
+              resolve(undefined)
+            }),
+          ),
+      )
+    }
+    send(element, "mouseup", 222, 280)
+    const [start] = path
+    const end = path[path.length - 1] ?? start
+    const expected = {
+      x: 600 + (end[0] - start[0]) / view.zoom,
+      y: 0 + (end[1] - start[1]) / view.zoom,
+    }
     const moved = await latestGraph((g) => position(g, "bye").x !== 600)
-    const at = position(moved, "bye")
-    expect(at.x).toBeGreaterThan(600)
-    expect(at.y).toBeGreaterThan(0)
+    expect(position(moved, "bye").x).toBeCloseTo(expected.x)
+    expect(position(moved, "bye").y).toBeCloseTo(expected.y)
     // The other nodes stay.
     expect(position(moved, "hello")).toEqual({ x: 300, y: 0 })
-    // One drag is one step to undo.
+    // One drag is one step to undo: a single Undo puts it back where it was.
     fireEvent.click(screen.getByRole("button", { name: "Undo" }))
     await latestGraph((g) => position(g, "bye").x === 600 && position(g, "bye").y === 0)
+    expect(screen.getByRole("button", { name: "Undo" })).toBeDisabled()
   })
 
   it("moves the selected node with the arrow keys", async () => {

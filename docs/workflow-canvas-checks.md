@@ -14,13 +14,13 @@ builder with the real React Flow, send the mouse and key events React Flow
 listens to, and read the graph the builder hands on (the engine's
 validation, `api.validateWorkflowGraph`), not React Flow's internals:
 
-| Interaction                         | Checked                                                  |
-| ----------------------------------- | -------------------------------------------------------- |
-| Drag a node                         | It moves; the others stay; one drag is one undo step     |
-| Arrow keys on the selected node     | It moves right, then down, and nothing else              |
-| Delete (⌦) the selected node        | The node and its connections are removed                 |
-| Click a connection, then ⌫          | The connection is selected, then removed; the nodes stay |
-| Drag from an output to another node | The connection is added (`hello` *Next* → `bye`)         |
+| Interaction                         | Checked                                                                           |
+| ----------------------------------- | --------------------------------------------------------------------------------- |
+| Drag a node                         | It follows the pointer over several moves; the others stay; one Undo puts it back |
+| Arrow keys on the selected node     | It moves right, then down, and nothing else                                       |
+| Delete (⌦) the selected node        | The node and its connections are removed                                          |
+| Click a connection, then ⌫          | The connection is selected, then removed; the nodes stay                          |
+| Drag from an output to another node | The connection is added (`hello` *Next* → `bye`)                                  |
 
 Each test fails when the builder stops handling that change (checked by
 disabling each handler in turn).
