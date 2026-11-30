@@ -2149,7 +2149,7 @@ impl Agent {
         } else {
             Err(IpcError::new(
                 ErrorCode::Failed,
-                "the Projects plugin is not active: turn it on in Settings › Plugins",
+                "the Projects plugin is not active: turn it on in Marketplace › Installed",
             )
             .with_reason(PROJECTS_OFF))
         }

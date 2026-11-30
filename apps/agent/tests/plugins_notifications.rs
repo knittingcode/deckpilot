@@ -82,8 +82,8 @@ const DIFFERENT_REASONS: &[(&str, &str, &str)] = &[
     ),
     (
         "show, both off",
-        "notifications are turned off in Settings › Plugins › Notifications",
-        "the setting is the plugin's, in Settings › Plugins, not Settings › Notifications",
+        "notifications are turned off in the settings of Notifications (Marketplace › Installed › Configure)",
+        "the setting is the plugin's, in Marketplace › Installed, not Settings › Notifications",
     ),
 ];
 

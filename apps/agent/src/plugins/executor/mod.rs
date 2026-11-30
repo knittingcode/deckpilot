@@ -1010,7 +1010,7 @@ impl Executor {
             NotifyDelivery::not_shown("less important than the plugin's setting")
         } else if !route.desktop && !route.status_bar {
             NotifyDelivery::not_shown(&format!(
-                "notifications are turned off in Settings › Plugins › {}",
+                "notifications are turned off in the settings of {} (Marketplace › Installed › Configure)",
                 self.name
             ))
         } else {

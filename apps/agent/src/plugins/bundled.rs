@@ -472,7 +472,7 @@ pub(super) fn restore(
         None if tombstone.is_none() && pin.class != BundleClass::Default => {
             return Err(RestoreRefusal::InvalidState(format!(
                 "{id} is installed by its module migration, not by a restore; retry the \
-                 migration in Settings › Plugins"
+                 migration in Settings › Logs & Diagnostics"
             )));
         }
         _ => {}

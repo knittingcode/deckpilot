@@ -521,7 +521,7 @@ impl WorkflowRefusal {
             Self::Missing => "the workflow was deleted; the key is kept, choose another one for it",
             Self::NotInThisProfile => "the workflow belongs to another profile",
             Self::PluginOff => {
-                "the Workflows plugin is off; turn it on in Settings › Plugins to run it"
+                "the Workflows plugin is off; turn it on in Marketplace › Installed to run it"
             }
             Self::Invalid => "the workflow has errors; fix them in Workflows",
             Self::Incomplete => {
