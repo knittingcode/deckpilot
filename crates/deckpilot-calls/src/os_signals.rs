@@ -1,6 +1,8 @@
-//! The operating-system signals provider (`os-signals`) and its Microsoft
-//! Teams profile: **detection only** (`docs/calls.md`, "Microsoft Teams:
-//! detection only").
+//! The operating-system signals provider (`os-signals`): **detection
+//! only** (`docs/calls.md`, "Microsoft Teams: detection only"). It watches
+//! either one app ([`Watch::App`], the Microsoft Teams profile), or the
+//! microphone of any app ([`Watch::Microphone`]: "the microphone is in
+//! use", never named after an app).
 //!
 //! Microsoft retired the Teams desktop client's device API on 2026-06-30;
 //! no supported mechanism controls Teams. What the operating system shows
@@ -25,13 +27,13 @@
 //! names, ids or command lines). The executable names of capture sessions
 //! are compared against a compiled list ([`Profile::teams`]) and dropped.
 //!
-//! **No live queries here.** The platform sources (Core Audio and
-//! `AVCapture` on macOS, WASAPI on Windows, `PipeWire` on Linux) produce
-//! [`Signals`] through [`SignalSource`]; this crate has the parsers of
-//! their outputs and a fixture source for the tests. Whether the macOS
-//! queries need a TCC prompt is not known and is an owner verification
-//! before any live source is built: a signal that would prompt is dropped,
-//! never prompted for.
+//! **No live queries here.** The platform sources produce [`Signals`]
+//! through [`SignalSource`]; this crate has the parsers of their outputs
+//! and a fixture source for the tests. The live sources of "the microphone
+//! is in use" (Core Audio on macOS, `pw-dump` on Linux) are in
+//! `deckpilot-calls-os`; reading them asks for no permission (TCC: checked
+//! on macOS 27.2). A signal that would prompt is dropped, never prompted
+//! for.
 //!
 //! **Identity is the executable name only, so it can be spoofed**: any
 //! process named like Teams that holds the microphone shows a call (an
@@ -99,7 +101,12 @@ impl std::fmt::Debug for CameraStream {
 /// What the operating system shows at one instant.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Signals {
+    /// Audio capture sessions with their app, where the source attributes
+    /// them.
     pub captures: Vec<Capture>,
+    /// Some app records from some microphone (any app, not attributed):
+    /// unknown when the source cannot tell input from output.
+    pub microphone_in_use: Tri,
     /// Camera streams with their app, where the platform attributes them.
     pub cameras: Vec<CameraStream>,
     /// Some camera is in use by some app (macOS: not attributed).
@@ -229,10 +236,53 @@ pub fn capabilities(profile: &Profile, platform: Platform) -> CapabilitySet {
     set
 }
 
-/// The provider: samples its source when polled, and reports the profile's
-/// app as one call (`os-signals:<profile>`).
+/// What the provider watches.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Watch {
+    /// One app, by its profile: a call while it holds the microphone
+    /// (`os-signals:<profile>`).
+    App(Profile),
+    /// The microphone of any app: a meeting is *probably* going on while
+    /// some app records (`os-signals:microphone`). Named "the microphone
+    /// is in use", never after an app: dictation, a voice memo and a
+    /// browser tab hold it too.
+    Microphone,
+}
+
+impl Watch {
+    /// The call key's suffix.
+    pub fn id(&self) -> &'static str {
+        match self {
+            Self::App(profile) => profile.id,
+            Self::Microphone => MICROPHONE,
+        }
+    }
+}
+
+/// The id of [`Watch::Microphone`] (`os-signals:microphone`).
+pub const MICROPHONE: &str = "microphone";
+
+/// The capabilities of [`Watch::Microphone`]: meeting detection, inferred,
+/// on every platform with a source; nothing else (no mute state, no
+/// camera, no control).
+pub fn microphone_capabilities() -> CapabilitySet {
+    let no_api = Support::Unsupported {
+        reason: UnsupportedReason::ProviderHasNoApi,
+    };
+    let (set, _) = CapabilitySet::from_reported(Capability::ALL.into_iter().map(|capability| {
+        let support = match capability {
+            Capability::DetectMeeting => Support::Inferred,
+            _ => no_api,
+        };
+        (capability, support)
+    }));
+    set
+}
+
+/// The provider: samples its source when polled, and reports what it
+/// watches as one call (`os-signals:<watch>`).
 pub struct OsSignalsProvider {
-    profile: Profile,
+    watch: Watch,
     source: Box<dyn SignalSource>,
     session: Option<ProviderSession>,
     /// Whether the app held the microphone at the last sample.
@@ -248,16 +298,26 @@ pub struct OsSignalsProvider {
 impl std::fmt::Debug for OsSignalsProvider {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("OsSignalsProvider")
-            .field("profile", &self.profile.id)
+            .field("watch", &self.watch.id())
             .field("in_call", &self.in_call)
             .finish_non_exhaustive()
     }
 }
 
 impl OsSignalsProvider {
+    /// Watches the app of `profile`.
     pub fn new(profile: Profile, source: Box<dyn SignalSource>) -> Self {
+        Self::watching(Watch::App(profile), source)
+    }
+
+    /// Watches the microphone of any app ([`Watch::Microphone`]).
+    pub fn microphone(source: Box<dyn SignalSource>) -> Self {
+        Self::watching(Watch::Microphone, source)
+    }
+
+    pub fn watching(watch: Watch, source: Box<dyn SignalSource>) -> Self {
         Self {
-            profile,
+            watch,
             source,
             session: None,
             in_call: false,
@@ -267,7 +327,7 @@ impl OsSignalsProvider {
     }
 
     fn key(&self) -> CallKey {
-        CallKey::new(format!("os-signals:{}", self.profile.id)).expect("a valid key")
+        CallKey::new(format!("os-signals:{}", self.watch.id())).expect("a valid key")
     }
 }
 
@@ -278,7 +338,14 @@ impl CallProvider for OsSignalsProvider {
 
     fn discover(&mut self, _now: Instant) -> Discovery {
         let platform = self.source.platform();
-        let availability = if self.profile.attributes_on(platform) {
+        let (attributes, capabilities) = match &self.watch {
+            Watch::App(profile) => (
+                profile.attributes_on(platform),
+                capabilities(profile, platform),
+            ),
+            Watch::Microphone => (true, microphone_capabilities()),
+        };
+        let availability = if attributes {
             Availability::Available
         } else {
             Availability::Unsupported {
@@ -287,7 +354,7 @@ impl CallProvider for OsSignalsProvider {
         };
         Discovery {
             availability,
-            capabilities: capabilities(&self.profile, platform),
+            capabilities,
             app_version: AppVersion::new("os-signals-1"),
         }
     }
@@ -317,7 +384,16 @@ impl CallProvider for OsSignalsProvider {
             events.push(ProviderEvent::Connected { session });
         }
         let platform = self.source.platform();
-        match self.source.sample(now) {
+        let sample = self.source.sample(now).and_then(|signals| {
+            // The microphone's state is the whole signal of the microphone
+            // watch: not knowing it is no sample, never "not in use".
+            if self.watch == Watch::Microphone && signals.microphone_in_use == Tri::Unknown {
+                Err(SourceError(FailureCode::new("microphone-state-unknown")))
+            } else {
+                Ok(signals)
+            }
+        });
+        match sample {
             Err(_) => {
                 if !self.failing {
                     self.failing = true;
@@ -332,7 +408,14 @@ impl CallProvider for OsSignalsProvider {
                 if std::mem::take(&mut self.failing) {
                     events.push(ProviderEvent::Connected { session });
                 }
-                let attribution = attribute(&self.profile, platform, &signals);
+                let attribution = match &self.watch {
+                    Watch::App(profile) => attribute(profile, platform, &signals),
+                    // Some app records: whose, and its camera, is not said.
+                    Watch::Microphone => Attribution {
+                        holds_microphone: signals.microphone_in_use == Tri::Known(true),
+                        camera: Tri::Unknown,
+                    },
+                };
                 if attribution.holds_microphone {
                     self.in_call = true;
                     events.push(ProviderEvent::Call(CallObservation {
@@ -429,6 +512,7 @@ pub fn parse_pw_dump(json: &str) -> Result<Signals, SourceError> {
     if signals.camera_in_use == Tri::Unknown {
         signals.camera_in_use = Tri::Known(false);
     }
+    signals.microphone_in_use = Tri::Known(signals.captures.iter().any(|c| c.active));
     Ok(signals)
 }
 
@@ -449,14 +533,16 @@ struct WasapiSession {
 pub fn parse_wasapi_sessions(json: &str) -> Result<Signals, SourceError> {
     let sessions: Vec<WasapiSession> = serde_json::from_str(bounded(json, "wasapi-invalid")?)
         .map_err(|_| SourceError(FailureCode::new("wasapi-invalid")))?;
+    let captures: Vec<Capture> = sessions
+        .into_iter()
+        .map(|s| Capture {
+            executable: file_name(&s.process_image).to_owned(),
+            active: s.state.eq_ignore_ascii_case("active"),
+        })
+        .collect();
     Ok(Signals {
-        captures: sessions
-            .into_iter()
-            .map(|s| Capture {
-                executable: file_name(&s.process_image).to_owned(),
-                active: s.state.eq_ignore_ascii_case("active"),
-            })
-            .collect(),
+        microphone_in_use: Tri::Known(captures.iter().any(|c| c.active)),
+        captures,
         cameras: Vec::new(),
         camera_in_use: Tri::Unknown,
     })
@@ -485,15 +571,17 @@ struct CoreAudioProcess {
 pub fn parse_core_audio(json: &str) -> Result<Signals, SourceError> {
     let record: CoreAudioRecord = serde_json::from_str(bounded(json, "core-audio-invalid")?)
         .map_err(|_| SourceError(FailureCode::new("core-audio-invalid")))?;
+    let captures: Vec<Capture> = record
+        .processes
+        .into_iter()
+        .map(|p| Capture {
+            executable: file_name(&p.executable).to_owned(),
+            active: p.is_running_input,
+        })
+        .collect();
     Ok(Signals {
-        captures: record
-            .processes
-            .into_iter()
-            .map(|p| Capture {
-                executable: file_name(&p.executable).to_owned(),
-                active: p.is_running_input,
-            })
-            .collect(),
+        microphone_in_use: Tri::Known(captures.iter().any(|c| c.active)),
+        captures,
         cameras: Vec::new(),
         camera_in_use: record
             .cameras_in_use

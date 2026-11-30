@@ -758,8 +758,55 @@ The `os-signals` provider with its Teams profile is detection only:
   - WASAPI capture sessions on Windows;
   - PipeWire streams (`pw-dump`) on Linux.
 
-  This change has the parsers of their outputs and a fixture source. **No
-  live query is made by any build:** no platform source exists yet.
+  `deckpilot-calls` has the parsers of their outputs and a fixture source.
+  The Teams profile has **no live source**: it needs a verified app
+  identity first (above).
+
+### The microphone of any app (`Watch::Microphone`)
+
+The second thing the `os-signals` provider can watch: **whether some app
+records from a microphone**, whichever app it is. A meeting is *probably*
+going on while it does (`detectMeeting: inferred`, call key
+`os-signals:microphone`); every other capability is
+`unsupported { providerHasNoApi }`.
+
+- **Honest names.** It is "the microphone is in use" and "the microphone
+  is no longer in use", never a Teams or Zoom meeting: dictation, a voice
+  memo or a browser tab hold the microphone too, and no app is named.
+  The microphone's mute state and the camera stay unknown.
+- **Debounced by the engine**, like every operating-system signal: in use
+  for 2 s before the meeting is believed, free for 8 s before it ends; a
+  shorter gap (another headset) is bridged.
+- **Never a fabricated end.** A source that cannot tell (`Tri::Unknown`:
+  a device that both plays and records is running) or fails is no sample:
+  the meeting becomes unknown and then lost (`ended: lost`), never
+  "ended" as if the microphone were free.
+
+**Live sources** (`crates/deckpilot-calls-os`), read on a thread of their
+own; the provider's poll takes the latest reading, and one older than
+four periods is `source-stale`:
+
+| Platform | Source | Every |
+| --- | --- | --- |
+| macOS | Core Audio process objects' `IsRunningInput` (14.2 and later), the agent's own process skipped; before 14.2 the input devices' `DeviceIsRunningSomewhere` (a device that also plays makes it unknown) | 1 s |
+| Linux | `pw-dump` run directly (no shell), killed after 5 s, at most 4 MiB read; a running `Stream/Input/Audio` node is a recording. Missing (`PulseAudio` alone), failing or garbled is an error, never "free" | 2 s |
+| Windows | **not available yet** (WASAPI capture sessions are the supported source; no build reads them) | |
+
+Only a yes or no leaves a source: no process id, bundle id, executable or
+device name is kept or logged. The only unsafe code is the two Core Audio
+calls (`deckpilot-calls-os/src/macos.rs`).
+
+- **No permission prompt.** Nothing opens a device or reads audio. On
+  macOS 27.2 an unsigned process read the process objects and every
+  device's running state, and the system log showed no TCC request.
+- **Owner check:** that the reading follows a real recording, on a
+  machine where an app records:
+  `cargo run -p deckpilot-calls-os --example microphone 120` prints the
+  raw reading and the engine's debounced state as they change.
+- **Not installed by any build yet.** Like every provider, it runs only
+  inside an installed Calls, which needs the user's consent from the
+  Calls plugin (plugin API 1.16, held). Tests install it through the test
+  hooks.
 - **Owner verification, a release blocker:** whether the macOS Core Audio
   and AVCapture queries trigger a TCC (microphone or camera) prompt. A
   signal that would prompt is dropped, never prompted for. Also to check

@@ -14,6 +14,7 @@ members = [
     "crates/deckpilot-keystore",
     "crates/deckpilot-presence",
     "crates/deckpilot-calls",
+    "crates/deckpilot-calls-os",
     "crates/deckpilot-apps",
     "crates/deckpilot-render",
     "crates/deckpilot-plugin-bundled",
@@ -68,6 +69,7 @@ deckpilot-portability = { path = "crates/deckpilot-portability" }
 deckpilot-keystore = { path = "crates/deckpilot-keystore" }
 deckpilot-presence = { path = "crates/deckpilot-presence" }
 deckpilot-calls = { path = "crates/deckpilot-calls" }
+deckpilot-calls-os = { path = "crates/deckpilot-calls-os" }
 deckpilot-apps = { path = "crates/deckpilot-apps" }
 deckpilot-render = { path = "crates/deckpilot-render" }
 deckpilot-plugin-bundled = { path = "crates/deckpilot-plugin-bundled" }

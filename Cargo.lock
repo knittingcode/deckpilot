@@ -1168,6 +1168,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "deckpilot-calls-os"
+version = "0.16.0"
+dependencies = [
+ "deckpilot-calls",
+ "tempfile",
+]
+
+[[package]]
 name = "deckpilot-core"
 version = "0.16.0"
 dependencies = [
