@@ -122,8 +122,13 @@ describe("interactive nodes in the graph", () => {
     expect(plain.edges).toContainEqual({ from: "start", port: "out", to: "pick" })
   })
 
-  it("the catalog offers Question, Checklist and Wait with sensible defaults", () => {
-    const entries = flowEntries(undefined)
+  it("the catalog offers Question, Checklist and Wait only with an agent that can pause runs", () => {
+    const keys = (entries: { key: string }[]) => entries.map((e) => e.key)
+    for (const key of ["flow:question", "flow:checklist", "flow:wait"]) {
+      expect(keys(flowEntries(undefined))).not.toContain(key)
+      expect(keys(flowEntries(undefined, false))).not.toContain(key)
+    }
+    const entries = flowEntries(undefined, true)
     const question = entries.find((e) => e.key === "flow:question")
     const checklist = entries.find((e) => e.key === "flow:checklist")
     const wait = entries.find((e) => e.key === "flow:wait")

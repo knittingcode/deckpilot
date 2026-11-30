@@ -29,8 +29,6 @@ describe("node catalog", () => {
     expect(screen.getAllByRole("listitem").map((e) => e.textContent)).toEqual([
       expect.stringContaining("Join"),
       expect.stringContaining("Delay"),
-      expect.stringContaining("Question"),
-      expect.stringContaining("Wait"),
     ])
     fireEvent.change(screen.getByLabelText("Search nodes"), { target: { value: "zzz" } })
     expect(screen.getByText("No matching nodes")).toBeTruthy()

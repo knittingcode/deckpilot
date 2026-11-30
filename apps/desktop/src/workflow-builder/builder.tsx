@@ -98,6 +98,7 @@ import { ProblemsPanel } from "./problems-panel"
 import { ProjectScopeSetting } from "./project-scope"
 import { effectiveProjectScope, selectsProjects } from "./project-scope-model"
 import { type FlowNode, type NodeRun, NodeView } from "./node-view"
+import { useInteractiveWorkflows } from "./pending-tasks"
 import { TriggersEditor } from "./triggers-editor"
 import { VariablesEditor } from "./variables-editor"
 import { WorkflowInterfaceEditor } from "./workflow-interface"
@@ -306,17 +307,18 @@ function Builder({
     .filter((w) => w.id !== initial.id)
     .map((w) => ({ id: w.id, name: w.name }))
   const loopTarget = loopTargets[0]?.id
+  const interactive = useInteractiveWorkflows()
   const groups = useMemo(
     () => [
       {
         id: "flow",
         title: t("workflows:builder.flowGroup"),
-        entries: flowEntries(loopTarget),
+        entries: flowEntries(loopTarget, interactive),
         types: [],
       },
       ...moduleGroups(modules, actions),
     ],
-    [modules, actions, loopTarget, t],
+    [modules, actions, loopTarget, interactive, t],
   )
 
   const workflow: Workflow = useMemo(

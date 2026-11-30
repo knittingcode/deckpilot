@@ -25,6 +25,16 @@ import type { Interaction, InteractionAnswer, PendingItem, PendingRun } from "@/
 export const PENDING_EVENT = "agent-pending-interactions"
 
 /**
+ * Whether the running agent can pause workflow runs (capability
+ * `interactiveWorkflows`, protocol 24): Pending tasks and the Question,
+ * Checklist and Wait nodes are offered only then.
+ */
+export function useInteractiveWorkflows(): boolean {
+  const { agent } = useAppContext()
+  return agent?.running === true && agent.capabilities?.includes("interactiveWorkflows") === true
+}
+
+/**
  * Paused workflow runs (protocol 24, docs/workflow-graphs.md "Interactive
  * nodes"): runs that wait at a question, checklist or wait. They belong to
  * the agent and survive closing this window and restarting the agent; the

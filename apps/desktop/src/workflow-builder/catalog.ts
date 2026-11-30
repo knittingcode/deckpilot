@@ -98,7 +98,11 @@ const FLOW_NAME: Record<NodeType, string> = {
  * Built-in nodes, titled in the current language (callers re-render on a
  * language change). A loop or sub-workflow needs another workflow to run.
  */
-export function flowEntries(otherWorkflow: string | undefined): CatalogEntry[] {
+export function flowEntries(
+  otherWorkflow: string | undefined,
+  /** The agent has `interactiveWorkflows`: it can pause runs. */
+  interactive = false,
+): CatalogEntry[] {
   const kinds: GraphNodeKind[] = [
     { type: "condition", predicate: { type: "succeeded", node: "start" } },
     { type: "parallel" },
@@ -113,7 +117,24 @@ export function flowEntries(otherWorkflow: string | undefined): CatalogEntry[] {
     { type: "setVariable", values: {} },
     { type: "delay", ms: 1000 },
     // Interactive: the run pauses (and is stored) until the user answers,
-    // ticks the items or the time has passed.
+    // ticks the items or the time has passed. Offered only when the agent
+    // can pause runs; an older agent could not run them.
+    ...interactiveKinds(interactive),
+    { type: "stop" },
+  ]
+  return kinds.map((kind) => ({
+    key: `flow:${kind.type}`,
+    title: i18n.t(FLOW_TITLE[kind.type]),
+    description: i18n.t(FLOW_DESCRIPTION[kind.type]),
+    icon: kind.type,
+    name: FLOW_NAME[kind.type],
+    kind,
+  }))
+}
+
+function interactiveKinds(interactive: boolean): GraphNodeKind[] {
+  if (!interactive) return []
+  return [
     {
       type: "question",
       prompt: i18n.t("workflows:interactive.defaults.prompt"),
@@ -126,16 +147,7 @@ export function flowEntries(otherWorkflow: string | undefined): CatalogEntry[] {
       autoContinue: true,
     },
     { type: "wait", minutes: 5 },
-    { type: "stop" },
   ]
-  return kinds.map((kind) => ({
-    key: `flow:${kind.type}`,
-    title: i18n.t(FLOW_TITLE[kind.type]),
-    description: i18n.t(FLOW_DESCRIPTION[kind.type]),
-    icon: kind.type,
-    name: FLOW_NAME[kind.type],
-    kind,
-  }))
 }
 
 export function actionEntry(action: ActionInstance, type: ActionType | undefined): CatalogEntry {
