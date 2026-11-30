@@ -84,6 +84,9 @@ pub enum ExecutionTrigger {
     /// A press the configuration app simulated (`simulatePress`); older
     /// readers see [`Self::Other`].
     Simulated,
+    /// An event trigger (`calls.callEnded`, …; see
+    /// [`crate::trigger::EventSource`]); older readers see [`Self::Other`].
+    Event,
     /// A kind this version does not know.
     #[serde(other)]
     Other,

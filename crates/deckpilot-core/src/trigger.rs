@@ -1,5 +1,5 @@
-//! Workflow triggers: schedules and lifecycle events that start a workflow
-//! in the agent without anyone pressing a key.
+//! Workflow triggers: schedules, lifecycle events and host events that
+//! start a workflow in the agent without anyone pressing a key.
 //!
 //! A workflow lists its triggers ([`Workflow::triggers`]) and can pause all
 //! of them ([`Workflow::triggers_paused`]). The agent runs one [`Scheduler`]
@@ -77,8 +77,59 @@ impl WorkflowTrigger {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum TriggerKind {
-    Schedule { schedule: Schedule },
-    Lifecycle { event: LifecycleEvent },
+    Schedule {
+        schedule: Schedule,
+    },
+    Lifecycle {
+        event: LifecycleEvent,
+    },
+    /// An event a part of DeckPilot reports by name, e.g. a call that
+    /// ended (`calls.callEnded`): see [`EventSource`]. Each occurrence has
+    /// an id; the same occurrence starts the workflow once, however often
+    /// it is reported within `dedupeMinutes` (default
+    /// [`DEFAULT_DEDUPE_MINUTES`]).
+    #[serde(rename_all = "camelCase")]
+    Event {
+        source: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dedupe_minutes: Option<u32>,
+    },
+}
+
+/// How long an event occurrence is remembered, so a repeated report of it
+/// does not start the workflow again.
+pub const DEFAULT_DEDUPE_MINUTES: u32 = 10;
+/// The longest `dedupeMinutes`: one day.
+pub const MAX_DEDUPE_MINUTES: u32 = 24 * 60;
+
+/// A named event that can start workflows (`{"type": "event", "source":
+/// "<id>"}`). Sources are registered by the part of DeckPilot that observes
+/// the event, and only once it reports real occurrences — never a guessed
+/// one. None is registered yet; a trigger naming an unknown source is kept
+/// and reported as a warning (it never fires until a source with that id
+/// exists).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EventSource {
+    /// `<owner>.<event>`, e.g. `calls.callEnded`.
+    pub id: &'static str,
+    pub label: &'static str,
+}
+
+/// The event sources this build knows. Empty until a source reports real
+/// occurrences (see `docs/workflow-graphs.md`, "Event triggers").
+pub const EVENT_SOURCES: &[EventSource] = &[];
+
+/// Whether `id` has the shape of an event source: two to four segments of
+/// letters and digits separated by `.`, each starting with a lowercase
+/// letter, at most 64 characters.
+pub fn is_event_source(id: &str) -> bool {
+    let segments: Vec<&str> = id.split('.').collect();
+    id.len() <= 64
+        && (2..=4).contains(&segments.len())
+        && segments.iter().all(|segment| {
+            segment.starts_with(|c: char| c.is_ascii_lowercase())
+                && segment.chars().all(|c| c.is_ascii_alphanumeric())
+        })
 }
 
 impl fmt::Display for TriggerKind {
@@ -86,6 +137,7 @@ impl fmt::Display for TriggerKind {
         match self {
             Self::Schedule { schedule } => schedule.fmt(f),
             Self::Lifecycle { event } => f.write_str(event.as_str()),
+            Self::Event { source, .. } => f.write_str(source),
         }
     }
 }
@@ -211,10 +263,12 @@ pub enum EventField {
     DeviceId,
     /// Model name of the device (device connected or disconnected).
     DeviceModel,
+    /// The occurrence's id (event triggers).
+    EventId,
 }
 
 impl EventField {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::FiredAt,
         Self::ProfileName,
         Self::ProjectKey,
@@ -222,6 +276,7 @@ impl EventField {
         Self::PreviousProjectKey,
         Self::DeviceId,
         Self::DeviceModel,
+        Self::EventId,
     ];
 
     /// The kind of value the field holds.
@@ -237,6 +292,16 @@ impl EventField {
         let event = match trigger {
             TriggerKind::Schedule { .. } => None,
             TriggerKind::Lifecycle { event } => Some(*event),
+            TriggerKind::Event { .. } => {
+                return matches!(
+                    self,
+                    Self::FiredAt
+                        | Self::ProfileName
+                        | Self::ProjectKey
+                        | Self::ProjectName
+                        | Self::EventId
+                );
+            }
         };
         match self {
             Self::FiredAt | Self::ProfileName | Self::ProjectKey | Self::ProjectName => true,
@@ -245,6 +310,7 @@ impl EventField {
                 event,
                 Some(LifecycleEvent::DeviceConnected | LifecycleEvent::DeviceDisconnected)
             ),
+            Self::EventId => false,
         }
     }
 
@@ -257,6 +323,7 @@ impl EventField {
             Self::PreviousProjectKey => "previousProjectKey",
             Self::DeviceId => "deviceId",
             Self::DeviceModel => "deviceModel",
+            Self::EventId => "eventId",
         }
     }
 }
@@ -298,6 +365,7 @@ impl Workflow {
     /// Problems of the workflow's triggers, as graph-level issues (no node).
     pub fn trigger_issues(&self, profile: &Profile, registry: &ActionRegistry) -> Vec<GraphIssue> {
         let mut issues = Vec::new();
+        let mut warnings = Vec::new();
         let mut error = |message: String| {
             issues.push(GraphIssue {
                 node: None,
@@ -348,6 +416,25 @@ impl Workflow {
                         ));
                     }
                 }
+                TriggerKind::Event {
+                    source,
+                    dedupe_minutes,
+                } => {
+                    if !is_event_source(source) {
+                        error(format!(
+                            "{name}: `{source}` is not an event name; use <owner>.<event>"
+                        ));
+                    } else if !EVENT_SOURCES.iter().any(|known| known.id == source) {
+                        warnings.push(format!(
+                            "{name}: no part of DeckPilot reports `{source}` on this computer; the trigger does not fire"
+                        ));
+                    }
+                    if dedupe_minutes.is_some_and(|m| m == 0 || m > MAX_DEDUPE_MINUTES) {
+                        error(format!(
+                            "{name}: repeated reports are ignored for 1 minute to 1 day"
+                        ));
+                    }
+                }
             }
             for (key, value) in &trigger.inputs {
                 let Some(input) = self.inputs.iter().find(|i| &i.key == key) else {
@@ -386,6 +473,13 @@ impl Workflow {
                 }
             }
         }
+        issues.extend(warnings.into_iter().map(|message| GraphIssue {
+            node: None,
+            severity: IssueSeverity::Warning,
+            message,
+            code: None,
+            parameter: None,
+        }));
         issues
     }
 
@@ -421,6 +515,48 @@ impl Workflow {
             values.insert(key.clone(), value);
         }
         Ok(values)
+    }
+}
+
+/// Occurrences of events already seen, so the same occurrence starts a
+/// workflow once. Kept in memory by the agent: an occurrence reported again
+/// after the agent restarted counts as new.
+#[derive(Debug, Clone, Default)]
+pub struct EventDedupe {
+    /// `(scope, occurrence id)` → when it was first seen (ms since epoch).
+    seen: BTreeMap<(String, String), u64>,
+}
+
+/// Occurrences remembered at most, oldest dropped first.
+const MAX_REMEMBERED_EVENTS: usize = 1024;
+
+impl EventDedupe {
+    /// Whether the occurrence `id` at `now_ms` is new for `scope` (one
+    /// trigger: its workflow and source), which ignores repeats for
+    /// `minutes`. A new one is remembered.
+    pub fn first(&mut self, scope: &str, id: &str, minutes: u32, now_ms: u64) -> bool {
+        let window = u64::from(minutes.clamp(1, MAX_DEDUPE_MINUTES)) * 60_000;
+        let key = (scope.to_owned(), id.to_owned());
+        if let Some(seen) = self.seen.get(&key)
+            && now_ms.saturating_sub(*seen) < window
+        {
+            return false;
+        }
+        // Forget what no trigger can still ignore.
+        let horizon = u64::from(MAX_DEDUPE_MINUTES) * 60_000;
+        self.seen
+            .retain(|_, seen| now_ms.saturating_sub(*seen) < horizon);
+        if self.seen.len() >= MAX_REMEMBERED_EVENTS
+            && let Some(oldest) = self
+                .seen
+                .iter()
+                .min_by_key(|(_, at)| **at)
+                .map(|(key, _)| key.clone())
+        {
+            self.seen.remove(&oldest);
+        }
+        self.seen.insert(key, now_ms);
+        true
     }
 }
 
