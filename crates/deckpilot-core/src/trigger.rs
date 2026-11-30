@@ -363,6 +363,7 @@ pub fn parse_time(at: &str) -> Option<u16> {
 
 impl Workflow {
     /// Problems of the workflow's triggers, as graph-level issues (no node).
+    #[allow(clippy::too_many_lines)] // One arm per kind of trigger.
     pub fn trigger_issues(&self, profile: &Profile, registry: &ActionRegistry) -> Vec<GraphIssue> {
         let mut issues = Vec::new();
         let mut warnings = Vec::new();
