@@ -89,6 +89,8 @@ import type {
   CallsPageKind,
   CallsStatus,
   DeviceId,
+  InteractionAnswer,
+  PendingRun,
 } from "./types"
 
 export interface ActionInput {
@@ -352,6 +354,15 @@ export const api = {
   getExecution: (executionId: string) => invoke<ExecutionRecord>("get_execution", { executionId }),
   clearExecutionHistory: (workflowId?: string) =>
     invoke<null>("clear_execution_history", { workflowId }),
+  // Paused workflow runs (protocol 23, docs/workflow-graphs.md "Interactive
+  // nodes"): empty without an agent of protocol 23.
+  listPendingInteractions: () => invoke<PendingRun[]>("list_pending_interactions"),
+  /** Rejects with the agent's reason when the answer does not fit. */
+  answerInteraction: (executionId: string, node: string, answer: InteractionAnswer) =>
+    invoke<null>("answer_interaction", { executionId, node, answer }),
+  /** The run as it is now; `null` when the tick completed a checklist that continued. */
+  setChecklistItem: (executionId: string, node: string, item: string, checked: boolean) =>
+    invoke<PendingRun | null>("set_checklist_item", { executionId, node, item, checked }),
   runWorkflow: (profileId: string, workflowId: string) =>
     invoke<WorkflowReport>("run_workflow", { profileId, workflowId }),
 

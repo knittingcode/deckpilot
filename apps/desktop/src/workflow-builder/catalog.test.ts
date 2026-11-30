@@ -82,6 +82,8 @@ describe("catalog", () => {
     expect(searchCatalog(groups, "wait").flatMap((g) => g.entries.map((e) => e.title))).toEqual([
       "Join",
       "Delay",
+      "Question",
+      "Wait",
     ])
     expect(searchCatalog(groups, "projects")[0]?.entries).toHaveLength(1)
     expect(searchCatalog(groups, "zzz")).toEqual([])

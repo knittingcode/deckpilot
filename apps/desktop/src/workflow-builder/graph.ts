@@ -31,8 +31,44 @@ const MAX_ID_LENGTH = 48
 
 export type NodeType = GraphNodeKind["type"]
 
-/** Output ports of a node kind, in display order. */
-export function outputPorts(type: NodeType): GraphPort[] {
+/** Options a choice question offers, at most (`MAX_OPTIONS`). */
+export const MAX_OPTIONS = 16
+/** Items a checklist has, at most (`MAX_CHECKLIST_ITEMS`). */
+export const MAX_CHECKLIST_ITEMS = 32
+/** Longest Wait in minutes: seven days (`MAX_WAIT_MINUTES`). */
+export const MAX_WAIT_MINUTES = 7 * 24 * 60
+/** Characters of a text answer, at most (`MAX_TEXT_ANSWER`). */
+export const MAX_TEXT_ANSWER = 2000
+
+/** The port of the option at `index` of a branching choice. */
+export function optionPort(index: number): GraphPort {
+  return `option${index}`
+}
+
+/** The option index of an `option<n>` port, or `null`. */
+export function optionIndex(port: GraphPort): number | null {
+  const match = /^option(0|[1-9][0-9]?)$/.exec(port)
+  return match ? Number(match[1]) : null
+}
+
+/** Whether a question continues through a port per option. */
+export function branchesPerOption(node: GraphNodeKind): boolean {
+  return (
+    node.type === "question" &&
+    node.answer.type === "choice" &&
+    node.answer.branch === true &&
+    node.answer.multiple !== true &&
+    node.answer.fromProjects !== true
+  )
+}
+
+/**
+ * Output ports of a node, in display order (the engine's
+ * `NodeKind::ports`). Given only a type, a question offers `out`.
+ */
+export function outputPorts(node: GraphNodeKind | NodeType): GraphPort[] {
+  const kind = typeof node === "string" ? null : node
+  const type = typeof node === "string" ? node : node.type
   switch (type) {
     case "action":
     case "call":
@@ -41,8 +77,76 @@ export function outputPorts(type: NodeType): GraphPort[] {
       return ["true", "false"]
     case "stop":
       return []
+    case "question":
+      if (kind?.type === "question" && kind.answer.type === "yesNo") return ["true", "false"]
+      if (kind?.type === "question" && branchesPerOption(kind) && kind.answer.type === "choice") {
+        return (kind.answer.options ?? []).slice(0, MAX_OPTIONS).map((_, i) => optionPort(i))
+      }
+      return ["out"]
     default:
       return ["out"]
+  }
+}
+
+/**
+ * The label of `port` on `node`: an option's label (or key) for a
+ * branching choice, otherwise the port's own (`PORT_LABEL`).
+ */
+export function portLabel(
+  port: GraphPort,
+  node: GraphNodeKind | undefined,
+  t: (key: TranslationKey) => string,
+): string {
+  const index = optionIndex(port)
+  if (index !== null) {
+    const option =
+      node?.type === "question" && node.answer.type === "choice"
+        ? node.answer.options?.[index]
+        : undefined
+    return option ? option.label || option.key : port
+  }
+  return t(PORT_LABEL[port as keyof typeof PORT_LABEL])
+}
+
+/**
+ * `graph` after the option at `index` of the choice question `id` was
+ * removed: that option's connection goes, and later options' connections
+ * move down one port, so every option keeps its own branch.
+ */
+export function removeOptionPort(graph: WorkflowGraph, id: string, index: number): WorkflowGraph {
+  const edges = graph.edges.flatMap((edge) => {
+    const port = edge.from === id ? optionIndex(edge.port) : null
+    if (port === null) return [edge]
+    if (port === index) return []
+    return [port > index ? { ...edge, port: optionPort(port - 1) } : edge]
+  })
+  return { ...graph, edges }
+}
+
+/** `graph` after the options `a` and `b` of the choice question `id` swapped places. */
+export function swapOptionPorts(
+  graph: WorkflowGraph,
+  id: string,
+  a: number,
+  b: number,
+): WorkflowGraph {
+  const edges = graph.edges.map((edge) => {
+    const port = edge.from === id ? optionIndex(edge.port) : null
+    if (port === a) return { ...edge, port: optionPort(b) }
+    if (port === b) return { ...edge, port: optionPort(a) }
+    return edge
+  })
+  return { ...graph, edges }
+}
+
+/** `graph` without the connections from `id` through ports it no longer offers. */
+export function pruneEdges(graph: WorkflowGraph, id: string): WorkflowGraph {
+  const node = graph.nodes.find((n) => n.id === id)
+  if (!node) return graph
+  const ports = outputPorts(node)
+  return {
+    ...graph,
+    edges: graph.edges.filter((e) => e.from !== id || ports.includes(e.port)),
   }
 }
 
@@ -52,7 +156,7 @@ export function hasInput(type: NodeType) {
 }
 
 /** Translation keys of the output ports' labels (`t(PORT_LABEL[port])`). */
-export const PORT_LABEL: Record<GraphPort, TranslationKey> = {
+export const PORT_LABEL: Record<"out" | "error" | "true" | "false", TranslationKey> = {
   out: "workflows:node.port.out",
   error: "workflows:node.port.error",
   true: "workflows:node.port.true",
@@ -156,7 +260,7 @@ export function connectionProblem(graph: WorkflowGraph, edge: GraphEdge): string
   const to = graph.nodes.find((n) => n.id === edge.to)
   if (!from || !to) return i18n.t("workflows:validation.connection.missingNodes")
   if (from.id === to.id) return i18n.t("workflows:validation.connection.self")
-  if (!outputPorts(from.type).includes(edge.port))
+  if (!outputPorts(from).includes(edge.port))
     return i18n.t("workflows:validation.connection.noOutput")
   if (!hasInput(to.type)) return i18n.t("workflows:validation.connection.intoStart")
   if (graph.edges.some((e) => sameEdge(e, edge)))
@@ -282,8 +386,13 @@ export function freePosition(
   return position
 }
 
-/** Where on its source a connection leaves, so Yes runs above No. */
-const PORT_OFFSET: Record<GraphPort, number> = { out: 0, true: -0.3, false: 0.3, error: 0.4 }
+const FIXED_OFFSET: Record<string, number> = { out: 0, true: -0.3, false: 0.3, error: 0.4 }
+
+/** Where on its source a connection leaves: Yes above No, options in order. */
+function portOffset(port: GraphPort): number {
+  const index = optionIndex(port)
+  return index !== null ? -0.4 + index * 0.1 : (FIXED_OFFSET[port] ?? 0)
+}
 
 /** Columns by longest distance from the start; unreachable nodes last. */
 function columns(graph: WorkflowGraph): Map<string, number> {
@@ -317,7 +426,7 @@ export function crossings(graph: WorkflowGraph, order: Map<string, number>): num
     .filter((e) => (column.get(e.to) ?? 0) === (column.get(e.from) ?? 0) + 1)
     .map((e) => ({
       column: column.get(e.from) ?? 0,
-      from: (order.get(e.from) ?? 0) + PORT_OFFSET[e.port],
+      from: (order.get(e.from) ?? 0) + portOffset(e.port),
       to: order.get(e.to) ?? 0,
     }))
   let count = 0
@@ -368,11 +477,11 @@ function layerOrder(graph: WorkflowGraph): Map<string, number> {
   const previous = (id: string) =>
     graph.edges
       .filter((e) => e.to === id && (column.get(e.from) ?? 0) < (column.get(id) ?? 0))
-      .map((e) => (order.get(e.from) ?? 0) + PORT_OFFSET[e.port])
+      .map((e) => (order.get(e.from) ?? 0) + portOffset(e.port))
   const next = (id: string) =>
     graph.edges
       .filter((e) => e.from === id && (column.get(e.to) ?? 0) > (column.get(id) ?? 0))
-      .map((e) => (order.get(e.to) ?? 0) - PORT_OFFSET[e.port])
+      .map((e) => (order.get(e.to) ?? 0) - portOffset(e.port))
   for (let pass = 0; pass < 4; pass++) {
     sweep(sorted.slice(1), previous)
     sweep(sorted.slice(0, -1).reverse(), next)

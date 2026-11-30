@@ -338,6 +338,77 @@ pub async fn list_executions(
     }
 }
 
+/// The paused workflow runs of the active profile (protocol 23,
+/// `docs/workflow-graphs.md` "Interactive nodes"). Empty while the agent is
+/// not running or is older than protocol 23, so the app shows no Pending
+/// tasks then.
+#[tauri::command]
+pub async fn list_pending_interactions(
+    state: State<'_, AppState>,
+) -> CommandResult<Vec<deckpilot_ipc::interactions::PendingRun>> {
+    state.store()?;
+    match agent::request(&state.paths, Request::ListPendingInteractions).await {
+        Ok(Response::PendingInteractions { runs }) => Ok(runs),
+        Ok(other) => Err(unexpected(&other)),
+        Err(ClientError::NotRunning | ClientError::Unsupported { .. }) => Ok(Vec::new()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Answers what a paused run waits for at `node` and continues it. The
+/// agent checks the answer; a refused one leaves the run waiting and the
+/// error says what is wrong.
+#[tauri::command]
+pub async fn answer_interaction(
+    state: State<'_, AppState>,
+    execution_id: ExecutionId,
+    node: deckpilot_core::graph::NodeId,
+    answer: deckpilot_core::graph::Answer,
+) -> CommandResult<()> {
+    match agent::request(
+        &state.paths,
+        Request::AnswerInteraction {
+            execution: execution_id,
+            node,
+            answer,
+        },
+    )
+    .await
+    .map_err(agent_required)?
+    {
+        Response::PendingRun { .. } => Ok(()),
+        other => Err(unexpected(&other)),
+    }
+}
+
+/// Ticks or clears a checklist item of a paused run. Answers the run as it
+/// is now, or `None` when the tick completed a checklist that continues by
+/// itself.
+#[tauri::command]
+pub async fn set_checklist_item(
+    state: State<'_, AppState>,
+    execution_id: ExecutionId,
+    node: deckpilot_core::graph::NodeId,
+    item: String,
+    checked: bool,
+) -> CommandResult<Option<deckpilot_ipc::interactions::PendingRun>> {
+    match agent::request(
+        &state.paths,
+        Request::SetChecklistItem {
+            execution: execution_id,
+            node,
+            item,
+            checked,
+        },
+    )
+    .await
+    .map_err(agent_required)?
+    {
+        Response::PendingRun { run } => Ok(run.map(|run| *run)),
+        other => Err(unexpected(&other)),
+    }
+}
+
 #[tauri::command]
 pub async fn get_execution(
     state: State<'_, AppState>,
