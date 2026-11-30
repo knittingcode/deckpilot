@@ -141,6 +141,11 @@ pub struct Env {
     /// Bundled next to the plugin, as `default`-class plugins
     /// ([`Env::with_projects`]).
     pub companions: Vec<FirstParty>,
+    /// Files laid over a plugin's released ones when it is staged (its
+    /// next version's manifest and locales, reviewed before its release:
+    /// `plugins_projects_repositories.rs`), by plugin id; the module stays
+    /// the released one.
+    pub overlays: Vec<(&'static str, PathBuf)>,
 }
 
 /// The Projects plugin: the only project context provider since the
@@ -185,6 +190,7 @@ impl Env {
             extra_env: Vec::new(),
             extra_args: Vec::new(),
             companions: Vec::new(),
+            overlays: Vec::new(),
         };
         env.stage(class);
         env
@@ -297,7 +303,11 @@ impl Env {
         let dir = self.bundled().join(plugin.id);
         let _ = std::fs::remove_dir_all(&dir);
         official::copy_into(plugin.id, &dir);
-        let released = plugin.manifest();
+        for (_, overlay) in self.overlays.iter().filter(|(id, _)| *id == plugin.id) {
+            overlay_onto(overlay, &dir);
+        }
+        let released: Value =
+            serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).unwrap()).unwrap();
         let mut manifest = released.clone();
         edit(plugin.id, &mut manifest);
         if manifest != released {
@@ -361,6 +371,20 @@ impl Env {
             agent.enable_plugin(companion.id).await;
         }
         agent
+    }
+}
+
+/// Copies every file under `from` onto `to`, replacing what is there.
+fn overlay_onto(from: &Path, to: &Path) {
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            std::fs::create_dir_all(&target).unwrap();
+            overlay_onto(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), &target).unwrap();
+        }
     }
 }
 

@@ -285,9 +285,31 @@ fn host_program(settings: &PluginSettings) -> PathBuf {
 fn host_environment() -> Option<HostEnvironment> {
     Some(HostEnvironment {
         app_version: Version::parse(crate::service::VERSION).ok()?,
-        plugin_api: PLUGIN_API,
+        plugin_api: plugin_api(),
         platform: Platform::current()?,
     })
+}
+
+/// Test only (feature `test-hooks`): the plugin API this agent reports,
+/// `MAJOR.MINOR`, instead of [`PLUGIN_API`], so the end-to-end tests can
+/// run a plugin of a level whose host side is complete before the agent
+/// provides it (plugin API 1.12 and Projects 0.2.0,
+/// `tests/plugins_projects_repositories.rs`). Never read by a release
+/// build: it reports [`PLUGIN_API`].
+#[cfg(feature = "test-hooks")]
+pub const TEST_PLUGIN_API_ENV: &str = "DECKPILOT_TEST_PLUGIN_API";
+
+/// The plugin API this agent provides: [`PLUGIN_API`] (or, in test builds,
+/// [`TEST_PLUGIN_API_ENV`]).
+fn plugin_api() -> ApiLevel {
+    #[cfg(feature = "test-hooks")]
+    if let Some(level) = std::env::var(TEST_PLUGIN_API_ENV).ok().and_then(|text| {
+        let (major, minor) = text.trim().split_once('.')?;
+        Some(ApiLevel::new(major.parse().ok()?, minor.parse().ok()?))
+    }) {
+        return level;
+    }
+    PLUGIN_API
 }
 
 /// Test failpoints (feature `test-hooks` only): `DECKPILOT_TEST_PLUGIN_CRASH`
@@ -516,7 +538,8 @@ impl PluginService {
         // Offline, before anything reads the installed plugins: the
         // bundled first-party plugins, checked against the pins compiled
         // into the agent.
-        let bundle = Bundle::locate(settings);
+        let mut bundle = Bundle::locate(settings);
+        bundle.plugin_api = Some(plugin_api());
         let official = Official::open(&data_dir.join(official::STATE_DIR))
             .with_official_ids(bundle.pins.plugins.iter().map(|pin| pin.id.clone()));
         bundled::seed(&mut manager, &bundle);
@@ -2658,11 +2681,12 @@ impl PluginService {
                 .err()
                 .map(|why| format!("the bundled copy does not verify: {why}"));
             if let Some(manifest) = &manifest
-                && !manifest.engines.plugin_api.is_satisfied_by(PLUGIN_API)
+                && !manifest.engines.plugin_api.is_satisfied_by(plugin_api())
             {
                 problem.get_or_insert(format!(
-                    "needs plugin API {}; this DeckPilot provides {PLUGIN_API}",
-                    manifest.engines.plugin_api
+                    "needs plugin API {}; this DeckPilot provides {}",
+                    manifest.engines.plugin_api,
+                    plugin_api()
                 ));
             }
             if !super::execution_supported() {
