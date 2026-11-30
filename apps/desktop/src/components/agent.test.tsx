@@ -141,7 +141,7 @@ describe("agent compatibility notice", () => {
     await user.click(screen.getByRole("button", { name: "Restart agent" }))
     await waitFor(() => {
       expect(toast.error).toHaveBeenCalledWith("The agent was not restarted", {
-        description: "Socket busy. Check its log in Settings › Diagnostics.",
+        description: "Socket busy. Check its log in Settings › Logs & Diagnostics.",
       })
     })
     expect(screen.getByRole("button", { name: "Restart agent" })).toBeEnabled()
@@ -201,7 +201,7 @@ describe("stopped agent", () => {
     expect(alert).toHaveTextContent(
       "It ended unexpectedly (exit code 101) after being restarted 3 times in 10 minutes. It is not started again by itself.",
     )
-    expect(alert).toHaveTextContent("Check its log in Settings › Diagnostics")
+    expect(alert).toHaveTextContent("Check its log in Settings › Logs & Diagnostics")
     await user.click(screen.getByRole("button", { name: "Restart" }))
     expect(api.startAgent).toHaveBeenCalledTimes(1)
     await waitFor(() => {
