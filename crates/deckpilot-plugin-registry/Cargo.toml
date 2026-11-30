@@ -36,7 +36,7 @@ unicode-normalization = { version = "0.1", optional = true }
 # Feature `publish` only: `storefront check` validates the author and
 # owner sources against the bundled input schemas (no HTTP or file
 # reference resolution).
-jsonschema = { version = "0.61", default-features = false, optional = true }
+jsonschema = { version = "0.63", default-features = false, optional = true }
 
 [features]
 # The registry publishing tool (`deckpilot-registry` binary and the
@@ -87,7 +87,7 @@ deckpilot-plugin-registry = { path = ".", features = ["test-privileged-gate"] }
 minisign = "0.10"
 # Validates the documents the tests sign against the bundled #191 schemas.
 # Without default features: no HTTP or file reference resolution.
-jsonschema = { version = "0.61", default-features = false }
+jsonschema = { version = "0.63", default-features = false }
 # Write packages with no content check (tests/privileged.rs: what the
 # verifier must refuse even when it is signed).
 flate2.workspace = true
