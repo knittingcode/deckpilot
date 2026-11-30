@@ -70,6 +70,23 @@ installed 0.15.0 `.deb` and AppImage, including the 0.15.0 agent's refusal
 of the upgraded configuration, runs in the *Packaging* workflow
 (`tools/ci/check-upgrade.sh`).
 
+After 0.16.0, without a protocol or schema change: the plugin runtime
+feature `bundledCatalog` (like `storefront`, gated by the feature, not by a
+protocol). `listBundledPlugins` lists every plugin the agent pins with its
+lifecycle state on this computer (`available`, `enabled`, `disabled`,
+`migrationPending`, `incompatible`, `held`; an unknown status of a newer
+agent reads as `unknown`) and its catalog entry from the verified bundled
+manifest; `installBundledPlugin` installs DeckPilot's own copy of a bundled
+plugin that is not installed, of either class, verified against the pins
+compiled into the agent, with the low-tier permissions only. Both are
+protocol 10 requests that the app sends only to an agent listing the
+feature; an older agent never receives them, and the app then lists only
+the bundled plugins that are installed, as before. Nothing an older app or
+agent sends or receives changes; the install uses the store's existing
+install and tombstone records (`plugins.db` schema unchanged), and a
+module migration that becomes eligible later keeps the installed copy
+([module-migration.md §4.3](marketplace/module-migration.md#43-bundled-classes)).
+
 Schema
 14: projects get their repositories (`docs/data-model.md`,
 "Repositories"). The migration is additive. It adds two columns to

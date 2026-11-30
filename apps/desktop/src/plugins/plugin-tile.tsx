@@ -294,6 +294,36 @@ export function StateControl({
     case "withdrawn":
       return <Status>{t("marketplace:state.withdrawn")}</Status>
     case "bundled":
+      // DeckPilot's own copy, installed on request; one the user removed
+      // comes back the same way (the agent clears their decision).
+      if (state.installable) {
+        const held = state.status === "held"
+        return (
+          <Button
+            size={size}
+            className={pill}
+            disabled={busy}
+            aria-label={
+              held
+                ? t("marketplace:installed.removed.restoreNamed", { name })
+                : t("marketplace:state.installNamed", { name })
+            }
+            onClick={(e) => {
+              e.stopPropagation()
+              actions.installBundled(plugin.id, name)
+            }}
+          >
+            {held ? <ArchiveRestore /> : <Download />}{" "}
+            {held ? t("marketplace:installed.removed.restore") : t("marketplace:state.install")}
+          </Button>
+        )
+      }
+      if (state.status === "migrationPending") {
+        return <Status>{t("marketplace:state.migrationPending")}</Status>
+      }
+      if (state.status === "incompatible") {
+        return <Status>{t("marketplace:state.incompatible")}</Status>
+      }
       return state.restorable ? (
         <Button
           size={size}

@@ -4319,6 +4319,11 @@ fn plugin_lifecycle_commands() -> Vec<(&'static str, Value)> {
             json!({ "plugin": "example.hello", "keep": { "credentials": true } }),
         ),
         ("list_known_plugins", json!({})),
+        ("list_bundled_plugins", json!({})),
+        (
+            "install_bundled_plugin",
+            json!({ "plugin": "deckpilot.projects" }),
+        ),
         (
             "restore_bundled_plugin",
             json!({ "plugin": "deckpilot.notifications" }),

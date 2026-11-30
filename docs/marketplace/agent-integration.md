@@ -753,7 +753,7 @@ did not use them there). `origin` and `userOrigin` are additive; an
 older app shows such an item by its key and the agent's `why`.
 
 The app reaches the data requests through the Tauri commands
-`list_known_plugins`, `get_plugin_settings`, `set_plugin_settings`,
+`list_known_plugins`, `list_bundled_plugins`, `install_bundled_plugin`, `get_plugin_settings`, `set_plugin_settings`,
 `list_plugin_credentials`, `set_plugin_credential`,
 `delete_plugin_credential` and `uninstall_plugin` (with `keep`), and the
 functions of the same names in `apps/desktop/src/plugins/client.ts`

@@ -244,6 +244,8 @@ pub fn handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + 
         plugins::remove_plugin,
         plugins::invoke_plugin_action,
         plugins::list_known_plugins,
+        plugins::list_bundled_plugins,
+        plugins::install_bundled_plugin,
         plugins::get_plugin_settings,
         plugins::set_plugin_settings,
         plugins::grant_plugin_user_origin,

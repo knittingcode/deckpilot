@@ -8,9 +8,11 @@ import { type Mock, vi } from "vitest"
 import type { ActionType } from "@/lib/types"
 import { PluginError, type PluginClient } from "@/plugins/api"
 import { grantsOf } from "@/plugins/permissions"
+import { BUNDLED_CATALOG_FEATURE } from "@/plugins/types"
 import type {
   AvailablePlugin,
   GrantInfo,
+  BundledPlugin,
   KnownPlugin,
   ManifestPermission,
   ModuleMigration,
@@ -198,6 +200,11 @@ export interface FakeOptions {
   /** `listAvailablePlugins` rejects with this. */
   registryError?: { reason: string; message: string }
   available?: AvailablePlugin[]
+  /**
+   * DeckPilot's bundled plugins (`listBundledPlugins`); the agent then
+   * lists the feature `bundledCatalog` unless `runtime` says otherwise.
+   */
+  bundled?: BundledPlugin[]
   /** Installs `acme.hello-weather` 1.0.0, enabled with its grant. */
   helloInstalled?: boolean
   /** The state `acme.hello-weather` is installed in (default `enabled`). */
@@ -405,8 +412,13 @@ export function createFakePluginClient(options: FakeOptions = {}): FakePluginCli
     })
   }
 
+  const bundled = new Map<string, BundledPlugin>(
+    (options.bundled ?? []).map((b) => [b.id, structuredClone(b)]),
+  )
   const version = (id: string, v: string) => {
-    const found = available.find((p) => p.id === id)?.versions.find((x) => x.version === v)
+    const found = (available.find((p) => p.id === id) ?? bundled.get(id)?.listing)?.versions.find(
+      (x) => x.version === v,
+    )
     if (!found) refuse("unknownPlugin", `the registry offers no ${id} ${v}`)
     return found
   }
@@ -468,7 +480,7 @@ export function createFakePluginClient(options: FakeOptions = {}): FakePluginCli
     }
   }
   const summary = (p: Installed): PluginSummary => {
-    const plugin = available.find((a) => a.id === p.id)
+    const plugin = available.find((a) => a.id === p.id) ?? bundled.get(p.id)?.listing
     const definitions = pluginDefinitions(p.id)
     const runnable = p.state === "enabled"
     const reason = runnable ? {} : { unavailableReason: `the plugin is ${p.state}` }
@@ -711,7 +723,10 @@ export function createFakePluginClient(options: FakeOptions = {}): FakePluginCli
     getRuntime: vi.fn(() =>
       options.runtimeError
         ? Promise.reject(new PluginError(options.runtimeError.reason, options.runtimeError.message))
-        : Promise.resolve(options.runtime ?? readyRuntime()),
+        : Promise.resolve(
+            options.runtime ??
+              readyRuntime(options.bundled ? { features: [BUNDLED_CATALOG_FEATURE] } : {}),
+          ),
     ),
     listPlugins: vi.fn(() => Promise.resolve([...installed.values()].map(summary))),
     getPlugin: vi.fn((id: string) => Promise.resolve().then(() => details(get(id)))),
@@ -873,6 +888,41 @@ export function createFakePluginClient(options: FakeOptions = {}): FakePluginCli
           grants: new Map(),
         }
         for (const g of declared(p)) p.grants.set(g.key, "granted")
+        installed.set(id, p)
+        remember(p)
+        return details(p)
+      }),
+    ),
+    listBundledPlugins: vi.fn(() =>
+      Promise.resolve(
+        [...bundled.values()].map((b): BundledPlugin => {
+          const p = installed.get(b.id)
+          if (!p) return b
+          const rest: BundledPlugin = { ...b }
+          delete rest.installable
+          return {
+            ...rest,
+            status: p.state === "enabled" ? "enabled" : "disabled",
+            installedVersion: p.version,
+          }
+        }),
+      ),
+    ),
+    // DeckPilot's own copy, installed disabled with its low-tier grants;
+    // the rest waits for the user's consent, as in the agent.
+    installBundledPlugin: vi.fn((id: string) =>
+      Promise.resolve().then(() => {
+        if (installed.has(id)) refuse("alreadyInstalled", `${id} is already installed`)
+        const b = bundled.get(id) ?? refuse("notBundled", `${id} is not bundled with DeckPilot`)
+        if (!b.installable) refuse("invalidState", `${id} cannot be installed: ${b.reason ?? ""}`)
+        const p: Installed = {
+          id,
+          version: b.version,
+          state: "disabled",
+          origin: { type: "bundled" },
+          grants: new Map(),
+        }
+        for (const g of declared(p)) if (g.tier === "low") p.grants.set(g.key, "granted")
         installed.set(id, p)
         remember(p)
         return details(p)

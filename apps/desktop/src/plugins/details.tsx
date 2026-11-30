@@ -157,7 +157,13 @@ export function PluginDetailsView({
           ? t("marketplace:details.needsDeckPilot", { range: shown.deckpilot })
           : t("marketplace:details.noVersion")
         : state.kind === "bundled"
-          ? t("marketplace:details.bundledOnly")
+          ? state.installable
+            ? t("marketplace:details.bundledInstallable")
+            : state.status === "migrationPending"
+              ? t("marketplace:details.bundledMigrationPending")
+              : state.status === "incompatible" && state.reason
+                ? t("marketplace:details.bundledIncompatible", { reason: state.reason })
+                : t("marketplace:details.bundledOnly")
           : state.kind === "withdrawn"
             ? t("marketplace:details.withdrawnShort")
             : null
