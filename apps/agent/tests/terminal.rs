@@ -659,6 +659,40 @@ async fn sequences_that_reach_outside_the_terminal_are_removed() {
     }
 }
 
+/// A program that beeps (BEL) neither freezes its session nor loses the
+/// text around the bell; the bell itself is passed on to the widget.
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bell_neither_freezes_the_session_nor_loses_text() {
+    let (_dir, agent) = agent().await;
+    let mut client = agent.client().await;
+    let cases = [
+        (
+            "PowerShell",
+            powershell("[Console]::Out.Write('x' + [char]7 + 'y'); [Console]::Out.WriteLine('')"),
+        ),
+        ("cmd", shell("", "echo x\u{7}y")),
+    ];
+    for (name, program) in cases {
+        let session = start(&mut client, program).await;
+        attach(&mut client, session.id).await;
+        let mut seen = Seen::default();
+        let exit = until_exit(&mut client, session.id, &mut seen).await;
+        assert_eq!(exit.code, Some(0), "{name}");
+        let without_bell: Vec<u8> = seen.bytes.iter().copied().filter(|&b| b != 7).collect();
+        assert!(
+            plain(&without_bell).contains("xy"),
+            "{name}: {:?}",
+            String::from_utf8_lossy(&seen.bytes)
+        );
+        assert!(
+            seen.bytes.contains(&7),
+            "{name}: the bell was not passed on: {:?}",
+            String::from_utf8_lossy(&seen.bytes)
+        );
+    }
+}
+
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn secure_input_reaches_the_program_and_never_the_scrollback() {
