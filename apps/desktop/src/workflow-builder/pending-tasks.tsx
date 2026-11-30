@@ -271,7 +271,9 @@ function InteractionForm({
                     }}
                   />
                   <span>{item.label}</span>
-                  {!item.required && (
+                  {/* "Optional" means something only when the required
+                      items complete the checklist. */}
+                  {!item.required && interaction.completion.type === "allRequired" && (
                     <span className="text-xs text-muted-foreground">
                       {t("workflows:pending.optional")}
                     </span>

@@ -574,15 +574,18 @@ function ChecklistEditor(props: InspectorProps) {
               </Button>
             </div>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
-              <label className="flex items-center gap-1.5">
-                <Checkbox
-                  checked={item.optional === true}
-                  onCheckedChange={(checked) => {
-                    setItem(index, { optional: checked === true || undefined })
-                  }}
-                />
-                {t("workflows:interactive.checklist.optional")}
-              </label>
+              {/* Only "every required item" reads it. */}
+              {completion.type === "allRequired" && (
+                <label className="flex items-center gap-1.5">
+                  <Checkbox
+                    checked={item.optional === true}
+                    onCheckedChange={(checked) => {
+                      setItem(index, { optional: checked === true || undefined })
+                    }}
+                  />
+                  {t("workflows:interactive.checklist.optional")}
+                </label>
+              )}
               <label className="flex items-center gap-1.5">
                 <Checkbox
                   checked={item.condition !== undefined}

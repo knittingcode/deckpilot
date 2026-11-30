@@ -124,6 +124,20 @@ describe("Pending tasks", () => {
     expect(checklistComplete(done.items, { type: "atLeast", count: 4 })).toBe(false)
   })
 
+  it("labels items optional only when the required ones complete the checklist", () => {
+    const items = [
+      { key: "a", label: "A", required: true },
+      { key: "b", label: "B", required: false },
+    ]
+    const optional = { ...checklist, items }
+    renderWithApp(<PendingTasks runs={[run([optional])]} reload={vi.fn()} />)
+    expect(screen.getByText("optional")).toBeInTheDocument()
+    cleanup()
+    const atLeast = { ...optional, completion: { type: "atLeast" as const, count: 1 } }
+    renderWithApp(<PendingTasks runs={[run([atLeast])]} reload={vi.fn()} />)
+    expect(screen.queryByText("optional")).not.toBeInTheDocument()
+  })
+
   it("is offered on the Workflows page with the number of paused runs", async () => {
     api.listPendingInteractions.mockResolvedValue([run([attended])])
     const { titlebar } = renderWithApp(<PendingTasksEntry />, { agent: supported })
