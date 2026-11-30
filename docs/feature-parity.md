@@ -502,9 +502,11 @@ Crate choice and licence review happen in that pull request. Candidates
 must be MIT, Apache-2.0, BSD or Zlib, maintained, and build on the three
 CI platforms without system packages the CI images lack. The workspace
 forbids `unsafe` in its own code, so the platform calls come from a
-dependency. The repository has no automated licence check today (no
-`cargo-deny` or similar); the review is by hand and recorded in the pull
-request.
+dependency. CI checks every dependency's licence against the allow list in
+`deny.toml` (`cargo deny check licenses` in the Dependency licenses job;
+the desktop app's production npm packages in the Frontend job,
+`tools/ci/check-js-licenses.py`); maintenance and platform support are
+still reviewed by hand and recorded in the pull request.
 
 ### 5.11 Device actions
 

@@ -1,7 +1,8 @@
-# cargo-deny policy for this workspace's Cargo.lock: RustSec advisories only
-# (the Advisories workflow, .github/workflows/advisories.yml). The plugin
-# runtime workspace has its own, plugins/runtime/deny.toml, with the same
-# rules and no ignores.
+# cargo-deny policy for this workspace's Cargo.lock (the Advisories
+# workflow, .github/workflows/advisories.yml, and the Dependency licenses
+# job of CI, .github/workflows/ci.yml): RustSec advisories and license
+# compatibility. The plugin runtime workspace has its own,
+# plugins/runtime/deny.toml, with the same rules and no advisory ignores.
 #
 # Every advisory fails the check, unmaintained and unsound notices included,
 # unless it is ignored below. An ignore is only for an advisory with no
@@ -21,4 +22,40 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "zvariant 5 is unmaintained as a standalone crate (merged into zbus 6; no known vulnerability); it comes with zbus 5 (deckpilot-presence, secret-service for the Linux keystore). Moves with zbus 6. Review by 2027-02-01." },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names is unmaintained (merged into zbus 6; no known vulnerability); comes with zbus 5. Moves with zbus 6. Review by 2027-02-01." },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive is unmaintained (merged into zbus 6; no known vulnerability); comes with zbus 5. Moves with zbus 6. Review by 2027-02-01." },
+]
+
+# Licenses a dependency may be used under: DeckPilot is Apache-2.0 and ships
+# its dependencies in the application, so only permissive licenses and
+# file-level copyleft (MPL-2.0: the MPL files stay under MPL and their
+# source is the published crate) are allowed. A crate offering a choice
+# (`A OR B`) passes with one allowed license. Everything else fails,
+# strong copyleft (GPL, AGPL, LGPL) and non-commercial or unlicensed crates
+# included. tools/ci/check-js-licenses.py applies this same list to the
+# desktop app's production npm packages. Add a license only after checking
+# that it is compatible with distributing DeckPilot under Apache-2.0; a
+# license needed by one crate only goes into `exceptions`, with its reason.
+[licenses]
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "CC0-1.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.93
+exceptions = [
+    # SQLCipher bundles SQLite (public domain, "blessing") and a WTFPL file;
+    # both permit any use. Only this crate.
+    { crate = "sqlcipher-src", allow = ["blessing", "WTFPL"] },
+    # The Mozilla CA root certificates as data (CDLA-Permissive-2.0: use and
+    # redistribution without conditions on the software that uses them).
+    { crate = "webpki-root-certs", allow = ["CDLA-Permissive-2.0"] },
 ]
