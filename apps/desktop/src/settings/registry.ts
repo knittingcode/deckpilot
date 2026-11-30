@@ -23,6 +23,7 @@ import { lazy } from "react"
 import { type TranslationKey, i18n } from "@/i18n"
 import type { ModuleInfo } from "@/lib/types"
 import { moduleSettingsPages } from "@/modules"
+import { connectionsAvailable } from "@/plugins/connections/availability"
 
 type View = React.LazyExoticComponent<() => React.JSX.Element>
 
@@ -239,9 +240,10 @@ const CORE_PAGES: PageDefinition[] = [
       import("./pages/permissions").then((m) => ({ default: m.PermissionsSettings })),
     ),
   },
-  // Builds with plugins only: the servers plugins connect to (plugin API
-  // 1.14), loaded only when the page opens.
-  ...(import.meta.env.VITE_DECKPILOT_PLUGINS === "1"
+  // Builds with connections only (plugin API 1.14, not active in any
+  // released agent yet): the servers plugins connect to, loaded only when
+  // the page opens.
+  ...(connectionsAvailable()
     ? [
         {
           id: "connections",

@@ -7,6 +7,13 @@ interface ImportMetaEnv {
    */
   readonly VITE_DECKPILOT_PLUGINS?: string
   /**
+   * "1" (with VITE_DECKPILOT_PLUGINS=1) builds the connections UI in:
+   * Settings › Connections and "Link remote…". It needs plugin API 1.14,
+   * which no released agent provides yet; unset in release builds
+   * (src/plugins/connections/availability.ts).
+   */
+  readonly VITE_DECKPILOT_CONNECTIONS?: string
+  /**
    * Development only: the Marketplace's storefront from a fixture instead of
    * the agent: `default`, `empty`, `hostile` or the path of a JSON fixture
    * (src/plugins/storefront/dev-fixture.ts).
