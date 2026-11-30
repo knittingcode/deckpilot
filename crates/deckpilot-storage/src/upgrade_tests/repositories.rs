@@ -72,6 +72,7 @@ fn repository_columns(connection: &Connection) -> Vec<(String, String, Option<St
 }
 
 #[test]
+#[allow(clippy::too_many_lines)] // One upgrade, every table checked.
 fn released_stores_get_the_repository_of_their_role_and_nothing_else_changes() {
     for fixture in RELEASED {
         let copy = copy(fixture);

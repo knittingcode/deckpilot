@@ -290,7 +290,7 @@ mod tests {
             store.waiting_run(first.execution).unwrap().as_ref(),
             Some(&first)
         );
-        assert!(store.due_waiting_runs(4_999).unwrap().is_empty());
+        assert_eq!(store.due_waiting_runs(4_999).unwrap(), Vec::new());
         assert_eq!(store.due_waiting_runs(5_000).unwrap().len(), 1);
 
         // A run that was continuing when the agent stopped goes back to
@@ -322,6 +322,6 @@ mod tests {
         assert!(store.delete_waiting_run(first.execution).unwrap());
         assert!(!store.delete_waiting_run(first.execution).unwrap());
         store.delete_profile(profile.id).unwrap();
-        assert!(store.waiting_runs(profile.id).unwrap().is_empty());
+        assert_eq!(store.waiting_runs(profile.id).unwrap(), Vec::new());
     }
 }
