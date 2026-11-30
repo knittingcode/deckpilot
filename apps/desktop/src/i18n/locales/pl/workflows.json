@@ -947,5 +947,19 @@
     "clearWorkSession_other": "Wyczyść też te ustawienia sesji pracy ({{count}})",
     "workSessionHint": "Wymagane, aby go usunąć: przepływ rozpoczęcia lub weryfikacji sesji pracy nigdy nie jest usuwany bez Twojej zgody. Po wyczyszczeniu sesje zaczynają się lub kończą bez niego.",
     "workSessionRequired": "Ustawienia sesji pracy używają tego przepływu pracy. Zaznacz „Wyczyść też”, aby go usunąć."
+  },
+  "problems": {
+    "count_one": "{{count}} problem",
+    "count_few": "{{count}} problemy",
+    "count_many": "{{count}} problemów",
+    "count_other": "{{count}} problemu",
+    "list": "Problemy w tym przepływie pracy",
+    "edge": {
+      "missingNode": "To połączenie prowadzi do węzła, którego już nie ma",
+      "intoStart": "Do węzła startowego nie można niczego połączyć",
+      "oneTarget": "To wyjście jest już połączone z innym węzłem; rozgałęź za pomocą węzła Równolegle lub Warunek",
+      "oneIncoming": "Ten węzeł ma już połączenie przychodzące; kilka może mieć tylko węzeł Złączenie",
+      "cycle": "To połączenie tworzy cykl; do powtarzania użyj węzła Pętla"
+    }
   }
 }
