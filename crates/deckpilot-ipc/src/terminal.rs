@@ -107,6 +107,9 @@ pub mod reason {
     pub const ECHO_ON: &str = "terminal.echoOn";
     /// Only the configuration app uses terminal sessions.
     pub const DESKTOP_ONLY: &str = "terminal.desktopOnly";
+    /// Terminal sessions are not available on this system (Windows, for
+    /// now).
+    pub const UNAVAILABLE: &str = "terminal.unavailable";
 }
 
 /// What `resolveTerminalProgram` answers.

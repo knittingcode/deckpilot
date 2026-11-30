@@ -25,7 +25,7 @@ use deckpilot_core::graph::{ActionEffect, NodeSpec, OutputSpec, ValueKind};
 use deckpilot_core::terminal::TerminalRun;
 use deckpilot_core::{
     ActionHandler, ActionParameters, ActionResult, ActionType, ActionTypeId, Capability,
-    ExecutionContext, FeatureModule, ModuleId, ModuleManifest, ParameterKind, ParameterSpec,
+    ExecutionContext, FeatureModule, ModuleId, ModuleManifest, Os, ParameterKind, ParameterSpec,
     ParameterValue, Portability, ResourceKind, SettingScope,
 };
 use deckpilot_module_system::support;
@@ -83,7 +83,9 @@ impl TerminalModule {
                               answer in DeckPilot. Not usable yet: the view that shows \
                               sessions comes in a later version."
                     .into(),
-                platforms: Vec::new(),
+                // Not on Windows yet: the agent's ConPTY sessions do not
+                // work there (docs/terminal.md).
+                platforms: vec![Os::MacOs, Os::Linux],
                 pages: Vec::new(),
                 capabilities: vec![Capability::MachineResources, Capability::ProcessExecution],
                 config: vec![

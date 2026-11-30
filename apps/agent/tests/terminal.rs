@@ -6,6 +6,10 @@
 //! Every wait is for something the program printed or for its exit, never
 //! for a time to pass.
 
+// Not on Windows yet: the agent refuses terminal sessions there
+// (`terminal_windows.rs`, docs/terminal.md).
+#![cfg(not(windows))]
+
 mod support;
 
 use std::collections::BTreeMap;

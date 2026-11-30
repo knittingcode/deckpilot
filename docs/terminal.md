@@ -13,6 +13,15 @@ session and sends what the user types, is the next step; until it ships the
 nothing would show a session its action starts. Plugins cannot start
 sessions (see [Not yet](#not-yet)).
 
+**Not available on Windows yet.** The ConPTY path is in the tree and
+compiled, but in its first CI run no session produced output or an exit,
+so the agent refuses every start on Windows (`terminal.unavailable`,
+"terminal sessions are not available on Windows yet", from the app and
+from `terminal.run`) and the `terminal` module declares macOS and Linux
+only, so the app shows it as unavailable there. What follows about
+Windows (ConPTY, the job object, `taskkill`) describes that code, not a
+supported feature.
+
 ## Sessions belong to the agent
 
 A session is a program the agent started in a pseudo terminal: a PTY on
@@ -208,7 +217,7 @@ Refusals carry a reason: `terminal.notFound`, `terminal.ended`,
 `terminal.running`, `terminal.limit`, `terminal.programNotFound`,
 `terminal.notAllowed`, `terminal.denied`, `terminal.echoUnknown`,
 `terminal.invalidCwd`, `terminal.invalidEnv`, `terminal.spawnFailed`,
-`terminal.echoOn`, `terminal.desktopOnly`.
+`terminal.echoOn`, `terminal.desktopOnly`, `terminal.unavailable`.
 
 A client of protocol 22 or older never sends these requests (refused
 locally, and by the agent from such a connection) and receives neither the

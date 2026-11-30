@@ -314,7 +314,9 @@ a reference, now parses as a member reference and resolves as unknown. No
 database, document or export change.
 
 IPC protocol 23 (after 0.16.0): interactive terminal sessions
-(capability `terminal`, [terminal.md](terminal.md)): `startTerminal`,
+(capability `terminal`, [terminal.md](terminal.md); macOS and Linux only
+for now: on Windows the agent refuses every start with
+`terminal.unavailable` and the `terminal` module is unsupported): `startTerminal`,
 `listTerminals`, `attachTerminal`, `detachTerminal`, `terminalInput`,
 `terminalSecureInput`, `resizeTerminal`, `interruptTerminal`,
 `terminateTerminal`, `closeTerminal` and `resolveTerminalProgram`, the

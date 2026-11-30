@@ -438,6 +438,15 @@ impl Terminals {
         start: &TerminalStart,
         origin: TerminalOrigin,
     ) -> Result<TerminalSession, IpcError> {
+        // The ConPTY path does not work yet (no output, no exit in CI): it
+        // stays compiled, and nothing starts on Windows until it does.
+        if cfg!(windows) {
+            return Err(refused(
+                ErrorCode::Unsupported,
+                reason::UNAVAILABLE,
+                "terminal sessions are not available on Windows yet",
+            ));
+        }
         start
             .validate()
             .map_err(|message| IpcError::new(ErrorCode::InvalidRequest, message))?;
