@@ -39,8 +39,8 @@
       "failed": "Żądanie się nie powiodło"
     },
     "hint": {
-      "agentNotRunning": "Uruchom agenta w Ustawienia › Agent w tle, a następnie spróbuj ponownie.",
-      "agentTooOld": "Uruchom ponownie agenta w Ustawienia › Agent w tle, aby działał agent z tego wydania.",
+      "agentNotRunning": "Uruchom agenta w Ustawieniach › Agent w tle, a następnie spróbuj ponownie.",
+      "agentTooOld": "Uruchom ponownie agenta w Ustawieniach › Agent w tle, aby działał agent z tego wydania.",
       "pluginsUnavailable": "Wtyczki wymagają agenta zbudowanego z funkcją `plugins` i uruchomionego bez --disable-plugins.",
       "platformUnsupported": "Wtyczki można tu instalować i przeglądać, ale uruchamiać tylko tam, gdzie piaskownica wtyczek jest zweryfikowana: w systemach macOS, Linux i Windows.",
       "locked": "Odblokuj DeckPilot, a następnie spróbuj ponownie.",
@@ -484,6 +484,37 @@
       "detected": "W folderze repozytorium",
       "findOn": "Znajdź {{remote}} w połączeniu {{connection}}",
       "notFoundOn": "Nie znaleziono {{remote}} w połączeniu {{connection}}. Wyszukaj je poniżej."
+    },
+    "legacy": {
+      "title": "Stare wtyczki GitHub i GitLab",
+      "intro": "Użyj serwera starej wtyczki jako połączenia Git Providers. Stara wtyczka zostaje bez zmian, a jej klawisze nadal na niej działają.",
+      "ownServer": "Twój serwer {{host}}",
+      "timeLimitShort": "limit czasu {{seconds}} s",
+      "existing": "W Git Providers jako {{name}}",
+      "import": "Importuj…",
+      "importFor": "Importuj serwer wtyczki {{name}}",
+      "dialogTitle": "Import serwera wtyczki {{name}}",
+      "dialogDescription": "Git Providers otrzyma połączenie tylko do odczytu z tym samym serwerem. Nic nie jest zapisywane, dopóki nie zaimportujesz.",
+      "server": "Serwer",
+      "timeLimit": "Limit czasu",
+      "timeLimitKept": "{{seconds}} s, przejęty ze starej wtyczki",
+      "access": "Dostęp",
+      "consentServer": "Zezwól Git Providers na łączenie się z {{host}}",
+      "consentServerHint": "Twój własny serwer: Git Providers wysyła tam żądania i, jeśli go skopiujesz, token, i nigdzie indziej.",
+      "consentPrivate": "{{host}} jest w mojej sieci firmowej lub domowej; zezwól Git Providers na dostęp do niej",
+      "copyToken": "Skopiuj też zapisany token",
+      "copyTokenHint": "Token jest kopiowany wewnątrz agenta DeckPilot w tle; nigdy nie jest pokazywany, wysyłany do tego okna ani przekazywany wtyczce. Bez niego dodaj token do połączenia później.",
+      "tokenNotAllowed": "Token starej wtyczki nigdy nie był dozwolony dla tego serwera, więc nie zostanie skopiowany. Dodaj token do połączenia później.",
+      "noToken": "Stara wtyczka nie ma zapisanego tokenu. Dodaj token do połączenia później.",
+      "blockedPrivateNetwork": "{{host}} jest w sieci prywatnej, do której stara wtyczka nigdy nie miała zgody. Dodaj go przez Dodaj połączenie, gdzie zostaniesz o to zapytany.",
+      "blockedTimeLimit": "Ta wersja Git Providers nie może zachować limitu czasu starej wtyczki ({{seconds}} s). Najpierw zaktualizuj Git Providers.",
+      "oldKept": "Stara wtyczka zachowuje swoje ustawienia i token; jej klawisze i przepływy pracy nadal na niej działają.",
+      "confirm": "Importuj",
+      "done": "Zaimportowano jako {{name}}",
+      "resultTitle": "Zaimportowano jako {{name}}",
+      "resultWithToken": "Połączenie ma token starej wtyczki. Przetestuj je, aby sprawdzić, czy działa.",
+      "resultWithoutToken": "Połączenie nie ma jeszcze tokenu: użyj Zmień token, aby go dodać, a potem je przetestuj.",
+      "resultTimeLimit": "Jego akcje przeniesione ze starej wtyczki zachowują limit czasu {{seconds}} s."
     }
   }
 }

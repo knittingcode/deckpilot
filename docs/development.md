@@ -247,7 +247,11 @@ when they are missing.
 
 The required checks (Frontend, Storage with SQLCipher, Rust on ubuntu, macos
 and windows, Updater signing keys match) run on every pull request; none of
-them uses a secret. The Developer ID check needs the release environment
+them uses a secret. Dependency licenses runs on every pull request too:
+`cargo deny check licenses` for both Rust lock files against the allow list
+of `deny.toml` and `plugins/runtime/deny.toml`. The Frontend check applies
+the same list to the desktop app's production npm packages
+(`tools/ci/check-js-licenses.py`, from `pnpm licenses list --prod`). The Developer ID check needs the release environment
 and runs only on a release tag ([releasing.md](releasing.md#checking-the-signing-configuration)). The heavier optional jobs run on every push to `main`,
 but on a pull request only when it changes files they depend on; otherwise
 they report as skipped:

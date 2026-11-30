@@ -46,7 +46,78 @@ Status:
   entries, one per script, each placing an action that names the script
   by id;
 - next: running from the page (it needs the bundled plugin), the agent's
-  `PLUGIN_API` 1.13 and the bundled plugin (P8).
+  `PLUGIN_API` 1.13 and the bundled plugin (P8). What that still needs
+  is listed under [Raising the host to 1.13](#raising-the-host-to-plugin-api-113-what-remains).
+
+## Raising the host to plugin API 1.13: what remains
+
+Recorded 2026-11-30, against DeckPilot `main` and deckpilot-plugins
+`e6ef152`. Levels are raised one at a time, so 1.12 (Projects, #557)
+goes first. `PLUGIN_API` moves to 1.13 only when every item below is
+done. The terminal lane's later integration of Scripts with terminal
+sessions is a separate seam and is not part of this list.
+
+1. **The plugin's manifest must validate here (release blocker).**
+   deckpilot-plugins `official/scripts/manifest.json` declares
+   `"contexts": []` on the `check` action. This host refuses an empty
+   list (`contributes.actions[1].contexts`: "declare at least one
+   context, or leave the field out for all five";
+   [action-contexts.md](action-contexts.md#plugin-actions)), and so does
+   the schema. This repository's copy,
+   `crates/deckpilot-plugin-manifest/tests/fixtures/scripts-manifest.json`,
+   leaves the field out, so the host's tests pass on a manifest the
+   plugin does not ship. This needs a decision, then the plugin's fix,
+   then a fixture that is the plugin's manifest byte for byte. The
+   options:
+   - `check` keeps all five contexts, so it can be placed as "Check
+     script";
+   - it names the contexts where it makes sense (`workflow`);
+   - it is hidden from the Action Library (`deprecated`, until plugin
+     API 1.14's `internal`).
+2. **The supply-chain finding.** deckpilot-plugins #111 (independent
+   review) found one MEDIUM issue: the vendored QuickJS-NG predates
+   upstream memory-safety fixes. Move to `rquickjs` 0.15.0 and repeat the
+   checks before the release.
+3. **The privileged policy entry** for `deckpilot.scripts` 0.1.0, in the
+   per-version format of #557, with its reviewed files. The entry admits
+   exactly these permissions:
+   - `{"kind": "scripts", "fs": true, "process": true, "shell": true}`
+   - `{"kind": "hostViews"}`
+
+   with the manifest's justifications. Its constructs, as
+   `Manifest::privileged_usages` names them, are exactly:
+   - `permissions[0]` (the `scripts` permission);
+   - `permissions[1]` (`hostViews`);
+   - `contributes.actions[0].parameters[0].kind` (`{"type": "script"}`);
+   - `contributes.views[0].kind` (`scripts`, context `profile`);
+   - `runtime.limits` (`{"continuousMs": 2000}`);
+   - `runtime.hostCalls` (`4096`).
+
+   On the plugin's side, `official/reviewed-sources.json` and the
+   reviewed bytes of the C code: the `rquickjs*` crate checksums and
+   `libc.a`'s sha256. The `scripts` permission is high tier, so the
+   entry needs the independent security review's sign-off.
+4. **The contract and the bundle (P8).** A
+   `plugins/first-party/contracts/deckpilot.scripts/manifest.json` at
+   the pin, the `bundled.json` entry and the released pins after the
+   plugin's release, and the shared request fixture kept byte-identical.
+   It is byte-identical today:
+   `plugins/runtime/crates/abi/tests/fixtures/script-requests.json`
+   equals the plugin's copy.
+5. **Compatibility tests**, as #557 has them for 1.12, with the test-only
+   `DECKPILOT_TEST_PLUGIN_API=1.13` (feature `test-hooks`). Against the
+   real agent and host:
+   - Scripts 0.1.0, staged as reviewed, installs and enables at 1.13.
+   - A trusted script run from a key reads inside its grant and is
+     refused outside it.
+   - An allow-listed program runs, and anything else is refused.
+   - A confirmation round, Stop and the time limit end the run as this
+     page says, and the call and poll budgets hold.
+   - An untrusted script is refused.
+   - An agent of 1.12 reports the copy `incompatible` and does not seed
+     it.
+6. **The app:** running a script from the Scripts page (P7, it needs
+   the bundled plugin).
 
 ## Operations
 

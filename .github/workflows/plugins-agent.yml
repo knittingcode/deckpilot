@@ -244,6 +244,12 @@ jobs:
       # fake `git` is a shell script: Unix only).
       - name: Git, Projects and Workspace cut-over end to end
         run: cargo test -p deckpilot-agent --features plugins --test plugins_cutover_git --test plugins_cutover_projects --test plugins_cutover_workspace --locked -- --nocapture
+      # The bundled catalog: Projects (class `migration`) listed as
+      # available on a fresh data directory, installed on the user's
+      # request, and a migration that becomes eligible later keeping the
+      # user's copy, grants and disable.
+      - name: Bundled catalog end to end
+        run: cargo test -p deckpilot-agent --features plugins --test plugins_bundled_catalog --locked -- --nocapture
       # deckpilot.notifications, the first default-class plugin: parity
       # with the built-in through the real agent, first launch on a fresh
       # data directory, the user's uninstall and disable across restarts

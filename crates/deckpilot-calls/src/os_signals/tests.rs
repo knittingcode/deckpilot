@@ -430,3 +430,175 @@ fn a_reconnect_does_not_carry_an_old_failure() {
         "reported once"
     );
 }
+
+// ------------------------------------------------ the microphone of any app
+
+/// Signals of a source that sees only whether some app records.
+fn microphone(in_use: Tri) -> Signals {
+    Signals {
+        microphone_in_use: in_use,
+        ..Signals::default()
+    }
+}
+
+fn setup_microphone(samples: Vec<Result<Signals, SourceError>>) -> (OsSignalsProvider, Engine) {
+    let mut provider =
+        OsSignalsProvider::microphone(Box::new(Replay::new(Platform::MacOs, samples)));
+    let discovery = provider.discover(Instant::ZERO);
+    assert_eq!(discovery.availability, Availability::Available);
+    let mut engine = Engine::default();
+    engine.add_provider(provider.id(), consent(), discovery.capabilities);
+    provider
+        .connect(&ProviderCx {
+            consent: consent(),
+            session: ProviderSession(1),
+        })
+        .unwrap();
+    (provider, engine)
+}
+
+#[test]
+fn a_stream_capturing_an_outputs_monitor_is_no_microphone() {
+    let dump = |sink: &str| {
+        format!(
+            r#"[{{"type": "PipeWire:Interface:Node", "info": {{"state": "running",
+            "props": {{"media.class": "Stream/Input/Audio",
+            "application.process.binary": "obs"{sink}}}}}}}]"#
+        )
+    };
+    assert_eq!(
+        parse_pw_dump(&dump("")).unwrap().microphone_in_use,
+        Tri::Known(true)
+    );
+    for sink in [
+        r#", "stream.capture.sink": true"#,
+        r#", "stream.capture.sink": "true""#,
+    ] {
+        assert_eq!(
+            parse_pw_dump(&dump(sink)).unwrap().microphone_in_use,
+            Tri::Known(false),
+            "{sink}"
+        );
+    }
+}
+
+#[test]
+fn the_parsers_say_whether_any_app_records() {
+    assert_eq!(
+        parse_pw_dump(PW_DUMP).unwrap().microphone_in_use,
+        Tri::Known(true),
+        "chromium records"
+    );
+    let other = parse_wasapi_sessions(WASAPI_OTHER).unwrap();
+    assert_eq!(
+        other.microphone_in_use,
+        Tri::Known(other.captures.iter().any(|c| c.active))
+    );
+    assert_eq!(
+        parse_core_audio(CORE_AUDIO_TEAMS)
+            .unwrap()
+            .microphone_in_use,
+        Tri::Known(true)
+    );
+    // Teams idle, but Zoom records: the microphone is in use.
+    assert_eq!(
+        parse_core_audio(CORE_AUDIO_IDLE).unwrap().microphone_in_use,
+        Tri::Known(true)
+    );
+    let nobody =
+        parse_core_audio(r#"{"processes": [{"executable": "Music", "isRunningInput": false}]}"#)
+            .unwrap();
+    assert_eq!(nobody.microphone_in_use, Tri::Known(false));
+}
+
+#[test]
+fn the_microphone_watch_detects_a_meeting_only() {
+    let set = microphone_capabilities();
+    for capability in Capability::ALL {
+        let support = set.get(capability);
+        if capability == Capability::DetectMeeting {
+            assert_eq!(support, Support::Inferred);
+        } else {
+            assert_eq!(
+                support,
+                Support::Unsupported {
+                    reason: UnsupportedReason::ProviderHasNoApi
+                },
+                "{capability:?}"
+            );
+        }
+    }
+    let (mut provider, _) = setup_microphone(Vec::new());
+    assert_eq!(
+        provider.command(
+            CallCommand {
+                key: CallKey::new("os-signals:microphone").unwrap(),
+                action: crate::provider::CallAction::End,
+            },
+            CommandToken {
+                session: ProviderSession(1),
+                serial: 1,
+            },
+        ),
+        Err(CommandRefusal::Unsupported(
+            UnsupportedReason::ProviderHasNoApi
+        ))
+    );
+}
+
+#[test]
+fn a_microphone_in_use_is_a_meeting_after_2_s_and_ends_8_s_after_it_is_free() {
+    let mut samples = vec![Ok(microphone(Tri::Known(true))); 5];
+    // A 3 s gap (another headset) does not end it.
+    samples.extend(vec![Ok(microphone(Tri::Known(false))); 3]);
+    samples.extend(vec![Ok(microphone(Tri::Known(true))); 4]);
+    samples.extend(vec![Ok(microphone(Tri::Known(false))); 14]);
+    let (mut provider, mut engine) = setup_microphone(samples);
+    run(&mut provider, &mut engine, 0..2);
+    assert_eq!(engine.snapshot().state, CallState::Idle, "not before 2 s");
+    run(&mut provider, &mut engine, 2..5);
+    let snapshot = engine.snapshot();
+    assert_eq!(snapshot.state, CallState::Active);
+    assert_eq!(
+        snapshot.mic_muted,
+        Tri::Unknown,
+        "in use is not 'not muted'"
+    );
+    assert_eq!(snapshot.camera_on, Tri::Unknown);
+    assert_eq!(snapshot.title, None);
+    run(&mut provider, &mut engine, 5..12);
+    assert_eq!(
+        engine.snapshot().state,
+        CallState::Active,
+        "the gap is bridged"
+    );
+    run(&mut provider, &mut engine, 12..19);
+    assert_eq!(engine.snapshot().state, CallState::Active, "not before 8 s");
+    run(&mut provider, &mut engine, 19..26);
+    assert!(!engine.snapshot().state.is_live());
+}
+
+#[test]
+fn an_unknown_microphone_state_is_never_taken_for_free() {
+    // In use, then a source that cannot tell: the meeting is unknown and
+    // then lost (`ended: lost`), never ended as if the microphone were
+    // free.
+    let mut samples = vec![Ok(microphone(Tri::Known(true))); 4];
+    samples.extend(vec![Ok(microphone(Tri::Unknown)); 30]);
+    let (mut provider, mut engine) = setup_microphone(samples);
+    run(&mut provider, &mut engine, 0..4);
+    assert_eq!(engine.snapshot().state, CallState::Active);
+    run(&mut provider, &mut engine, 4..6);
+    assert_eq!(engine.snapshot().state, CallState::Unknown);
+    run(&mut provider, &mut engine, 6..30);
+    assert!(matches!(
+        engine.snapshot().state,
+        CallState::Ended {
+            cause: crate::snapshot::EndCause::Lost
+        } | CallState::Idle
+    ));
+    // Never in use: nothing is ever detected.
+    let (mut provider, mut engine) = setup_microphone(vec![Ok(microphone(Tri::Unknown)); 10]);
+    run(&mut provider, &mut engine, 0..10);
+    assert_eq!(engine.snapshot().state, CallState::Idle);
+}

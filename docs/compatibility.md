@@ -20,7 +20,7 @@ page says what happens then and how it is tested.
 | Release 0.14.0 | 0.14.0 | 17 | 13 |
 | Release 0.15.0 | 0.15.0 | 17 | 13 |
 | Release 0.16.0 | 0.16.0 | 22 | 16 |
-| Current main | see `Cargo.toml` | 22 | 16 |
+| Current main | see `Cargo.toml` | 23 | 16 |
 
 Besides these, 0.10.0 provides plugin API 1.9 (0.9.0 provides 1.4): the
 permissions `tools`, `resources`, `projectContext` and `hostViews`, an
@@ -69,6 +69,23 @@ agent refuses both upgraded files and changes nothing; the way back to
 installed 0.15.0 `.deb` and AppImage, including the 0.15.0 agent's refusal
 of the upgraded configuration, runs in the *Packaging* workflow
 (`tools/ci/check-upgrade.sh`).
+
+After 0.16.0, without a protocol or schema change: the plugin runtime
+feature `bundledCatalog` (like `storefront`, gated by the feature, not by a
+protocol). `listBundledPlugins` lists every plugin the agent pins with its
+lifecycle state on this computer (`available`, `enabled`, `disabled`,
+`migrationPending`, `incompatible`, `held`; an unknown status of a newer
+agent reads as `unknown`) and its catalog entry from the verified bundled
+manifest; `installBundledPlugin` installs DeckPilot's own copy of a bundled
+plugin that is not installed, of either class, verified against the pins
+compiled into the agent, with the low-tier permissions only. Both are
+protocol 10 requests that the app sends only to an agent listing the
+feature; an older agent never receives them, and the app then lists only
+the bundled plugins that are installed, as before. Nothing an older app or
+agent sends or receives changes; the install uses the store's existing
+install and tombstone records (`plugins.db` schema unchanged), and a
+module migration that becomes eligible later keeps the installed copy
+([module-migration.md §4.3](marketplace/module-migration.md#43-bundled-classes)).
 
 Schema
 14: projects get their repositories (`docs/data-model.md`,
@@ -296,6 +313,30 @@ before; text of 7 to 9 segments under a module or plugin root, which was not
 a reference, now parses as a member reference and resolves as unknown. No
 database, document or export change.
 
+IPC protocol 23 (after 0.16.0): interactive terminal sessions
+(capability `terminal`, [terminal.md](terminal.md); macOS and Linux only
+for now: on Windows the agent refuses every start with
+`terminal.unavailable` and the `terminal` module is unsupported): `startTerminal`,
+`listTerminals`, `attachTerminal`, `detachTerminal`, `terminalInput`,
+`terminalSecureInput`, `resizeTerminal`, `interruptTerminal`,
+`terminateTerminal`, `closeTerminal` and `resolveTerminalProgram`, the
+`terminal` messages an
+attached connection receives (output as base64 chunks of at most 16 KiB,
+then the exit) and the `terminalsChanged` event. Only desktop clients use
+them. A client of protocol 22 or older never sends the requests (refused
+locally, `ClientError::Unsupported`; the agent refuses them from such a
+connection with `unsupported`) and receives neither the messages nor the
+event, so nothing it sees changes; an app of 23 with an older agent shows
+no Terminals. The built-in modules gain `terminal` (action `terminal.run`,
+settings `allowSessions` and `executableAllowList`, machine-specific): an
+older version keeps a
+`terminal.run` key as unavailable (an unknown action type) and an older
+import ignores the module's settings, which are never exported anyway.
+The agent also writes `<log dir>/terminal-audit.jsonl`, which older
+versions do not read. No
+schema, document or export change: sessions live in the agent's memory
+only.
+
 IPC protocol 22 (0.16.0): tray status (capability `trayStatus`,
 DP-TRAY-01). `AgentStatus.tray` says whether the agent's tray icon is
 `shown`, created without a StatusNotifier host on Linux (`noHost`), created
@@ -342,7 +383,14 @@ Also in protocol 20, with the plugin runtime feature `legacyImport`:
 (read-only, `legacy_source` set) and, only with `token`, copies its saved
 token into it inside the agent. It is idempotent and all or nothing, and
 the old plugin's settings, token and consents are kept unchanged; its keys
-and workflows keep running on it.
+and workflows keep running on it. The old plugin's `timeoutSeconds` (20 s
+when never changed) is written into Git Providers' setting for that old
+plugin's legacy actions (`legacyGithubTimeoutSeconds`,
+`legacyGitlabTimeoutSeconds`) in the same transaction, only when the
+connection is created (owner decision A9: never silently 20 s). A time
+limit that cannot be kept (outside the setting's bounds, or not the default
+for a Git Providers without the setting) refuses the import with the
+reason `time-limit` and writes nothing; no other answer changes.
 
 Also in protocol 20, with the plugin runtime feature `repositoryRemotes`:
 `listRepositoryRemotes {profile, project, repository}` answers the git
@@ -411,10 +459,13 @@ broker; the supervisor gives `deckpilot.scripts` its deadline and call
 budget (with the poll budget always beside it) and no other plugin a
 budget. Both schema copies change alike. The agent's `PLUGIN_API` stays
 1.11 (P8 moves it to 1.13), so a `^1.13` plugin is `incompatible` until
-then; a `script` parameter has no core kind yet (P7) and its action
-refuses to load as an action type (`javascript` code is the core's text
-`code` kind). No IPC protocol, database, document or
-export change.
+then. A `script` parameter had no core kind at first; P7 part 4b added
+one (`ParameterKind::Script`, a script id stored as text,
+[scripts-bridge.md](scripts-bridge.md)), so the Scripts plugin's `run`
+action now converts to an action type (`javascript` code is the core's
+text `code` kind). No IPC protocol, database, document or
+export change. What raising `PLUGIN_API` to 1.13 still needs is listed in
+[scripts-bridge.md](scripts-bridge.md#raising-the-host-to-plugin-api-113-what-remains).
 
 The plugin store goes from schema 5 to 6 with the extraction's cut-over
 (`docs/marketplace/module-migration.md` §7 X13): an additive
@@ -576,16 +627,21 @@ was the compatibility baseline that `tools/compat/matrix.sh` built until
 "0.5.0" in this page means that build.
 
 The baseline is now the latest published release, named in
-`tools/release-pipeline/compat-baseline` (currently `v0.15.0`, protocol 17,
-schema 13). The Compatibility workflow, the Release workflow and
+`tools/release-pipeline/compat-baseline` (currently `v0.16.0`, protocol 22,
+schema 16). The Compatibility workflow, the Release workflow and
 `tools/release-readiness/check.sh --with-compat` all read that file, and
 `matrix.sh` reads the old agent's protocol from the tag's
-`PROTOCOL_VERSION` (override with `OLD_PROTOCOL`). After a release is
-published, move the file to its tag. The case "old agent given a database
-of this commit" expects a refusal, so it needs main's schema to be newer
-than the baseline's; right after a release that changed no schema, it
-fails until the next schema change, so move the baseline only once main's
-schema is ahead (or the case is adjusted).
+`PROTOCOL_VERSION` (override with `OLD_PROTOCOL`) and its schema from the
+number of `MIGRATIONS` entries in the tag's
+`crates/deckpilot-storage/src/sqlite.rs` (override with `OLD_SCHEMA`). It
+checks the same count for this commit against what this commit's
+`deckpilot-dev validation schema` reports. After a release is published,
+move the file to its tag. The case "old agent given a database of this
+commit" expects a refusal while main's schema is newer than the baseline's.
+Right after a release that changed no schema, both support the same schema:
+the case then expects the old agent to open the database like its own (there
+is nothing to refuse) and switches back to the refusal by itself with
+main's next schema change. A schema older than the baseline's fails.
 
 ## Protocol negotiation
 
@@ -601,7 +657,9 @@ schema is ahead (or the case is adjusted).
   `workSession` (8), `variableRegistry` (9), `plugins` (10), `keyStates`
   (11), `pluginDialogs` (12), `locale` (13), `simulateInput` (14),
   `restoreBundled` (15), `livePreview` (16), `displayTemplates` and
-  `keyLabels` (17). Agents
+  `keyLabels` (17), `structuredVariables` (18), `calls` (19),
+  `pluginConnections` (20), `deviceStates` (21), `trayStatus` (22),
+  `terminal` (23). Agents
   from protocol 6
   also list them in `welcome`; the client never credits an agent with more
   than its protocol has.
@@ -671,6 +729,7 @@ with schema 7 and have not been recorded again for protocol 9 and schema 9.
 | protocol 18 app or agent with a protocol 19 peer (Calls) | IPC test `a_protocol_18_agent_is_never_asked_about_calls` (`tests/peers.rs`); agent test `a_protocol_18_connection_cannot_ask_about_calls` (`tests/calls.rs`); IPC tests `calls_need_protocol_19`, `calls_requests_refuse_bad_names_and_serials`, `calls_status_and_device_entries_carry_no_private_text`, `back_to_work_is_set_in_range_only` and `a_calls_layout_without_pages_or_back_reads_as_none` | the client does not send `getCallsStatus`, `setCallsOverlay`, `restoreCallsLayout` or `setCallsBackToWork` below protocol 19 and refuses them locally; the agent refuses them from an older connection and sends it no `callsChanged`; the app's Calls settings stay hidden; everything else works as before |
 | protocol 18 app or agent with a protocol 20 peer (plugin connections) | IPC tests `a_protocol_18_agent_is_never_sent_a_connection_or_its_token` (`tests/peers.rs`) and `requests_are_checked_and_never_show_the_token` (`connections.rs`) | the client does not send the connection requests below protocol 20 and refuses them locally, so no token leaves the app; the agent refuses them from an older connection; an older app shows no Connections settings; everything else works as before |
 | protocol 16 app or agent with a protocol 17 peer (variables in key titles, key labels) | IPC test `a_protocol_16_agent_is_never_asked_to_resolve_display_templates` (`tests/peers.rs`) | the client does not send `listDisplayVariables` or `resolveDisplayTemplates` below protocol 17 and refuses them locally; the app shows titles resolved by the core alone; labels travel only as optional fields that an older peer ignores; everything else works as before |
+| protocol 22 app or agent with a protocol 23 peer (terminal sessions) | agent test `only_the_configuration_app_of_protocol_23_uses_terminals` (`tests/terminal.rs`); IPC test `terminal_sessions_need_protocol_23` (`protocol.rs`) | the client does not send the terminal requests below protocol 23 and refuses them locally; the agent refuses them from an older connection and from clients that are not the configuration app; no `terminal` message or `terminalsChanged` reaches an older connection; everything else works as before |
 | agent temporarily unavailable | desktop tests (`stopped` state), connect timeouts (`deckpilot-ipc`) | stopped state; no request hangs |
 | agent restarted during a running workflow | agent test `runs_of_a_stopped_agent_are_recorded_as_interrupted` | run recorded as interrupted; history kept |
 | agent version changed while the app stays open | bridge reconnect (negotiates again); simulated peers per version | covered by the same negotiation; not tested end to end with a running app window |

@@ -351,8 +351,9 @@ message saying so, and writes nothing (`autostart::Strategy`).
 
 ### What uninstalling leaves behind
 
-This is what the packages do today; none of them has uninstall hooks of
-its own.
+This is what the packages do today. Only the Windows NSIS installer has
+an uninstall hook of its own (`packaging/windows/installer-hooks.nsh`), for
+the autostart entry below.
 
 - **User data stays.** No package type removes the data directory:
   - on Linux, `~/.local/share/io.github.knittingcode.deckpilot`;
@@ -364,16 +365,29 @@ its own.
   system's credential store (Keychain, Credential Manager or the Secret
   Service) stays there too. A later installation opens the same
   configuration again.
-- **The autostart entry stays**, if start at login was turned on. It
-  points at an agent that is no longer there:
+- **The Windows NSIS uninstaller removes the autostart entry** of the
+  installation it uninstalls: the `DeckPilot Agent` value under
+  `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run` and
+  its Task Manager flag (`…\Explorer\StartupApproved\Run`), for the user
+  who uninstalls. It removes only an entry that starts that installation's
+  `deckpilot-agent.exe` (quoted or not); an entry of another installation
+  stays. An update keeps it: the updater runs the old uninstaller with
+  `/UPDATE`, which skips this. A reinstall that first uninstalls the old
+  version (the installer's choice) turns start at login off; turn it on
+  again in Settings. The Packaging workflow checks these cases on the built
+  installer (`tools/ci/check-nsis-uninstall.ps1`).
+- **Elsewhere the autostart entry stays**, if start at login was turned on.
+  It points at an agent that is no longer there:
   - macOS: `~/Library/LaunchAgents/DeckPilot Agent.plist`;
   - Linux: `~/.config/autostart/DeckPilot Agent.desktop`;
-  - Windows: the `DeckPilot Agent` value under
-    `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`.
+  - Windows MSI: the `DeckPilot Agent` value above (the MSI has no hook).
 
   To avoid it, turn start at login off (Settings, or
   `deckpilot-agent autostart disable`) before uninstalling. An entry that
   was left behind can be deleted by hand: the file, or the registry value.
+  Agents after 0.16.0 record their path quoted in the Run value, so a
+  path with spaces (`C:\Program Files\…`) cannot be read as a shorter
+  program; entries written earlier are unquoted and keep working.
 - **The udev rule goes with the `.deb` and `.rpm`**: it belongs to the
   package. A copy installed by hand in `/etc/udev/rules.d` (AppImage,
   Flatpak) stays until you delete it.
@@ -472,6 +486,9 @@ Requests (`crates/deckpilot-ipc/src/protocol.rs`):
 | `showWindow`            | Bring the configuration window to the front          |
 | `shutdown`              | Stop the agent gracefully                            |
 | `simulateInput`         | Inject input into a simulated device (`--mock-devices` only) |
+| `startTerminal` / `listTerminals` / `attachTerminal` / `detachTerminal` | Interactive terminal sessions the agent owns (protocol 23, [terminal.md](terminal.md)) |
+| `terminalInput` / `terminalSecureInput` / `resizeTerminal` / `interruptTerminal` / `terminateTerminal` / `closeTerminal` | Type into, resize, interrupt, stop and forget a session (protocol 23) |
+| `resolveTerminalProgram` | Which file a program is and whether terminal sessions may run it (protocol 23) |
 
 The current protocol is 9. Protocol 9 adds the unified variable registry:
 owners, module variables, canonical ids and the `unavailable` status (see

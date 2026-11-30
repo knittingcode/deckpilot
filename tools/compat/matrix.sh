@@ -17,6 +17,10 @@
 #
 # OLD_PROTOCOL is the protocol of <old tag>'s agent; by default it is read
 # from that tag's crates/deckpilot-ipc/src/protocol.rs (PROTOCOL_VERSION).
+# OLD_SCHEMA is the configuration database schema <old tag> supports; by
+# default read from that tag by tools/compat/schema-of.sh. This commit's,
+# read the same way, is checked against what its deckpilot-dev reports
+# (`validation schema`).
 # Older baselines still run by hand, e.g. tools/compat/matrix.sh v0.5.0-2
 # (protocol 4, the never-published first baseline).
 #
@@ -44,13 +48,22 @@ protocol_of() {
   echo "$value"
 }
 # The protocol the old agent speaks (4: 0.5.0-2; 10: 0.6.0 to 0.8.1;
-# 16: 0.10.0 to 0.13.0; 17: 0.14.0 and 0.15.0).
+# 16: 0.10.0 to 0.13.0; 17: 0.14.0 and 0.15.0; 22: 0.16.0).
 if [ -z "${OLD_PROTOCOL:-}" ]; then
   OLD_PROTOCOL=$(protocol_of "$OLD_TAG") || {
     printf 'cannot read the protocol of %s; set OLD_PROTOCOL\n' "$OLD_TAG" >&2
     exit 2
   }
 fi
+# The schema the old agent supports (5: 0.5.0-2; 13: 0.13.0 to 0.15.0;
+# 16: 0.16.0), and this commit's (tools/compat/schema-of.sh).
+if [ -z "${OLD_SCHEMA:-}" ]; then
+  OLD_SCHEMA=$("$ROOT/tools/compat/schema-of.sh" "$OLD_TAG") || {
+    printf 'cannot read the schema of %s; set OLD_SCHEMA\n' "$OLD_TAG" >&2
+    exit 2
+  }
+fi
+NEW_SCHEMA=$("$ROOT/tools/compat/schema-of.sh")
 OLD_TREE=${OLD_TREE:-"$WORK/old-tree"}
 mkdir -p "$WORK"
 
@@ -167,21 +180,40 @@ esac
 stop_agents
 
 # 3. An old agent given a database of this commit (an old app restarting
-#    "its" agent after the newer one ran): it must refuse to open it and
-#    change nothing.
+#    "its" agent after the newer one ran). With a newer schema here it must
+#    refuse to open it and change nothing. Right after a release that
+#    changed no schema, both support the same one: the old agent then opens
+#    it like its own (nothing to refuse), until main's schema moves ahead.
 before=$(cd "$new_data" && shasum -a 256 deckpilot.db deckpilot.vault.json | shasum -a 256)
 start_agent "$OLD_BIN" "$new_data"
 unlock=$("$OLD_BIN/deckpilot-dev" validation unlock "$new_data" 2>&1 || true)
+if [ "$NEW_SCHEMA" -eq "$OLD_SCHEMA" ]; then
+  status=$(status_of "$OLD_BIN" "$new_data")
+fi
 sleep 1
 stop_agents
 after=$(cd "$new_data" && shasum -a 256 deckpilot.db deckpilot.vault.json | shasum -a 256)
 backups=$(find "$new_data" -path '*backups*' -type f | wc -l | tr -d ' ')
-if [ "$before" = "$after" ] && ! grep -q "agent unlocked" <<<"$unlock"; then
-  result "$OLD_VERSION agent  -> $NEW_VERSION database" ok \
-    "refused, unchanged ($(tr '\n' ' ' <<<"$unlock" | cut -c1-90))"
+if [ "$NEW_SCHEMA" -gt "$OLD_SCHEMA" ]; then
+  if [ "$before" = "$after" ] && ! grep -q "agent unlocked" <<<"$unlock"; then
+    result "$OLD_VERSION agent  -> $NEW_VERSION database" ok \
+      "refused, unchanged ($(tr '\n' ' ' <<<"$unlock" | cut -c1-90))"
+  else
+    result "$OLD_VERSION agent  -> $NEW_VERSION database" FAIL \
+      "changed=$([ "$before" = "$after" ] && echo no || echo yes) backups=$backups: $unlock"
+  fi
+elif [ "$NEW_SCHEMA" -eq "$OLD_SCHEMA" ]; then
+  case "$status" in
+    "version=$OLD_VERSION "*"profiles=3"*)
+      result "$OLD_VERSION agent  -> $NEW_VERSION database" ok \
+        "same schema $NEW_SCHEMA: opened, nothing to refuse ($status)" ;;
+    *)
+      result "$OLD_VERSION agent  -> $NEW_VERSION database" FAIL \
+        "same schema $NEW_SCHEMA, not opened: $(tr '\n' ' ' <<<"$unlock$status" | cut -c1-120)" ;;
+  esac
 else
   result "$OLD_VERSION agent  -> $NEW_VERSION database" FAIL \
-    "changed=$([ "$before" = "$after" ] && echo no || echo yes) backups=$backups: $unlock"
+    "this commit's schema $NEW_SCHEMA is older than $OLD_TAG's $OLD_SCHEMA"
 fi
 # The agent of this commit still opens it afterwards.
 start_agent "$NEW_BIN" "$new_data"
@@ -190,6 +222,13 @@ status=$(status_of "$NEW_BIN" "$new_data")
 case "$status" in
   *"profiles=3"*) result "$NEW_VERSION agent  -> $NEW_VERSION database afterwards" ok "$status" ;;
   *) result "$NEW_VERSION agent  -> $NEW_VERSION database afterwards" FAIL "$status" ;;
+esac
+# The schema count read from the source above is the one this build
+# reports; otherwise case 3 compared the wrong numbers.
+schema=$("$NEW_BIN/deckpilot-dev" validation schema "$new_data" 2>&1 | head -1)
+case "$schema" in
+  *" supported=$NEW_SCHEMA "*) result "schemas compared in case 3 ($OLD_SCHEMA, $NEW_SCHEMA)" ok "$schema" ;;
+  *) result "schemas compared in case 3 ($OLD_SCHEMA, $NEW_SCHEMA)" FAIL "deckpilot-dev reports: $schema" ;;
 esac
 stop_agents
 

@@ -26,10 +26,13 @@
 //!   before any download) and a file or development copy may not use a
 //!   `deckpilot.*` id, so the rule is a safeguard.
 //! * **`default` class only.** `migration`-class plugins are installed by
-//!   the migration engine, never here.
+//!   the migration engine, never here; the user can install any bundled
+//!   plugin from the catalog ([`install_by_user`], `installBundledPlugin`),
+//!   which the class never prevents.
 
 use std::path::{Path, PathBuf};
 
+use deckpilot_ipc::plugins as ipc;
 use deckpilot_plugin_bundled::{BundleClass, Pin, Pins, seal};
 use deckpilot_plugin_manifest::{Manifest, PluginId};
 use deckpilot_plugin_store::{
@@ -409,17 +412,7 @@ pub(super) fn restore(
     bundle: &Bundle,
     id: &PluginId,
 ) -> Result<Restored, RestoreRefusal> {
-    if !deckpilot_plugin_bundled::is_bundled_id(id, &bundle.pins) {
-        return Err(RestoreRefusal::NotBundled(format!(
-            "{id} is not a plugin bundled with DeckPilot; install it from the marketplace"
-        )));
-    }
-    let Some(pin) = bundle.pins.get(id) else {
-        return Err(RestoreRefusal::NotPinned(format!(
-            "{id} is bundled with DeckPilot, but this agent's application bundle has no \
-             pinned copy of it"
-        )));
-    };
+    let pin = pinned(bundle, id)?;
     let record = manager.store().plugin(id).map_err(RestoreRefusal::Store)?;
     let tombstone = manager
         .store()
@@ -446,25 +439,177 @@ pub(super) fn restore(
         }
         _ => {}
     }
+    if record.is_none() {
+        return install_fresh(manager, bundle, pin, id);
+    }
+    let package = verified(bundle, pin).map_err(RestoreRefusal::Verification)?;
+    let (low, _) = split_by_tier(package.manifest());
+    manager
+        .reinstall_bundled_by_user(&package, &Consent::of(low, decided_by()))
+        .map_err(RestoreRefusal::Store)?;
+    Ok(Restored::Reinstalled(restart(manager, id)))
+}
+
+/// The user's install of the bundled plugin `id` (`installBundledPlugin`,
+/// the Plugins catalog's Install): the copy of the application bundle,
+/// verified against the pins compiled into this agent (and the bundle's
+/// code seal) exactly as seeding verifies it, installed as source
+/// `bundled` whatever its class. A `migration`-class plugin is installed
+/// this way on a computer whose data never used its built-in; the
+/// migration engine, should a migration become eligible later, finds the
+/// bundled copy installed and keeps it (`migration.rs`, step 2): no second
+/// install, the user's grants and decisions stay. Grants follow the
+/// seeding rules (low-tier permissions only); everything else waits for
+/// the user's consent in the normal dialog (`enablePlugin`). A plugin the
+/// user removed (its tombstone) is restored, the tombstone cleared, as
+/// [`restore`] does. Never called by seeding or migration.
+pub(super) fn install_by_user(
+    manager: &mut PluginManager,
+    bundle: &Bundle,
+    id: &PluginId,
+) -> Result<Restored, RestoreRefusal> {
+    let pin = pinned(bundle, id)?;
+    if let Some(record) = manager.store().plugin(id).map_err(RestoreRefusal::Store)? {
+        return Err(RestoreRefusal::Installed(format!(
+            "{id} is already installed ({})",
+            record.state
+        )));
+    }
+    install_fresh(manager, bundle, pin, id)
+}
+
+/// The pin of the bundled plugin `id`, or why there is none.
+fn pinned<'a>(bundle: &'a Bundle, id: &PluginId) -> Result<&'a Pin, RestoreRefusal> {
+    if !deckpilot_plugin_bundled::is_bundled_id(id, &bundle.pins) {
+        return Err(RestoreRefusal::NotBundled(format!(
+            "{id} is not a plugin bundled with DeckPilot; install it from the marketplace"
+        )));
+    }
+    bundle.pins.get(id).ok_or_else(|| {
+        RestoreRefusal::NotPinned(format!(
+            "{id} is bundled with DeckPilot, but this agent's application bundle has no \
+             pinned copy of it"
+        ))
+    })
+}
+
+/// Installs the verified bundled copy of `id`, which is not installed
+/// (clearing the user's tombstone, if any), and enables it when nothing
+/// beyond the low tier is declared.
+fn install_fresh(
+    manager: &mut PluginManager,
+    bundle: &Bundle,
+    pin: &Pin,
+    id: &PluginId,
+) -> Result<Restored, RestoreRefusal> {
     let package = verified(bundle, pin).map_err(RestoreRefusal::Verification)?;
     let (low, other) = split_by_tier(package.manifest());
-    let consent = Consent::of(low, decided_by());
-    if record.is_some() {
-        manager
-            .reinstall_bundled_by_user(&package, &consent)
-            .map_err(RestoreRefusal::Store)?;
-        Ok(Restored::Reinstalled(restart(manager, id)))
+    manager
+        .restore_by_user(&package, &Consent::of(low, decided_by()))
+        .map_err(RestoreRefusal::Store)?;
+    let restart = if other.is_empty() {
+        restart(manager, id)
     } else {
-        manager
-            .restore_by_user(&package, &consent)
-            .map_err(RestoreRefusal::Store)?;
-        let restart = if other.is_empty() {
-            restart(manager, id)
-        } else {
-            Restart::AwaitingConsent(other)
-        };
-        Ok(Restored::Restored(restart))
+        Restart::AwaitingConsent(other)
+    };
+    Ok(Restored::Restored(restart))
+}
+
+/// Whether a module migration to `id` is under way or waits for the
+/// user: the phase's reason, if so.
+pub(super) fn migration_pending(manager: &PluginManager, id: &PluginId) -> Option<String> {
+    use deckpilot_plugin_store::MigrationPhase;
+    let migrations = manager.store().module_migrations().ok()?;
+    migrations
+        .into_iter()
+        .find(|m| {
+            m.plugin_id == *id
+                && matches!(
+                    m.phase,
+                    MigrationPhase::Pending
+                        | MigrationPhase::Installed
+                        | MigrationPhase::SettingsCopied
+                        | MigrationPhase::AwaitingConsent
+                )
+        })
+        .map(|m| {
+            m.reason.unwrap_or_else(|| {
+                format!(
+                    "the move of the built-in `{}` to {id} is under way",
+                    m.module_id
+                )
+            })
+        })
+}
+
+/// The lifecycle state of the bundled plugin `pin` on this computer
+/// (`listBundledPlugins`): status, reason, installed version, and whether
+/// `installBundledPlugin` would install it now. `problem`: why the bundled
+/// copy cannot be installed or run here (it does not verify, it needs a
+/// plugin API this agent lacks, plugins cannot run on this platform).
+pub(super) fn status(
+    manager: &PluginManager,
+    bundle: &Bundle,
+    pin: &Pin,
+    problem: Option<&str>,
+) -> (ipc::BundledStatus, Option<String>, Option<String>, bool) {
+    use deckpilot_plugin_store::PluginState;
+    use ipc::BundledStatus;
+    let record = manager.store().plugin(&pin.id).ok().flatten();
+    let installed = record
+        .as_ref()
+        .and_then(|r| r.active().map(|a| a.version.to_string()));
+    let tombstone = manager.store().tombstone(&pin.id).ok().flatten();
+    let installable = record.is_none() && problem.is_none();
+    if let Some(tombstone) = tombstone {
+        let why = format!("{} by you", tombstone.decision);
+        return (BundledStatus::Held, Some(why), installed, installable);
     }
+    if let Some(why) = migration_pending(manager, &pin.id) {
+        return (
+            BundledStatus::MigrationPending,
+            Some(why),
+            installed,
+            installable,
+        );
+    }
+    let Some(record) = record else {
+        return match problem {
+            Some(why) => (
+                BundledStatus::Incompatible,
+                Some(why.to_owned()),
+                None,
+                false,
+            ),
+            None => (BundledStatus::Available, None, None, true),
+        };
+    };
+    let incompatible = match record.state {
+        PluginState::Broken | PluginState::Quarantined => Some(
+            record
+                .state_reason
+                .clone()
+                .unwrap_or_else(|| record.state.to_string()),
+        ),
+        _ if record.source == InstallSource::Bundled && bundle.pin_of(&record).is_none() => {
+            Some(format!(
+                "this agent pins no bundled {} {}",
+                pin.id,
+                installed.as_deref().unwrap_or_default()
+            ))
+        }
+        _ if !super::execution_supported() => Some("plugins cannot run on this platform".into()),
+        _ => None,
+    };
+    if let Some(why) = incompatible {
+        return (BundledStatus::Incompatible, Some(why), installed, false);
+    }
+    let status = if record.state == PluginState::Enabled {
+        BundledStatus::Enabled
+    } else {
+        BundledStatus::Disabled
+    };
+    (status, None, installed, false)
 }
 
 /// Enables the restored plugin `id` when everything it declares is

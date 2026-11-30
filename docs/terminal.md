@@ -1,0 +1,266 @@
+# Interactive terminal sessions
+
+A Stream Deck key runs `bonprix start`; the program logs, asks
+`Type TAK to continue:`, the user types `TAK` in DeckPilot and the same
+process continues. This page describes how: the agent's terminal sessions,
+IPC protocol 23 (capability `terminal`), and the `terminal.run` action of
+the `terminal` module.
+
+What exists today: the agent side (sessions, the IPC requests and messages,
+`terminal.run`). The configuration app's Terminals view, which shows a
+session and sends what the user types, is the next step; until it ships the
+`terminal` module is **off by default** and says it is not usable yet, as
+nothing would show a session its action starts. Plugins cannot start
+sessions (see [Not yet](#not-yet)).
+
+**Not available on Windows yet.** The ConPTY path is in the tree and
+compiled, but in its first CI run no session produced output or an exit,
+so the agent refuses every start on Windows (`terminal.unavailable`,
+"terminal sessions are not available on Windows yet", from the app and
+from `terminal.run`) and the `terminal` module declares macOS and Linux
+only, so the app shows it as unavailable there. What follows about
+Windows (ConPTY, the job object, `taskkill`) describes that code, not a
+supported feature.
+
+## Sessions belong to the agent
+
+A session is a program the agent started in a pseudo terminal: a PTY on
+macOS and Linux, a ConPTY on Windows (the `portable-pty` crate of the
+wezterm project, MIT). The agent owns it (`apps/agent/src/terminal`):
+
+- A window only **attaches** to a session. Hiding, closing or reopening the
+  window, or the app's connection ending, never stops the program, and a
+  window that attaches later gets what the session kept.
+- A session ends when its program exits (with its code or, on Unix, the
+  signal that ended it), when the user stops it (**Terminate**: `SIGHUP` to
+  the program's process group, `SIGKILL` 2 s later; on Windows the
+  program's job object is ended, see below), or when the agent stops, which
+  ends every session (waiting up to 3 s). An ended session stays listed, with how
+  it ended, until it is closed or room is needed.
+- At most 8 sessions run at once; at most 32 are kept, and the oldest ended
+  one is forgotten to make room.
+- **Interrupt** is Ctrl+C typed into the terminal (`0x03`): the terminal
+  turns it into `SIGINT` for the foreground program (Unix) or a Ctrl+C
+  event (ConPTY), as in any terminal; a program in raw mode receives it as
+  a key.
+
+Per session the agent runs three threads: the reader (output, filtered and
+kept), the writer (input, so a program that does not read never blocks a
+request) and the waiter (exit). After the program exits the waiter lets the
+reader take the last output (on Unix until every process holding the
+terminal closed it, at most 2 s, then what the program left running in its
+process group is killed; on Windows after closing the pseudo console,
+which ConPTY needs to end its output) and only then records the exit, so a
+window always receives the whole output before the exit.
+
+What ends with a session, and what may not:
+
+- **Windows**: the program runs in a job object that ends its processes
+  when it is closed (`KILL_ON_JOB_CLOSE`, `deckpilot_apps::native_windows_job`).
+  Terminate ends the job; after an exit the job is closed, which ends what
+  the program left running; and if the agent itself ends, crash included,
+  the system closes the job and nothing is left behind. A process started
+  in the tiny window between the program's start and its assignment to the
+  job is not in it. Without a job (it could not be created) Terminate uses
+  `%SystemRoot%\System32\taskkill.exe /T /F`.
+- **Unix**: signals reach the program's process group (the program is a
+  session leader, so the group is its id). A descendant that leaves the
+  group (`setsid`, `setpgid`: daemons, a job-control shell's background
+  jobs) is not reached by Terminate or the after-exit kill; closing the
+  terminal sends `SIGHUP` only to its foreground group. Such processes can
+  outlive their session.
+
+## What runs
+
+A program and its arguments, never a command line: no shell parses
+anything unless the user chose a shell (`/bin/sh`, `cmd.exe`,
+`powershell.exe`) as the program, and listed it (below). The same rules hold
+for a session the app starts and one a key starts (`terminal.run`)
+(`apps/agent/src/terminal/policy.rs`):
+
+- **Only allowed executables.** The user keeps the list of executables
+  terminal sessions may run on this computer: Settings › Modules › Terminal,
+  *Allowed executables* (`executableAllowList`, one absolute path per line,
+  **empty by default**, machine-specific, never exported or imported). A
+  program is compared as the file it is (links followed), so a link to a
+  listed program counts as that program. Anything else is refused with
+  `terminal.notAllowed`, and the audit log records the refusal.
+  `resolveTerminalProgram` tells the app which file a program is, so it can
+  offer to allow exactly that file; adding it to the list is the user's
+  explicit consent.
+- **Never**, whatever is listed (`terminal.denied`): programs that act as
+  another user (privilege escalation: `sudo`, `sudoedit`, `su`, `doas`,
+  `pkexec`, `runuser`, `run0`, `systemd-run`, `runas`, `gsudo`, `sudo-rs`,
+  `pfexec`, `osascript`, `launchctl`) and container runtimes, virtual
+  machines and namespace tools (`docker`, `podman`, `nerdctl`, `containerd`,
+  `ctr`, `crictl`, `colima`, `lima`, `wsl`, `lxc`, `incus`, `nsenter`,
+  `unshare`, `chroot`, `qemu-*`, `vagrant`, … and the cluster tools
+  `kubectl` and `oc`): the scripts bridge's lists
+  (`deckpilot_core::script_grants::command_class`), checked against the
+  name asked for, the path found and the file it is. A program that starts
+  such a tool itself (a listed shell typing `sudo`) is not inspected: the
+  list of executables is what the user vouches for.
+
+- **The program** is an absolute path to an existing file, or a name looked
+  up on the agent's `PATH` — the rule of `system.run-command`
+  (`deckpilot_module_system::support::program`). A relative path is
+  refused. On Windows a batch file (`.bat`, `.cmd`) is refused, as
+  starting one runs `cmd` with the arguments parsed again; choose
+  `cmd.exe` as the program and the file as an argument. The agent's `PATH`
+  is the one it was started with: an agent started at login on macOS may
+  not have Homebrew's folders on it, so give such a program by its path.
+- **The working folder** is an existing absolute folder, or the user's home
+  folder.
+- **The environment** is the agent's minimal one
+  (`deckpilot_core::process::BASE_ENVIRONMENT`: `PATH`, `HOME`, the locale,
+  the temporary folders and their Windows counterparts; no tokens or keys
+  the agent happens to have), `TERM=xterm-256color` and
+  `COLORTERM=truecolor`, then the entries the start adds. A start may not
+  set `LD_*`, `DYLD_*` (they load code into a program) or `DECKPILOT_*`
+  (`terminal.invalidEnv`).
+- It runs as the user, like the agent: never with more privileges.
+
+## Output and the escape filter
+
+The contract with the app's terminal widget: the agent removes what
+reaches outside the terminal (below); the widget (xterm.js in the app)
+keeps its `windowOptions` off (its default), so the CSI window operations
+and reports (`CSI … t`) that pass the filter neither move nor resize the
+window nor report its title, opens no links, and its title and bell events
+are not connected.
+
+The reader removes the escape sequences that can reach outside a terminal
+widget, with their content, before anything is kept or sent
+(`apps/agent/src/terminal/filter.rs`): every OSC (`ESC ]`: clipboard
+writes and reads with OSC 52, window and icon titles, hyperlinks with
+OSC 8, notifications, the working folder, palette changes and queries),
+DCS (`ESC P`: terminal queries and settings, images, pass-through), SOS,
+PM and APC (`ESC X`, `ESC ^`, `ESC _`), also in their 8-bit forms (UTF-8
+`C2 90`, `C2 98`, `C2 9D`, `C2 9E`, `C2 9F`). A string ends at BEL, ST, CAN,
+SUB or the next `ESC`; one that never ends is dropped up to 64 KiB. The
+filter keeps its state across reads, so a sequence split between two reads
+is still removed. Colours, cursor movement, erasing and the other control
+sequences pass: they only change what the terminal widget draws. Nothing a
+program prints can set the clipboard, a title or open a link in the app.
+
+A session keeps the last 1 MiB of filtered output (its scrollback), cut at
+a line end where one is near, so memory stays bounded whatever a program
+prints. Output is addressed by its offset since the session started; a
+window that reads slower than a program writes misses only what was dropped
+from the scrollback, and sees that from the offsets.
+
+## Input, secure input and what is never kept
+
+- `terminalInput` writes text (at most 16 KiB per request) as typed. The
+  terminal echoes it as usual; the agent never logs or keeps input.
+- `terminalSecureInput` is for passwords: the secret travels as
+  `SecureText` (redacted from `Debug`, zeroized when dropped), is written
+  to the program and nowhere else, and is wiped once written. What is
+  zeroized is that final value: the IPC frame it arrived in and the JSON
+  value the agent parsed first are freed, not wiped. On Unix the agent
+  refuses it (`terminal.echoOn`) while the terminal echoes what is typed,
+  so a program that would display a password cannot put it into the
+  scrollback; a program that reads a password turns echo off first, and
+  every output message says whether echo was on when it was read
+  (`echo`), so the app can offer its secure field at a password prompt.
+  The check comes right before the secret is queued for writing: a
+  program that turns echo on again in between could still show it.
+  ConPTY has no echo state, so on Windows the agent cannot tell (`echo` is
+  absent) and **refuses** secure input (`terminal.echoUnknown`); a
+  password is typed into the terminal there, as in any console.
+- The agent's log names a session's id, program and how many arguments it
+  got, how it ended and who stopped it; never an argument, input, or
+  output. Scrollback lives in memory only and ends with the session or the
+  agent: of a session only its audit records are written to disk.
+
+## Audit log
+
+Every start, refused start, interrupt, stop and exit is one JSON line in
+`<log dir>/terminal-audit.jsonl` (`apps/agent/src/terminal/audit.rs`): the
+time (`at`), the `event` (`started`, `refused`, `interrupted`,
+`terminated`, `exited`), the `session`, who started it (`origin`: `app` or
+`action`), the `executable`, the working folder (`cwd`), `startedAt`, and
+for an exit `endedAt`, `code` or `signal` and whether it was stopped
+(`terminated`); a refusal has its `reason`. Never the arguments, the input
+(typed or secure), environment values or output. At 1 MiB the file moves
+to `terminal-audit.1.jsonl` (one older file is kept).
+
+## IPC (protocol 23)
+
+Only desktop clients use the requests (`terminal.desktopOnly` otherwise) and
+receive `terminalsChanged`; that is hygiene, the IPC token is the access
+boundary (see [Security](security.md#trust-boundary-between-the-app-and-the-agent)).
+Types are in `crates/deckpilot-ipc/src/terminal.rs`.
+
+| Request | Answer | Purpose |
+| ------- | ------ | ------- |
+| `startTerminal {start}` | `terminalSession` | Runs `start`: `program`, `args`, `cwd`, `env`, `size` (`cols`, `rows`), `title` |
+| `listTerminals` | `terminalSessions` | Every session kept, oldest first |
+| `attachTerminal {session}` | `terminalAttached {session, start, end}` | This connection receives the session's output from `start` (what is kept), then what follows, then its exit |
+| `detachTerminal {session}` | `ok` | Stops that |
+| `terminalInput {session, data}` | `ok` | Writes text |
+| `terminalSecureInput {session, data}` | `ok` | Writes a secret (above) |
+| `resizeTerminal {session, size}` | `ok` | Up to 1000 × 500 |
+| `interruptTerminal {session}` | `ok` | Ctrl+C |
+| `terminateTerminal {session}` | `ok` | Stops the program and what it started |
+| `closeTerminal {session}` | `ok` | Forgets an ended session (`terminal.running` while it runs) |
+| `resolveTerminalProgram {program}` | `terminalProgram {program: {path, allowed, denied}}` | Which file a program is, whether it is allowed, and why it never runs if so |
+
+An attached connection receives `{"type":"terminal","message":…}`
+messages: `output` (`session`, `offset`, `data` as base64 of at most 16 KiB,
+`echo`) and `exited` (`session`, `exit`: `code`, `signal`, `terminated`,
+`endedAt`), the exit always after the last output. Subscribed desktop
+clients receive the `terminalsChanged` event (every session) when a session
+starts, ends or is closed.
+
+Refusals carry a reason: `terminal.notFound`, `terminal.ended`,
+`terminal.running`, `terminal.limit`, `terminal.programNotFound`,
+`terminal.notAllowed`, `terminal.denied`, `terminal.echoUnknown`,
+`terminal.invalidCwd`, `terminal.invalidEnv`, `terminal.spawnFailed`,
+`terminal.echoOn`, `terminal.desktopOnly`, `terminal.unavailable`.
+
+A client of protocol 22 or older never sends these requests (refused
+locally, and by the agent from such a connection) and receives neither the
+messages nor the event; see [Compatibility](compatibility.md).
+
+## `terminal.run`
+
+The `terminal` module's action, *Run in terminal*: `program` (a resource
+bound on this computer), `arguments` (one per line, nothing split or
+interpreted), `workingDirectory` (a folder resource; the home folder when
+empty) and `title`. It starts a session (origin `action`) and succeeds at
+once with its id (output `session`); it does not wait for the program. The
+same rules as for the app apply, plus those of `system.run-command`:
+
+- The program must be a resource **bound on this computer**: an imported
+  profile cannot name one; and it must be an allowed executable (above).
+- Keys start sessions only after the user allowed it on this computer:
+  Settings › Modules › Terminal, *Allow keys to start terminal sessions*
+  (`allowSessions`, off by default, machine-specific, never exported or
+  imported). Without it the action fails with
+  `terminal-sessions-disabled`. The user's own configuration (the key, its
+  program binding, this setting and the allowed executables) is the
+  consent; nothing else asks.
+- Other failures: `terminal-start-failed` (the agent refused the start:
+  program, folder, session limit), `terminal-unavailable` (the action ran
+  outside the agent), and `system.run-command`'s `invalid-path`,
+  `not-found` and `invalid-arguments`.
+
+## Not yet
+
+- **The app's Terminals view** (xterm.js, the secure field, Polish and
+  English): the next increment.
+- **Plugins** cannot start sessions. Plugin access is planned as a
+  high-tier `terminal` permission for first-party plugins only, with an
+  executable allow-list in the manifest on top of the user's, consent on
+  first use and the same audit log, and Scripts that need interactive
+  input would run in a session. It needs a plugin API level of its own and
+  is not part of plugin API 1.13.
+- An update waits for running workflows but not yet for running terminal
+  sessions: an update or a restart of the agent ends them.
+- On Windows `portable-pty` first loads a side-loaded `conpty.dll` by
+  name, with the standard DLL search order (the agent's folder, the system
+  folders, then the current folder and the folders on `PATH`), before it
+  uses the system's ConPTY. A `conpty.dll` planted in a folder on `PATH`
+  that is writable by the user would run in the agent; restricting the
+  agent's DLL search (`SetDefaultDllDirectories`) is open.

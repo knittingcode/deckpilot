@@ -772,3 +772,111 @@ fn a_migration_plugin_is_restored_only_after_the_users_uninstall() {
     assert!(restore(&mut manager, &bundle, &id()).is_ok());
     assert!(record(&manager).is_some());
 }
+
+#[test]
+fn a_migration_plugin_never_installed_is_available_and_installed_on_request() {
+    use deckpilot_ipc::plugins::BundledStatus;
+    let env = Env::new();
+    let bundle = env.bundle("0.1.0", &with_network(), BundleClass::Migration);
+    let pin = bundle.pins.plugins[0].clone();
+    let mut manager = env.open();
+    // Seeding leaves it alone; the catalog lists it as available anyway.
+    seed(&mut manager, &bundle);
+    assert!(record(&manager).is_none());
+    let (now, reason, installed, installable) = status(&manager, &bundle, &pin, None);
+    assert_eq!(now, BundledStatus::Available);
+    assert_eq!((reason, installed), (None, None));
+    assert!(installable);
+    // The user's install: the pinned copy, the low tier only.
+    let installed = install_by_user(&mut manager, &bundle, &id()).unwrap();
+    let Restored::Restored(Restart::AwaitingConsent(waiting)) = installed else {
+        panic!("{installed:?}");
+    };
+    assert_eq!(
+        waiting.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        ["network:api.example.com"]
+    );
+    let stored = record(&manager).unwrap();
+    assert_eq!(stored.source, InstallSource::Bundled);
+    assert_eq!(stored.state, PluginState::Disabled);
+    let grants = manager.store().grants(&id()).unwrap();
+    assert!(
+        grants.iter().all(|g| g.key.to_string() == "notifications"),
+        "{grants:?}"
+    );
+    assert_eq!(
+        status(&manager, &bundle, &pin, None).0,
+        BundledStatus::Disabled
+    );
+    // A second install is refused and changes nothing.
+    assert!(matches!(
+        install_by_user(&mut manager, &bundle, &id()),
+        Err(RestoreRefusal::Installed(_))
+    ));
+    // The next start keeps it as it is.
+    assert_eq!(
+        only(seed(&mut manager, &bundle)),
+        Seeded::Skipped("migration class: installed by the migration engine only".into())
+    );
+    assert_eq!(record_state(&manager), PluginState::Disabled);
+}
+
+#[test]
+fn a_bundled_install_is_refused_without_changing_anything() {
+    let env = Env::new();
+    let mut bundle = env.bundle("0.1.0", &notifications(), BundleClass::Migration);
+    let mut manager = env.open();
+    let other = PluginId::parse("deckpilot.unknown").unwrap();
+    assert!(matches!(
+        install_by_user(&mut manager, &bundle, &other),
+        Err(RestoreRefusal::NotBundled(_) | RestoreRefusal::NotPinned(_))
+    ));
+    bundle.trust = Err("the code seal does not verify".into());
+    assert!(matches!(
+        install_by_user(&mut manager, &bundle, &id()),
+        Err(RestoreRefusal::Verification(_))
+    ));
+    assert!(record(&manager).is_none());
+}
+
+#[test]
+fn the_bundled_status_follows_the_users_decisions_and_problems() {
+    use deckpilot_ipc::plugins::BundledStatus;
+    let env = Env::new();
+    let bundle = env.bundle("0.1.0", &notifications(), BundleClass::Migration);
+    let pin = bundle.pins.plugins[0].clone();
+    let mut manager = env.open();
+    // A bundled copy that cannot run here is listed, not installable.
+    let (status_now, reason, _, installable) = status(
+        &manager,
+        &bundle,
+        &pin,
+        Some("plugins cannot run on this platform"),
+    );
+    assert_eq!(status_now, BundledStatus::Incompatible);
+    assert_eq!(
+        reason.as_deref(),
+        Some("plugins cannot run on this platform")
+    );
+    assert!(!installable);
+    install_by_user(&mut manager, &bundle, &id()).unwrap();
+    if super::super::execution_supported() {
+        assert_eq!(
+            status(&manager, &bundle, &pin, None).0,
+            BundledStatus::Enabled
+        );
+        // The user's disable holds it: seeding and migrations hold off.
+        manager.disable_by_user(&id()).unwrap();
+        assert_eq!(status(&manager, &bundle, &pin, None).0, BundledStatus::Held);
+    }
+    // The user's uninstall: held, installable again (a restore).
+    manager
+        .uninstall_by_user(&id(), Retention::default())
+        .unwrap();
+    let (status_now, _, installed, installable) = status(&manager, &bundle, &pin, None);
+    assert_eq!(status_now, BundledStatus::Held);
+    assert_eq!(installed, None);
+    assert!(installable);
+    install_by_user(&mut manager, &bundle, &id()).unwrap();
+    assert!(manager.store().tombstone(&id()).unwrap().is_none());
+}

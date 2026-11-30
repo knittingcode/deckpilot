@@ -38,6 +38,7 @@ expect "dev_tools=false keystore=false packaging=true release_manifest=false upg
 expect "dev_tools=false keystore=false packaging=true release_manifest=false upgrade=false" apps/desktop/src-tauri/tauri.conf.json
 expect "dev_tools=false keystore=false packaging=true release_manifest=false upgrade=false" Cargo.lock
 expect "dev_tools=false keystore=false packaging=true release_manifest=true upgrade=false" packaging/linux/70-deckpilot-streamdeck.rules
+expect "dev_tools=false keystore=false packaging=true release_manifest=false upgrade=false" packaging/windows/installer-hooks.nsh
 expect "dev_tools=false keystore=false packaging=true release_manifest=true upgrade=false" packaging/linux/postinst.sh
 expect "dev_tools=false keystore=false packaging=false release_manifest=true upgrade=false" tools/ci/test-udev-scripts.sh
 expect "dev_tools=false keystore=false packaging=true release_manifest=false upgrade=false" packaging/flatpak/udev.md
@@ -78,6 +79,7 @@ expect "$up" crates/deckpilot-storage/tests/fixtures/v0.14.0/deckpilot.db
 expect "$up" apps/desktop/src-tauri/src/updates.rs
 expect "$up" apps/desktop/src-tauri/src/updates_tests.rs
 expect "$up" tools/release-pipeline/compat-baseline
+expect "$up" tools/compat/schema-of.sh
 expect "$up" tools/dev/src/validation.rs
 expect "$up" tools/dev/src/main.rs crates/deckpilot-ipc/src/protocol.rs
 expect "$up" apps/agent/src/service/security.rs

@@ -46,6 +46,8 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Com",
     # The agent's standard handles (`native_windows::keep_std_handles_from_children`).
     "Win32_System_Console",
+    # Terminal sessions end with their job (`native_windows_job`).
+    "Win32_System_JobObjects",
     "Win32_System_LibraryLoader",
     "Win32_System_RemoteDesktop",
     "Win32_Storage_FileSystem",
@@ -59,7 +61,7 @@ tempfile.workspace = true
 
 # The Win32 calls (windows, closing, process identity, icons) and two AppKit
 # calls (an icon as PNG) are unsafe in Rust. This crate keeps them in small,
-# documented modules (`native_windows`, `native_windows_icon`,
+# documented modules (`native_windows`, `native_windows_job`, `native_windows_icon`,
 # `native_macos_icon`) and the test helper; everything else in the
 # workspace forbids unsafe code.
 [lints.rust]

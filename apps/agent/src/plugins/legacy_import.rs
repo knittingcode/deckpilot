@@ -27,14 +27,16 @@
 //!   to the plugin. Without it the connection waits for one
 //!   (`needsReconnect`).
 //! * **Read-only**, as the old plugins were: `GET` only.
-//! * **Settings beyond the server**: see [`successor_settings`] (open
-//!   decision A9).
+//! * **The time limit** (`timeoutSeconds`) is kept (owner decision A9):
+//!   it becomes the successor's setting for that old plugin's actions, in
+//!   the same transaction, never silently the 20 s default; see
+//!   [`successor_settings`].
 
 use std::collections::BTreeMap;
 
 use deckpilot_ipc::{ErrorCode, IpcError, Response};
 use deckpilot_plugin_broker::UserOrigin;
-use deckpilot_plugin_manifest::{HttpMethod, Manifest, PluginId};
+use deckpilot_plugin_manifest::{HttpMethod, Manifest, ParameterKind, PluginId};
 use deckpilot_plugin_store::{Deployment, LegacyImport, NewConnection, StoredUserOrigin};
 use serde_json::Value;
 use tracing::info;
@@ -59,6 +61,9 @@ pub(crate) struct LegacySource {
     pub server_setting: &'static str,
     /// The credential slot of its token.
     pub token_slot: &'static str,
+    /// The successor's setting that becomes the old `timeoutSeconds`:
+    /// the time limit of the legacy actions of this old plugin.
+    pub timeout_setting: &'static str,
 }
 
 pub(crate) const SOURCES: [LegacySource; 2] = [
@@ -69,6 +74,7 @@ pub(crate) const SOURCES: [LegacySource; 2] = [
         cloud_api: "https://api.github.com",
         server_setting: "apiUrl",
         token_slot: "token",
+        timeout_setting: "legacyGithubTimeoutSeconds",
     },
     LegacySource {
         plugin: "deckpilot.gitlab",
@@ -77,6 +83,7 @@ pub(crate) const SOURCES: [LegacySource; 2] = [
         cloud_api: "https://gitlab.com/api/v4",
         server_setting: "apiUrl",
         token_slot: "token",
+        timeout_setting: "legacyGitlabTimeoutSeconds",
     },
 ];
 
@@ -114,6 +121,9 @@ pub(crate) enum NotImportable {
     /// Imported before without its token; the token is added in Settings ›
     /// Connections, never by a second import.
     AlreadyImported,
+    /// The old plugin's time limit cannot be kept (the reason): never
+    /// replaced by a default instead (A9).
+    TimeLimit(String),
 }
 
 impl NotImportable {
@@ -125,6 +135,7 @@ impl NotImportable {
             Self::PrivateNetwork => "private-network-consent",
             Self::TokenConsent => "token-consent",
             Self::AlreadyImported => "already-imported",
+            Self::TimeLimit(_) => "time-limit",
         }
     }
 }
@@ -135,7 +146,8 @@ pub(crate) struct Planned {
     pub connection: NewConnection,
     /// The old plugin's slot whose secret is copied: only when approved.
     pub secret_slot: Option<&'static str>,
-    /// Settings of the successor's that the old plugin's become (A9).
+    /// Settings of the successor's that the old plugin's become (A9),
+    /// written with the connection.
     pub successor_settings: BTreeMap<String, Value>,
 }
 
@@ -156,6 +168,9 @@ pub(crate) fn plan(
         .iter()
         .find(|t| t.id == source.type_id)
         .ok_or(NotImportable::NoConnectionType)?;
+    // Before anything else is planned: a time limit that cannot be kept
+    // stops the import (A9), whatever the server.
+    let successor_settings = successor_settings(source, manifest, settings)?;
     let api_url = settings
         .get(source.server_setting)
         .and_then(Value::as_str)
@@ -237,7 +252,7 @@ pub(crate) fn plan(
             legacy_source: Some(source.plugin.to_owned()),
         },
         secret_slot: approval.token.then_some(source.token_slot),
-        successor_settings: successor_settings(settings),
+        successor_settings,
     })
 }
 
@@ -259,25 +274,68 @@ fn data_residency(api_url: &str) -> bool {
         .is_some_and(|tenant| !tenant.is_empty() && !tenant.contains('.'))
 }
 
-/// The time limit the legacy wrappers (deckpilot-plugins #101) use for
-/// every request of one action: fixed, whatever the old plugin's
-/// `timeoutSeconds` says.
-pub(crate) const LEGACY_TIMEOUT_SECONDS: u64 = 20;
+/// The old plugins' setting with the time limit of one action.
+pub(crate) const LEGACY_TIMEOUT: &str = "timeoutSeconds";
+
+/// The old plugins' default `timeoutSeconds` (their manifests), which a
+/// user who never changed it has.
+pub(crate) const LEGACY_DEFAULT_TIMEOUT_SECONDS: i64 = 20;
 
 /// The successor's settings that the old plugin's settings become, besides
 /// the server (which becomes the connection).
 ///
-/// **TODO(A9): open owner decision, do not resolve here.** Design §11.4
-/// says the old `timeoutSeconds` is copied into the successor's timeout
-/// setting; the legacy wrappers instead use a fixed
-/// [`LEGACY_TIMEOUT_SECONDS`] (20 s). Until the owner decides A9 this
-/// keeps the current plugin behaviour: nothing is carried over, and the
-/// wrappers stay at 20 s. Carrying it would be this function returning
-/// `{"<successor's timeout setting>": timeoutSeconds}` (validated against
-/// the successor's declared bounds), applied in the same import; nothing
-/// else changes.
-pub(crate) fn successor_settings(_legacy: &BTreeMap<String, Value>) -> BTreeMap<String, Value> {
-    BTreeMap::new()
+/// **The time limit (owner decision A9).** The old `timeoutSeconds` (or
+/// its default, 20 s, when the user never changed it) becomes the
+/// successor's [`LegacySource::timeout_setting`], within that setting's
+/// declared bounds. It is never silently replaced: a value outside them,
+/// or one other than the default for a successor without the setting (an
+/// older Git Providers, whose legacy actions use a fixed 20 s), refuses
+/// the import ([`NotImportable::TimeLimit`]) instead.
+pub(crate) fn successor_settings(
+    source: &LegacySource,
+    manifest: &Manifest,
+    legacy: &BTreeMap<String, Value>,
+) -> Result<BTreeMap<String, Value>, NotImportable> {
+    let seconds = match legacy.get(LEGACY_TIMEOUT) {
+        None | Some(Value::Null) => LEGACY_DEFAULT_TIMEOUT_SECONDS,
+        Some(value) => value.as_i64().ok_or_else(|| {
+            NotImportable::TimeLimit(format!(
+                "the {} plugin's time limit is not a whole number of seconds",
+                source.label
+            ))
+        })?,
+    };
+    let declared = manifest
+        .contributes
+        .settings()
+        .iter()
+        .find(|s| s.key == source.timeout_setting);
+    let Some(setting) = declared else {
+        if seconds == LEGACY_DEFAULT_TIMEOUT_SECONDS {
+            return Ok(BTreeMap::new());
+        }
+        return Err(NotImportable::TimeLimit(format!(
+            "this version of Git Providers cannot keep the {} plugin's time limit of \
+             {seconds} s; update Git Providers first",
+            source.label
+        )));
+    };
+    let ParameterKind::Integer { min, max } = setting.kind else {
+        return Err(NotImportable::TimeLimit(format!(
+            "Git Providers' `{}` is not a number of seconds",
+            source.timeout_setting
+        )));
+    };
+    if min.is_some_and(|m| seconds < m) || max.is_some_and(|m| seconds > m) {
+        return Err(NotImportable::TimeLimit(format!(
+            "the {} plugin's time limit of {seconds} s is outside what Git Providers allows",
+            source.label
+        )));
+    }
+    Ok(BTreeMap::from([(
+        source.timeout_setting.to_owned(),
+        Value::from(seconds),
+    )]))
 }
 
 /// Who decided an import: the user, in the migration's item for the old
@@ -313,6 +371,7 @@ fn refusal(legacy: &LegacySource, why: &NotImportable) -> IpcError {
                  server without it and add the token in Settings › Connections",
             legacy.label
         ),
+        NotImportable::TimeLimit(problem) => problem.clone(),
     };
     error(ErrorCode::Failed, why.code(), message)
 }
@@ -358,9 +417,6 @@ impl PluginService {
             super::connections::new_id()?,
         )
         .map_err(|why| refusal(legacy, &why))?;
-        // TODO(A9): nothing is carried today (`successor_settings`); when
-        // it is, it is written in the same transaction as the connection.
-        debug_assert!(planned.successor_settings.is_empty());
         let outcome = self
             .manager
             .import_legacy_connection(
@@ -368,6 +424,7 @@ impl PluginService {
                 source,
                 &planned.connection,
                 planned.secret_slot,
+                &planned.successor_settings,
                 &decided_by(legacy),
             )
             .map_err(|e| store_error(&e))?;
@@ -383,8 +440,10 @@ impl PluginService {
                     %connection,
                     origin = %planned.connection.origin,
                     with_token = with_secret,
-                    // A9 open: the wrappers keep this time limit.
-                    timeout_seconds = LEGACY_TIMEOUT_SECONDS,
+                    timeout_seconds = ?planned
+                        .successor_settings
+                        .get(legacy.timeout_setting)
+                        .and_then(serde_json::Value::as_i64),
                     "connection imported from an old plugin"
                 );
                 self.sync_grants(&successor);
@@ -626,13 +685,96 @@ mod tests {
         );
     }
 
-    /// A9 is open: the old `timeoutSeconds` is not carried over, whatever
-    /// it is; the wrappers keep their fixed 20 s.
+    /// Git Providers with its legacy time limit settings (1 to 120 s,
+    /// default 20), as `official/git-providers` declares them.
+    fn with_time_limits() -> Manifest {
+        let mut json: Value = serde_json::from_str(include_str!(
+            "../../../../crates/deckpilot-plugin-manifest/tests/fixtures/connections-manifest.json"
+        ))
+        .unwrap();
+        let field = |key: &str| {
+            json!({
+                "key": key, "label": key, "required": true,
+                "kind": {"type": "integer", "min": 1, "max": 120},
+                "default": {"type": "integer", "value": 20},
+                "portability": "portable"
+            })
+        };
+        json["contributes"]["settings"] = json!({
+            "portabilityVersion": 1,
+            "fields": [field("legacyGithubTimeoutSeconds"), field("legacyGitlabTimeoutSeconds")]
+        });
+        Manifest::from_json(&json.to_string()).unwrap()
+    }
+
+    fn planned_with(
+        manifest: &Manifest,
+        source: &LegacySource,
+        settings: &BTreeMap<String, Value>,
+    ) -> Result<Planned, NotImportable> {
+        plan(
+            source,
+            manifest,
+            settings,
+            &[],
+            Approval::default(),
+            ID.into(),
+        )
+    }
+
+    /// Owner decision A9: the time limit the user gave the old plugin is
+    /// the one its actions keep in Git Providers, in the setting for that
+    /// old plugin only; the default (nothing saved) is carried as 20 s.
     #[test]
-    fn the_time_limit_stays_the_wrappers_fixed_one_until_a9_is_decided() {
-        for timeout in [1, 20, 120] {
-            let p = planned(github(), &settings(None, timeout), &[], false).unwrap();
-            assert!(p.successor_settings.is_empty(), "{timeout}");
+    fn the_old_time_limit_is_kept() {
+        let manifest = with_time_limits();
+        for (source, key) in [
+            (github(), "legacyGithubTimeoutSeconds"),
+            (gitlab(), "legacyGitlabTimeoutSeconds"),
+        ] {
+            for timeout in [1, 5, 20, 45, 120] {
+                let p = planned_with(&manifest, source, &settings(None, timeout)).unwrap();
+                assert_eq!(
+                    p.successor_settings,
+                    BTreeMap::from([(key.to_owned(), json!(timeout))]),
+                    "{} {timeout}",
+                    source.plugin
+                );
+            }
+            let p = planned_with(&manifest, source, &BTreeMap::new()).unwrap();
+            assert_eq!(
+                p.successor_settings,
+                BTreeMap::from([(key.to_owned(), json!(20))])
+            );
+        }
+    }
+
+    /// Never silently 20 s: a time limit that cannot be kept refuses the
+    /// import (outside the successor's bounds, not a number, or a
+    /// successor without the setting, whose legacy actions use a fixed
+    /// 20 s); only the default imports into such a successor.
+    #[test]
+    fn a_time_limit_that_cannot_be_kept_refuses_the_import() {
+        let current = with_time_limits();
+        for bad in [json!(0), json!(121), json!(-5), json!("30"), json!(2.5)] {
+            let mut old = settings(None, 20);
+            old.insert("timeoutSeconds".into(), bad.clone());
+            let refused = planned_with(&current, github(), &old).unwrap_err();
+            assert_eq!(refused.code(), "time-limit", "{bad}");
+        }
+        // A Git Providers without the settings (the fixture as it is).
+        let older = manifest();
+        for timeout in [5, 45, 120] {
+            let refused = planned_with(&older, gitlab(), &settings(None, timeout)).unwrap_err();
+            assert_eq!(refused.code(), "time-limit", "{timeout}");
+            assert!(
+                format!("{refused:?}").contains(&format!("{timeout} s")),
+                "{refused:?}"
+            );
+        }
+        for old in [settings(None, 20), BTreeMap::new()] {
+            let p = planned_with(&older, gitlab(), &old).unwrap();
+            assert!(p.successor_settings.is_empty());
         }
     }
 

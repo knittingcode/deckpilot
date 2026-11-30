@@ -1,6 +1,8 @@
 # cargo-deny policy for the plugin runtime workspace (plugins/runtime/
-# Cargo.lock): RustSec advisories only (the Advisories workflow,
-# .github/workflows/advisories.yml), the same rules as the root deny.toml.
+# Cargo.lock): RustSec advisories (the Advisories workflow,
+# .github/workflows/advisories.yml) and license compatibility (the
+# Dependency licenses job of CI, .github/workflows/ci.yml), the same rules
+# as the root deny.toml.
 # Every advisory fails the check, unmaintained and unsound notices included.
 # No ignores: add one only for an advisory with no usable fix that has been
 # judged tolerable, with its reason and a review date, as in ../../deny.toml.
@@ -8,3 +10,33 @@
 unmaintained = "all"
 unsound = "all"
 yanked = "warn"
+
+# Licenses a dependency may be used under, the root deny.toml's list (keep
+# them equal): DeckPilot is Apache-2.0 and ships the plugin host, so only
+# permissive licenses and file-level copyleft (MPL-2.0: the MPL files stay
+# under MPL and their source is the published crate) are allowed. A crate offering a choice
+# (`A OR B`) passes with one allowed license. Everything else fails,
+# strong copyleft (GPL, AGPL, LGPL) and non-commercial or unlicensed crates
+# included. Add a license only after checking that it is compatible with
+# distributing DeckPilot under Apache-2.0; a license needed by one crate
+# only goes into `exceptions`, with its reason.
+[licenses]
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "CC0-1.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.93
+# The list is the root's; licenses only the DeckPilot workspace uses are
+# not reported here as unused.
+unused-allowed-license = "allow"

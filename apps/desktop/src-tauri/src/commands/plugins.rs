@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use deckpilot_ipc::plugins::{
-    self, AvailablePlugin, KnownPlugin, ModuleMigrationInfo, NavigationIconTheme,
+    self, AvailablePlugin, BundledPlugin, KnownPlugin, ModuleMigrationInfo, NavigationIconTheme,
     PluginActionOutcome, PluginCredentialSlot, PluginDetails, PluginInstallPlan,
     PluginInstallSource, PluginNavigationEntry, PluginRemovalPlan, PluginRetention,
     PluginRuntimeStatus, PluginSettings, PluginState, PluginSummary, PluginUpdateOutcome,
@@ -727,6 +727,28 @@ pub async fn invoke_plugin_action(
     }
 }
 
+/// Every plugin DeckPilot bundles, installed or not, with its lifecycle
+/// state (`listBundledPlugins`, agent feature `bundledCatalog`). The app
+/// asks only an agent that lists the feature.
+#[tauri::command]
+pub async fn list_bundled_plugins(state: State<'_, AppState>) -> PluginResult<Vec<BundledPlugin>> {
+    match plugin_request(&state, Request::ListBundledPlugins).await? {
+        Response::BundledPlugins { plugins } => Ok(plugins),
+        other => Err(PluginError::unexpected(&other)),
+    }
+}
+
+/// Installs DeckPilot's own verified copy of a bundled plugin that is not
+/// installed (`installBundledPlugin`, agent feature `bundledCatalog`); the
+/// agent grants the low-tier permissions only.
+#[tauri::command]
+pub async fn install_bundled_plugin(
+    state: State<'_, AppState>,
+    plugin: String,
+) -> PluginResult<PluginDetails> {
+    plugin_details(&state, Request::InstallBundledPlugin { plugin }).await
+}
+
 /// Every plugin installed here at some point (`plugin_known`).
 #[tauri::command]
 pub async fn list_known_plugins(state: State<'_, AppState>) -> PluginResult<Vec<KnownPlugin>> {
@@ -980,6 +1002,21 @@ pub async fn test_plugin_connection(
         }),
         other => Err(PluginError::unexpected(&other)),
     }
+}
+
+/// Makes the server of the old plugin `from` (`deckpilot.github`,
+/// `deckpilot.gitlab`) a Git Providers connection (`importPluginConnection`,
+/// Git Providers design §11.2), and with `token` also copies its saved
+/// token, inside the agent: no token passes through the app. The old
+/// plugin is never changed. Answers the connection, new or the one made
+/// before.
+#[tauri::command]
+pub async fn import_plugin_connection(
+    state: State<'_, AppState>,
+    from: String,
+    token: bool,
+) -> PluginResult<deckpilot_ipc::connections::PluginConnection> {
+    plugin_connection(&state, Request::ImportPluginConnection { from, token }).await
 }
 
 /// Removes a connection and its token.

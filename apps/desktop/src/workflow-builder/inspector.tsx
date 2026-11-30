@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/select"
 import { Trans, type TranslationKey, useTranslation } from "@/i18n"
 import { initialValue } from "@/lib/parameters"
+import { PROJECTS_PLUGIN, useIsPluginActive } from "@/lib/plugin-features"
 import type {
   ErrorPolicy,
   GraphIssue,
@@ -573,10 +574,16 @@ const PREDICATES: { value: GraphPredicate["type"]; label: TranslationKey }[] = [
 
 function ConditionEditor({ graph, node, lookup, projects, onChange }: InspectorProps) {
   const { t } = useTranslation()
+  const projectsActive = useIsPluginActive(PROJECTS_PLUGIN)
   if (node.type !== "condition") return null
   const predicate = node.predicate
   const outputs = outputOptions(graph, node.id, lookup)
   const earlier = upstream(graph, node.id)
+  // "Active project is …" comes with the Projects plugin; a condition that
+  // has it keeps it (shown) while the plugin is off.
+  const predicates = PREDICATES.filter(
+    (p) => projectsActive || p.value !== "activeProject" || predicate.type === "activeProject",
+  )
   const set = (next: GraphPredicate) => {
     onChange((n) => (n.type === "condition" ? { ...n, predicate: next } : n))
   }
@@ -607,7 +614,7 @@ function ConditionEditor({ graph, node, lookup, projects, onChange }: InspectorP
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {PREDICATES.map((p) => (
+            {predicates.map((p) => (
               <SelectItem key={p.value} value={p.value} disabled={defaults(p.value) === null}>
                 {t(p.label)}
               </SelectItem>

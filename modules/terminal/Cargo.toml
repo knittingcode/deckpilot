@@ -1,0 +1,18 @@
+[package]
+name = "deckpilot-module-terminal"
+description = "DeckPilot terminal feature module: run a program in an interactive terminal session"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+deckpilot-core.workspace = true
+# The program, argument and resource rules of `system.run-command`
+# (`deckpilot_module_system::support`), so both actions accept the same.
+deckpilot-module-system.workspace = true
+
+[lints]
+workspace = true

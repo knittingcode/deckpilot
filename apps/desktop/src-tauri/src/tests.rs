@@ -1387,6 +1387,7 @@ fn fresh_installation_has_an_empty_action_library() {
             "http",
             "notifications",
             "system",
+            "terminal",
             "work-session"
         ]
     );
@@ -4267,6 +4268,10 @@ fn plugin_connection_commands() -> Vec<(&'static str, Value)> {
             json!({ "plugin": "deckpilot.git-providers",
                 "connection": "cn_01JD7Q0000000000000000000A" }),
         ),
+        (
+            "import_plugin_connection",
+            json!({ "from": "deckpilot.github", "token": true }),
+        ),
     ]
 }
 
@@ -4319,6 +4324,11 @@ fn plugin_lifecycle_commands() -> Vec<(&'static str, Value)> {
             json!({ "plugin": "example.hello", "keep": { "credentials": true } }),
         ),
         ("list_known_plugins", json!({})),
+        ("list_bundled_plugins", json!({})),
+        (
+            "install_bundled_plugin",
+            json!({ "plugin": "deckpilot.projects" }),
+        ),
         (
             "restore_bundled_plugin",
             json!({ "plugin": "deckpilot.notifications" }),

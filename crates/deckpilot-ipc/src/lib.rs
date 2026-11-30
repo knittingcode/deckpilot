@@ -16,6 +16,7 @@
 //! * [`simulation`]: simulated presses of protocol 14.
 //! * [`live_preview`]: the editor's live preview of protocol 16.
 //! * [`display_templates`]: variables in key titles, protocol 17.
+//! * [`terminal`]: interactive terminal sessions, protocol 23.
 //!
 //! Every connection starts with a `hello` carrying the protocol version and a
 //! random token that the agent writes to a file readable only by the current
@@ -37,6 +38,7 @@ pub mod plugins;
 pub mod protocol;
 pub mod simulation;
 pub mod stream;
+pub mod terminal;
 pub mod token;
 pub mod work_session;
 

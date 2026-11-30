@@ -35,6 +35,8 @@ pub struct ExecutionContext<'a> {
     credentials: Option<&'a dyn crate::CredentialSource>,
     /// Shows notifications.
     notifier: Option<&'a dyn crate::notify::Notifier>,
+    /// Starts terminal sessions.
+    terminals: Option<&'a dyn crate::terminal::TerminalLauncher>,
     /// Injected services and the context references are resolved in.
     dependencies: Option<(
         crate::variables::ExecutionDependencies<'a>,
@@ -213,6 +215,7 @@ impl<'a> ExecutionContext<'a> {
             control: None,
             credentials: None,
             notifier: None,
+            terminals: None,
             dependencies: None,
             origin: None,
             provenance: None,
@@ -309,6 +312,32 @@ impl<'a> ExecutionContext<'a> {
             notifier: Some(notifier),
             ..self
         }
+    }
+
+    /// The same context with a way to start terminal sessions.
+    #[must_use]
+    pub fn with_terminals(self, terminals: &'a dyn crate::terminal::TerminalLauncher) -> Self {
+        Self {
+            terminals: Some(terminals),
+            ..self
+        }
+    }
+
+    /// Starts a terminal session with the module's
+    /// [`Capability::ProcessExecution`]: its id, or an error code
+    /// ([`crate::terminal::codes`], `not-permitted`) and why.
+    pub fn start_terminal(
+        &self,
+        run: &crate::terminal::TerminalRun,
+    ) -> Result<u64, (&'static str, String)> {
+        self.require(Capability::ProcessExecution)
+            .map_err(|denied| ("not-permitted", denied.to_string()))?;
+        self.terminals
+            .ok_or((
+                crate::terminal::codes::UNAVAILABLE,
+                "terminal sessions are not available here".to_owned(),
+            ))?
+            .start(run)
     }
 
     /// Shows a notification with the module's

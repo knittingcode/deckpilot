@@ -17,6 +17,7 @@ import { listen } from "@tauri-apps/api/event"
 import { toPluginError, type PluginClient } from "./api"
 import type {
   AvailablePlugins,
+  BundledPlugin,
   KnownPlugin,
   ModuleMigration,
   NavigationIconTheme,
@@ -186,6 +187,8 @@ export function createTauriPluginClient(): PluginClient {
           })
         : call<null>("uninstall_plugin", { plugin }).then(() => undefined),
     restoreBundledPlugin: (plugin) => call<PluginDetails>("restore_bundled_plugin", { plugin }),
+    listBundledPlugins: () => call<BundledPlugin[]>("list_bundled_plugins"),
+    installBundledPlugin: (plugin) => call<PluginDetails>("install_bundled_plugin", { plugin }),
     listKnownPlugins,
     getSettings: getPluginSettings,
     setSettings: setPluginSettings,

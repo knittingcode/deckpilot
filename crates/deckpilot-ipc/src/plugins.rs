@@ -23,6 +23,8 @@
 //! | `rollbackPlugin` | `plugin` | returns to the kept previous version |
 //! | `uninstallPlugin` | `ok` | removes files, records, grants and storage; settings and credentials too unless `keep` says otherwise |
 //! | `restoreBundledPlugin` | `plugin` | installs again, from the application bundle, a bundled plugin the user uninstalled (clearing the tombstone), or reinstalls a broken bundled copy; verified against the pins compiled into the agent (protocol 15, feature [`feature::RESTORE_BUNDLED`]) |
+//! | `listBundledPlugins` | `bundledPlugins` | every first-party plugin the application bundles, installed or not, with its lifecycle state ([`BundledStatus`]) and its catalog entry from the verified bundled manifest (feature [`feature::BUNDLED_CATALOG`]) |
+//! | `installBundledPlugin` | `plugin` | the user's install of a bundled plugin from the application bundle, of either class, verified against the pins compiled into the agent; low-tier permissions granted, the rest wait for consent (feature [`feature::BUNDLED_CATALOG`]) |
 //! | `invokePluginAction` | `pluginActionResult` | runs one action out of process (for testing and the UI); parameters are validated against the manifest first |
 //! | `listKnownPlugins` | `knownPlugins` | every plugin installed here at some point (`plugin_known`) |
 //! | `getPluginSettings` / `setPluginSettings` | `pluginSettings` | a plugin's settings fields and values, validated against the manifest; origin settings with their consent state ([`PluginUserOrigin`]) |
@@ -147,6 +149,14 @@ pub mod feature {
     /// repository's git remotes for "Link remote". The app suggests them
     /// only when the agent lists it.
     pub const REPOSITORY_REMOTES: &str = "repositoryRemotes";
+    /// DeckPilot's bundled plugins as a catalog (no protocol bump):
+    /// `listBundledPlugins` and `installBundledPlugin`. A bundled plugin
+    /// that is not installed (a `migration`-class plugin on a computer
+    /// whose data never used its built-in, above all) is listed as
+    /// available and installed on the user's request. An agent without it
+    /// lists only installed bundled plugins; the app then offers no
+    /// install of them.
+    pub const BUNDLED_CATALOG: &str = "bundledCatalog";
 }
 
 /// What a plugin's visual asset is.
@@ -1677,6 +1687,77 @@ pub struct KnownPlugin {
     /// Absent (false) from agents without it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub restorable: bool,
+}
+
+/// How the application bundles a first-party plugin
+/// (`plugins/first-party/bundled.json`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BundledClass {
+    /// Seeded on every computer unless the user removed or disabled it.
+    Default,
+    /// Installed by the module migration of a computer whose data used the
+    /// built-in, or by the user (`installBundledPlugin`); never seeded.
+    Migration,
+}
+
+/// Where a bundled plugin is in its lifecycle on this computer, as the
+/// app shows it. Exactly one applies, in this order of precedence:
+/// [`Held`](Self::Held), [`MigrationPending`](Self::MigrationPending),
+/// [`Incompatible`](Self::Incompatible), then the installed state or
+/// [`Available`](Self::Available).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BundledStatus {
+    /// Not installed and installable now (`installBundledPlugin`).
+    Available,
+    /// Installed and enabled.
+    Enabled,
+    /// Installed and turned off (waiting for the user's consent, or turned
+    /// off by the agent); enabling it asks for consent first.
+    Disabled,
+    /// A module migration to the plugin is under way or waits for the
+    /// user's decision (`listModuleMigrations`); the migration dialog is
+    /// where it continues. A manual install is still accepted.
+    MigrationPending,
+    /// Cannot run here: plugins cannot run on this platform, the bundled
+    /// copy does not verify against the pins, it needs a plugin API this
+    /// agent lacks, or the installed copy is broken or quarantined.
+    /// [`BundledPlugin::reason`] says which.
+    Incompatible,
+    /// The user uninstalled or turned it off (its tombstone): seeding and
+    /// migrations hold off. Installing it (or Restore, Enable) is the
+    /// user's undo.
+    Held,
+    /// A status a newer agent knows and this client does not.
+    #[serde(other)]
+    Unknown,
+}
+
+/// One first-party plugin the application bundles (`listBundledPlugins`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BundledPlugin {
+    pub id: String,
+    /// The bundled (pinned) version.
+    pub version: String,
+    pub class: BundledClass,
+    pub status: BundledStatus,
+    /// Why it is incompatible, held or pending; never a value or a secret.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// The installed (active) version, if it is installed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installed_version: Option<String>,
+    /// Whether `installBundledPlugin` would install it now.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub installable: bool,
+    /// Its catalog entry from the verified bundled manifest, in the app's
+    /// language (one version, the bundled one, with the permissions shown
+    /// for consent; `official` and `bundledOnly` set). Absent when the
+    /// bundled copy does not verify.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listing: Option<Box<AvailablePlugin>>,
 }
 
 /// What `uninstallPlugin` keeps for a later install of the same plugin.

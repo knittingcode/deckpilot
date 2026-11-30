@@ -180,6 +180,24 @@ impl Locales {
             })
     }
 
+    /// `manifest` (of a package that is not installed: a bundled copy the
+    /// catalog lists) with its `t:` texts in the app's language, from
+    /// `catalog`, read from the same verified package.
+    pub fn package_manifest(
+        &self,
+        plugin: &str,
+        manifest: &Manifest,
+        catalog: &Catalog,
+    ) -> Manifest {
+        if !manifest.reads_translation_keys() {
+            return manifest.clone();
+        }
+        let locale = self.locale();
+        manifest.localized(catalog, locale.as_ref(), &mut |key| {
+            self.report(plugin, key);
+        })
+    }
+
     /// `record` with every version's manifest in the app's language (for
     /// what the app shows; identifiers are unchanged). `resolve` gives a
     /// version's install directory.

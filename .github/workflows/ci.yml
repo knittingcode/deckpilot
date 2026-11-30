@@ -83,6 +83,12 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # The desktop app's production npm packages under the licenses
+      # deny.toml allows (the Rust side: job licenses below).
+      - name: Production dependency licenses
+        run: |
+          python3 -I tools/ci/check-js-licenses.py --self-test
+          python3 -I tools/ci/check-js-licenses.py
       - run: pnpm format:check
       - run: pnpm lint
       # Every first-party key in English and Polish, same placeholders,
@@ -92,6 +98,33 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+
+  # License compatibility of every Rust dependency of both lock files
+  # (Cargo.lock with deny.toml, plugins/runtime/Cargo.lock with
+  # plugins/runtime/deny.toml): `cargo deny check licenses`, the allow list
+  # and its per-crate exceptions in the policy files. Runs for every pull
+  # request (no paths filter), so it can be a required check. cargo-deny is
+  # built from crates.io at the version the Advisories workflow pins.
+  licenses:
+    name: Dependency licenses
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CARGO_DENY_VERSION: 0.21.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+      - name: Install cargo-deny
+        run: cargo install --locked "cargo-deny@${CARGO_DENY_VERSION}"
+      - name: DeckPilot workspace (Cargo.lock)
+        run: cargo deny --locked --all-features --config deny.toml check licenses
+      - name: Plugin runtime workspace (plugins/runtime/Cargo.lock)
+        run: >
+          cargo deny --manifest-path plugins/runtime/Cargo.toml --locked --all-features
+          --config plugins/runtime/deny.toml check licenses
 
   rust:
     name: Rust (${{ matrix.os }})

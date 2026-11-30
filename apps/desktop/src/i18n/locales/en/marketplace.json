@@ -105,7 +105,8 @@
     "migrationDeclined": "{{module}} stays built-in",
     "migrationConsent": "{{module}}: consent saved",
     "restored": "{{name}} restored",
-    "reinstalled": "{{name}} reinstalled"
+    "reinstalled": "{{name}} reinstalled",
+    "installedBundled": "{{name}} installed from DeckPilot’s own copy"
   },
   "refresh": "Refresh",
   "classes": {
@@ -198,6 +199,9 @@
     "noActions": "This plugin adds no actions.",
     "needsDeckPilot": "Needs DeckPilot {{range}}.",
     "bundledOnly": "Comes with DeckPilot and is installed with it; it is not installed from the Marketplace.",
+    "bundledInstallable": "Comes with DeckPilot. Installing it uses DeckPilot’s own verified copy; you approve its permissions next.",
+    "bundledMigrationPending": "Moving your settings to this plugin is under way or waits for your decision; finish it in Settings › Logs & Diagnostics.",
+    "bundledIncompatible": "DeckPilot’s copy cannot run here: {{reason}}",
     "withdrawnShort": "Every version was withdrawn by the registry.",
     "manage": "Manage",
     "version": "Version",
@@ -378,6 +382,7 @@
     "incompatible": "Incompatible",
     "withdrawn": "Unavailable",
     "bundled": "Included with DeckPilot",
+    "migrationPending": "Migration pending",
     "retry": "Retry",
     "retryNamed": "Try installing {{name}} again",
     "retryUpdateNamed": "Try updating {{name}} again",

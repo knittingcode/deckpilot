@@ -4,17 +4,19 @@ import { type TranslationKey, currentLanguage, i18n } from "@/i18n"
 import { formatDate as formatLocalDate, formatDateTime } from "@/i18n/format"
 
 import { toPluginError, type PluginClient } from "./api"
-import type {
-  AvailablePlugin,
-  AvailableVersion,
-  KnownPlugin,
-  MarketplaceSnapshot,
-  PendingPluginUpdate,
-  PluginDetails,
-  PluginRuntimeStatus,
-  PluginState,
-  PluginStorageUsage,
-  RuntimeAvailability,
+import {
+  type AvailablePlugin,
+  type BundledPlugin,
+  BUNDLED_CATALOG_FEATURE,
+  type AvailableVersion,
+  type KnownPlugin,
+  type MarketplaceSnapshot,
+  type PendingPluginUpdate,
+  type PluginDetails,
+  type PluginRuntimeStatus,
+  type PluginState,
+  type PluginStorageUsage,
+  type RuntimeAvailability,
 } from "./types"
 
 /** Whether and how plugins can be used, from the runtime status. */
@@ -69,7 +71,51 @@ export async function loadSnapshot(
     const e = toPluginError(error)
     snapshot = { ...snapshot, registryError: { reason: e.reason, message: e.message } }
   }
+  if (hasBundledCatalog(runtime)) {
+    try {
+      const bundled = await client.listBundledPlugins()
+      snapshot = {
+        ...snapshot,
+        bundled,
+        available: [...snapshot.available, ...bundledEntries(bundled, snapshot)],
+      }
+    } catch {
+      // Without it the catalog lists what the registry lists, as before.
+    }
+  }
   return snapshot
+}
+
+/** Whether the agent lists DeckPilot's bundled plugins as a catalog (`bundledCatalog`). */
+export function hasBundledCatalog(runtime: Pick<PluginRuntimeStatus, "features">): boolean {
+  return runtime.features?.includes(BUNDLED_CATALOG_FEATURE) ?? false
+}
+
+/**
+ * The catalog entries of DeckPilot's bundled plugins that are not
+ * installed and that the registry does not list (Projects on a computer
+ * whose data never used projects, for one): from the agent's verified
+ * bundled manifests, so they can be found and installed like any other.
+ * Whether one is shown never depends on a module migration.
+ */
+export function bundledEntries(
+  bundled: BundledPlugin[],
+  snapshot: Pick<MarketplaceSnapshot, "available" | "installed">,
+): AvailablePlugin[] {
+  return bundled.flatMap((b) => {
+    if (!b.listing || b.installedVersion !== undefined) return []
+    if (snapshot.installed.some((p) => p.summary.id === b.id)) return []
+    if (snapshot.available.some((p) => p.id === b.id)) return []
+    return [b.listing]
+  })
+}
+
+/** What the agent says about the bundled plugin `id`, if it bundles it. */
+export function bundledOf(
+  snapshot: Pick<MarketplaceSnapshot, "bundled">,
+  id: string,
+): BundledPlugin | undefined {
+  return snapshot.bundled?.find((b) => b.id === id)
 }
 
 /**

@@ -54,6 +54,8 @@ export function fakeActions(): MarketplaceActions {
     uninstall: vi.fn(),
     canRestore: false,
     restore: vi.fn(),
+    canInstallBundled: false,
+    installBundled: vi.fn(),
     rollback: vi.fn(),
     invoke: vi.fn(),
     refresh: vi.fn(),

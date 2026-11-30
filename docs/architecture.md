@@ -130,8 +130,16 @@ app for exact previews; the export import uses it to check icons. See
 
 Operating-system user verification for the configuration app: Touch ID or
 the login password through `LocalAuthentication` on macOS; reports no method
-elsewhere. Its Objective-C calls are the only `unsafe` code in the workspace,
-kept in one module.
+elsewhere. Its Objective-C calls are, with `deckpilot-calls-os`'s Core Audio
+calls, the only `unsafe` code in the workspace, each kept in one module.
+
+### `deckpilot-calls-os`
+
+The live operating-system sources of Calls: whether some app records from a
+microphone, from Core Audio's object properties on macOS and `pw-dump` on
+Linux (none on Windows yet), read on a thread of their own and without a
+permission prompt. Only a yes or no leaves it. See
+[Calls](calls.md#the-microphone-of-any-app-watchmicrophone).
 
 ### `deckpilot-core`
 
@@ -177,6 +185,7 @@ receive through the execution context. No such handler exists yet.
 
 Action types and feature pages come from modules: `modules/deck`,
 `general`, `http`, `notifications`, `system` and `work-session`.
+`terminal` (*Run in terminal*, [terminal.md](terminal.md)) is one too.
 `deckpilot-modules` is the only crate that lists them; the agent and the app
 build their registries from it. The former built-in `github`, `gitlab`,
 `jira`, `git`, `docker`, `workspace` and `projects` modules (removed in

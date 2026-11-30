@@ -8,7 +8,10 @@
 #   (tauri-driver in front of WebKitWebDriver or msedgedriver), and at the
 #   command layer.
 # - macOS: the command layer only (no WebDriver exists for WKWebView); the
-#   macOS GUI is not driven.
+#   macOS GUI is not driven. That leg builds and runs no frontend, so a pull
+#   request that changes only the frontend and the documentation skips it
+#   (job legs, tools/ci/native-changes.sh); pushes to main and every other
+#   event run it.
 #
 # Not a required check. No secrets, read-only token, no environment.
 name: Desktop end to end
@@ -29,6 +32,8 @@ on:
       - pnpm-workspace.yaml
       - rust-toolchain.toml
       - tools/ci/rust-pinned-toolchain.sh
+      - tools/ci/native-changes.sh
+      - tools/ci/test-native-changes.sh
       - .github/workflows/desktop-e2e.yml
   pull_request:
     paths:
@@ -44,6 +49,8 @@ on:
       - pnpm-workspace.yaml
       - rust-toolchain.toml
       - tools/ci/rust-pinned-toolchain.sh
+      - tools/ci/native-changes.sh
+      - tools/ci/test-native-changes.sh
       - .github/workflows/desktop-e2e.yml
   # A merge queue group (gh-readonly-queue/main/...). GitHub applies no
   # paths filter to it, so the merge-group-paths job applies the
@@ -92,20 +99,47 @@ jobs:
           BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: tools/ci/merge-group-paths.sh .github/workflows/desktop-e2e.yml
 
+  # The legs of the matrix below: Linux and Windows (UI and commands)
+  # always; macOS (commands only) unless a pull request changes nothing but
+  # frontend and documentation files (tools/ci/native-changes.sh). macOS
+  # runners are few, and that leg would test nothing such a change touches.
+  legs:
+    name: Platforms
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      include: ${{ steps.legs.outputs.include }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The pull request's merge commit and its first parent, the base.
+          fetch-depth: 2
+      - name: The rules work
+        run: tools/ci/test-native-changes.sh
+      - id: native
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: tools/ci/native-changes.sh
+      - id: legs
+        env:
+          NATIVE: ${{ steps.native.outputs.native }}
+        run: |
+          include='[{"os":"ubuntu-latest","gui":true},{"os":"windows-latest","gui":true}'
+          if [ "$NATIVE" != false ]; then include="$include"',{"os":"macos-latest","gui":false}'; fi
+          echo "include=$include]" >> "$GITHUB_OUTPUT"
+          echo "legs: $include]"
+
   e2e:
     name: Marketplace e2e (${{ matrix.os }}, ${{ matrix.gui && 'UI and commands' || 'commands' }})
-    needs: merge-group-paths
-    if: ${{ !cancelled() && (needs.merge-group-paths.result != 'success' || needs.merge-group-paths.outputs.run == 'true') }}
+    needs: [merge-group-paths, legs]
+    if: ${{ !cancelled() && needs.legs.result == 'success' && (needs.merge-group-paths.result != 'success' || needs.merge-group-paths.outputs.run == 'true') }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            gui: true
-          - os: windows-latest
-            gui: true
-          - os: macos-latest
-            gui: false
+        include: ${{ fromJSON(needs.legs.outputs.include) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.gui && 100 || 60 }}
     defaults:

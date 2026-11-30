@@ -11,6 +11,7 @@ import { type TranslationKey, i18n } from "@/i18n"
 import type {
   ActionParamValue,
   AvailablePlugins,
+  BundledPlugin,
   KnownPlugin,
   ModuleMigration,
   NavigationIconTheme,
@@ -72,6 +73,17 @@ export interface PluginClient {
    * removed, or reinstalls one whose installed copy is broken.
    */
   restoreBundledPlugin(id: string): Promise<PluginDetails>
+  /**
+   * `listBundledPlugins` (agent feature `bundledCatalog`): every plugin
+   * DeckPilot bundles, installed or not, with its lifecycle state.
+   */
+  listBundledPlugins(): Promise<BundledPlugin[]>
+  /**
+   * `installBundledPlugin` (agent feature `bundledCatalog`): installs
+   * DeckPilot's own verified copy of a bundled plugin that is not
+   * installed; permissions beyond the low tier wait for consent.
+   */
+  installBundledPlugin(id: string): Promise<PluginDetails>
   /**
    * `planPluginInstall` (agent feature `dependencies`): resolves and
    * verifies what installing `id` takes, with the optional integrations

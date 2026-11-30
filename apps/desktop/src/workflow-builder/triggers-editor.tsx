@@ -20,6 +20,7 @@ import type {
   WorkflowInput,
   WorkflowTrigger,
 } from "@/lib/types"
+import { PROJECTS_PLUGIN, useIsPluginActive } from "@/lib/plugin-features"
 import { cn } from "@/lib/utils"
 
 import {
@@ -42,6 +43,13 @@ const SCHEDULE_DEFAULTS: Record<Schedule["every"], Schedule> = {
 }
 
 /** The value source of an input in a trigger, as a select value. */
+/** Event fields only the Projects plugin fills. */
+const PROJECT_FIELDS: ReadonlySet<EventField> = new Set<EventField>([
+  "projectKey",
+  "projectName",
+  "previousProjectKey",
+])
+
 function sourceOf(value: TriggerValue | undefined) {
   if (!value) return "default"
   return value.type === "fixed" ? "fixed" : `field:${value.field}`
@@ -60,8 +68,16 @@ function InputSource({
 }) {
   const { t } = useTranslation()
   const value = trigger.inputs?.[input.key]
+  // The project fields come with the Projects plugin; one already chosen
+  // stays (shown) while the plugin is off.
+  const projectsActive = useIsPluginActive(PROJECTS_PLUGIN)
   const fields = EVENT_FIELDS.filter(
-    (field) => fieldAvailable(field, trigger) && fieldFits(field, input.kind),
+    (field) =>
+      fieldAvailable(field, trigger) &&
+      fieldFits(field, input.kind) &&
+      (projectsActive ||
+        !PROJECT_FIELDS.has(field) ||
+        (value?.type === "event" && value.field === field)),
   )
   const label = input.label || input.key
   return (
@@ -241,6 +257,7 @@ export function TriggersEditor({
   onPaused: (paused: boolean) => void
 }) {
   const { t } = useTranslation()
+  const projectsActive = useIsPluginActive(PROJECTS_PLUGIN)
   const set = (index: number, trigger: WorkflowTrigger) => {
     onTriggers(triggers.map((other, i) => (i === index ? trigger : other)))
   }
@@ -318,11 +335,18 @@ export function TriggersEditor({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {(Object.keys(LIFECYCLE_LABEL) as LifecycleEvent[]).map((event) => (
-                  <SelectItem key={event} value={event}>
-                    {LIFECYCLE_LABEL[event]}
-                  </SelectItem>
-                ))}
+                {(Object.keys(LIFECYCLE_LABEL) as LifecycleEvent[])
+                  .filter(
+                    // "Project changed" comes with the Projects plugin; a
+                    // trigger that has it keeps it (shown) while it is off.
+                    (event) =>
+                      projectsActive || event !== "projectChanged" || trigger.event === event,
+                  )
+                  .map((event) => (
+                    <SelectItem key={event} value={event}>
+                      {LIFECYCLE_LABEL[event]}
+                    </SelectItem>
+                  ))}
               </SelectContent>
             </Select>
           )}

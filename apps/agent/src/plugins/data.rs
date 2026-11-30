@@ -430,6 +430,66 @@ pub fn known(plugin: &KnownPlugin, installed: bool, restorable: bool) -> ipc::Kn
     }
 }
 
+/// The catalog entry of a bundled copy (`listBundledPlugins`), from its
+/// verified, localized `manifest`: the one version the application ships,
+/// with the permissions shown for consent, marked official and bundled
+/// only. `problem` is why it cannot be installed or run here.
+pub fn bundled_listing(
+    manifest: &Manifest,
+    installed: Option<String>,
+    problem: Option<&str>,
+) -> ipc::AvailablePlugin {
+    let strings = |value: Value| -> Vec<String> {
+        value
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let permissions = serde_json::to_value(&manifest.permissions)
+        .ok()
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default();
+    let version = manifest.version.to_string();
+    ipc::AvailablePlugin {
+        id: manifest.id.to_string(),
+        name: manifest.name.clone(),
+        summary: manifest.description.clone(),
+        publisher: manifest.publisher.name.clone(),
+        latest: Some(version.clone()),
+        versions: vec![ipc::AvailableVersion {
+            version,
+            permissions,
+            withdrawn: None,
+            incompatible: problem.map(str::to_owned).into_iter().collect(),
+            deckpilot: Some(manifest.engines.deckpilot.to_string()),
+            platforms: strings(serde_json::to_value(&manifest.platforms).unwrap_or_default()),
+            published_at: None,
+            dependencies: Vec::new(),
+        }],
+        installed,
+        description: Some(manifest.description.clone()),
+        categories: strings(serde_json::to_value(&manifest.categories).unwrap_or_default()),
+        publisher_info: None,
+        license: Some(manifest.license.clone()),
+        homepage: manifest.homepage.clone(),
+        source_repository: manifest.repository.as_ref().and_then(|r| {
+            r.url
+                .strip_prefix("https://github.com/")
+                .filter(|rest| rest.split('/').count() == 2)
+                .map(str::to_owned)
+        }),
+        deprecated: None,
+        icon: None,
+        official: true,
+        bundled_only: true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
