@@ -1,0 +1,983 @@
+//! Interactive terminal sessions (IPC protocol 23, `docs/terminal.md`).
+//!
+//! The agent owns every session: a program it started in a pseudo
+//! terminal (`portable-pty`: a PTY on macOS and Linux, a ConPTY on
+//! Windows), with the output it keeps and the threads that serve it. A
+//! window that shows a session only attaches to it; hiding, closing or
+//! reopening the window never stops the program. A session ends when the
+//! program exits, when the user stops it (`terminateTerminal`), or when
+//! the agent stops.
+//!
+//! Per session, three threads: the **reader** reads the terminal's output,
+//! removes the escape sequences that reach outside a terminal widget
+//! ([`filter`]) and keeps the last
+//! [`MAX_SCROLLBACK`](deckpilot_ipc::terminal::MAX_SCROLLBACK) bytes ([`scrollback`]);
+//! the **writer** writes input, so a program that does not read never
+//! blocks a caller; the **waiter** waits for the program's exit, lets the
+//! reader take the last output, and records how it ended. Connections are
+//! told a session changed (`changes`) and read its output themselves, so a
+//! slow or late window misses nothing that is still kept and never holds
+//! up the program.
+//!
+//! What is never kept or logged: input of any kind. Secure input
+//! ([`SecureText`]) is zeroized after it is written, and refused while the
+//! terminal echoes what is typed (Unix), so a program that would show a
+//! password cannot put it into the scrollback. The log names a session's
+//! program and how many arguments it got, never the arguments.
+//!
+//! What runs: a program and its arguments, never a command line. The
+//! program is an absolute path or a name on the agent's `PATH`, resolved
+//! with the rule of `system.run-command`
+//! ([`deckpilot_modules::system::support::program`]); on Windows a batch
+//! file is refused, as it would run through `cmd` (choose `cmd.exe` as the
+//! program for one). The environment is the agent's minimal one
+//! ([`deckpilot_core::process::BASE_ENVIRONMENT`]) with `TERM` and
+//! `COLORTERM`, and the entries the start adds, except those that load
+//! code into a program or are DeckPilot's own ([`env_refused`]).
+
+mod audit;
+mod filter;
+pub(crate) mod policy;
+mod scrollback;
+
+use std::collections::BTreeMap;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use deckpilot_ipc::terminal::{
+    MAX_KEPT, MAX_RUNNING, SecureText, TerminalExit, TerminalOrigin, TerminalSession, TerminalSize,
+    TerminalStart, reason,
+};
+use deckpilot_ipc::{AgentEvent, ErrorCode, IpcError};
+use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize};
+use tokio::sync::broadcast;
+use tracing::{debug, info, warn};
+
+use audit::{AuditLog, Event, Record};
+pub use filter::EscapeFilter;
+pub use scrollback::Scrollback;
+
+/// Bytes the reader takes from the terminal at once.
+const READ_CHUNK: usize = 8 * 1024;
+/// Inputs waiting for the writer; more are refused until it caught up.
+const INPUT_QUEUE: usize = 64;
+/// How long a program may take to end after `SIGHUP` before it is killed.
+#[cfg(unix)]
+const TERMINATE_GRACE: Duration = Duration::from_secs(2);
+/// How long the waiter lets the reader take the last output.
+const DRAIN: Duration = Duration::from_secs(2);
+
+/// Ctrl+C as the terminal reads it.
+const ETX: u8 = 0x03;
+
+/// Echo states (`Session::echo`).
+const ECHO_UNKNOWN: u8 = 0;
+const ECHO_OFF: u8 = 1;
+const ECHO_ON: u8 = 2;
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+fn refused(code: ErrorCode, why: &str, message: impl Into<String>) -> IpcError {
+    IpcError::new(code, message).with_reason(why)
+}
+
+fn not_found(id: u64) -> IpcError {
+    refused(
+        ErrorCode::NotFound,
+        reason::NOT_FOUND,
+        format!("no terminal session {id}"),
+    )
+}
+
+/// Environment names a start may not set: what loads code into a program
+/// (`LD_*`, `DYLD_*`) and DeckPilot's own (`DECKPILOT_*`). The user may
+/// set anything else for a program they chose.
+pub fn env_refused(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    ["LD_", "DYLD_", "DECKPILOT_"]
+        .iter()
+        .any(|prefix| upper.starts_with(prefix))
+}
+
+/// What the writer thread writes.
+enum Input {
+    Bytes(Vec<u8>),
+    Secret(zeroize::Zeroizing<Vec<u8>>),
+}
+
+/// One session.
+struct Session {
+    info: Mutex<TerminalSession>,
+    output: Mutex<Scrollback>,
+    /// [`ECHO_UNKNOWN`], [`ECHO_OFF`] or [`ECHO_ON`], as last read.
+    echo: AtomicU8,
+    input: Mutex<Option<std::sync::mpsc::SyncSender<Input>>>,
+    master: Mutex<Option<Box<dyn MasterPty + Send>>>,
+    killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
+    pid: Option<u32>,
+    /// The program's job (Windows): what it started ends with the session,
+    /// also when the agent crashes.
+    #[cfg(windows)]
+    job: Mutex<Option<deckpilot_apps::native_windows_job::KillOnCloseJob>>,
+    /// The user or the agent asked it to stop.
+    terminated: AtomicBool,
+    /// Set once the exit is recorded: the reader keeps nothing after it.
+    ended: AtomicBool,
+    reader_done: (Mutex<bool>, Condvar),
+}
+
+impl Session {
+    fn snapshot(&self) -> TerminalSession {
+        lock(&self.info).clone()
+    }
+
+    fn running(&self) -> bool {
+        !self.ended.load(Ordering::SeqCst)
+    }
+
+    /// Whether the terminal echoes what is typed now; `None` where that
+    /// cannot be told.
+    #[cfg_attr(not(unix), allow(clippy::unused_self))]
+    fn read_echo(&self) -> Option<bool> {
+        #[cfg(unix)]
+        {
+            let master = lock(&self.master);
+            let termios = master.as_ref()?.get_termios()?;
+            let echo = termios
+                .local_flags
+                .contains(nix::sys::termios::LocalFlags::ECHO);
+            self.echo
+                .store(if echo { ECHO_ON } else { ECHO_OFF }, Ordering::SeqCst);
+            Some(echo)
+        }
+        #[cfg(not(unix))]
+        {
+            None
+        }
+    }
+
+    fn echo(&self) -> Option<bool> {
+        match self.echo.load(Ordering::SeqCst) {
+            ECHO_ON => Some(true),
+            ECHO_OFF => Some(false),
+            _ => None,
+        }
+    }
+
+    fn send(&self, input: Input) -> Result<(), IpcError> {
+        let id = lock(&self.info).id;
+        let sender = lock(&self.input);
+        let Some(sender) = sender.as_ref().filter(|_| self.running()) else {
+            return Err(refused(
+                ErrorCode::Failed,
+                reason::ENDED,
+                format!("terminal session {id} has ended"),
+            ));
+        };
+        sender.try_send(input).map_err(|error| match error {
+            std::sync::mpsc::TrySendError::Full(_) => IpcError::new(
+                ErrorCode::Failed,
+                format!("terminal session {id} is not reading its input; try again"),
+            ),
+            std::sync::mpsc::TrySendError::Disconnected(_) => refused(
+                ErrorCode::Failed,
+                reason::ENDED,
+                format!("terminal session {id} has ended"),
+            ),
+        })
+    }
+
+    /// Asks the program and its process group to end: `SIGHUP`, then
+    /// `SIGKILL` after `TERMINATE_GRACE` (Unix); its job object, or else
+    /// its process tree, ended (Windows).
+    fn terminate(self: &Arc<Self>) {
+        self.terminated.store(true, Ordering::SeqCst);
+        #[cfg(unix)]
+        {
+            if let Some(group) = self
+                .pid
+                .and_then(|pid| i32::try_from(pid).ok())
+                .and_then(rustix::process::Pid::from_raw)
+            {
+                use rustix::process::{Signal, kill_process_group};
+                let _ = kill_process_group(group, Signal::HUP);
+                let session = self.clone();
+                std::thread::spawn(move || {
+                    let deadline = Instant::now() + TERMINATE_GRACE;
+                    while session.running() && Instant::now() < deadline {
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    if session.running() {
+                        let _ = kill_process_group(group, Signal::KILL);
+                    }
+                });
+                return;
+            }
+        }
+        #[cfg(windows)]
+        {
+            if let Some(job) = lock(&self.job).as_ref() {
+                job.terminate();
+            } else if let Some(pid) = self.pid {
+                let system = std::env::var_os("SystemRoot")
+                    .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+                let _ = std::process::Command::new(system.join(r"System32\taskkill.exe"))
+                    .args(["/T", "/F", "/PID", &pid.to_string()])
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status();
+            }
+        }
+        let _ = lock(&self.killer).kill();
+    }
+
+    fn mark_reader_done(&self) {
+        let (done, changed) = &self.reader_done;
+        *lock(done) = true;
+        changed.notify_all();
+    }
+
+    fn wait_reader(&self, timeout: Duration) -> bool {
+        let (done, changed) = &self.reader_done;
+        let guard = lock(done);
+        let (guard, _) = changed
+            .wait_timeout_while(guard, timeout, |done| !*done)
+            .unwrap_or_else(PoisonError::into_inner);
+        *guard
+    }
+}
+
+/// Every session of the agent.
+pub(crate) struct Terminals {
+    sessions: Mutex<BTreeMap<u64, Arc<Session>>>,
+    next: Mutex<u64>,
+    /// A session's id when it has new output or ended.
+    changes: broadcast::Sender<u64>,
+    /// `terminalsChanged`.
+    events: broadcast::Sender<AgentEvent>,
+    stopping: AtomicBool,
+    /// The executables the user allowed on this computer
+    /// ([`policy`]); empty until the configuration is read.
+    allowed: Mutex<Vec<PathBuf>>,
+    audit: AuditLog,
+}
+
+impl std::fmt::Debug for Terminals {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Terminals")
+            .field("sessions", &lock(&self.sessions).len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// What `attachTerminal` answers.
+pub(crate) struct Attached {
+    pub session: TerminalSession,
+    pub start: u64,
+    pub end: u64,
+}
+
+/// What a connection reads of a session.
+pub(crate) enum ReadOutcome {
+    Output {
+        offset: u64,
+        data: Vec<u8>,
+        echo: Option<bool>,
+    },
+    /// Nothing more to read; the exit when it ended.
+    Caught(Option<TerminalExit>),
+    /// The session was closed.
+    Gone,
+}
+
+impl Terminals {
+    /// The sessions of an agent whose audit log is in `log_dir` (none:
+    /// no audit log, tests of the service alone).
+    pub(crate) fn new(events: broadcast::Sender<AgentEvent>, log_dir: Option<PathBuf>) -> Self {
+        Self {
+            sessions: Mutex::new(BTreeMap::new()),
+            next: Mutex::new(1),
+            changes: broadcast::channel(1024).0,
+            events,
+            stopping: AtomicBool::new(false),
+            allowed: Mutex::new(Vec::new()),
+            audit: AuditLog::new(log_dir),
+        }
+    }
+
+    /// The executables the user allowed (the `terminal` module's
+    /// `executableAllowList`), read with the configuration.
+    pub(crate) fn set_allowed(&self, allowed: Vec<PathBuf>) {
+        *lock(&self.allowed) = allowed;
+    }
+
+    /// Which file `program` is, and whether it may run
+    /// (`resolveTerminalProgram`).
+    pub(crate) fn resolve(
+        &self,
+        program: &str,
+    ) -> Result<deckpilot_ipc::terminal::TerminalProgram, IpcError> {
+        let allowed = lock(&self.allowed).clone();
+        Ok(match policy::judge(program, &allowed)? {
+            policy::Verdict::Allowed(path) => deckpilot_ipc::terminal::TerminalProgram {
+                path: std::fs::canonicalize(&path)
+                    .unwrap_or(path)
+                    .to_string_lossy()
+                    .into_owned(),
+                allowed: true,
+                denied: None,
+            },
+            policy::Verdict::NotAllowed(path) => deckpilot_ipc::terminal::TerminalProgram {
+                path: path.to_string_lossy().into_owned(),
+                allowed: false,
+                denied: None,
+            },
+            policy::Verdict::Denied(path, why) => deckpilot_ipc::terminal::TerminalProgram {
+                path: path.to_string_lossy().into_owned(),
+                allowed: false,
+                denied: Some(why.to_owned()),
+            },
+        })
+    }
+
+    /// The program of a start, as the policy allows it.
+    fn permitted(&self, program: &str) -> Result<PathBuf, IpcError> {
+        let allowed = lock(&self.allowed).clone();
+        match policy::judge(program, &allowed)? {
+            policy::Verdict::Allowed(path) => Ok(path),
+            policy::Verdict::NotAllowed(file) => Err(refused(
+                ErrorCode::Failed,
+                reason::NOT_ALLOWED,
+                format!(
+                    "{} is not an allowed executable; allow it in Settings → Modules → Terminal \
+                     first",
+                    file.display()
+                ),
+            )),
+            policy::Verdict::Denied(file, why) => Err(refused(
+                ErrorCode::Failed,
+                reason::DENIED,
+                format!("{}: {why}", file.display()),
+            )),
+        }
+    }
+
+    /// Tells a connection which sessions changed.
+    pub(crate) fn subscribe(&self) -> broadcast::Receiver<u64> {
+        self.changes.subscribe()
+    }
+
+    fn session(&self, id: u64) -> Result<Arc<Session>, IpcError> {
+        lock(&self.sessions)
+            .get(&id)
+            .cloned()
+            .ok_or_else(|| not_found(id))
+    }
+
+    /// Every session, oldest first.
+    pub(crate) fn list(&self) -> Vec<TerminalSession> {
+        lock(&self.sessions)
+            .values()
+            .map(|session| session.snapshot())
+            .collect()
+    }
+
+    fn announce(&self) {
+        let _ = self.events.send(AgentEvent::TerminalsChanged {
+            sessions: self.list(),
+        });
+    }
+
+    /// Starts `start` in a new session.
+    pub(crate) fn start(
+        self: &Arc<Self>,
+        start: &TerminalStart,
+        origin: TerminalOrigin,
+    ) -> Result<TerminalSession, IpcError> {
+        let started = self.start_checked(start, origin);
+        match &started {
+            Ok(session) => self.audit.record(
+                Event::Started,
+                &Record {
+                    session: Some(session.id),
+                    origin: Some(origin),
+                    executable: Some(&session.program),
+                    cwd: Some(&session.cwd),
+                    started_at: Some(session.started_at),
+                    ..Record::default()
+                },
+            ),
+            Err(error) => self.audit.record(
+                Event::Refused,
+                &Record {
+                    origin: Some(origin),
+                    executable: Some(&start.program),
+                    cwd: start.cwd.as_deref(),
+                    reason: Some(error.reason.as_deref().unwrap_or("terminal.invalid")),
+                    ..Record::default()
+                },
+            ),
+        }
+        started
+    }
+
+    fn start_checked(
+        self: &Arc<Self>,
+        start: &TerminalStart,
+        origin: TerminalOrigin,
+    ) -> Result<TerminalSession, IpcError> {
+        start
+            .validate()
+            .map_err(|message| IpcError::new(ErrorCode::InvalidRequest, message))?;
+        if self.stopping.load(Ordering::SeqCst) {
+            return Err(IpcError::new(ErrorCode::Failed, "the agent is stopping"));
+        }
+        let program = self.permitted(&start.program)?;
+        let cwd = working_folder(start.cwd.as_deref())?;
+        if let Some(name) = start.env.keys().find(|name| env_refused(name)) {
+            return Err(refused(
+                ErrorCode::InvalidRequest,
+                reason::INVALID_ENV,
+                format!("the environment entry `{name}` is not set for a terminal session"),
+            ));
+        }
+        {
+            let mut sessions = lock(&self.sessions);
+            let running = sessions.values().filter(|s| s.running()).count();
+            if running >= MAX_RUNNING {
+                return Err(refused(
+                    ErrorCode::Failed,
+                    reason::LIMIT,
+                    format!("{MAX_RUNNING} terminal sessions are running; stop one first"),
+                ));
+            }
+            // Room for one more: forget the oldest ended sessions.
+            while sessions.len() >= MAX_KEPT {
+                let Some(oldest) = sessions
+                    .iter()
+                    .find(|(_, s)| !s.running())
+                    .map(|(id, _)| *id)
+                else {
+                    break;
+                };
+                sessions.remove(&oldest);
+            }
+        }
+        let id = {
+            let mut next = lock(&self.next);
+            let id = *next;
+            *next += 1;
+            id
+        };
+        let title = start.title.clone().unwrap_or_else(|| {
+            program.file_name().map_or_else(
+                || start.program.clone(),
+                |n| n.to_string_lossy().into_owned(),
+            )
+        });
+        let info = TerminalSession {
+            id,
+            title,
+            program: program.to_string_lossy().into_owned(),
+            args: start.args.clone(),
+            cwd: cwd.to_string_lossy().into_owned(),
+            origin,
+            started_at: now_ms(),
+            size: start.size,
+            exit: None,
+        };
+        let session = self.spawn(info, &program, &cwd, start)?;
+        lock(&self.sessions).insert(id, session.clone());
+        info!(
+            session = id,
+            program = %program.display(),
+            arguments = start.args.len(),
+            ?origin,
+            "terminal session started"
+        );
+        self.announce();
+        Ok(session.snapshot())
+    }
+
+    fn spawn(
+        self: &Arc<Self>,
+        info: TerminalSession,
+        program: &Path,
+        cwd: &Path,
+        start: &TerminalStart,
+    ) -> Result<Arc<Session>, IpcError> {
+        let failed = |what: &str, error: &dyn std::fmt::Display| {
+            refused(
+                ErrorCode::Failed,
+                reason::SPAWN_FAILED,
+                format!("{what}: {error}"),
+            )
+        };
+        let pair = portable_pty::native_pty_system()
+            .openpty(pty_size(start.size))
+            .map_err(|e| failed("the terminal could not be opened", &e))?;
+        let mut command = CommandBuilder::new(program.as_os_str());
+        command.args(&start.args);
+        command.cwd(cwd.as_os_str());
+        command.env_clear();
+        for name in deckpilot_core::process::BASE_ENVIRONMENT {
+            if let Some(value) = std::env::var_os(name) {
+                command.env(name, value);
+            }
+        }
+        command.env("TERM", "xterm-256color");
+        command.env("COLORTERM", "truecolor");
+        for (name, value) in &start.env {
+            command.env(name, value);
+        }
+        let mut child = pair
+            .slave
+            .spawn_command(command)
+            .map_err(|e| failed("the program could not be started", &e))?;
+        // The program holds the terminal now; without this copy the
+        // reader sees the end when the program (and what it started) has
+        // closed it.
+        drop(pair.slave);
+        let reader = pair
+            .master
+            .try_clone_reader()
+            .map_err(|e| failed("the terminal could not be read", &e));
+        let writer = pair
+            .master
+            .take_writer()
+            .map_err(|e| failed("the terminal could not be written", &e));
+        let (reader, writer) = match (reader, writer) {
+            (Ok(reader), Ok(writer)) => (reader, writer),
+            (Err(error), _) | (_, Err(error)) => {
+                let _ = child.kill();
+                return Err(error);
+            }
+        };
+        let (input, inputs) = std::sync::mpsc::sync_channel(INPUT_QUEUE);
+        let session = Arc::new(Session {
+            info: Mutex::new(info),
+            output: Mutex::new(Scrollback::default()),
+            echo: AtomicU8::new(ECHO_UNKNOWN),
+            input: Mutex::new(Some(input)),
+            master: Mutex::new(Some(pair.master)),
+            killer: Mutex::new(child.clone_killer()),
+            pid: child.process_id(),
+            #[cfg(windows)]
+            job: Mutex::new(child.process_id().and_then(|pid| {
+                deckpilot_apps::native_windows_job::KillOnCloseJob::for_process(pid)
+                    .inspect_err(|error| warn!(%error, "a terminal session has no job object"))
+                    .ok()
+            })),
+            terminated: AtomicBool::new(false),
+            ended: AtomicBool::new(false),
+            reader_done: (Mutex::new(false), Condvar::new()),
+        });
+        let id = lock(&session.info).id;
+        std::thread::Builder::new()
+            .name(format!("terminal-{id}-writer"))
+            .spawn(move || write_inputs(writer, &inputs))
+            .map_err(|e| failed("a thread could not be started", &e))?;
+        {
+            let session = session.clone();
+            let changes = self.changes.clone();
+            std::thread::Builder::new()
+                .name(format!("terminal-{id}-reader"))
+                .spawn(move || read_output(&session, reader, &changes))
+                .map_err(|e| failed("a thread could not be started", &e))?;
+        }
+        {
+            let session = session.clone();
+            let terminals = Arc::downgrade(self);
+            std::thread::Builder::new()
+                .name(format!("terminal-{id}-waiter"))
+                .spawn(move || {
+                    let status = child.wait();
+                    let exit = finish(&session, status);
+                    if let Some(terminals) = terminals.upgrade() {
+                        terminals.audit_exit(&session, &exit);
+                        info!(
+                            session = id,
+                            code = exit.code,
+                            signal = exit.signal.as_deref(),
+                            terminated = exit.terminated,
+                            "terminal session ended"
+                        );
+                        let _ = terminals.changes.send(id);
+                        terminals.announce();
+                    }
+                })
+                .map_err(|e| failed("a thread could not be started", &e))?;
+        }
+        Ok(session)
+    }
+
+    /// The session and the output it keeps, for `attachTerminal`.
+    pub(crate) fn attach(&self, id: u64) -> Result<Attached, IpcError> {
+        let session = self.session(id)?;
+        let output = lock(&session.output);
+        Ok(Attached {
+            session: session.snapshot(),
+            start: output.start(),
+            end: output.end(),
+        })
+    }
+
+    /// At most `max` bytes of `id`'s output from `from`.
+    pub(crate) fn read(&self, id: u64, from: u64, max: usize) -> ReadOutcome {
+        let Ok(session) = self.session(id) else {
+            return ReadOutcome::Gone;
+        };
+        // The exit is taken before the output: a session that ended after
+        // this read still has its last output read first.
+        let exit = lock(&session.info).exit.clone();
+        let (offset, data) = lock(&session.output).read(from, max);
+        if data.is_empty() {
+            ReadOutcome::Caught(exit)
+        } else {
+            ReadOutcome::Output {
+                offset,
+                data,
+                echo: session.echo(),
+            }
+        }
+    }
+
+    pub(crate) fn input(&self, id: u64, data: &str) -> Result<(), IpcError> {
+        self.session(id)?
+            .send(Input::Bytes(data.as_bytes().to_vec()))
+    }
+
+    /// Writes a secret, refused while the terminal echoes (Unix).
+    pub(crate) fn secure_input(&self, id: u64, data: &SecureText) -> Result<(), IpcError> {
+        let session = self.session(id)?;
+        if !session.running() {
+            return Err(refused(
+                ErrorCode::Failed,
+                reason::ENDED,
+                format!("terminal session {id} has ended"),
+            ));
+        }
+        match session.read_echo() {
+            Some(false) => {}
+            Some(true) => {
+                return Err(refused(
+                    ErrorCode::Failed,
+                    reason::ECHO_ON,
+                    "the program shows what is typed now, so secure input would be displayed; \
+                     wait for its password prompt",
+                ));
+            }
+            None => {
+                return Err(refused(
+                    ErrorCode::Failed,
+                    reason::ECHO_UNKNOWN,
+                    "this system cannot tell whether the program would show what is typed, so \
+                     secure input is not available; type into the terminal instead",
+                ));
+            }
+        }
+        session.send(Input::Secret(zeroize::Zeroizing::new(
+            data.expose().as_bytes().to_vec(),
+        )))
+    }
+
+    pub(crate) fn resize(&self, id: u64, size: TerminalSize) -> Result<(), IpcError> {
+        let session = self.session(id)?;
+        if !session.running() {
+            return Ok(());
+        }
+        if let Some(master) = lock(&session.master).as_ref() {
+            master
+                .resize(pty_size(size))
+                .map_err(|e| IpcError::new(ErrorCode::Failed, format!("resizing failed: {e}")))?;
+        }
+        lock(&session.info).size = size;
+        Ok(())
+    }
+
+    pub(crate) fn interrupt(&self, id: u64) -> Result<(), IpcError> {
+        let session = self.session(id)?;
+        session.send(Input::Bytes(vec![ETX]))?;
+        self.audit_session(Event::Interrupted, &session);
+        Ok(())
+    }
+
+    fn audit_exit(&self, session: &Session, exit: &TerminalExit) {
+        let info = session.snapshot();
+        self.audit.record(
+            Event::Exited,
+            &Record {
+                session: Some(info.id),
+                origin: Some(info.origin),
+                executable: Some(&info.program),
+                cwd: Some(&info.cwd),
+                started_at: Some(info.started_at),
+                exit: Some(exit),
+                ..Record::default()
+            },
+        );
+    }
+
+    fn audit_session(&self, event: Event, session: &Session) {
+        let info = session.snapshot();
+        self.audit.record(
+            event,
+            &Record {
+                session: Some(info.id),
+                origin: Some(info.origin),
+                executable: Some(&info.program),
+                cwd: Some(&info.cwd),
+                started_at: Some(info.started_at),
+                ..Record::default()
+            },
+        );
+    }
+
+    pub(crate) fn terminate(&self, id: u64) -> Result<(), IpcError> {
+        let session = self.session(id)?;
+        if session.running() {
+            info!(session = id, "terminal session stopped by the user");
+            self.audit_session(Event::Terminated, &session);
+            session.terminate();
+        }
+        Ok(())
+    }
+
+    /// Forgets an ended session and its output.
+    pub(crate) fn close(&self, id: u64) -> Result<(), IpcError> {
+        {
+            let mut sessions = lock(&self.sessions);
+            let session = sessions.get(&id).ok_or_else(|| not_found(id))?;
+            if session.running() {
+                return Err(refused(
+                    ErrorCode::Failed,
+                    reason::RUNNING,
+                    format!("terminal session {id} is still running; stop it first"),
+                ));
+            }
+            sessions.remove(&id);
+        }
+        let _ = self.changes.send(id);
+        self.announce();
+        Ok(())
+    }
+
+    /// Ends every session (the agent stops) and waits a little for them.
+    pub(crate) fn shutdown(&self, wait: Duration) {
+        self.stopping.store(true, Ordering::SeqCst);
+        let running: Vec<Arc<Session>> = lock(&self.sessions)
+            .values()
+            .filter(|s| s.running())
+            .cloned()
+            .collect();
+        if running.is_empty() {
+            return;
+        }
+        info!(sessions = running.len(), "ending terminal sessions");
+        for session in &running {
+            session.terminate();
+        }
+        let deadline = Instant::now() + wait;
+        while running.iter().any(|s| s.running()) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+/// Starts the sessions of `terminal.run` actions (keys, workflows).
+#[derive(Debug)]
+pub(crate) struct ActionLauncher(pub Arc<Terminals>);
+
+impl deckpilot_core::terminal::TerminalLauncher for ActionLauncher {
+    fn start(
+        &self,
+        run: &deckpilot_core::terminal::TerminalRun,
+    ) -> Result<u64, (&'static str, String)> {
+        let start = TerminalStart {
+            program: run.program.to_string_lossy().into_owned(),
+            args: run.args.clone(),
+            cwd: run.cwd.as_ref().map(|c| c.to_string_lossy().into_owned()),
+            env: BTreeMap::new(),
+            size: TerminalSize::default(),
+            title: run.title.clone(),
+        };
+        self.0
+            .start(&start, TerminalOrigin::Action)
+            .map(|session| session.id)
+            .map_err(|error| (deckpilot_core::terminal::codes::START_FAILED, error.message))
+    }
+}
+
+fn pty_size(size: TerminalSize) -> PtySize {
+    PtySize {
+        rows: size.rows,
+        cols: size.cols,
+        pixel_width: 0,
+        pixel_height: 0,
+    }
+}
+
+/// `cwd`, an existing absolute folder, or the user's home folder.
+fn working_folder(cwd: Option<&str>) -> Result<PathBuf, IpcError> {
+    let Some(cwd) = cwd.filter(|c| !c.trim().is_empty()) else {
+        return Ok(std::env::home_dir().unwrap_or_else(std::env::temp_dir));
+    };
+    let path = Path::new(cwd);
+    if path.is_absolute() && path.is_dir() {
+        Ok(path.to_path_buf())
+    } else {
+        Err(refused(
+            ErrorCode::InvalidRequest,
+            reason::INVALID_CWD,
+            format!("the working folder {cwd} is not an existing absolute folder"),
+        ))
+    }
+}
+
+fn write_inputs(mut writer: Box<dyn Write + Send>, inputs: &std::sync::mpsc::Receiver<Input>) {
+    // Ends when the session drops its sender (the program ended).
+    while let Ok(input) = inputs.recv() {
+        let written = match &input {
+            Input::Bytes(bytes) => writer.write_all(bytes),
+            Input::Secret(secret) => writer.write_all(secret),
+        };
+        // A secret is zeroized here, when `input` is dropped.
+        drop(input);
+        if written.and_then(|()| writer.flush()).is_err() {
+            break;
+        }
+    }
+}
+
+fn read_output(
+    session: &Session,
+    mut reader: Box<dyn Read + Send>,
+    changes: &broadcast::Sender<u64>,
+) {
+    let id = lock(&session.info).id;
+    let mut filter = EscapeFilter::new();
+    let mut buffer = vec![0u8; READ_CHUNK];
+    let mut filtered = Vec::with_capacity(READ_CHUNK);
+    loop {
+        match reader.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => {
+                if session.ended.load(Ordering::SeqCst) {
+                    break;
+                }
+                filtered.clear();
+                filter.filter(&buffer[..read], &mut filtered);
+                session.read_echo();
+                if !filtered.is_empty() {
+                    lock(&session.output).append(&filtered);
+                    let _ = changes.send(id);
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            // EIO when the program's side closed (Linux), or the terminal
+            // was closed.
+            Err(error) => {
+                debug!(session = id, %error, "terminal output ended");
+                break;
+            }
+        }
+    }
+    session.mark_reader_done();
+}
+
+/// After the program exited: lets the reader take the last output, closes
+/// the terminal and records the exit.
+fn finish(session: &Session, status: std::io::Result<portable_pty::ExitStatus>) -> TerminalExit {
+    // ConPTY sends the end of the output only once the pseudo console is
+    // closed; a PTY does once every process closed its side.
+    let drained = !cfg!(windows) && session.wait_reader(DRAIN);
+    if !drained {
+        drop(lock(&session.master).take());
+        #[cfg(unix)]
+        if let Some(group) = session
+            .pid
+            .and_then(|pid| i32::try_from(pid).ok())
+            .and_then(rustix::process::Pid::from_raw)
+        {
+            // What the program left running in its group still holds the
+            // terminal: it ends with the session.
+            let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+        }
+        if !session.wait_reader(DRAIN) {
+            warn!("a terminal session's output did not end after its program exited");
+        }
+    }
+    let terminated = session.terminated.load(Ordering::SeqCst);
+    let exit = match status {
+        Ok(status) => {
+            let signal = status.signal().map(str::to_owned);
+            TerminalExit {
+                code: signal.is_none().then(|| i64::from(status.exit_code())),
+                signal,
+                terminated,
+                ended_at: now_ms(),
+            }
+        }
+        Err(error) => {
+            warn!(%error, "waiting for a terminal session's program failed");
+            TerminalExit {
+                code: None,
+                signal: None,
+                terminated,
+                ended_at: now_ms(),
+            }
+        }
+    };
+    lock(&session.info).exit = Some(exit.clone());
+    session.ended.store(true, Ordering::SeqCst);
+    // No more input; the writer thread ends.
+    drop(lock(&session.input).take());
+    drop(lock(&session.master).take());
+    // What the program left running ends with its job.
+    #[cfg(windows)]
+    drop(lock(&session.job).take());
+    exit
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loaders_and_deckpilot_names_are_refused() {
+        for name in [
+            "LD_PRELOAD",
+            "ld_library_path",
+            "DYLD_INSERT_LIBRARIES",
+            "DECKPILOT_DATA_DIR",
+        ] {
+            assert!(env_refused(name), "{name}");
+        }
+        for name in ["BONPRIX_ENV", "PATH_EXTRA", "LANG"] {
+            assert!(!env_refused(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn working_folders_are_absolute_and_exist() {
+        assert!(working_folder(None).is_ok());
+        assert!(working_folder(Some("relative/dir")).is_err());
+        let here = std::env::temp_dir();
+        assert_eq!(working_folder(Some(here.to_str().unwrap())).unwrap(), here);
+        let missing = here.join("deckpilot-no-such-folder-for-terminals");
+        let error = working_folder(Some(missing.to_str().unwrap())).unwrap_err();
+        assert_eq!(error.reason.as_deref(), Some(reason::INVALID_CWD));
+    }
+}

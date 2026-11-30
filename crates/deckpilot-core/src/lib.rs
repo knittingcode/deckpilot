@@ -48,6 +48,7 @@ pub mod script_grants;
 pub mod shared_layouts;
 pub mod stateful;
 pub mod target_kind;
+pub mod terminal;
 pub mod trigger;
 pub mod variables;
 pub mod work_session;

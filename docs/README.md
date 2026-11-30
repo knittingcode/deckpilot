@@ -26,6 +26,9 @@ led to it; where the code differs, the code and the tests win.
   does not do, and how to tell the causes apart.
 - [Feature modules](modules.md): how DeckPilot is built from modules and
   what enabling or disabling one does.
+- [Interactive terminal sessions](terminal.md): programs the agent runs in
+  a terminal that you answer in DeckPilot, `terminal.run`, and what is
+  never logged.
 - [Variables](variables.md): the unified variable registry, references and
   the Variables page. *Design record, implemented.*
 - [Workflow graphs](workflow-graphs.md): the workflow model, nodes and how

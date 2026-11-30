@@ -574,7 +574,8 @@ async fn subscribe<R: Runtime>(app: &AppHandle<R>, paths: &AgentPaths) -> Result
                 }
                 return Ok(());
             }
-            AgentEvent::ActionCompleted { .. } => {}
+            // No Terminals view yet (docs/terminal.md, "Not yet").
+            AgentEvent::ActionCompleted { .. } | AgentEvent::TerminalsChanged { .. } => {}
             event @ (AgentEvent::ExecutionStarted { .. }
             | AgentEvent::ExecutionProgress { .. }
             | AgentEvent::ExecutionFinished { .. }) => {

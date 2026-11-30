@@ -18,6 +18,7 @@ pub mod plugins;
 pub mod render;
 mod server;
 pub mod service;
+mod terminal;
 pub mod tray;
 
 pub use instance::{InstanceLock, LockError, STARTUP_LOCK_WAIT};

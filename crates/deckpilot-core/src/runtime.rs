@@ -63,6 +63,8 @@ pub struct Engine {
     registry: ActionRegistry,
     credentials: std::sync::Arc<dyn crate::CredentialSource>,
     notifier: std::sync::Arc<dyn crate::notify::Notifier>,
+    /// Starts terminal sessions (`terminal.run`); none outside the agent.
+    terminals: Option<std::sync::Arc<dyn crate::terminal::TerminalLauncher>>,
     /// Shared variables; system variables and node outputs are resolved
     /// from the execution itself.
     variables: std::sync::Arc<dyn VariableResolver>,
@@ -97,6 +99,7 @@ impl Engine {
             registry,
             credentials: std::sync::Arc::new(crate::NoCredentials),
             notifier: std::sync::Arc::new(crate::notify::NoNotifier),
+            terminals: None,
             variables: std::sync::Arc::new(NoSharedVariables),
             projects: std::sync::Arc::new(crate::variables::doubles::FixedProjects::default()),
             variable_registry: std::sync::Arc::new(crate::variables::VariableRegistry::new()),
@@ -222,6 +225,18 @@ impl Engine {
     #[must_use]
     pub fn with_notifier(self, notifier: std::sync::Arc<dyn crate::notify::Notifier>) -> Self {
         Self { notifier, ..self }
+    }
+
+    /// The engine with a way to start terminal sessions.
+    #[must_use]
+    pub fn with_terminals(
+        self,
+        terminals: std::sync::Arc<dyn crate::terminal::TerminalLauncher>,
+    ) -> Self {
+        Self {
+            terminals: Some(terminals),
+            ..self
+        }
     }
 
     /// The engine with the credentials stored on this computer.
@@ -969,6 +984,10 @@ impl Engine {
             .with_dependencies(dependencies, &resolution)
             .with_notifier(self.notifier.as_ref())
             .with_origin(invocation.origin);
+        let base = match self.terminals.as_deref() {
+            Some(terminals) => base.with_terminals(terminals),
+            None => base,
+        };
         let Some(handler) = self.registry.handler(&instance.action_type) else {
             return Ok(self
                 .registry

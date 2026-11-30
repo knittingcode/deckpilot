@@ -1588,6 +1588,8 @@ export type AgentCapability =
   | "deviceStates"
   /** `AgentStatus.tray` (protocol 22). */
   | "trayStatus"
+  /** Interactive terminal sessions (protocol 23, docs/terminal.md). */
+  | "terminal"
 
 /**
  * Calls as the agent reports it (protocol 19, `deckpilot_ipc::calls`):

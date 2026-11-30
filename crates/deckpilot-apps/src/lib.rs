@@ -42,6 +42,8 @@ mod native_macos_icon;
 pub mod native_windows;
 #[cfg(windows)]
 mod native_windows_icon;
+#[cfg(windows)]
+pub mod native_windows_job;
 pub mod process;
 pub mod windows_apps;
 pub mod xdg;

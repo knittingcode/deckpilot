@@ -62,8 +62,7 @@ plugins = [
     "dep:serde",
     "dep:semver",
     "dep:url",
-    "dep:zeroize",
-]
+    ]
 
 [dependencies]
 auto-launch.workspace = true
@@ -84,6 +83,11 @@ deckpilot-presence.workspace = true
 deckpilot-render.workspace = true
 interprocess.workspace = true
 serde_json.workspace = true
+# Interactive terminal sessions (src/terminal): a PTY on macOS and Linux,
+# a ConPTY on Windows. MIT, from the wezterm project.
+portable-pty = "0.9"
+# Secure terminal input is wiped once written (src/terminal).
+zeroize.workspace = true
 # Serial pseudonyms of `diagnose` (already in every build through
 # deckpilot-core); also the plugin packages' digests.
 sha2.workspace = true
@@ -127,7 +131,6 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 url = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 semver = { workspace = true, optional = true }
-zeroize = { workspace = true, optional = true }
 
 [target.'cfg(windows)'.dependencies]
 # The standard handles the app gives the agent are not passed on to the
@@ -147,7 +150,10 @@ zbus = { version = "5", default-features = false, features = ["async-io", "block
 [target.'cfg(unix)'.dependencies]
 # `diagnose`: access(2) on a hidraw node, which opens nothing (the same
 # rustix 1 as deckpilot-ipc's).
-rustix = { version = "1", default-features = false, features = ["fs", "std", "system"] }
+rustix = { version = "1", default-features = false, features = ["fs", "process", "std", "system"] }
+# Whether a terminal session echoes what is typed (src/terminal): the
+# termios type of portable-pty's `get_termios`, the same nix 0.28.
+nix = { version = "0.28", default-features = false, features = ["term"] }
 
 [dev-dependencies]
 deckpilot-agent = { path = ".", features = ["test-hooks"] }

@@ -345,7 +345,14 @@ fn module_settings_follow_the_portability_contract() {
     );
     assert_eq!(
         summary.modules,
-        ["deck", "http", "notifications", "system", "work-session"]
+        [
+            "deck",
+            "http",
+            "notifications",
+            "system",
+            "terminal",
+            "work-session"
+        ]
     );
     assert_eq!(status("system").skipped_settings, ["allowCommands"]);
     let stored = store.module_states().unwrap();
@@ -358,7 +365,7 @@ fn module_settings_follow_the_portability_contract() {
     assert_eq!(system.config.boolean("allowCommands"), Some(false));
     // One state per imported module of the list above.
     assert_eq!(stored.len(), summary.modules.len());
-    assert_eq!(stored.len(), 5);
+    assert_eq!(stored.len(), 6);
 }
 
 #[test]

@@ -1387,6 +1387,7 @@ fn fresh_installation_has_an_empty_action_library() {
             "http",
             "notifications",
             "system",
+            "terminal",
             "work-session"
         ]
     );

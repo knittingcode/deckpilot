@@ -1,1 +1,1 @@
-doc-valid-idents = ["DeckPilot", "SQLCipher", "SQLite", "AppImage", "AppImages", ".."]
+doc-valid-idents = ["DeckPilot", "SQLCipher", "SQLite", "AppImage", "AppImages", "ConPTY", ".."]
