@@ -202,6 +202,52 @@ impl SqliteStore {
         Ok(runs)
     }
 
+    /// The paused run of `workflow` in `profile`, if any (the newest).
+    pub fn waiting_run_of_workflow(
+        &self,
+        profile: ProfileId,
+        workflow: deckpilot_core::WorkflowId,
+    ) -> Result<Option<ExecutionId>> {
+        let id: Option<String> = self
+            .connection()
+            .query_row(
+                "SELECT execution_id FROM workflow_waiting_runs
+                 WHERE profile_id = ?1 AND workflow_id = ?2
+                 ORDER BY created_at DESC LIMIT 1",
+                params![profile.to_string(), workflow.to_string()],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(id.and_then(|id| id.parse().ok()))
+    }
+
+    /// How many runs of `profile` are paused.
+    pub fn waiting_run_count(&self, profile: ProfileId) -> Result<usize> {
+        let count: i64 = self.connection().query_row(
+            "SELECT count(*) FROM workflow_waiting_runs WHERE profile_id = ?1",
+            [profile.to_string()],
+            |r| r.get(0),
+        )?;
+        Ok(usize::try_from(count).unwrap_or(usize::MAX))
+    }
+
+    /// Paused runs of any profile whose last change was before
+    /// `before_ms`, oldest first.
+    pub fn stale_waiting_runs(&self, before_ms: u64) -> Result<Vec<WaitingRun>> {
+        let mut statement = self.connection().prepare(&format!(
+            "SELECT {COLUMNS} FROM workflow_waiting_runs
+             WHERE updated_at < ?1 ORDER BY updated_at, execution_id"
+        ))?;
+        let rows = statement.query_map([to_sql(before_ms)], row)?;
+        let mut runs = Vec::new();
+        for found in rows {
+            if let Some(run) = read(found?) {
+                runs.push(run);
+            }
+        }
+        Ok(runs)
+    }
+
     /// The run ended: its paused state is gone.
     pub fn delete_waiting_run(&self, execution: ExecutionId) -> Result<bool> {
         Ok(self.connection().execute(
@@ -292,6 +338,22 @@ mod tests {
         );
         assert_eq!(store.due_waiting_runs(4_999).unwrap(), Vec::new());
         assert_eq!(store.due_waiting_runs(5_000).unwrap().len(), 1);
+        assert_eq!(store.waiting_run_count(profile.id).unwrap(), 2);
+        assert_eq!(
+            store
+                .waiting_run_of_workflow(profile.id, workflow.id)
+                .unwrap()
+                .map(|_| ()),
+            Some(())
+        );
+        assert_eq!(
+            store
+                .waiting_run_of_workflow(profile.id, deckpilot_core::WorkflowId::new())
+                .unwrap(),
+            None
+        );
+        assert_eq!(store.stale_waiting_runs(1_000).unwrap().len(), 0);
+        assert_eq!(store.stale_waiting_runs(1_001).unwrap().len(), 2);
 
         // A run that was continuing when the agent stopped goes back to
         // waiting, with its record.

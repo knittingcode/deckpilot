@@ -22,6 +22,13 @@
 //! - **Restarts.** Paused runs survive: their rows stay. A run that was
 //!   continuing when the agent stopped waits again where it paused (the
 //!   nodes it ran since run again when it continues).
+//! - **Bounded.** A workflow has at most one paused run: while it has
+//!   one, every start of it — a key, the app, a schedule or an event — is
+//!   refused (`workflowPaused`) until that run is answered or cancelled;
+//!   nothing joins or replaces it. A profile has at most
+//!   [`MAX_PAUSED_RUNS`] paused runs (`workflowPausedLimit`), and a paused
+//!   run nobody touched for [`PAUSED_RUN_LIFETIME`] is cancelled as
+//!   expired (checked when the database opens and hourly).
 //! - **Scope.** Lists and answers are limited to the active profile and to
 //!   the configuration app (desktop clients, `server.rs`); answers are
 //!   never in events or history, and reach a plugin only when the
@@ -44,6 +51,16 @@ use tracing::{info, warn};
 use super::executions::{MAX_RUNNING, RunStart, Running, spawn_run};
 use super::work_session::RunEnd;
 use super::{Agent, engine_error, failed, locked, storage_error};
+
+/// Paused runs a profile may have at most.
+pub(crate) const MAX_PAUSED_RUNS: usize = 64;
+/// A paused run nobody answered, ticked or continued for this long is
+/// cancelled as expired.
+pub(crate) const PAUSED_RUN_LIFETIME: std::time::Duration =
+    std::time::Duration::from_secs(30 * 24 * 60 * 60);
+/// How often expired paused runs are looked for while the agent runs.
+const EXPIRY_CHECK_MS: u64 = 60 * 60 * 1000;
+const EXPIRED: &str = "expired: nobody answered for 30 days";
 
 fn not_found() -> IpcError {
     IpcError::new(ErrorCode::NotFound, "no such paused workflow run")
@@ -377,11 +394,93 @@ impl Agent {
         Ok(())
     }
 
-    /// Continues the paused runs of the active profile whose Wait is over.
-    /// Called by the agent's periodic check.
+    /// Why `workflow` may not start now because of paused runs: it has
+    /// one (only workflows that can pause have one), or `profile` has
+    /// [`MAX_PAUSED_RUNS`] and this workflow could pause too. `None` when
+    /// the database cannot tell (it is locked; starts are refused then
+    /// anyway).
+    pub(super) fn paused_refusal(
+        &self,
+        profile: deckpilot_core::ProfileId,
+        workflow: deckpilot_core::WorkflowId,
+        definition: &deckpilot_core::Workflow,
+    ) -> Option<WorkflowRefusal> {
+        let store = self.store.as_ref()?;
+        if store
+            .waiting_run_of_workflow(profile, workflow)
+            .ok()
+            .flatten()
+            .is_some()
+        {
+            return Some(WorkflowRefusal::Paused);
+        }
+        let interactive = definition
+            .graph
+            .as_ref()
+            .is_some_and(deckpilot_core::graph::WorkflowGraph::is_interactive);
+        (interactive
+            && store
+                .waiting_run_count(profile)
+                .is_ok_and(|count| count >= MAX_PAUSED_RUNS))
+        .then_some(WorkflowRefusal::PausedLimit)
+    }
+
+    /// Cancels paused runs nobody touched for [`PAUSED_RUN_LIFETIME`], of
+    /// every profile.
+    pub(super) fn expire_paused_runs(&mut self) {
+        let now = self.now_ms();
+        self.interactions_checked_at = now;
+        let lifetime = u64::try_from(PAUSED_RUN_LIFETIME.as_millis()).unwrap_or(u64::MAX);
+        let Some(store) = self.store.as_ref() else {
+            return;
+        };
+        let stale = match store.stale_waiting_runs(now.saturating_sub(lifetime)) {
+            Ok(stale) => stale,
+            Err(error) => {
+                warn!(%error, "cannot look for expired paused workflow runs");
+                return;
+            }
+        };
+        for run in stale {
+            if self.executions.get(run.execution).is_some() {
+                continue;
+            }
+            let Some(store) = self.store.as_ref() else {
+                return;
+            };
+            let mut record = match store.execution(run.execution) {
+                Ok(Some(record)) => record,
+                _ => {
+                    let mut profile = deckpilot_core::Profile::new("");
+                    profile.id = run.profile;
+                    ExecutionRecord::start(
+                        run.execution,
+                        &run.definition,
+                        &profile,
+                        ExecutionTrigger::App,
+                        run.created_at,
+                    )
+                }
+            };
+            record.end(ExecutionState::Cancelled, EXPIRED, now);
+            info!(execution = %run.execution, "a paused workflow run expired");
+            self.forget_waiting_run(run.execution);
+            self.persist_execution(&record);
+            let _ = self.handle.events.send(AgentEvent::ExecutionFinished {
+                execution: record.summary,
+            });
+        }
+    }
+
+    /// Continues the paused runs of the active profile whose Wait is over,
+    /// and (hourly) cancels expired ones. Called by the agent's periodic
+    /// check.
     pub(super) fn continue_due_waits(&mut self) {
         if self.security != SecurityState::Unlocked {
             return;
+        }
+        if self.now_ms().saturating_sub(self.interactions_checked_at) >= EXPIRY_CHECK_MS {
+            self.expire_paused_runs();
         }
         let Some(profile) = self.runtime.profile().map(|p| p.id) else {
             return;

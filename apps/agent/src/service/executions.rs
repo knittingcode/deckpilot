@@ -356,6 +356,9 @@ impl Agent {
                 WorkflowRefusal::Limit,
             ));
         }
+        if let Some(refusal) = self.paused_refusal(profile.id, workflow, definition) {
+            return Err(refused(failed(refusal.message().to_owned()), refusal));
+        }
         Ok(())
     }
 
@@ -686,6 +689,7 @@ impl Agent {
         if let Some(record) = self.executions.unsaved.pop() {
             self.persist_execution(&record);
         }
+        self.expire_paused_runs();
     }
 
     /// Running and recorded executions of the active profile, newest first.
