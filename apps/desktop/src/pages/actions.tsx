@@ -19,6 +19,8 @@ import {
 import { useEditingProfile } from "@/hooks/use-profile"
 import { useTranslation } from "@/i18n"
 import { actionCategoryLabel } from "@/lib/action-category"
+import { compareText } from "@/i18n/format"
+import { matchesWords } from "@/lib/search"
 import { useTitlebar } from "@/hooks/use-titlebar"
 import { actionReferences, isDirect, referenceTarget } from "@/lib/action-references"
 import { useActionModules, useAppContext } from "@/lib/app-context"
@@ -125,21 +127,20 @@ function Library({
   const types: ActionType[] = useMemo(() => modules.flatMap((m) => m.actionTypes), [modules])
   const typeOf = (id: string) => types.find((t) => t.id === id)
   const availability = (id: string) => typeAvailability(modules, id)
-  const categories = [
-    ...new Set(view.profile.actions.map((a) => typeOf(a.actionType)?.category ?? OTHER)),
-  ].sort()
   // The app's categories in the window's language; plugin categories as they are.
   const categoryLabel = (c: string) =>
     c === OTHER ? t("actions:library.otherCategory") : actionCategoryLabel(c)
+  // Categories in the order of their shown names, as every list sorted by name.
+  const byLabel = (a: string, b: string) => compareText(categoryLabel(a), categoryLabel(b))
+  const categories = [
+    ...new Set(view.profile.actions.map((a) => typeOf(a.actionType)?.category ?? OTHER)),
+  ].sort(byLabel)
 
   const groups = useMemo(() => {
-    const needle = query.trim().toLowerCase()
     const matches = view.profile.actions.filter((action) => {
       const type = types.find((t) => t.id === action.actionType)
-      const haystack =
-        `${action.name} ${action.description ?? ""} ${type?.name ?? ""}`.toLowerCase()
       return (
-        (!needle || haystack.includes(needle)) &&
+        matchesWords(query, action.name, action.description, type?.name) &&
         (category === "all" || type?.category === category)
       )
     })
@@ -148,8 +149,9 @@ function Library({
       const key = types.find((t) => t.id === action.actionType)?.category ?? OTHER
       byCategory.set(key, [...(byCategory.get(key) ?? []), action])
     }
-    return [...byCategory.entries()].sort(([a], [b]) => a.localeCompare(b))
-  }, [view.profile.actions, types, query, category])
+    return [...byCategory.entries()].sort(([a], [b]) => byLabel(a, b))
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- byLabel follows the language, as `t`
+  }, [view.profile.actions, types, query, category, t])
 
   const current =
     selected && selected !== "new" ? view.profile.actions.find((a) => a.id === selected) : null

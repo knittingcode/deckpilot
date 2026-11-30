@@ -66,6 +66,17 @@ describe("Action Library", () => {
     expect(screen.getByText("No actions match.")).toBeInTheDocument()
   })
 
+  it("orders categories by their shown name and finds words in any order", async () => {
+    const { user } = await renderLibrary()
+    const names = () => screen.getAllByRole("region").map((r) => r.getAttribute("aria-label"))
+    const shown = names()
+    expect(shown).toEqual([...shown].sort((a, b) => (a ?? "").localeCompare(b ?? "", "en")))
+
+    await user.type(screen.getByRole("textbox", { name: "Search actions" }), "status docker")
+    expect(screen.getByRole("button", { name: /Docker status/ })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /Shop status/ })).not.toBeInTheDocument()
+  })
+
   it("creates an action: type first, then name and parameters", async () => {
     const created = action("a-new", "Build", ACTION_TYPES.runCommand.id)
     api.createAction.mockResolvedValue(created)
