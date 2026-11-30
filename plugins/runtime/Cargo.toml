@@ -79,7 +79,7 @@ wat = "1.263.0"
 tempfile = "3.27.0"
 # Test only (the sample's manifest against the #191 schema). No network
 # resolution of $refs, no file loading.
-jsonschema = { version = "0.61.2", default-features = false }
+jsonschema = { version = "0.63.1", default-features = false }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
