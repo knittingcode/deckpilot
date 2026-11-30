@@ -585,7 +585,7 @@ fn a_migration_waiting_for_consent_leaves_the_type_unavailable() {
         let registry = modules(builtin, plugin.then(PluginFixture::new), waiting.clone());
         let name = if plugin { "Legacy plugin" } else { "Legacy" };
         let reason = format!(
-            "{name} (`deckpilot.legacy`) waits for your consent: allow it in Settings › Plugins"
+            "{name} (`deckpilot.legacy`) waits for your consent: allow it in Marketplace › Installed"
         );
         assert_eq!(
             outcome(&registry),

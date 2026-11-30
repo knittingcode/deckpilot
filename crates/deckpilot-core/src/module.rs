@@ -993,7 +993,7 @@ impl ModuleRegistry {
             LegacyRoute::AwaitingConsent => {
                 return AliasOutcome::Unavailable {
                     reason: format!(
-                        "{name} waits for your consent: allow it in Settings › Plugins"
+                        "{name} waits for your consent: allow it in Marketplace › Installed"
                     ),
                 };
             }

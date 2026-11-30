@@ -1725,8 +1725,8 @@ the first-party plugins).*
   names is optional: enabling, a plan's activation and an update's
   activation need every other grant only (`GrantSet::is_optional`,
   `missing_grants`); while it is not granted only the actions naming it
-  are unavailable ("needs the permission `…`: allow it in Settings ›
-  Plugins") and refused before the plugin runs; granting it makes them
+  are unavailable ("needs the permission `…`: allow it in Marketplace ›
+  Installed") and refused before the plugin runs; granting it makes them
   available, revoking it again stops only them. The consent dialog and
   Settings › Plugins show it with its own check, off by default for a high
   tier one. `deckpilot.docker`'s Compose up, down and restart name
@@ -2165,7 +2165,7 @@ before the first cut-over.
 - **The `AwaitingConsent` route.** While an extraction plan waits for the
   user (and after a decline, until Retry), its legacy action types are
   unavailable with the reason ("… waits for your consent: allow it in
-  Settings › Plugins"): `LegacyRoute::AwaitingConsent`, not the built-in.
+  Marketplace › Installed"): `LegacyRoute::AwaitingConsent`, not the built-in.
   A failed step still falls back to the built-in while it is compiled in
   (since WP-C5 and WP-C6 never: the legacy types stay unavailable with
   the reason).

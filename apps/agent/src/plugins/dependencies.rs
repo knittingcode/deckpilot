@@ -30,7 +30,7 @@ const MAX_LOADED: usize = 64;
 /// Restore of `restoreBundledPlugin` (protocol 15), which the app shows
 /// under the installed plugins.
 const RESTORE_HINT: &str = "restore it first with Restore under “Removed DeckPilot plugins” in \
-     Settings › Plugins › Installed, then try again";
+     Marketplace › Installed, then try again";
 
 /// The verified packages of the last plan, for the install that follows
 /// its confirmation (so they are not downloaded twice).

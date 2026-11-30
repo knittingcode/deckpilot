@@ -989,7 +989,7 @@ fn waiting_reason(manager: &PluginManager, record: &ModuleMigration) -> Option<S
     }
     match record.phase {
         MigrationPhase::AwaitingConsent => Some(format!(
-            "{} waits for your consent: allow it in Settings › Plugins",
+            "{} waits for your consent: allow it in Marketplace › Installed",
             record.plugin_id
         )),
         MigrationPhase::NotEligible => {
@@ -1003,7 +1003,7 @@ fn waiting_reason(manager: &PluginManager, record: &ModuleMigration) -> Option<S
                 .any(|g| g.status == GrantStatus::Revoked && g.decided_by == by);
             declined.then(|| {
                 format!(
-                    "you declined what {} needs: allow it in Settings › Plugins (Retry)",
+                    "you declined what {} needs: allow it in Marketplace › Installed (Retry)",
                     record.plugin_id
                 )
             })
