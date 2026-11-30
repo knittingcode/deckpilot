@@ -1,0 +1,193 @@
+//! Which programs a terminal session may run (`docs/terminal.md`, "What
+//! runs"), for the app and for `terminal.run` alike:
+//!
+//! 1. The program resolves by `system.run-command`'s rule (an absolute path
+//!    or a name on `PATH`); on Windows never a batch file.
+//! 2. **Never**, whatever the user allowed: programs that act as another
+//!    user (privilege escalation: `sudo`, `su`, `doas`, `pkexec`, `runas`,
+//!    `gsudo`, `osascript`, …) and container runtimes, virtual machines and
+//!    namespace tools (`docker`, `podman`, `nerdctl`, `kubectl`, `wsl`, …):
+//!    the scripts bridge's lists (`deckpilot_core::script_grants`), checked
+//!    against the name asked for, the path found and the file it is (a
+//!    link named otherwise counts as what it points to).
+//! 3. Only the executables the user allowed on this computer (the
+//!    `terminal` module's `executableAllowList`, absolute paths, empty by
+//!    default), compared as the files they are. Adding one is the user's
+//!    explicit consent.
+
+use std::path::{Path, PathBuf};
+
+use deckpilot_core::script_grants::{CommandClass, command_class};
+use deckpilot_ipc::terminal::reason;
+use deckpilot_ipc::{ErrorCode, IpcError};
+
+/// Beyond the scripts bridge's container runtimes: tools that run
+/// programs inside containers of a cluster.
+const CLUSTER_TOOLS: &[&str] = &["kubectl", "oc", "kubectl.exe", "oc.exe"];
+
+/// What the policy says about a program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Verdict {
+    /// Runs: the file found.
+    Allowed(PathBuf),
+    /// The user has not allowed it; it can be allowed.
+    NotAllowed(PathBuf),
+    /// Never runs.
+    Denied(PathBuf, &'static str),
+}
+
+/// The file a path is, when it can be told.
+fn file_of(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Why `name` may never run, if it may not.
+pub fn denied(name: &str) -> Option<&'static str> {
+    let file = name
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(name)
+        .to_lowercase();
+    if CLUSTER_TOOLS.contains(&file.as_str()) {
+        return Some("container runtimes and cluster tools never run in a terminal session");
+    }
+    match command_class(name) {
+        CommandClass::Elevation => {
+            Some("programs that act as another user never run in a terminal session")
+        }
+        CommandClass::ContainerRuntime => {
+            Some("container runtimes and virtual machines never run in a terminal session")
+        }
+        _ => None,
+    }
+}
+
+/// The program `value` names, by the rule of `system.run-command`.
+pub fn resolve(value: &str) -> Result<PathBuf, IpcError> {
+    let path = deckpilot_modules::system::support::program(value).map_err(|failure| {
+        IpcError::new(ErrorCode::InvalidRequest, failure.message)
+            .with_reason(reason::PROGRAM_NOT_FOUND)
+    })?;
+    if cfg!(windows)
+        && path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("bat") || e.eq_ignore_ascii_case("cmd"))
+    {
+        return Err(IpcError::new(
+            ErrorCode::InvalidRequest,
+            format!(
+                "{} is a batch file, which runs through cmd; choose cmd.exe as the program \
+                 and the file as its argument",
+                path.display()
+            ),
+        )
+        .with_reason(reason::PROGRAM_NOT_FOUND));
+    }
+    Ok(path)
+}
+
+/// What the policy says about `value` with `allowed` (absolute paths).
+pub fn judge(value: &str, allowed: &[PathBuf]) -> Result<Verdict, IpcError> {
+    let path = resolve(value)?;
+    let file = file_of(&path);
+    let names = [
+        value.to_owned(),
+        path.to_string_lossy().into_owned(),
+        file.to_string_lossy().into_owned(),
+    ];
+    if let Some(why) = names.iter().find_map(|name| denied(name)) {
+        return Ok(Verdict::Denied(file, why));
+    }
+    if allowed.iter().any(|entry| file_of(entry) == file) {
+        Ok(Verdict::Allowed(path))
+    } else {
+        Ok(Verdict::NotAllowed(file))
+    }
+}
+
+/// The allowed executables from the module setting: one absolute path per
+/// line; anything else is ignored.
+pub fn allowed_list(text: &str) -> Vec<PathBuf> {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn escalation_and_containers_are_denied_by_any_name() {
+        for name in [
+            "sudo",
+            "/usr/bin/sudo",
+            "SU",
+            "doas",
+            "pkexec",
+            "runas.exe",
+            "gsudo",
+            "osascript",
+            "docker",
+            "/usr/local/bin/podman",
+            "nerdctl",
+            "kubectl",
+            "oc",
+            "wsl.exe",
+            "qemu-system-x86_64",
+        ] {
+            assert!(denied(name).is_some(), "{name}");
+        }
+        for name in ["bonprix", "/bin/sh", "git", "cmd.exe", "python3"] {
+            assert!(denied(name).is_none(), "{name}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_listed_executables_run() {
+        let sh = file_of(Path::new("/bin/sh"));
+        assert_eq!(
+            judge("/bin/sh", &[]).unwrap(),
+            Verdict::NotAllowed(sh.clone())
+        );
+        assert!(matches!(
+            judge("sh", &[PathBuf::from("/bin/sh")]).unwrap(),
+            Verdict::Allowed(_)
+        ));
+        // A link to an allowed program is that program.
+        let dir = std::env::temp_dir().join(format!("deckpilot-policy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let link = dir.join("shell-link");
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink("/bin/sh", &link).unwrap();
+        assert!(matches!(
+            judge(link.to_str().unwrap(), &[PathBuf::from("/bin/sh")]).unwrap(),
+            Verdict::Allowed(_)
+        ));
+        // A link named innocently to a denied program is denied.
+        if Path::new("/usr/bin/sudo").exists() {
+            let sneaky = dir.join("helper");
+            let _ = std::fs::remove_file(&sneaky);
+            std::os::unix::fs::symlink("/usr/bin/sudo", &sneaky).unwrap();
+            assert!(matches!(
+                judge(sneaky.to_str().unwrap(), std::slice::from_ref(&sneaky)).unwrap(),
+                Verdict::Denied(..)
+            ));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_setting_holds_absolute_paths_one_per_line() {
+        let list = allowed_list("  /usr/bin/bonprix \n\nrelative/tool\n");
+        if cfg!(windows) {
+            assert_eq!(list, Vec::<PathBuf>::new());
+        } else {
+            assert_eq!(list, [PathBuf::from("/usr/bin/bonprix")]);
+        }
+    }
+}

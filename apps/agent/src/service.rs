@@ -988,7 +988,10 @@ impl Agent {
         let variables = Arc::new(variables::VariableStore::with_work_session(
             variables::WorkSessionSource::new(work_session.clone(), options.clock.clone()),
         ));
-        let terminals = Arc::new(crate::terminal::Terminals::new(events.clone()));
+        let terminals = Arc::new(crate::terminal::Terminals::new(
+            events.clone(),
+            Some(options.paths.log_dir.clone()),
+        ));
         let handle = AgentHandle {
             commands: commands_tx,
             events,
@@ -1801,7 +1804,8 @@ impl Agent {
             | Request::ResizeTerminal { .. }
             | Request::InterruptTerminal { .. }
             | Request::TerminateTerminal { .. }
-            | Request::CloseTerminal { .. } => Err(IpcError::new(
+            | Request::CloseTerminal { .. }
+            | Request::ResolveTerminalProgram { .. } => Err(IpcError::new(
                 ErrorCode::InvalidRequest,
                 "terminal sessions are served by the connection",
             )),
@@ -2189,6 +2193,9 @@ impl Agent {
         // Module states may have changed in the configuration app.
         let before = self.modules.variables().clone();
         self.modules = load_modules(store)?;
+        self.handle
+            .terminals
+            .set_allowed(self.allowed_executables());
         stages.done("modules");
         self.plugins.migrate(store, &self.modules);
         self.plugins.builtins(&self.modules);
@@ -3279,6 +3286,24 @@ pub async fn shutdown_signal() {
     }
 }
 
+impl Agent {
+    /// The executables the user allowed for terminal sessions (the
+    /// `terminal` module's setting, read whether the module is on or not).
+    fn allowed_executables(&self) -> Vec<std::path::PathBuf> {
+        use deckpilot_modules::terminal;
+        self.modules
+            .modules()
+            .into_iter()
+            .find(|m| m.manifest.id.as_str() == terminal::MODULE_ID)
+            .and_then(|m| {
+                m.config_values
+                    .text(terminal::ALLOWED_EXECUTABLES)
+                    .map(crate::terminal::policy::allowed_list)
+            })
+            .unwrap_or_default()
+    }
+}
+
 #[cfg(test)]
 impl AgentHandle {
     /// A handle without an agent behind it: the requests sent to it arrive
@@ -3289,7 +3314,7 @@ impl AgentHandle {
         let events = broadcast::channel(16).0;
         let handle = Self {
             commands,
-            terminals: Arc::new(crate::terminal::Terminals::new(events.clone())),
+            terminals: Arc::new(crate::terminal::Terminals::new(events.clone(), None)),
             events,
             plugin_events: broadcast::channel(16).0,
             key_states: broadcast::channel(16).0,

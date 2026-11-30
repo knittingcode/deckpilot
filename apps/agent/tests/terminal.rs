@@ -20,10 +20,37 @@ use deckpilot_ipc::{AgentClient, ClientError, ClientKind, ErrorCode, Request, Re
 
 use support::{TIMEOUT, TempDir, TestAgent};
 
+/// The shells the tests run, as the user would allow them on this computer.
+fn allowed_executables() -> String {
+    if cfg!(windows) {
+        let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        format!(
+            "{root}\\System32\\cmd.exe\n{root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+        )
+    } else {
+        "/bin/sh".into()
+    }
+}
+
+/// The `terminal` module's settings: keys allowed or not, the shells listed.
+fn terminal_settings(keys: bool) -> (deckpilot_core::ModuleId, deckpilot_core::ActionParameters) {
+    use deckpilot_core::ParameterValue;
+    use deckpilot_modules::terminal;
+    (
+        terminal::module_id(),
+        deckpilot_core::ActionParameters::new()
+            .with(terminal::ALLOW_SESSIONS, ParameterValue::Boolean(keys))
+            .with(
+                terminal::ALLOWED_EXECUTABLES,
+                ParameterValue::Text(allowed_executables()),
+            ),
+    )
+}
+
 async fn agent() -> (TempDir, TestAgent) {
     let dir = TempDir::new("deckpilot-terminal");
     let profile = Profile::new("Work");
-    let (paths, key) = support::data_dir(&dir, &profile, &[]);
+    let (paths, key) = support::data_dir(&dir, &profile, &[terminal_settings(false)]);
     let mock = MockBackend::new();
     let agent = TestAgent::start_unlocked(&paths, &key, &mock, None).await;
     (dir, agent)
@@ -258,6 +285,92 @@ async fn a_prompt_is_answered_and_the_same_process_continues() {
         panic!("{error:?}")
     };
     assert_eq!(error.reason.as_deref(), Some(reason::ENDED));
+
+    // The audit log has the start and the exit, never what was typed.
+    let audit = std::fs::read_to_string(agent.paths.log_dir.join("terminal-audit.jsonl")).unwrap();
+    let records: Vec<serde_json::Value> = audit
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let started = records.iter().find(|r| r["event"] == "started").unwrap();
+    assert_eq!(started["session"], session.id);
+    assert_eq!(started["origin"], "app");
+    assert_eq!(started["executable"], session.program.as_str());
+    let exited = records.iter().find(|r| r["event"] == "exited").unwrap();
+    assert_eq!(exited["code"], 3);
+    assert!(exited["endedAt"].as_u64().unwrap() >= exited["startedAt"].as_u64().unwrap());
+    assert!(!audit.contains("TAK"), "{audit}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_allowed_executables_run_and_escalation_never_does() {
+    let (_dir, agent) = agent().await;
+    let mut client = agent.client().await;
+    let refused = |error: ClientError| match error {
+        ClientError::Agent(error) => error,
+        other => panic!("{other:?}"),
+    };
+    // A program the user has not allowed.
+    let unlisted = if cfg!(windows) {
+        "hostname.exe"
+    } else {
+        "/bin/echo"
+    };
+    let mut start_ = shell("true", "exit 0");
+    start_.program = unlisted.into();
+    start_.args = Vec::new();
+    let error = refused(
+        client
+            .request(Request::StartTerminal {
+                start: Box::new(start_),
+            })
+            .await
+            .unwrap_err(),
+    );
+    assert_eq!(error.reason.as_deref(), Some(reason::NOT_ALLOWED));
+    let Response::TerminalProgram { program } = client
+        .request(Request::ResolveTerminalProgram {
+            program: unlisted.into(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert!(!program.allowed);
+    assert_eq!(program.denied, None);
+    assert!(std::path::Path::new(&program.path).is_absolute());
+    // Escalation never runs, also when it is listed.
+    let escalation = if cfg!(windows) {
+        "runas.exe"
+    } else {
+        "/usr/bin/sudo"
+    };
+    if cfg!(windows) || std::path::Path::new(escalation).exists() {
+        let Response::TerminalProgram { program } = client
+            .request(Request::ResolveTerminalProgram {
+                program: escalation.into(),
+            })
+            .await
+            .unwrap()
+        else {
+            panic!()
+        };
+        assert!(program.denied.is_some(), "{program:?}");
+        let mut start_ = shell("true", "exit 0");
+        start_.program = escalation.into();
+        let error = refused(
+            client
+                .request(Request::StartTerminal {
+                    start: Box::new(start_),
+                })
+                .await
+                .unwrap_err(),
+        );
+        assert_eq!(error.reason.as_deref(), Some(reason::DENIED));
+    }
+    let audit = std::fs::read_to_string(agent.paths.log_dir.join("terminal-audit.jsonl")).unwrap();
+    assert!(audit.contains("terminal.notAllowed"), "{audit}");
 }
 
 #[cfg(unix)]
@@ -597,6 +710,32 @@ async fn secure_input_reaches_the_program_and_never_the_scrollback() {
     assert!(!String::from_utf8_lossy(&kept.bytes).contains("hunter2"));
 }
 
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+async fn secure_input_is_refused_where_echo_cannot_be_checked() {
+    let (_dir, agent) = agent().await;
+    let mut client = agent.client().await;
+    let session = start(&mut client, shell("", "set /p X=Password: ")).await;
+    let error = client
+        .request(Request::TerminalSecureInput {
+            session: session.id,
+            data: SecureText::new("secret\r"),
+        })
+        .await
+        .unwrap_err();
+    let ClientError::Agent(error) = error else {
+        panic!("{error:?}")
+    };
+    assert_eq!(error.reason.as_deref(), Some(reason::ECHO_UNKNOWN));
+    ok(
+        &mut client,
+        Request::TerminateTerminal {
+            session: session.id,
+        },
+    )
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn starts_are_checked() {
     let (_dir, agent) = agent().await;
@@ -748,13 +887,7 @@ async fn a_terminal_run_action_starts_a_session_the_app_answers() {
         .unwrap();
     let action = instance.id;
     profile.actions.push(instance);
-    let allowed = |on: bool| {
-        (
-            terminal::module_id(),
-            ActionParameters::new().with(terminal::ALLOW_SESSIONS, ParameterValue::Boolean(on)),
-        )
-    };
-    let (paths, key) = support::data_dir(&dir, &profile, &[allowed(true)]);
+    let (paths, key) = support::data_dir(&dir, &profile, &[terminal_settings(true)]);
     let mut machine = MachineConfig::new(Os::current());
     machine.set_binding(MachineResourceBinding {
         key: ResourceKey::new("bonprix").unwrap(),

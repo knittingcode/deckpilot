@@ -236,7 +236,8 @@ use crate::{connections, plugins};
 /// [`crate::terminal`], `docs/terminal.md`): `startTerminal`,
 /// `listTerminals`, `attachTerminal`, `detachTerminal`, `terminalInput`,
 /// `terminalSecureInput`, `resizeTerminal`, `interruptTerminal`,
-/// `terminateTerminal` and `closeTerminal`, `terminal` messages to the
+/// `terminateTerminal`, `closeTerminal` and `resolveTerminalProgram`,
+/// `terminal` messages to the
 /// connections that attached, and the `terminalsChanged` event. Only
 /// desktop clients use them. A client of protocol 22 or older never sends
 /// them (refused locally, and by the agent from such a connection) and
@@ -1313,6 +1314,11 @@ pub enum Request {
     CloseTerminal {
         session: u64,
     },
+    /// Which file `program` is and whether the user allowed it. Answers
+    /// [`Response::TerminalProgram`]. Since protocol [`TERMINAL_PROTOCOL`].
+    ResolveTerminalProgram {
+        program: String,
+    },
 }
 
 impl Request {
@@ -1363,6 +1369,13 @@ impl Request {
                 ))
             }
             Self::StartTerminal { start } => start.validate(),
+            Self::ResolveTerminalProgram { program }
+                if program.trim().is_empty()
+                    || program.len() > crate::terminal::MAX_TEXT
+                    || program.contains('\0') =>
+            {
+                Err("the program must be 1 to 4096 bytes without NUL".into())
+            }
             Self::TerminalInput { data, .. } if data.len() > crate::terminal::MAX_INPUT => Err(
                 format!("at most {} bytes of input", crate::terminal::MAX_INPUT),
             ),
@@ -1875,6 +1888,11 @@ pub enum Response {
         start: u64,
         end: u64,
     },
+    /// Answer to `resolveTerminalProgram`. Since protocol
+    /// [`TERMINAL_PROTOCOL`].
+    TerminalProgram {
+        program: crate::terminal::TerminalProgram,
+    },
     Ok,
 }
 
@@ -2286,7 +2304,8 @@ impl Request {
             | Self::ResizeTerminal { .. }
             | Self::InterruptTerminal { .. }
             | Self::TerminateTerminal { .. }
-            | Self::CloseTerminal { .. } => TERMINAL_PROTOCOL,
+            | Self::CloseTerminal { .. }
+            | Self::ResolveTerminalProgram { .. } => TERMINAL_PROTOCOL,
             Self::RunWorkflow { .. } | Self::PrepareForUpdate => 2,
             Self::GetStatus
             | Self::ListDevices
@@ -3819,6 +3838,9 @@ mod tests {
             Request::InterruptTerminal { session: 1 },
             Request::TerminateTerminal { session: 1 },
             Request::CloseTerminal { session: 1 },
+            Request::ResolveTerminalProgram {
+                program: "bonprix".into(),
+            },
         ];
         for request in &requests {
             assert_eq!(request.since_protocol(), 23, "{}", request.name());

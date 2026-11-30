@@ -35,7 +35,9 @@
 //! `COLORTERM`, and the entries the start adds, except those that load
 //! code into a program or are DeckPilot's own ([`env_refused`]).
 
+mod audit;
 mod filter;
+pub(crate) mod policy;
 mod scrollback;
 
 use std::collections::BTreeMap;
@@ -54,6 +56,7 @@ use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize};
 use tokio::sync::broadcast;
 use tracing::{debug, info, warn};
 
+use audit::{AuditLog, Event, Record};
 pub use filter::EscapeFilter;
 pub use scrollback::Scrollback;
 
@@ -62,6 +65,7 @@ const READ_CHUNK: usize = 8 * 1024;
 /// Inputs waiting for the writer; more are refused until it caught up.
 const INPUT_QUEUE: usize = 64;
 /// How long a program may take to end after `SIGHUP` before it is killed.
+#[cfg(unix)]
 const TERMINATE_GRACE: Duration = Duration::from_secs(2);
 /// How long the waiter lets the reader take the last output.
 const DRAIN: Duration = Duration::from_secs(2);
@@ -122,6 +126,10 @@ struct Session {
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
     pid: Option<u32>,
+    /// The program's job (Windows): what it started ends with the session,
+    /// also when the agent crashes.
+    #[cfg(windows)]
+    job: Mutex<Option<deckpilot_apps::native_windows_job::KillOnCloseJob>>,
     /// The user or the agent asked it to stop.
     terminated: AtomicBool,
     /// Set once the exit is recorded: the reader keeps nothing after it.
@@ -191,8 +199,8 @@ impl Session {
     }
 
     /// Asks the program and its process group to end: `SIGHUP`, then
-    /// `SIGKILL` after [`TERMINATE_GRACE`] (Unix); the process tree ended
-    /// (Windows).
+    /// `SIGKILL` after `TERMINATE_GRACE` (Unix); its job object, or else
+    /// its process tree, ended (Windows).
     fn terminate(self: &Arc<Self>) {
         self.terminated.store(true, Ordering::SeqCst);
         #[cfg(unix)]
@@ -219,8 +227,12 @@ impl Session {
         }
         #[cfg(windows)]
         {
-            if let Some(pid) = self.pid {
-                let _ = std::process::Command::new("taskkill")
+            if let Some(job) = lock(&self.job).as_ref() {
+                job.terminate();
+            } else if let Some(pid) = self.pid {
+                let system = std::env::var_os("SystemRoot")
+                    .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+                let _ = std::process::Command::new(system.join(r"System32\taskkill.exe"))
                     .args(["/T", "/F", "/PID", &pid.to_string()])
                     .stdin(std::process::Stdio::null())
                     .stdout(std::process::Stdio::null())
@@ -256,6 +268,10 @@ pub(crate) struct Terminals {
     /// `terminalsChanged`.
     events: broadcast::Sender<AgentEvent>,
     stopping: AtomicBool,
+    /// The executables the user allowed on this computer
+    /// ([`policy`]); empty until the configuration is read.
+    allowed: Mutex<Vec<PathBuf>>,
+    audit: AuditLog,
 }
 
 impl std::fmt::Debug for Terminals {
@@ -287,13 +303,74 @@ pub(crate) enum ReadOutcome {
 }
 
 impl Terminals {
-    pub(crate) fn new(events: broadcast::Sender<AgentEvent>) -> Self {
+    /// The sessions of an agent whose audit log is in `log_dir` (none:
+    /// no audit log, tests of the service alone).
+    pub(crate) fn new(events: broadcast::Sender<AgentEvent>, log_dir: Option<PathBuf>) -> Self {
         Self {
             sessions: Mutex::new(BTreeMap::new()),
             next: Mutex::new(1),
             changes: broadcast::channel(1024).0,
             events,
             stopping: AtomicBool::new(false),
+            allowed: Mutex::new(Vec::new()),
+            audit: AuditLog::new(log_dir),
+        }
+    }
+
+    /// The executables the user allowed (the `terminal` module's
+    /// `executableAllowList`), read with the configuration.
+    pub(crate) fn set_allowed(&self, allowed: Vec<PathBuf>) {
+        *lock(&self.allowed) = allowed;
+    }
+
+    /// Which file `program` is, and whether it may run
+    /// (`resolveTerminalProgram`).
+    pub(crate) fn resolve(
+        &self,
+        program: &str,
+    ) -> Result<deckpilot_ipc::terminal::TerminalProgram, IpcError> {
+        let allowed = lock(&self.allowed).clone();
+        Ok(match policy::judge(program, &allowed)? {
+            policy::Verdict::Allowed(path) => deckpilot_ipc::terminal::TerminalProgram {
+                path: std::fs::canonicalize(&path)
+                    .unwrap_or(path)
+                    .to_string_lossy()
+                    .into_owned(),
+                allowed: true,
+                denied: None,
+            },
+            policy::Verdict::NotAllowed(path) => deckpilot_ipc::terminal::TerminalProgram {
+                path: path.to_string_lossy().into_owned(),
+                allowed: false,
+                denied: None,
+            },
+            policy::Verdict::Denied(path, why) => deckpilot_ipc::terminal::TerminalProgram {
+                path: path.to_string_lossy().into_owned(),
+                allowed: false,
+                denied: Some(why.to_owned()),
+            },
+        })
+    }
+
+    /// The program of a start, as the policy allows it.
+    fn permitted(&self, program: &str) -> Result<PathBuf, IpcError> {
+        let allowed = lock(&self.allowed).clone();
+        match policy::judge(program, &allowed)? {
+            policy::Verdict::Allowed(path) => Ok(path),
+            policy::Verdict::NotAllowed(file) => Err(refused(
+                ErrorCode::Failed,
+                reason::NOT_ALLOWED,
+                format!(
+                    "{} is not an allowed executable; allow it in Settings → Modules → Terminal \
+                     first",
+                    file.display()
+                ),
+            )),
+            policy::Verdict::Denied(file, why) => Err(refused(
+                ErrorCode::Failed,
+                reason::DENIED,
+                format!("{}: {why}", file.display()),
+            )),
         }
     }
 
@@ -329,13 +406,45 @@ impl Terminals {
         start: &TerminalStart,
         origin: TerminalOrigin,
     ) -> Result<TerminalSession, IpcError> {
+        let started = self.start_checked(start, origin);
+        match &started {
+            Ok(session) => self.audit.record(
+                Event::Started,
+                &Record {
+                    session: Some(session.id),
+                    origin: Some(origin),
+                    executable: Some(&session.program),
+                    cwd: Some(&session.cwd),
+                    started_at: Some(session.started_at),
+                    ..Record::default()
+                },
+            ),
+            Err(error) => self.audit.record(
+                Event::Refused,
+                &Record {
+                    origin: Some(origin),
+                    executable: Some(&start.program),
+                    cwd: start.cwd.as_deref(),
+                    reason: Some(error.reason.as_deref().unwrap_or("terminal.invalid")),
+                    ..Record::default()
+                },
+            ),
+        }
+        started
+    }
+
+    fn start_checked(
+        self: &Arc<Self>,
+        start: &TerminalStart,
+        origin: TerminalOrigin,
+    ) -> Result<TerminalSession, IpcError> {
         start
             .validate()
             .map_err(|message| IpcError::new(ErrorCode::InvalidRequest, message))?;
         if self.stopping.load(Ordering::SeqCst) {
             return Err(IpcError::new(ErrorCode::Failed, "the agent is stopping"));
         }
-        let program = resolve_program(&start.program)?;
+        let program = self.permitted(&start.program)?;
         let cwd = working_folder(start.cwd.as_deref())?;
         if let Some(name) = start.env.keys().find(|name| env_refused(name)) {
             return Err(refused(
@@ -465,6 +574,12 @@ impl Terminals {
             master: Mutex::new(Some(pair.master)),
             killer: Mutex::new(child.clone_killer()),
             pid: child.process_id(),
+            #[cfg(windows)]
+            job: Mutex::new(child.process_id().and_then(|pid| {
+                deckpilot_apps::native_windows_job::KillOnCloseJob::for_process(pid)
+                    .inspect_err(|error| warn!(%error, "a terminal session has no job object"))
+                    .ok()
+            })),
             terminated: AtomicBool::new(false),
             ended: AtomicBool::new(false),
             reader_done: (Mutex::new(false), Condvar::new()),
@@ -491,6 +606,7 @@ impl Terminals {
                     let status = child.wait();
                     let exit = finish(&session, status);
                     if let Some(terminals) = terminals.upgrade() {
+                        terminals.audit_exit(&session, &exit);
                         info!(
                             session = id,
                             code = exit.code,
@@ -546,13 +662,31 @@ impl Terminals {
     /// Writes a secret, refused while the terminal echoes (Unix).
     pub(crate) fn secure_input(&self, id: u64, data: &SecureText) -> Result<(), IpcError> {
         let session = self.session(id)?;
-        if session.read_echo() == Some(true) {
+        if !session.running() {
             return Err(refused(
                 ErrorCode::Failed,
-                reason::ECHO_ON,
-                "the program shows what is typed now, so secure input would be displayed; wait \
-                 for its password prompt",
+                reason::ENDED,
+                format!("terminal session {id} has ended"),
             ));
+        }
+        match session.read_echo() {
+            Some(false) => {}
+            Some(true) => {
+                return Err(refused(
+                    ErrorCode::Failed,
+                    reason::ECHO_ON,
+                    "the program shows what is typed now, so secure input would be displayed; \
+                     wait for its password prompt",
+                ));
+            }
+            None => {
+                return Err(refused(
+                    ErrorCode::Failed,
+                    reason::ECHO_UNKNOWN,
+                    "this system cannot tell whether the program would show what is typed, so \
+                     secure input is not available; type into the terminal instead",
+                ));
+            }
         }
         session.send(Input::Secret(zeroize::Zeroizing::new(
             data.expose().as_bytes().to_vec(),
@@ -574,13 +708,48 @@ impl Terminals {
     }
 
     pub(crate) fn interrupt(&self, id: u64) -> Result<(), IpcError> {
-        self.session(id)?.send(Input::Bytes(vec![ETX]))
+        let session = self.session(id)?;
+        session.send(Input::Bytes(vec![ETX]))?;
+        self.audit_session(Event::Interrupted, &session);
+        Ok(())
+    }
+
+    fn audit_exit(&self, session: &Session, exit: &TerminalExit) {
+        let info = session.snapshot();
+        self.audit.record(
+            Event::Exited,
+            &Record {
+                session: Some(info.id),
+                origin: Some(info.origin),
+                executable: Some(&info.program),
+                cwd: Some(&info.cwd),
+                started_at: Some(info.started_at),
+                exit: Some(exit),
+                ..Record::default()
+            },
+        );
+    }
+
+    fn audit_session(&self, event: Event, session: &Session) {
+        let info = session.snapshot();
+        self.audit.record(
+            event,
+            &Record {
+                session: Some(info.id),
+                origin: Some(info.origin),
+                executable: Some(&info.program),
+                cwd: Some(&info.cwd),
+                started_at: Some(info.started_at),
+                ..Record::default()
+            },
+        );
     }
 
     pub(crate) fn terminate(&self, id: u64) -> Result<(), IpcError> {
         let session = self.session(id)?;
         if session.running() {
             info!(session = id, "terminal session stopped by the user");
+            self.audit_session(Event::Terminated, &session);
             session.terminate();
         }
         Ok(())
@@ -658,34 +827,6 @@ fn pty_size(size: TerminalSize) -> PtySize {
         pixel_width: 0,
         pixel_height: 0,
     }
-}
-
-/// The program `value` names, by the rule of `system.run-command`; on
-/// Windows never a batch file.
-fn resolve_program(value: &str) -> Result<PathBuf, IpcError> {
-    let path = deckpilot_modules::system::support::program(value).map_err(|failure| {
-        refused(
-            ErrorCode::InvalidRequest,
-            reason::PROGRAM_NOT_FOUND,
-            failure.message,
-        )
-    })?;
-    if cfg!(windows)
-        && path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("bat") || e.eq_ignore_ascii_case("cmd"))
-    {
-        return Err(refused(
-            ErrorCode::InvalidRequest,
-            reason::PROGRAM_NOT_FOUND,
-            format!(
-                "{} is a batch file, which runs through cmd; choose cmd.exe as the program \
-                 and the file as its argument",
-                path.display()
-            ),
-        ));
-    }
-    Ok(path)
 }
 
 /// `cwd`, an existing absolute folder, or the user's home folder.
@@ -804,6 +945,9 @@ fn finish(session: &Session, status: std::io::Result<portable_pty::ExitStatus>) 
     // No more input; the writer thread ends.
     drop(lock(&session.input).take());
     drop(lock(&session.master).take());
+    // What the program left running ends with its job.
+    #[cfg(windows)]
+    drop(lock(&session.job).take());
     exit
 }
 

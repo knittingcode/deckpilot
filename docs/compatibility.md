@@ -300,7 +300,8 @@ IPC protocol 23 (after 0.16.0): interactive terminal sessions
 (capability `terminal`, [terminal.md](terminal.md)): `startTerminal`,
 `listTerminals`, `attachTerminal`, `detachTerminal`, `terminalInput`,
 `terminalSecureInput`, `resizeTerminal`, `interruptTerminal`,
-`terminateTerminal` and `closeTerminal`, the `terminal` messages an
+`terminateTerminal`, `closeTerminal` and `resolveTerminalProgram`, the
+`terminal` messages an
 attached connection receives (output as base64 chunks of at most 16 KiB,
 then the exit) and the `terminalsChanged` event. Only desktop clients use
 them. A client of protocol 22 or older never sends the requests (refused
@@ -308,9 +309,12 @@ locally, `ClientError::Unsupported`; the agent refuses them from such a
 connection with `unsupported`) and receives neither the messages nor the
 event, so nothing it sees changes; an app of 23 with an older agent shows
 no Terminals. The built-in modules gain `terminal` (action `terminal.run`,
-setting `allowSessions`, machine-specific): an older version keeps a
+settings `allowSessions` and `executableAllowList`, machine-specific): an
+older version keeps a
 `terminal.run` key as unavailable (an unknown action type) and an older
-import ignores the module's setting, which is never exported anyway. No
+import ignores the module's settings, which are never exported anyway.
+The agent also writes `<log dir>/terminal-audit.jsonl`, which older
+versions do not read. No
 schema, document or export change: sessions live in the agent's memory
 only.
 

@@ -33,6 +33,12 @@ use deckpilot_module_system::support;
 pub const MODULE_ID: &str = "terminal";
 /// Module setting: keys may start terminal sessions on this computer.
 pub const ALLOW_SESSIONS: &str = "allowSessions";
+/// Module setting: the executables terminal sessions may run on this
+/// computer, one absolute path per line; empty by default. It applies to
+/// sessions the app starts too; adding one is the user's consent.
+pub const ALLOWED_EXECUTABLES: &str = "executableAllowList";
+/// Most allowed executables.
+pub const MAX_ALLOWED_EXECUTABLES: usize = 64;
 /// `terminal.run`.
 pub const RUN: &str = "terminal.run";
 /// Longest session title, in characters.
@@ -80,28 +86,51 @@ impl TerminalModule {
                 platforms: Vec::new(),
                 pages: Vec::new(),
                 capabilities: vec![Capability::MachineResources, Capability::ProcessExecution],
-                config: vec![ParameterSpec {
-                    key: ALLOW_SESSIONS.into(),
-                    label: "Allow keys to start terminal sessions".into(),
-                    description: Some(
-                        "Lets “Run in terminal” start the programs bound as resources on this \
+                config: vec![
+                    ParameterSpec {
+                        key: ALLOW_SESSIONS.into(),
+                        label: "Allow keys to start terminal sessions".into(),
+                        description: Some(
+                            "Lets “Run in terminal” start the programs bound as resources on this \
                          computer. Off by default; never exported or imported."
-                            .into(),
-                    ),
-                    kind: ParameterKind::Boolean,
-                    required: true,
-                    default: Some(ParameterValue::Boolean(false)),
-                }],
+                                .into(),
+                        ),
+                        kind: ParameterKind::Boolean,
+                        required: true,
+                        default: Some(ParameterValue::Boolean(false)),
+                    },
+                    ParameterSpec {
+                        key: ALLOWED_EXECUTABLES.into(),
+                        label: "Allowed executables".into(),
+                        description: Some(
+                            "The only programs terminal sessions may run on this computer, one \
+                         absolute path per line. Programs that act as another user (sudo, su, \
+                         runas, …) and container runtimes never run, even when listed. Never \
+                         exported or imported."
+                                .into(),
+                        ),
+                        kind: ParameterKind::Lines {
+                            item_label: Some("Executable".into()),
+                            max_items: Some(MAX_ALLOWED_EXECUTABLES),
+                            max_length: Some(4096),
+                        },
+                        required: false,
+                        default: None,
+                    },
+                ],
                 dependencies: Vec::new(),
                 // Off until the app's Terminals view ships: without it a
                 // session started by a key could not be seen or answered.
                 enabled_by_default: false,
                 portability: Portability {
                     version: 1,
-                    settings: BTreeMap::from([(
-                        ALLOW_SESSIONS.to_owned(),
-                        SettingScope::MachineSpecific,
-                    )]),
+                    settings: BTreeMap::from([
+                        (ALLOW_SESSIONS.to_owned(), SettingScope::MachineSpecific),
+                        (
+                            ALLOWED_EXECUTABLES.to_owned(),
+                            SettingScope::MachineSpecific,
+                        ),
+                    ]),
                 },
                 migrations: Vec::new(),
                 windows: Vec::new(),

@@ -210,6 +210,9 @@ fn terminal_request(
             terminals.terminate(session).map(|()| Response::Ok)
         }
         Request::CloseTerminal { session } => terminals.close(session).map(|()| Response::Ok),
+        Request::ResolveTerminalProgram { program } => terminals
+            .resolve(&program)
+            .map(|program| Response::TerminalProgram { program }),
         other => Err(IpcError::new(
             ErrorCode::InvalidRequest,
             format!("`{}` is not a terminal request", other.name()),
@@ -230,6 +233,7 @@ fn is_terminal_request(request: &Request) -> bool {
             | Request::InterruptTerminal { .. }
             | Request::TerminateTerminal { .. }
             | Request::CloseTerminal { .. }
+            | Request::ResolveTerminalProgram { .. }
     )
 }
 

@@ -21,9 +21,15 @@
 //!   the connection detaches from everything and never stops a session.
 //! - `terminalInput` writes text to the program; `terminalSecureInput`
 //!   writes a secret (a password) as a [`SecureText`], which is redacted
-//!   from `Debug`, zeroized when dropped and never written to a log or the
-//!   scrollback. The agent refuses it while the terminal echoes what is
-//!   typed (Unix), as the program would then show it.
+//!   from `Debug` and zeroized when dropped, and which the agent writes to
+//!   the program only, never to a log. The agent refuses it while the
+//!   terminal echoes what is typed (Unix) and wherever it cannot tell
+//!   (Windows), so the program does not show it and it does not reach the
+//!   scrollback; a program that turns echo on again between that check and
+//!   its read could still show it. The final `SecureText` is zeroized; the
+//!   frame it arrived in and the JSON it was parsed from are not.
+//! - `resolveTerminalProgram` says which file a program is and whether the
+//!   user allowed it, so the app can offer to allow it.
 //! - `resizeTerminal`, `interruptTerminal` (Ctrl+C), `terminateTerminal`
 //!   (the program and what it started) and `closeTerminal` (forgets an
 //!   ended session and its scrollback).
@@ -82,6 +88,15 @@ pub mod reason {
     pub const LIMIT: &str = "terminal.limit";
     /// The program was not found, or is not a file the agent may run.
     pub const PROGRAM_NOT_FOUND: &str = "terminal.programNotFound";
+    /// The user has not allowed this executable on this computer; it can be
+    /// allowed (`resolveTerminalProgram` says which file it is).
+    pub const NOT_ALLOWED: &str = "terminal.notAllowed";
+    /// Never runs: privilege escalation, container runtimes, virtual
+    /// machines; no setting allows it.
+    pub const DENIED: &str = "terminal.denied";
+    /// Secure input where the agent cannot tell whether the terminal echoes
+    /// (Windows): refused, so a secret never reaches the screen.
+    pub const ECHO_UNKNOWN: &str = "terminal.echoUnknown";
     /// The working folder is not an existing absolute folder.
     pub const INVALID_CWD: &str = "terminal.invalidCwd";
     /// An environment entry the agent does not set.
@@ -92,6 +107,19 @@ pub mod reason {
     pub const ECHO_ON: &str = "terminal.echoOn";
     /// Only the configuration app uses terminal sessions.
     pub const DESKTOP_ONLY: &str = "terminal.desktopOnly";
+}
+
+/// What `resolveTerminalProgram` answers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalProgram {
+    /// The file the program is (absolute, links followed).
+    pub path: String,
+    /// The user allowed it on this computer.
+    pub allowed: bool,
+    /// Why it never runs, if it may not; then it cannot be allowed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub denied: Option<String>,
 }
 
 /// A terminal's size in character cells.
