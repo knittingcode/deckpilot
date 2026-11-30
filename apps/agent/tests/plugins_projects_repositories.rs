@@ -177,9 +177,13 @@ async fn the_repository_variables_resolve_through_the_plugin_at_1_12() {
     else {
         panic!("display templates expected");
     };
+    // Searched in the texts themselves and in the JSON with the folder
+    // encoded as JSON (on Windows its backslashes are escaped there).
     let json = serde_json::to_string(&texts).unwrap();
+    let encoded = serde_json::to_string(&f.folder).unwrap();
+    let encoded = encoded.trim_matches('"');
     assert!(
-        !json.contains(&f.folder),
+        !json.contains(encoded) && texts.iter().all(|t| !t.display.text.contains(&f.folder)),
         "a folder reached a key title: {json}"
     );
     let by = |template: &str| {
