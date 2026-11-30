@@ -216,20 +216,13 @@ export type EventField =
   | "previousProjectKey"
   | "deviceId"
   | "deviceModel"
+  /** The occurrence's id (event triggers). */
   | "eventId"
 
 export type TriggerValue = { type: "fixed"; value: string } | { type: "event"; field: EventField }
 
 /** Something that starts a workflow by itself (crates/deckpilot-core/src/trigger.rs). */
-export type WorkflowTrigger = (
-  | { type: "schedule"; schedule: Schedule }
-  | { type: "lifecycle"; event: LifecycleEvent }
-  /**
-   * An event a part of DeckPilot reports by name (`calls.callEnded`…).
-   * Shown read-only: the editor offers none until a source exists.
-   */
-  | { type: "event"; source: string; dedupeMinutes?: number }
-) & {
+export type WorkflowTrigger = TriggerKind & {
   /** Values for the workflow's inputs, by input key. */
   inputs?: Record<string, TriggerValue>
 }
@@ -1048,6 +1041,7 @@ export type ReferenceSite =
 export type TriggerKind =
   | { type: "schedule"; schedule: Schedule }
   | { type: "lifecycle"; event: LifecycleEvent }
+  /** A named event a part of DeckPilot reports (`calls.meetingEnded`). */
   | { type: "event"; source: string; dedupeMinutes?: number }
 
 /** A use of an action, with names for display. */

@@ -544,6 +544,15 @@ values and defaults never leave the computer. Tested by
 (`project_variables.rs`), the upgrade tests (every released fixture to 19)
 and `crates/deckpilot-portability/tests/project_variables.rs`.
 
+The action type `deck.meeting-ended` (*Meeting ended (manual)*) and the
+event source `calls.meetingEnded` need no schema, IPC protocol or plugin
+API change. A build before them does not know the action type (a key bound
+to it is unavailable there) and refuses an event trigger naming the
+source; no such build opens this database (schema 19), so neither can
+meet them. The de-duplication of an occurrence stays in the agent's
+memory: an occurrence reported again after the agent restarted starts the
+workflow again (persisting it is planned with the next schema).
+
 IPC protocol 22 (0.16.0): tray status (capability `trayStatus`,
 DP-TRAY-01). `AgentStatus.tray` says whether the agent's tray icon is
 `shown`, created without a StatusNotifier host on Linux (`noHost`), created

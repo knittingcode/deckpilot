@@ -48,6 +48,27 @@ export const LIFECYCLE_LABEL = translatedLabels<LifecycleEvent>({
   deviceDisconnected: "workflows:triggers.event.deviceDisconnected",
 })
 
+/**
+ * The event sources this build reports (`EVENT_SOURCES` in
+ * crates/deckpilot-core/src/trigger.rs). Only these are offered.
+ */
+export const EVENT_SOURCE_LABEL = translatedLabels<"calls.meetingEnded">({
+  "calls.meetingEnded": "workflows:triggers.source.meetingEnded",
+})
+
+export const EVENT_SOURCES = Object.keys(EVENT_SOURCE_LABEL) as (keyof typeof EVENT_SOURCE_LABEL)[]
+
+/**
+ * An event source's name in the window's language; one this build does not
+ * report as "Event <source>".
+ */
+export function eventSourceLabel(source: string): string {
+  return (
+    (EVENT_SOURCE_LABEL as Record<string, string | undefined>)[source] ??
+    i18n.t("workflows:triggers.hostEvent", { source })
+  )
+}
+
 export const FIELD_LABEL = translatedLabels<EventField>({
   firedAt: "workflows:triggers.field.firedAt",
   profileName: "workflows:triggers.field.profileName",
@@ -68,18 +89,18 @@ export function fieldKind(field: EventField): ValueKind {
 
 /** Whether events of `trigger` carry `field` (`EventField::available`). */
 export function fieldAvailable(field: EventField, trigger: WorkflowTrigger): boolean {
-  const event = trigger.type === "lifecycle" ? trigger.event : undefined
   if (trigger.type === "event") {
     return ["firedAt", "profileName", "projectKey", "projectName", "eventId"].includes(field)
   }
+  const event = trigger.type === "lifecycle" ? trigger.event : undefined
   switch (field) {
+    case "eventId":
+      return false
     case "previousProjectKey":
       return event === "projectChanged"
     case "deviceId":
     case "deviceModel":
       return event === "deviceConnected" || event === "deviceDisconnected"
-    case "eventId":
-      return false
     default:
       return true
   }
@@ -118,7 +139,7 @@ export function describeTrigger(trigger: WorkflowTrigger): string {
     case "lifecycle":
       return LIFECYCLE_LABEL[trigger.event]
     case "event":
-      return i18n.t("workflows:triggers.hostEvent", { source: trigger.source })
+      return eventSourceLabel(trigger.source)
   }
 }
 
@@ -141,10 +162,13 @@ export function triggerText(run: Pick<ExecutionSummary, "trigger" | "triggerDeta
       return detail
         ? i18n.t("workflows:triggers.startedBy.scheduleDetail", { detail })
         : i18n.t("workflows:triggers.startedBy.schedule")
-    case "event":
     case "lifecycle":
       return detail
         ? i18n.t("workflows:triggers.startedBy.eventDetail", { detail })
+        : i18n.t("workflows:triggers.startedBy.event")
+    case "event":
+      return detail
+        ? i18n.t("workflows:triggers.startedBy.eventDetail", { detail: eventSourceLabel(detail) })
         : i18n.t("workflows:triggers.startedBy.event")
     default:
       return i18n.t("workflows:triggers.startedBy.automatic")

@@ -549,9 +549,11 @@ occurrence of a named event:
   `crates/deckpilot-core/src/trigger.rs`), only once it reports real
   occurrences — a source never reports one it guessed (a call that ended is
   reported by the Calls engine from the operating system's call state, never
-  made up; without such a signal the workflow is started by hand). None is
-  registered yet; a trigger naming an unknown source is kept with a warning
-  and does not fire. The editor offers event triggers once a source exists.
+  made up; without such a signal the workflow is started by hand). The one
+  registered source is `calls.meetingEnded`: the user pressed a *Meeting
+  ended (manual)* key ([calls.md](calls.md#meeting-ended-manual)). A trigger
+  naming an unknown source is kept with a warning and does not fire. The
+  editor offers the registered sources in the trigger's event list.
 - **Reporting** (agent): `AgentHandle::host_event(source, id)`, or
   `Agent::host_event` inside the agent, with an id unique per occurrence
   (for example the call's id).
