@@ -200,7 +200,7 @@
     "needsDeckPilot": "Needs DeckPilot {{range}}.",
     "bundledOnly": "Comes with DeckPilot and is installed with it; it is not installed from the Marketplace.",
     "bundledInstallable": "Comes with DeckPilot. Installing it uses DeckPilot’s own verified copy; you approve its permissions next.",
-    "bundledMigrationPending": "Moving your settings to this plugin is under way or waits for your decision; finish it in Settings › Plugins.",
+    "bundledMigrationPending": "Moving your settings to this plugin is under way or waits for your decision; finish it in Settings › Logs & Diagnostics.",
     "bundledIncompatible": "DeckPilot’s copy cannot run here: {{reason}}",
     "withdrawnShort": "Every version was withdrawn by the registry.",
     "manage": "Manage",
