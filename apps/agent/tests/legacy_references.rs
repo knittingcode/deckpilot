@@ -83,7 +83,7 @@ const SERIAL: &str = "LEGACY-1";
 
 /// Built-in modules added after the fixture was written, in the order the
 /// agent registers them. None of them has tables of its own.
-const NEWER_MODULES: [&str; 1] = ["deck"];
+const NEWER_MODULES: [&str; 2] = ["deck", "terminal"];
 
 /// The actions, in the order they are run, and their messages.
 const ACTIONS: [(&str, Message); 5] = [
