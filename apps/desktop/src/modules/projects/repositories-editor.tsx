@@ -504,58 +504,63 @@ function RepositoryItem({
           {t("workspace:projects.repositories.rebindShared", { users: users.join(", ") })}
         </p>
       )}
-      <div className="grid gap-1">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-sm font-medium" id={`${ids}-remotes`}>
-            {t("workspace:projects.repositories.remotes")}
-          </span>
-          {connectionsAvailable() && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={!linkable}
-              title={linkable ? undefined : t("workspace:projects.repositories.linkNeedsSave")}
-              aria-label={t("workspace:projects.repositories.linkFor", {
-                name: savedName || label,
-              })}
-              onClick={onLink}
-            >
-              <Link2 /> {t("workspace:projects.repositories.link")}
-            </Button>
+      {/* Without connections (plugin API 1.14) nothing can add a remote
+          here: the section shows only remotes stored already, and is left
+          out when there are none. */}
+      {(connectionsAvailable() || remotes.length > 0) && (
+        <div className="grid gap-1">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-sm font-medium" id={`${ids}-remotes`}>
+              {t("workspace:projects.repositories.remotes")}
+            </span>
+            {connectionsAvailable() && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={!linkable}
+                title={linkable ? undefined : t("workspace:projects.repositories.linkNeedsSave")}
+                aria-label={t("workspace:projects.repositories.linkFor", {
+                  name: savedName || label,
+                })}
+                onClick={onLink}
+              >
+                <Link2 /> {t("workspace:projects.repositories.link")}
+              </Button>
+            )}
+          </div>
+          {remotes.length === 0 ? (
+            <p className="text-xs text-muted-foreground">
+              {t("workspace:projects.repositories.noRemotes")}
+            </p>
+          ) : (
+            <ul className="grid gap-1 text-xs" aria-labelledby={`${ids}-remotes`}>
+              {remotes.map((remote) => (
+                <li key={remote.name} className="flex flex-wrap items-baseline gap-x-2">
+                  <span className="font-mono font-medium">{shown(remote.name)}</span>
+                  {remote.primary && (
+                    <span className="text-muted-foreground">
+                      {t("workspace:projects.repositories.primaryRemote")}
+                    </span>
+                  )}
+                  {remote.remoteUrl && (
+                    <span className="font-mono break-all text-muted-foreground">
+                      {shown(remote.remoteUrl)}
+                    </span>
+                  )}
+                  {remote.connectionId && remote.remoteRepositoryId && (
+                    <span className="text-muted-foreground">
+                      {t("workspace:projects.repositories.linkedRemote", {
+                        id: shown(remote.remoteRepositoryId),
+                      })}
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
           )}
         </div>
-        {remotes.length === 0 ? (
-          <p className="text-xs text-muted-foreground">
-            {t("workspace:projects.repositories.noRemotes")}
-          </p>
-        ) : (
-          <ul className="grid gap-1 text-xs" aria-labelledby={`${ids}-remotes`}>
-            {remotes.map((remote) => (
-              <li key={remote.name} className="flex flex-wrap items-baseline gap-x-2">
-                <span className="font-mono font-medium">{shown(remote.name)}</span>
-                {remote.primary && (
-                  <span className="text-muted-foreground">
-                    {t("workspace:projects.repositories.primaryRemote")}
-                  </span>
-                )}
-                {remote.remoteUrl && (
-                  <span className="font-mono break-all text-muted-foreground">
-                    {shown(remote.remoteUrl)}
-                  </span>
-                )}
-                {remote.connectionId && remote.remoteRepositoryId && (
-                  <span className="text-muted-foreground">
-                    {t("workspace:projects.repositories.linkedRemote", {
-                      id: shown(remote.remoteRepositoryId),
-                    })}
-                  </span>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
+      )}
     </li>
   )
 }

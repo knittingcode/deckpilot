@@ -596,8 +596,12 @@ describe("Repositories in the project form", () => {
       vi.stubEnv("VITE_DECKPILOT_CONNECTIONS", connections)
       const { form, client } = await openEditor()
       expect(within(form).queryByRole("button", { name: /^Link remote/ })).toBeNull()
-      // The stored remote is still shown.
+      // The stored remote is still shown, under its heading.
       expect(within(row(form, "CMS")).getByText("https://example.com/cms.git")).toBeInTheDocument()
+      expect(within(row(form, "CMS")).getByText("Remotes")).toBeInTheDocument()
+      // A repository without remotes has no Remotes section to fill.
+      expect(within(row(form, "Online Shop")).queryByText("Remotes")).toBeNull()
+      expect(within(form).queryByText("No remotes yet.")).toBeNull()
       expect(client.listPlugins).not.toHaveBeenCalled()
       cleanup()
     }
