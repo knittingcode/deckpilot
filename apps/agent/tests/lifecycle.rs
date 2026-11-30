@@ -93,8 +93,14 @@ async fn a_restart_waits_for_the_previous_agent_to_finish_stopping() {
     agent.shutdown().await;
 
     // The previous agent's endpoint is closed, but it still holds the lock
-    // for a moment while it finishes.
-    let stopping = InstanceLock::acquire(&paths.lock_file).unwrap();
+    // for a moment while it finishes. Taken waiting, not with `acquire`: the
+    // test agent's lock is released when `shutdown` returns, but another
+    // test of this binary that spawns an agent process at that moment
+    // briefly shares every open descriptor, the lock's among them (between
+    // fork and exec), and a flock lasts until its last descriptor closes.
+    let stopping =
+        InstanceLock::acquire_waiting(&paths.lock_file, deckpilot_agent::STARTUP_LOCK_WAIT)
+            .expect("the test agent has let go of the lock");
     assert!(matches!(
         AgentClient::connect(&paths, ClientKind::Desktop).await,
         Err(ClientError::NotRunning)
