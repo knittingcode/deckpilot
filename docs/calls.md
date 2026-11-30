@@ -762,6 +762,14 @@ The `os-signals` provider with its Teams profile is detection only:
   The Teams profile has **no live source**: it needs a verified app
   identity first (above).
 
+- **Owner verification, a release blocker:** whether the macOS Core Audio
+  and AVCapture queries trigger a TCC (microphone or camera) prompt. A
+  signal that would prompt is dropped, never prompted for. Also to check
+  on a real machine: Teams' current process names, and whether Teams keeps
+  the microphone stream open while muted (assumed yes).
+- **Default:** the OS-signals provider is off until the user enables it
+  (OD-C3). It inspects other processes' audio sessions.
+
 ### The microphone of any app (`Watch::Microphone`)
 
 The second thing the `os-signals` provider can watch: **whether some app
@@ -788,7 +796,7 @@ four periods is `source-stale`:
 
 | Platform | Source | Every |
 | --- | --- | --- |
-| macOS | Core Audio process objects' `IsRunningInput` (14.2 and later), the agent's own process skipped; before 14.2 the input devices' `DeviceIsRunningSomewhere` (a device that also plays makes it unknown) | 1 s |
+| macOS | Core Audio process objects' `IsRunningInput` (14.2 and later), the agent's own process skipped, a process that cannot be read makes it unknown; before 14.2 the input devices' `DeviceIsRunningSomewhere` (a device that also plays makes it unknown) | 1 s |
 | Linux | `pw-dump` run directly (no shell), killed after 5 s, at most 4 MiB read; a running `Stream/Input/Audio` node is a recording. Missing (`PulseAudio` alone), failing or garbled is an error, never "free" | 2 s |
 | Windows | **not available yet** (WASAPI capture sessions are the supported source; no build reads them) | |
 
@@ -796,21 +804,28 @@ Only a yes or no leaves a source: no process id, bundle id, executable or
 device name is kept or logged. The only unsafe code is the two Core Audio
 calls (`deckpilot-calls-os/src/macos.rs`).
 
-- **No permission prompt.** Nothing opens a device or reads audio. On
-  macOS 27.2 an unsigned process read the process objects and every
-  device's running state, and the system log showed no TCC request.
-- **Owner check:** that the reading follows a real recording, on a
-  machine where an app records:
-  `cargo run -p deckpilot-calls-os --example microphone 120` prints the
-  raw reading and the engine's debounced state as they change.
+- **No prompt, but TCC preflight checks.** Nothing opens a device or
+  reads audio. On macOS 27.2, reading the process objects made
+  `coreaudiod` run TCC preflight checks about the reading process, for
+  the microphone (not granted) and screen capture (granted through the
+  terminal that launched the example). No permission is requested; what
+  Core Audio reveals about other processes may depend on those
+  authorizations.
+- **Unverified; owner checks before any claim that it works:**
+  - that the reading follows a real recording (an app records, then
+    stops): `cargo run -p deckpilot-calls-os --example microphone 120`
+    prints the raw reading and the engine's debounced state as they
+    change;
+  - that it does so **from the agent's own process** (an installed agent,
+    not a terminal-launched example whose responsible app holds the
+    screen-capture grant), while an app records and while none does.
+    Without that grant the agent might always read "not in use".
+- **Linux over-reports**: an app capturing an output's monitor (a screen
+  recorder, a visualiser, an effect chain such as EasyEffects) is also a
+  `Stream/Input/Audio` node. Streams that `PipeWire` marks as capturing a
+  sink (`stream.capture.sink`) are left out; others targeting a monitor
+  still read as "microphone in use". `pw-dump` is found on `PATH`.
 - **Not installed by any build yet.** Like every provider, it runs only
   inside an installed Calls, which needs the user's consent from the
   Calls plugin (plugin API 1.16, held). Tests install it through the test
   hooks.
-- **Owner verification, a release blocker:** whether the macOS Core Audio
-  and AVCapture queries trigger a TCC (microphone or camera) prompt. A
-  signal that would prompt is dropped, never prompted for. Also to check
-  on a real machine: Teams' current process names, and whether Teams keeps
-  the microphone stream open while muted (assumed yes).
-- **Default:** the OS-signals provider is off until the user enables it
-  (OD-C3). It inspects other processes' audio sessions.

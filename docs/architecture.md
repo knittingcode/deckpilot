@@ -137,7 +137,7 @@ calls, the only `unsafe` code in the workspace, each kept in one module.
 
 The live operating-system sources of Calls: whether some app records from a
 microphone, from Core Audio's object properties on macOS and `pw-dump` on
-Linux (none on Windows yet), read on a thread of their own and without any
+Linux (none on Windows yet), read on a thread of their own and without a
 permission prompt. Only a yes or no leaves it. See
 [Calls](calls.md#the-microphone-of-any-app-watchmicrophone).
 

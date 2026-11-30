@@ -1,8 +1,10 @@
 //! Whether some app records from a microphone on macOS, from Core Audio's
 //! object properties (`AudioObjectGetPropertyData`). Nothing here opens a
-//! device or reads audio, so no microphone permission (TCC) is asked for;
-//! on macOS 27.2 an unsigned process read these properties with no TCC
-//! request in the system log.
+//! device or reads audio, and no prompt is shown; but on macOS 27.2
+//! `coreaudiod` runs TCC preflight checks (microphone, screen capture)
+//! about the reading process, and what it reveals about other processes
+//! may depend on them. Whether the agent's own process reads a real
+//! recording is an owner check (`docs/calls.md`).
 //!
 //! 1. **Process objects** (macOS 14.2 and later): the system object's
 //!    `kAudioHardwarePropertyProcessObjectList`, and of each process its
@@ -25,7 +27,7 @@ use deckpilot_calls::FailureCode;
 use deckpilot_calls::os_signals::{Signals, SourceError};
 use deckpilot_calls::provider::Tri;
 
-use crate::{InputDevice, from_devices, microphone};
+use crate::{InputDevice, any_recording, from_devices, microphone};
 
 type AudioObjectId = u32;
 type OsStatus = i32;
@@ -150,18 +152,20 @@ fn u32_property(object: AudioObjectId, selector: u32, scope: u32) -> Option<u32>
 }
 
 /// Whether some process other than this one runs audio input, from the
-/// process objects; `None` where there are none (before macOS 14.2).
+/// process objects; `None` where there are none (before macOS 14.2). A
+/// process whose state cannot be read makes the answer unknown unless
+/// another one records: never a guessed "no".
 fn from_processes() -> Option<Tri> {
     let processes = object_list(SYSTEM_OBJECT, PROCESS_OBJECT_LIST, SCOPE_GLOBAL)?;
     let own = std::process::id();
-    let recording = processes.into_iter().any(|process| {
-        // A process that went between the list and the read is skipped.
+    let states = processes.into_iter().filter_map(|process| {
         let pid = u32_property(process, PROCESS_PID, SCOPE_GLOBAL);
-        pid != Some(own)
-            && u32_property(process, PROCESS_IS_RUNNING_INPUT, SCOPE_GLOBAL)
-                .is_some_and(|running| running != 0)
+        (pid != Some(own)).then(|| {
+            u32_property(process, PROCESS_IS_RUNNING_INPUT, SCOPE_GLOBAL)
+                .map_or(Tri::Unknown, |running| Tri::Known(running != 0))
+        })
     });
-    Some(Tri::Known(recording))
+    Some(any_recording(states))
 }
 
 /// Whether some app records, from the input devices.

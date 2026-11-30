@@ -1,6 +1,6 @@
 [package]
 name = "deckpilot-calls-os"
-description = "The live operating-system sources of Calls: whether some app records from a microphone (Core Audio on macOS, PipeWire on Linux), read without any permission prompt"
+description = "The live operating-system sources of Calls: whether some app records from a microphone (Core Audio on macOS, PipeWire on Linux), read without a permission prompt"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

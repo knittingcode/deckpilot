@@ -458,6 +458,31 @@ fn setup_microphone(samples: Vec<Result<Signals, SourceError>>) -> (OsSignalsPro
 }
 
 #[test]
+fn a_stream_capturing_an_outputs_monitor_is_no_microphone() {
+    let dump = |sink: &str| {
+        format!(
+            r#"[{{"type": "PipeWire:Interface:Node", "info": {{"state": "running",
+            "props": {{"media.class": "Stream/Input/Audio",
+            "application.process.binary": "obs"{sink}}}}}}}]"#
+        )
+    };
+    assert_eq!(
+        parse_pw_dump(&dump("")).unwrap().microphone_in_use,
+        Tri::Known(true)
+    );
+    for sink in [
+        r#", "stream.capture.sink": true"#,
+        r#", "stream.capture.sink": "true""#,
+    ] {
+        assert_eq!(
+            parse_pw_dump(&dump(sink)).unwrap().microphone_in_use,
+            Tri::Known(false),
+            "{sink}"
+        );
+    }
+}
+
+#[test]
 fn the_parsers_say_whether_any_app_records() {
     assert_eq!(
         parse_pw_dump(PW_DUMP).unwrap().microphone_in_use,

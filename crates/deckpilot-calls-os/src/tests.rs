@@ -50,6 +50,15 @@ fn devices_say_yes_only_for_a_running_input_only_device() {
     );
 }
 
+#[test]
+fn an_unreadable_process_makes_it_unknown_unless_another_records() {
+    let (yes, no, unknown) = (Tri::Known(true), Tri::Known(false), Tri::Unknown);
+    assert_eq!(any_recording([]), no);
+    assert_eq!(any_recording([no, no]), no);
+    assert_eq!(any_recording([no, unknown]), unknown);
+    assert_eq!(any_recording([unknown, yes]), yes);
+}
+
 /// A source whose reader answers in use, free, in use, … and reports
 /// each read before answering it.
 fn alternating() -> (LiveSource, mpsc::Receiver<u32>) {

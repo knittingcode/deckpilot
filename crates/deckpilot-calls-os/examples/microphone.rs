@@ -1,7 +1,9 @@
 //! Owner check of the live microphone source: prints the raw reading and
 //! the engine's debounced state whenever either changes, for `seconds`
 //! (default 120). Start and stop a recording (a meeting, Voice Memos) while
-//! it runs; no permission prompt should appear.
+//! it runs; no permission prompt should appear. Run from a terminal, the
+//! terminal's own permissions apply: the agent's process is checked
+//! separately (`docs/calls.md`).
 //!
 //! `cargo run -p deckpilot-calls-os --example microphone [seconds]`
 

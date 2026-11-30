@@ -31,9 +31,9 @@
 //! through [`SignalSource`]; this crate has the parsers of their outputs
 //! and a fixture source for the tests. The live sources of "the microphone
 //! is in use" (Core Audio on macOS, `pw-dump` on Linux) are in
-//! `deckpilot-calls-os`; reading them asks for no permission (TCC: checked
-//! on macOS 27.2). A signal that would prompt is dropped, never prompted
-//! for.
+//! `deckpilot-calls-os`; reading them shows no prompt (Core Audio runs TCC
+//! preflight checks only, macOS 27.2). A signal that would prompt is
+//! dropped, never prompted for.
 //!
 //! **Identity is the executable name only, so it can be spoofed**: any
 //! process named like Teams that holds the microphone shows a call (an
@@ -471,8 +471,8 @@ pub fn parse_pw_dump(json: &str) -> Result<Signals, SourceError> {
         #[serde(default)]
         props: Props,
     }
-    /// The two properties read; every other one (`media.name`, which may
-    /// hold a tab's or meeting's title, the process id, the user) is
+    /// The three properties read; every other one (`media.name`, which
+    /// may hold a tab's or meeting's title, the process id, the user) is
     /// skipped without being kept.
     #[derive(Deserialize, Default)]
     struct Props {
@@ -480,10 +480,15 @@ pub fn parse_pw_dump(json: &str) -> Result<Signals, SourceError> {
         media_class: Option<String>,
         #[serde(default, rename = "application.process.binary")]
         binary: Option<String>,
+        /// The stream captures an output's monitor (a screen recorder),
+        /// not a microphone: `true` or `"true"`.
+        #[serde(default, rename = "stream.capture.sink")]
+        capture_sink: Option<serde_json::Value>,
     }
     let objects: Vec<Object> = serde_json::from_str(bounded(json, "pw-dump-invalid")?)
         .map_err(|_| SourceError(FailureCode::new("pw-dump-invalid")))?;
     let mut signals = Signals::default();
+    let mut microphone = false;
     for object in objects {
         if object.kind != "PipeWire:Interface:Node" {
             continue;
@@ -498,8 +503,15 @@ pub fn parse_pw_dump(json: &str) -> Result<Signals, SourceError> {
             .unwrap_or_default()
             .to_owned();
         let active = info.state.as_deref() == Some("running");
+        let monitor = matches!(
+            &info.props.capture_sink,
+            Some(serde_json::Value::Bool(true))
+        ) || matches!(&info.props.capture_sink, Some(serde_json::Value::String(v)) if v == "true");
         match class {
-            "Stream/Input/Audio" => signals.captures.push(Capture { executable, active }),
+            "Stream/Input/Audio" => {
+                microphone |= active && !monitor;
+                signals.captures.push(Capture { executable, active });
+            }
             "Stream/Input/Video" => {
                 if active {
                     signals.camera_in_use = Tri::Known(true);
@@ -512,7 +524,8 @@ pub fn parse_pw_dump(json: &str) -> Result<Signals, SourceError> {
     if signals.camera_in_use == Tri::Unknown {
         signals.camera_in_use = Tri::Known(false);
     }
-    signals.microphone_in_use = Tri::Known(signals.captures.iter().any(|c| c.active));
+    // A stream marked as capturing an output's monitor is no microphone.
+    signals.microphone_in_use = Tri::Known(microphone);
     Ok(signals)
 }
 

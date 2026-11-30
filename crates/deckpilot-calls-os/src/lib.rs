@@ -4,7 +4,7 @@
 //!
 //! | Platform | Source | Permission |
 //! | --- | --- | --- |
-//! | macOS | Core Audio: the process objects' `IsRunningInput` (14.2 and later), else the input devices' `DeviceIsRunningSomewhere` ([`macos`]) | none: no audio is read, no TCC prompt (checked on macOS 27.2) |
+//! | macOS | Core Audio: the process objects' `IsRunningInput` (14.2 and later), else the input devices' `DeviceIsRunningSomewhere` ([`macos`]) | none requested: no audio is read, no prompt; `coreaudiod` runs TCC preflight checks (macOS 27.2), and readings from the agent's own process are unverified |
 //! | Linux | `PipeWire`: running `Stream/Input/Audio` nodes of `pw-dump` ([`pipewire`]) | none |
 //! | Windows | none yet: [`microphone_source`] is `None` | |
 //!
@@ -171,6 +171,24 @@ pub fn from_devices(devices: &[InputDevice]) -> Tri {
     {
         Tri::Known(true)
     } else if devices.iter().any(|d| d.running != Tri::Known(false)) {
+        Tri::Unknown
+    } else {
+        Tri::Known(false)
+    }
+}
+
+/// Whether some app records, from each process's state: one that records
+/// is a yes; else one that could not be read makes it unknown; else no.
+pub fn any_recording(states: impl IntoIterator<Item = Tri>) -> Tri {
+    let mut unknown = false;
+    for state in states {
+        match state {
+            Tri::Known(true) => return Tri::Known(true),
+            Tri::Unknown => unknown = true,
+            Tri::Known(false) => {}
+        }
+    }
+    if unknown {
         Tri::Unknown
     } else {
         Tri::Known(false)
