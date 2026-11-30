@@ -2176,6 +2176,7 @@ mod plugin_ops {
                     executable: "ms-teams.exe".into(),
                     active: true,
                 }],
+                microphone_in_use: Tri::Known(true),
                 cameras: Vec::new(),
                 camera_in_use: Tri::Unknown,
             })
