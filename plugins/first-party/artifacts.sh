@@ -51,9 +51,10 @@ platform_name() {
 
 # fetch <url> <file> <max bytes>: an HTTPS download (redirects to HTTPS
 # only, at most <max bytes>) to <file>, atomically. Every failed attempt is
-# retried (--retry-all-errors): plain --retry only retries the HTTP codes
+# retried, 5 times 5 s apart (--retry-all-errors, as in
+# tools/release-smoke/common.sh): plain --retry only retries the HTTP codes
 # curl knows as transient, and GitHub's release download host also answers
-# with others for a moment (e.g. 618). What is downloaded is verified
+# with others for a while (e.g. 618). What is downloaded is verified
 # against the pinned digests and publisher keys afterwards, so a retry
 # cannot let anything else through.
 fetch() {
@@ -63,7 +64,7 @@ fetch() {
   echo "build.sh: downloading $url"
   rm -f "$file.part"
   curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-    --max-filesize "$max" --retry 3 --retry-all-errors --retry-delay 2 --output "$file.part" "$url" \
+    --max-filesize "$max" --retry 5 --retry-all-errors --retry-delay 5 --output "$file.part" "$url" \
     || { rm -f "$file.part"; fail "could not download $url"; }
   mv "$file.part" "$file"
 }
