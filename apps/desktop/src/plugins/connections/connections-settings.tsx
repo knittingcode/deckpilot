@@ -4,7 +4,7 @@
 // agent once and never shown again.
 
 import { Plus } from "lucide-react"
-import { useEffect, useState } from "react"
+import { Fragment, useEffect, useState } from "react"
 import { toast } from "sonner"
 
 import { ConfirmDialog } from "@/components/confirm-dialog"
@@ -23,6 +23,7 @@ import { Button } from "@/components/ui/button"
 import { type TranslationKey, useTranslation } from "@/i18n"
 
 import { AddConnectionDialog } from "./add-connection-dialog"
+import { LegacyImportSection } from "./legacy-import-section"
 import {
   type ConnectionState,
   type PluginConnection,
@@ -106,17 +107,25 @@ export function ConnectionsSettings() {
         <SettingsNote>{t("plugins:connections.none")}</SettingsNote>
       )}
       {plugins.map((p) => (
-        <PluginConnectionsSection
-          key={p.connections.plugin}
-          name={p.name}
-          data={p.connections}
-          onReplace={(next) => {
-            replace(p.connections.plugin, next)
-          }}
-          onChanged={(c) => {
-            replaceOne(p.connections.plugin, c)
-          }}
-        />
+        <Fragment key={p.connections.plugin}>
+          <PluginConnectionsSection
+            name={p.name}
+            data={p.connections}
+            onReplace={(next) => {
+              replace(p.connections.plugin, next)
+            }}
+            onChanged={(c) => {
+              replaceOne(p.connections.plugin, c)
+            }}
+          />
+          {/* Git Providers only: the old GitHub and GitLab plugins' servers. */}
+          <LegacyImportSection
+            target={p.connections}
+            onImported={(c) => {
+              replaceOne(p.connections.plugin, c)
+            }}
+          />
+        </Fragment>
       ))}
     </div>
   )

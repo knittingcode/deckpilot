@@ -462,6 +462,37 @@
       "detected": "In the repository's folder",
       "findOn": "Find {{remote}} on {{connection}}",
       "notFoundOn": "{{remote}} was not found on {{connection}}. Search for it below."
+    },
+    "legacy": {
+      "title": "Old GitHub and GitLab plugins",
+      "intro": "Use the server of an old plugin here as a Git Providers connection. The old plugin stays as it is, and its keys keep running on it.",
+      "ownServer": "Your server {{host}}",
+      "timeLimitShort": "time limit {{seconds}} s",
+      "existing": "In Git Providers as {{name}}",
+      "import": "Import…",
+      "importFor": "Import the server of {{name}}",
+      "dialogTitle": "Import the server of {{name}}",
+      "dialogDescription": "Git Providers gets a read-only connection to the same server. Nothing is written until you import.",
+      "server": "Server",
+      "timeLimit": "Time limit",
+      "timeLimitKept": "{{seconds}} s, kept from the old plugin",
+      "access": "Access",
+      "consentServer": "Allow Git Providers to connect to {{host}}",
+      "consentServerHint": "Your own server: Git Providers sends requests and, if you copy it, the token there, and nowhere else.",
+      "consentPrivate": "{{host}} is on my company or home network; allow Git Providers to reach it there",
+      "copyToken": "Also copy the saved token",
+      "copyTokenHint": "The token is copied inside DeckPilot's background agent; it is never shown, sent to this window or given to the plugin. Without it, add a token to the connection later.",
+      "tokenNotAllowed": "The old plugin's token was never allowed for this server, so it is not copied. Add a token to the connection afterwards.",
+      "noToken": "The old plugin has no saved token. Add a token to the connection afterwards.",
+      "blockedPrivateNetwork": "{{host}} is on a private network that the old plugin was never allowed to reach. Add it with Add connection, where you are asked to allow that.",
+      "blockedTimeLimit": "This version of Git Providers cannot keep the old plugin's time limit of {{seconds}} s. Update Git Providers first.",
+      "oldKept": "The old plugin keeps its settings and token; its keys and workflows keep running on it.",
+      "confirm": "Import",
+      "done": "Imported as {{name}}",
+      "resultTitle": "Imported as {{name}}",
+      "resultWithToken": "The connection has the old plugin's token. Test it to check that it works.",
+      "resultWithoutToken": "The connection has no token yet: use Replace token to add one, then test it.",
+      "resultTimeLimit": "Its actions moved from the old plugin keep the time limit of {{seconds}} s."
     }
   }
 }
