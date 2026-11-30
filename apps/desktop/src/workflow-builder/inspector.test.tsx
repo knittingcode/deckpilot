@@ -1,8 +1,13 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react"
-import { afterEach, describe, expect, it } from "vitest"
+import userEvent from "@testing-library/user-event"
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 
-import type { GraphNode, Workflow, WorkflowGraph } from "@/lib/types"
+import { pluginModules } from "@/lib/plugin-actions"
+import type { GraphNode, GraphPredicate, Workflow, WorkflowGraph } from "@/lib/types"
+import { installDomStubs } from "@/test/dom"
+import { projectsPlugin } from "@/test/first-party"
+import { renderWithApp } from "@/test/render"
 
 import type { Lookup } from "./describe"
 import { DEFAULT_POLICY } from "./graph"
@@ -123,5 +128,55 @@ describe("sub-workflow inspector", () => {
     expect(screen.getByText(/Result/)).toBeTruthy()
     expect(screen.getByText("Not set by this node.")).toBeTruthy()
     expect(changed).toBeUndefined()
+  })
+})
+
+describe("condition inspector without the Projects plugin", () => {
+  beforeAll(installDomStubs)
+  afterEach(() => {
+    cleanup()
+    vi.unstubAllEnvs()
+  })
+
+  const condition = (predicate: GraphPredicate): GraphNode => ({
+    id: "check",
+    type: "condition",
+    predicate,
+    position: at,
+  })
+  const ui = (node: GraphNode) => (
+    <NodeInspector
+      graph={graphWith(node)}
+      node={node}
+      issues={[]}
+      lookup={lookup}
+      projects={[]}
+      loopTargets={[]}
+      onChange={() => undefined}
+      onDelete={() => undefined}
+    />
+  )
+
+  it("offers the active project check only while the plugin is on", async () => {
+    vi.stubEnv("VITE_DECKPILOT_PLUGINS", "1")
+    const user = userEvent.setup()
+    const node = condition({ type: "succeeded", node: "start" })
+    const { rerender, context } = renderWithApp(ui(node), { pluginModules: [] })
+    await user.click(screen.getByLabelText("Check"))
+    expect(screen.queryByRole("option", { name: "The active project is" })).toBeNull()
+    expect(screen.getByRole("option", { name: "A node succeeded" })).toBeTruthy()
+    await user.keyboard("{Escape}")
+
+    rerender(ui(node), { ...context, pluginModules: pluginModules([projectsPlugin()]) })
+    await user.click(screen.getByLabelText("Check"))
+    expect(screen.getByRole("option", { name: "The active project is" })).toBeTruthy()
+  })
+
+  it("keeps a saved active project check shown while the plugin is off", async () => {
+    vi.stubEnv("VITE_DECKPILOT_PLUGINS", "1")
+    const user = userEvent.setup()
+    renderWithApp(ui(condition({ type: "activeProject", key: "SHOP" })), { pluginModules: [] })
+    await user.click(screen.getByLabelText("Check"))
+    expect(screen.getByRole("option", { name: "The active project is" })).toBeTruthy()
   })
 })

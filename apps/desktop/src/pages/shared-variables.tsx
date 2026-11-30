@@ -23,6 +23,7 @@ import { useTranslation } from "@/i18n"
 import { VariablesTable } from "@/pages/variables-table"
 import { api, errorMessage } from "@/lib/api"
 import { useAppContext } from "@/lib/app-context"
+import { PROJECTS_PLUGIN, useIsPluginActive } from "@/lib/plugin-features"
 import {
   RESOURCE_KINDS,
   STORED_SCOPES,
@@ -165,6 +166,9 @@ function ValueInput({
   onChange: (draft: ValueDraft) => void
 }) {
   const { t } = useTranslation()
+  // Project roles come with the Projects plugin; a value that names one
+  // keeps it (shown) while the plugin is off.
+  const projectsActive = useIsPluginActive(PROJECTS_PLUGIN)
   const choose = (options: { value: string; label: string }[], placeholder: string) => (
     <Select
       value={draft.text}
@@ -237,9 +241,11 @@ function ValueInput({
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="fixed">{t("workflows:sharedVariables.resourceKey")}</SelectItem>
-              <SelectItem value="projectRole">
-                {t("workflows:sharedVariables.projectRole")}
-              </SelectItem>
+              {(projectsActive || draft.mode === "projectRole") && (
+                <SelectItem value="projectRole">
+                  {t("workflows:sharedVariables.projectRole")}
+                </SelectItem>
+              )}
             </SelectContent>
           </Select>
           <Input
@@ -319,6 +325,15 @@ function VariableEditor({
   const [description, setDescription] = useState(saved?.description ?? "")
   const [valueType, setValueType] = useState<VariableType>(saved?.valueType ?? { type: "string" })
   const [scopes, setScopes] = useState<VariableScope[]>(saved?.scopes ?? ["global"])
+  // Project values and the project type come with the Projects plugin; a
+  // saved variable that uses them keeps them (shown) while it is off.
+  const projectsActive = useIsPluginActive(PROJECTS_PLUGIN)
+  const valueTypes = VALUE_TYPES.filter(
+    (v) => projectsActive || v.type !== "projectId" || saved?.valueType.type === "projectId",
+  )
+  const storedScopes = STORED_SCOPES.filter(
+    (s) => projectsActive || s.scope !== "project" || saved?.scopes.includes("project"),
+  )
   const [sensitive, setSensitive] = useState(saved?.sensitive ?? false)
   const [hasDefault, setHasDefault] = useState(Boolean(saved?.default) && !saved?.sensitive)
   const [defaultDraft, setDefaultDraft] = useState<ValueDraft>(() =>
@@ -457,7 +472,7 @@ function VariableEditor({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {VALUE_TYPES.map((v) => (
+                {valueTypes.map((v) => (
                   <SelectItem key={v.type} value={v.type}>
                     {v.label}
                   </SelectItem>
@@ -503,7 +518,7 @@ function VariableEditor({
         </div>
         <fieldset className="grid gap-2">
           <legend className="text-sm font-medium">{t("workflows:sharedVariables.scopes")}</legend>
-          {STORED_SCOPES.map((s) => (
+          {storedScopes.map((s) => (
             <label key={s.scope} className="flex items-center gap-2 text-sm">
               <Checkbox
                 checked={scopes.includes(s.scope)}

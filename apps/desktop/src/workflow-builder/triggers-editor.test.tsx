@@ -1,9 +1,14 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { useState } from "react"
-import { afterEach, describe, expect, it } from "vitest"
+import userEvent from "@testing-library/user-event"
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 
+import { pluginModules } from "@/lib/plugin-actions"
 import type { GraphNode, WorkflowInput, WorkflowTrigger } from "@/lib/types"
+import { installDomStubs } from "@/test/dom"
+import { projectsPlugin } from "@/test/first-party"
+import { renderWithApp } from "@/test/render"
 
 import { describeNode } from "./describe"
 import {
@@ -90,6 +95,47 @@ describe("triggers editor", () => {
     expect(triggers[0]).toMatchObject({ schedule: { days: ["mon", "wed"] } })
     fireEvent.change(screen.getByLabelText("Trigger 1 time"), { target: { value: "07:15" } })
     expect(describeTrigger(triggers[0] as WorkflowTrigger)).toBe("Mon, Wed at 07:15")
+  })
+})
+
+describe("triggers editor without the Projects plugin", () => {
+  beforeAll(installDomStubs)
+  afterEach(() => {
+    cleanup()
+    vi.unstubAllEnvs()
+  })
+
+  it("offers project events and fields only while the plugin is on", async () => {
+    vi.stubEnv("VITE_DECKPILOT_PLUGINS", "1")
+    const user = userEvent.setup()
+    const initial: WorkflowTrigger[] = [{ type: "lifecycle", event: "agentStarted" }]
+    const ui = <Harness initial={initial} onChange={() => undefined} />
+    const { rerender, context } = renderWithApp(ui, { pluginModules: [] })
+    await user.click(screen.getByRole("combobox", { name: /Trigger 1 event/ }))
+    expect(screen.queryByRole("option", { name: "Active project changed" })).toBeNull()
+    expect(screen.getByRole("option", { name: "Stream Deck connected" })).toBeTruthy()
+    await user.keyboard("{Escape}")
+    await user.click(screen.getByRole("combobox", { name: "Trigger 1 Serial value" }))
+    expect(screen.queryByRole("option", { name: /project/i })).toBeNull()
+    await user.keyboard("{Escape}")
+
+    rerender(ui, { ...context, pluginModules: pluginModules([projectsPlugin()]) })
+    await user.click(screen.getByRole("combobox", { name: /Trigger 1 event/ }))
+    expect(screen.getByRole("option", { name: "Active project changed" })).toBeTruthy()
+  })
+
+  it("keeps a saved project event shown while the plugin is off", async () => {
+    vi.stubEnv("VITE_DECKPILOT_PLUGINS", "1")
+    const user = userEvent.setup()
+    renderWithApp(
+      <Harness
+        initial={[{ type: "lifecycle", event: "projectChanged" }]}
+        onChange={() => undefined}
+      />,
+      { pluginModules: [] },
+    )
+    await user.click(screen.getByRole("combobox", { name: /Trigger 1 event/ }))
+    expect(screen.getByRole("option", { name: "Active project changed" })).toBeTruthy()
   })
 })
 
