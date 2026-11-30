@@ -1,6 +1,6 @@
 import { listen } from "@tauri-apps/api/event"
 import { Hourglass, Inbox } from "lucide-react"
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useContext, useEffect, useState } from "react"
 
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -18,7 +18,7 @@ import { useTitlebar } from "@/hooks/use-titlebar"
 import { currentLanguage, useTranslation } from "@/i18n"
 import { formatDateTime } from "@/i18n/format"
 import { api, errorMessage } from "@/lib/api"
-import { useAppContext } from "@/lib/app-context"
+import { AppContext, useAppContext } from "@/lib/app-context"
 import type { Interaction, InteractionAnswer, PendingItem, PendingRun } from "@/lib/types"
 
 /** Backend event: the paused workflow runs changed (protocol 24); ids only. */
@@ -30,7 +30,8 @@ export const PENDING_EVENT = "agent-pending-interactions"
  * Checklist and Wait nodes are offered only then.
  */
 export function useInteractiveWorkflows(): boolean {
-  const { agent } = useAppContext()
+  // Without the app around it (the editor rendered on its own), no agent.
+  const agent = useContext(AppContext)?.agent
   return agent?.running === true && agent.capabilities?.includes("interactiveWorkflows") === true
 }
 
@@ -101,7 +102,7 @@ export function PendingTasksSheet({
   const { t } = useTranslation()
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className="w-full overflow-y-auto sm:max-w-md">
+      <SheetContent className="relative w-full overflow-y-auto sm:max-w-md">
         <SheetHeader>
           <SheetTitle>{t("workflows:pending.title")}</SheetTitle>
           <SheetDescription>{t("workflows:pending.description")}</SheetDescription>
