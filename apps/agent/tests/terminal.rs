@@ -631,8 +631,15 @@ async fn sequences_that_reach_outside_the_terminal_are_removed() {
     let (_dir, agent) = agent().await;
     let mut client = agent.client().await;
     let program = if cfg!(windows) {
+        // Strings in single quotes and ST (`ESC \`) as the terminator: no
+        // double quote in the command line, and no BEL, which the console
+        // host turns into a beep of its own (BEL-terminated strings are
+        // covered by the Unix run and the filter's unit tests).
         powershell(
-            "$e = [char]27; $b = [char]7; Write-Host (\"a$e]52;c;aGVsbG8=$b\" + \"b$e]0;evil$b\" + \"c$e]8;;https://example.com$e\\link$e]8;;$e\\\") -NoNewline; Write-Host ''",
+            "$e = [char]27; $st = $e + '\\'; \
+             [Console]::Out.Write('a' + $e + ']52;c;aGVsbG8=' + $st + 'b' + $e + ']0;evil' + $st + \
+             'c' + $e + ']8;;https://example.com' + $st + 'link' + $e + ']8;;' + $st); \
+             [Console]::Out.WriteLine('')",
         )
     } else {
         shell(
