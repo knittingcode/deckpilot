@@ -406,12 +406,12 @@ pub(super) struct PluginService {
     /// The app's language and the plugins' verified translations (plugin
     /// API 1.6).
     locales: Locales,
-    /// Decoded visual asset images by the sha256 of their file, so the
-    /// catalog decodes each file once.
     /// The bundled copies' manifests and translations, by `id@version`,
     /// verified once against the pins (`listBundledPlugins`), or why they
     /// do not verify.
     bundled_listings: BTreeMap<String, Result<BundledListing, String>>,
+    /// Decoded visual asset images by the sha256 of their file, so the
+    /// catalog decodes each file once.
     asset_images: std::sync::Mutex<
         std::collections::HashMap<
             deckpilot_plugin_manifest::Sha256Digest,
@@ -2639,6 +2639,9 @@ impl PluginService {
                 reason::INVALID_PACKAGE,
                 format!("the bundled copy of {id} failed verification; nothing was changed: {why}"),
             ),
+            RestoreRefusal::Incompatible(why) => {
+                error(ErrorCode::Failed, reason::INCOMPATIBLE, why)
+            }
             RestoreRefusal::Store(e) => store_error(&e),
         });
         let restored = match result {
