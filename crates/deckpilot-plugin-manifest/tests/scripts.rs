@@ -11,11 +11,13 @@ use deckpilot_plugin_manifest::{
 };
 use serde_json::{Value, json};
 
-/// The Scripts plugin's manifest as `knittingcode/deckpilot-plugins`
-/// `official/scripts` declares it (P5), but for the `check` action's
-/// `"contexts": []`, which plugin API 1.11 refuses (an empty list): the
-/// guest leaves the field out instead (a follow-up in the plugins
-/// repository).
+/// The Scripts plugin's manifest, byte for byte as
+/// `knittingcode/deckpilot-plugins` `official/scripts/manifest.json`
+/// declares it (sha256 `e6df95f6…51bd96`, deckpilot-plugins#112). Keep it a
+/// copy: a host test must never pass on a manifest the plugin does not
+/// ship. Its `check` action, the Scripts page's own syntax check, is
+/// hidden with `deprecated` and declares no `contexts` (an empty list is
+/// refused) until plugin API 1.14's `internal`.
 const SCRIPTS: &str = include_str!("fixtures/scripts-manifest.json");
 
 fn scripts() -> Value {
@@ -57,6 +59,9 @@ fn the_scripts_plugin_s_manifest_validates_as_bundled() {
     let run = &manifest.contributes.actions()[0];
     assert_eq!(run.parameters[0].kind, ParameterKind::Script {});
     let check = &manifest.contributes.actions()[1];
+    // Hidden from the Action Library, invoked by the app; no context list.
+    assert_eq!(check.deprecated, Some(true));
+    assert_eq!(check.contexts, None);
     assert!(matches!(
         check.parameters[0].kind,
         ParameterKind::Code {
