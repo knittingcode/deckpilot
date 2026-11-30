@@ -100,7 +100,10 @@ expected ones and that the store's journal and staging are empty.
 
 The CI workflow is `.github/workflows/desktop-e2e.yml` (not a required
 check); it uploads the step report, screenshots, the agent's and
-tauri-driver's logs as artifacts.
+tauri-driver's logs as artifacts. Its macOS leg (commands only, no
+frontend) is left out of a pull request that changes only frontend and
+documentation files (`tools/ci/native-changes.sh`); pushes to `main` run
+every leg.
 
 ## Running it locally
 
