@@ -26,7 +26,7 @@ async fn an_event_starts_its_workflows_once_per_occurrence() {
             source: "test.pinged".into(),
             dedupe_minutes: None,
         },
-        inputs: Default::default(),
+        inputs: std::collections::BTreeMap::default(),
     });
     profile.workflows.push(after.clone());
     let dir = TempDir::new("deckpilot-event-triggers");
