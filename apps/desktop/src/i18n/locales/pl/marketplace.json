@@ -210,7 +210,7 @@
     "needsDeckPilot": "Wymaga DeckPilot {{range}}.",
     "bundledOnly": "Jest dołączona do DeckPilot i instalowana razem z nim; nie instaluje się jej z Marketplace.",
     "bundledInstallable": "Jest dołączona do DeckPilot. Instalacja używa zweryfikowanej kopii DeckPilot; uprawnienia zatwierdzisz w następnym kroku.",
-    "bundledMigrationPending": "Przenoszenie ustawień do tej wtyczki trwa albo czeka na Twoją decyzję; dokończ je w Ustawieniach › Wtyczki.",
+    "bundledMigrationPending": "Przenoszenie ustawień do tej wtyczki trwa albo czeka na Twoją decyzję; dokończ je w Ustawieniach › Dzienniki i diagnostyka.",
     "bundledIncompatible": "Kopia dołączona do DeckPilot nie może tu działać: {{reason}}",
     "withdrawnShort": "Rejestr wycofał wszystkie wersje.",
     "manage": "Zarządzaj",

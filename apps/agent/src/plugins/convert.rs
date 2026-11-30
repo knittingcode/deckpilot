@@ -173,7 +173,7 @@ pub fn unmet_permissions(
 
 /// The reason of an action waiting for the optional permission `key`.
 pub fn needs_permission(key: &str) -> String {
-    format!("needs the permission `{key}`: allow it in Marketplace › Installed")
+    format!("needs the permission `{key}`: allow it in Settings › Permissions")
 }
 
 fn action_info(
