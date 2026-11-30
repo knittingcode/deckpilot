@@ -15,7 +15,6 @@ unsound = "all"
 yanked = "warn"
 ignore = [
     { id = "RUSTSEC-2024-0429", reason = "glib 0.18 (unsound VariantStrIter) comes only through tauri, muda, tray-icon and gtk 0.18, on Linux; DeckPilot never calls VariantStrIter and the fix (glib >= 0.20) needs the gtk-rs upgrade of tauri. Review by 2027-02-01." },
-    { id = "RUSTSEC-2026-0502", reason = "sqlcipher-src 419.0.6 bundles SQLite 3.53.4 (WAL page-size bug fixed in 3.54). The fix, sqlcipher-src 420 via libsqlite3-sys 0.40 / rusqlite 0.42, changes the SQLCipher and SQLite bundle that holds users' encrypted data; it is deferred until it can ship with a migration test that opens existing encrypted databases. Review by 2027-01-15." },
     # Unmaintained notices: no vulnerability, no maintained release to move to yet.
     { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained (no known vulnerability); replacing it (jiff or time) is a separate migration across the workspace. Review by 2027-02-01." },
     { id = "RUSTSEC-2024-0370", reason = "proc-macro-error is unmaintained (no known vulnerability); a build-time proc macro of glib-macros 0.18, through tauri's gtk-rs, on Linux. Review with RUSTSEC-2024-0429 by 2027-02-01." },
