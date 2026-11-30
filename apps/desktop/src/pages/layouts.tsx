@@ -59,6 +59,7 @@ import { setLayoutProfileFilter, useLayoutProfileFilter } from "@/lib/layout-fil
 import { ProfileLayouts } from "@/shell/profile-layouts"
 import { EditorSelectionContext } from "@/shell/editor-selection-context"
 import { useOpenLayout } from "@/shell/open-layout"
+import { matchesWords } from "@/lib/search"
 
 /** "No profile" in profile choices (Radix selects have no empty value). */
 const NO_PROFILE = "none"
@@ -181,9 +182,8 @@ function LayoutTable({
   const [query, setQuery] = useState("")
   const [dialog, setDialog] = useState<RowDialog | null>(null)
   const shown = useMemo(() => {
-    const needle = query.trim().toLowerCase()
     return layouts
-      .filter((l) => !needle || l.name.toLowerCase().includes(needle))
+      .filter((l) => matchesWords(query, l.name))
       .sort((a, b) => format.compare(a.name, b.name))
   }, [layouts, query, format])
 
