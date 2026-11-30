@@ -37,6 +37,7 @@ import {
 import {
   availabilityOf,
   availabilityOfError,
+  hasBundledCatalog,
   installBlock,
   loadSnapshot,
   offeredVersion,
@@ -158,6 +159,13 @@ export interface MarketplaceActions {
    * (`reinstall`) replaces a broken bundled copy with it.
    */
   restore: (id: string, name: string, reinstall: boolean) => void
+  /** The agent installs DeckPilot's own copies on request (feature `bundledCatalog`). */
+  canInstallBundled: boolean
+  /**
+   * Installs DeckPilot's own verified copy of a bundled plugin that is not
+   * installed; what it needs beyond the low tier is asked for next.
+   */
+  installBundled: (id: string, name: string) => void
   rollback: (item: PluginDetails) => void
   invoke: (
     item: PluginDetails,
@@ -489,6 +497,7 @@ export function PluginsSettings({ variant = "marketplace" }: { variant?: Plugins
   const plans = (snapshot.runtime.features ?? []).includes(DEPENDENCIES_FEATURE)
   const canRun = snapshot.runtime.executionSupported
   const canRestore = (snapshot.runtime.features ?? []).includes(RESTORE_BUNDLED_FEATURE)
+  const canInstallBundled = hasBundledCatalog(snapshot.runtime)
   const updates = updateCandidates(snapshot)
 
   /** Runs one request, then reads everything again. Rejections propagate. */
@@ -732,6 +741,37 @@ export function PluginsSettings({ variant = "marketplace" }: { variant?: Plugins
     }
   }
 
+  /**
+   * A restore or install of DeckPilot's own copy of a bundled plugin:
+   * permissions beyond what DeckPilot grants by itself (the low tier) wait
+   * for the user, so the consent review follows, as after any install.
+   */
+  const fromBundle = (
+    id: string,
+    request: () => Promise<PluginDetails>,
+    done: (shownName: string) => string,
+  ) => {
+    setBusy(id)
+    request()
+      .then(async (details) => {
+        toast.success(done(details.summary.name))
+        await reload()
+        if (
+          canRun &&
+          details.summary.state === "disabled" &&
+          details.permissions.some((p) => p.status !== "granted")
+        ) {
+          reviewEnable(details)
+        }
+      })
+      .catch((error: unknown) => {
+        toastError(pluginErrorText(error))
+      })
+      .finally(() => {
+        setBusy(null)
+      })
+  }
+
   const actions: MarketplaceActions = {
     busy,
     blocked,
@@ -891,32 +931,22 @@ export function PluginsSettings({ variant = "marketplace" }: { variant?: Plugins
     },
     canRestore,
     restore: (id, name, reinstall) => {
-      setBusy(id)
-      client
-        .restoreBundledPlugin(id)
-        .then(async (details) => {
-          toast.success(
-            reinstall
-              ? i18n.t("marketplace:toast.reinstalled", { name: details.summary.name || name })
-              : i18n.t("marketplace:toast.restored", { name: details.summary.name || name }),
-          )
-          await reload()
-          // Permissions beyond what DeckPilot grants by itself wait for the
-          // user, as after any install.
-          if (
-            canRun &&
-            details.summary.state === "disabled" &&
-            details.permissions.some((p) => p.status !== "granted")
-          ) {
-            reviewEnable(details)
-          }
-        })
-        .catch((error: unknown) => {
-          toastError(pluginErrorText(error))
-        })
-        .finally(() => {
-          setBusy(null)
-        })
+      fromBundle(
+        id,
+        () => client.restoreBundledPlugin(id),
+        (shown) =>
+          reinstall
+            ? i18n.t("marketplace:toast.reinstalled", { name: shown || name })
+            : i18n.t("marketplace:toast.restored", { name: shown || name }),
+      )
+    },
+    canInstallBundled,
+    installBundled: (id, name) => {
+      fromBundle(
+        id,
+        () => client.installBundledPlugin(id),
+        (shown) => i18n.t("marketplace:toast.installedBundled", { name: shown || name }),
+      )
     },
     rollback: (item) => {
       const id = item.summary.id

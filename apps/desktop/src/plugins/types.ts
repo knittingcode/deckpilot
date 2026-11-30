@@ -779,6 +779,12 @@ export interface MarketplaceSnapshot {
   /** Every plugin installed here at some point (`listKnownPlugins`); empty when unknown. */
   known?: KnownPlugin[]
   /**
+   * DeckPilot's bundled plugins with their lifecycle state
+   * (`listBundledPlugins`, agent feature `bundledCatalog`); absent from
+   * older agents.
+   */
+  bundled?: BundledPlugin[]
+  /**
    * The labels of required settings without a value or default, by plugin
    * id (`getPluginSettings.missing`); only plugins with such settings.
    */
@@ -795,6 +801,39 @@ export const DEPENDENCIES_FEATURE = "dependencies"
  * protocol 15): `restoreBundledPlugin` and `KnownPlugin.restorable`.
  */
 export const RESTORE_BUNDLED_FEATURE = "restoreBundled"
+
+/**
+ * The agent feature of the bundled catalog (`feature::BUNDLED_CATALOG`, no
+ * protocol bump): `listBundledPlugins` and `installBundledPlugin`.
+ */
+export const BUNDLED_CATALOG_FEATURE = "bundledCatalog"
+
+/**
+ * Where a bundled plugin is in its lifecycle on this computer
+ * (`BundledStatus`): installable (`available`), installed and `enabled` or
+ * `disabled`, a module migration to it under way (`migrationPending`),
+ * unable to run here (`incompatible`), or removed or turned off by the user
+ * (`held`). `unknown` is a status of a newer agent.
+ */
+export type BundledStatus =
+  "available" | "enabled" | "disabled" | "migrationPending" | "incompatible" | "held" | "unknown"
+
+/** One plugin DeckPilot bundles (`listBundledPlugins`). */
+export interface BundledPlugin {
+  id: string
+  /** The bundled (pinned) version. */
+  version: string
+  /** `default`: seeded on every computer; `migration`: installed by a migration or by the user. */
+  class: "default" | "migration"
+  status: BundledStatus
+  /** Why it is incompatible, held or pending. */
+  reason?: string
+  installedVersion?: string
+  /** `installBundledPlugin` would install it now. */
+  installable?: boolean
+  /** Its catalog entry from the verified bundled manifest; absent when it does not verify. */
+  listing?: AvailablePlugin
+}
 
 /** A dependency's state on this computer. */
 export type DependencyState = "satisfied" | "disabled" | "wrongVersion" | "missing" | "unusable"

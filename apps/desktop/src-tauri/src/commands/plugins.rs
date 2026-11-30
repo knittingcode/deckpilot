@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use deckpilot_ipc::plugins::{
-    self, AvailablePlugin, KnownPlugin, ModuleMigrationInfo, NavigationIconTheme,
+    self, AvailablePlugin, BundledPlugin, KnownPlugin, ModuleMigrationInfo, NavigationIconTheme,
     PluginActionOutcome, PluginCredentialSlot, PluginDetails, PluginInstallPlan,
     PluginInstallSource, PluginNavigationEntry, PluginRemovalPlan, PluginRetention,
     PluginRuntimeStatus, PluginSettings, PluginState, PluginSummary, PluginUpdateOutcome,
@@ -725,6 +725,28 @@ pub async fn invoke_plugin_action(
         Response::PluginActionResult { outcome } => Ok(outcome),
         other => Err(PluginError::unexpected(&other)),
     }
+}
+
+/// Every plugin DeckPilot bundles, installed or not, with its lifecycle
+/// state (`listBundledPlugins`, agent feature `bundledCatalog`). The app
+/// asks only an agent that lists the feature.
+#[tauri::command]
+pub async fn list_bundled_plugins(state: State<'_, AppState>) -> PluginResult<Vec<BundledPlugin>> {
+    match plugin_request(&state, Request::ListBundledPlugins).await? {
+        Response::BundledPlugins { plugins } => Ok(plugins),
+        other => Err(PluginError::unexpected(&other)),
+    }
+}
+
+/// Installs DeckPilot's own verified copy of a bundled plugin that is not
+/// installed (`installBundledPlugin`, agent feature `bundledCatalog`); the
+/// agent grants the low-tier permissions only.
+#[tauri::command]
+pub async fn install_bundled_plugin(
+    state: State<'_, AppState>,
+    plugin: String,
+) -> PluginResult<PluginDetails> {
+    plugin_details(&state, Request::InstallBundledPlugin { plugin }).await
 }
 
 /// Every plugin installed here at some point (`plugin_known`).

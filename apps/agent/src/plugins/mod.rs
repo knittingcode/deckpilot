@@ -296,6 +296,8 @@ pub(crate) fn is_plugin_request(request: &Request) -> bool {
             | Request::PlanPluginRemoval { .. }
             | Request::RemovePlugin { .. }
             | Request::RestoreBundledPlugin { .. }
+            | Request::InstallBundledPlugin { .. }
+            | Request::ListBundledPlugins
             | Request::ListPluginConnections { .. }
             | Request::CreatePluginConnection { .. }
             | Request::SetPluginConnectionSecret { .. }
@@ -364,6 +366,7 @@ pub(crate) fn features() -> Vec<String> {
         deckpilot_ipc::plugins::feature::STOREFRONT.to_owned(),
         deckpilot_ipc::plugins::feature::LEGACY_IMPORT.to_owned(),
         deckpilot_ipc::plugins::feature::REPOSITORY_REMOTES.to_owned(),
+        deckpilot_ipc::plugins::feature::BUNDLED_CATALOG.to_owned(),
     ]
 }
 

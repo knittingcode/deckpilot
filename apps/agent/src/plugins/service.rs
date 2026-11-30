@@ -63,6 +63,7 @@ use super::registry::{Registry, download_error};
 use super::variables::PublishedVariables;
 use super::worker::{EngineFailure, EngineReply, Events, StateReply};
 use super::{PluginSettings, platform, platform_problem};
+use deckpilot_plugin_bundled::{BundleClass, Pin};
 
 #[path = "connections.rs"]
 mod connections;
@@ -382,12 +383,32 @@ pub(super) struct PluginService {
     locales: Locales,
     /// Decoded visual asset images by the sha256 of their file, so the
     /// catalog decodes each file once.
+    /// The bundled copies' manifests and translations, by `id@version`,
+    /// verified once against the pins (`listBundledPlugins`), or why they
+    /// do not verify.
+    bundled_listings: BTreeMap<String, Result<BundledListing, String>>,
     asset_images: std::sync::Mutex<
         std::collections::HashMap<
             deckpilot_plugin_manifest::Sha256Digest,
             deckpilot_render::LibraryAsset,
         >,
     >,
+}
+
+/// What `install_from_bundle` does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FromBundle {
+    /// `restoreBundledPlugin`.
+    Restore,
+    /// `installBundledPlugin`.
+    Install,
+}
+
+/// A bundled copy's verified manifest and translations.
+#[derive(Debug, Clone)]
+struct BundledListing {
+    manifest: Manifest,
+    catalog: Arc<deckpilot_plugin_manifest::locale::Catalog>,
 }
 
 /// What the agent saw of each plugin's host since it started
@@ -544,6 +565,7 @@ impl PluginService {
             builtins: BTreeMap::new(),
             plan_cache: None,
             locales: Locales::default(),
+            bundled_listings: BTreeMap::new(),
             asset_images: std::sync::Mutex::default(),
         };
         if service.registry.is_some() {
@@ -1784,7 +1806,13 @@ impl PluginService {
                     },
                 )
             }
-            Request::RestoreBundledPlugin { plugin } => self.restore_bundled(&plugin_id(&plugin)?),
+            Request::RestoreBundledPlugin { plugin } => {
+                self.install_from_bundle(&plugin_id(&plugin)?, FromBundle::Restore)
+            }
+            Request::InstallBundledPlugin { plugin } => {
+                self.install_from_bundle(&plugin_id(&plugin)?, FromBundle::Install)
+            }
+            Request::ListBundledPlugins => Ok(self.bundled_plugins()),
             request @ (Request::PlanPluginInstall { .. }
             | Request::InstallPluginPlan { .. }
             | Request::PlanPluginRemoval { .. }
@@ -2539,10 +2567,16 @@ impl PluginService {
     /// installed again from the application bundle (its tombstone
     /// cleared), or a broken bundled copy is replaced by the bundle's; both
     /// verified against the pins compiled into the agent before anything
-    /// changes ([`bundled::restore`]). Progress arrives as `install`
+    /// changes ([`bundled::restore`]). `installBundledPlugin`: the user's
+    /// install of a bundled plugin that is not installed, of either class
+    /// ([`bundled::install_by_user`]). Progress arrives as `install`
     /// events; the migration of a module the plugin replaces routes to it
     /// again (the worker publishes the routing after every request).
-    fn restore_bundled(&mut self, id: &PluginId) -> Result<Response, IpcError> {
+    fn install_from_bundle(
+        &mut self,
+        id: &PluginId,
+        what: FromBundle,
+    ) -> Result<Response, IpcError> {
         use bundled::RestoreRefusal;
         platform_gate()?;
         self.progress(
@@ -2559,29 +2593,27 @@ impl PluginService {
             // files do.
             self.stop_host(id);
         }
-        let result = bundled::restore(&mut self.manager, &self.bundle, id).map_err(|refusal| {
-            match refusal {
-                RestoreRefusal::NotBundled(why) => {
-                    error(ErrorCode::InvalidRequest, reason::NOT_BUNDLED, why)
-                }
-                RestoreRefusal::NotPinned(why) => {
-                    error(ErrorCode::NotFound, reason::NOT_PINNED, why)
-                }
-                RestoreRefusal::Installed(why) => {
-                    error(ErrorCode::Failed, reason::ALREADY_INSTALLED, why)
-                }
-                RestoreRefusal::InvalidState(why) => {
-                    error(ErrorCode::Failed, reason::INVALID_STATE, why)
-                }
-                RestoreRefusal::Verification(why) => error(
-                    ErrorCode::Failed,
-                    reason::INVALID_PACKAGE,
-                    format!(
-                        "the bundled copy of {id} failed verification; nothing was changed: {why}"
-                    ),
-                ),
-                RestoreRefusal::Store(e) => store_error(&e),
+        let result = match what {
+            FromBundle::Restore => bundled::restore(&mut self.manager, &self.bundle, id),
+            FromBundle::Install => bundled::install_by_user(&mut self.manager, &self.bundle, id),
+        };
+        let result = result.map_err(|refusal| match refusal {
+            RestoreRefusal::NotBundled(why) => {
+                error(ErrorCode::InvalidRequest, reason::NOT_BUNDLED, why)
             }
+            RestoreRefusal::NotPinned(why) => error(ErrorCode::NotFound, reason::NOT_PINNED, why),
+            RestoreRefusal::Installed(why) => {
+                error(ErrorCode::Failed, reason::ALREADY_INSTALLED, why)
+            }
+            RestoreRefusal::InvalidState(why) => {
+                error(ErrorCode::Failed, reason::INVALID_STATE, why)
+            }
+            RestoreRefusal::Verification(why) => error(
+                ErrorCode::Failed,
+                reason::INVALID_PACKAGE,
+                format!("the bundled copy of {id} failed verification; nothing was changed: {why}"),
+            ),
+            RestoreRefusal::Store(e) => store_error(&e),
         });
         let restored = match result {
             Ok(restored) => restored,
@@ -2594,12 +2626,91 @@ impl PluginService {
                 return Err(e);
             }
         };
-        info!(plugin = %id, ?restored, "bundled plugin restored by the user");
+        match what {
+            FromBundle::Restore => {
+                info!(plugin = %id, ?restored, "bundled plugin restored by the user");
+            }
+            FromBundle::Install => {
+                info!(plugin = %id, ?restored, "bundled plugin installed by the user");
+            }
+        }
         self.health.forget(id.as_str());
         self.after_version_change(id);
         self.progress(id.as_str(), PluginOperation::Install, PluginStage::Finished);
         self.changed(id);
         self.details(id)
+    }
+
+    /// `listBundledPlugins`: every plugin this agent pins, with its
+    /// lifecycle state here ([`bundled::status`]) and its catalog entry
+    /// from the verified bundled manifest, in the app's language.
+    fn bundled_plugins(&mut self) -> Response {
+        let pins = self.bundle.pins.plugins.clone();
+        let mut plugins = Vec::with_capacity(pins.len());
+        for pin in &pins {
+            let listing = self.bundled_listing(pin);
+            let manifest = listing.as_ref().ok().map(|l| {
+                self.locales
+                    .package_manifest(pin.id.as_str(), &l.manifest, &l.catalog)
+            });
+            let mut problem = listing
+                .as_ref()
+                .err()
+                .map(|why| format!("the bundled copy does not verify: {why}"));
+            if let Some(manifest) = &manifest
+                && !manifest.engines.plugin_api.is_satisfied_by(PLUGIN_API)
+            {
+                problem.get_or_insert(format!(
+                    "needs plugin API {}; this DeckPilot provides {PLUGIN_API}",
+                    manifest.engines.plugin_api
+                ));
+            }
+            if !super::execution_supported() {
+                problem.get_or_insert("plugins cannot run on this platform".to_owned());
+            }
+            let (status, reason, installed_version, installable) =
+                bundled::status(&self.manager, &self.bundle, pin, problem.as_deref());
+            plugins.push(ipc::BundledPlugin {
+                id: pin.id.to_string(),
+                version: pin.version.to_string(),
+                class: match pin.class {
+                    BundleClass::Default => ipc::BundledClass::Default,
+                    BundleClass::Migration => ipc::BundledClass::Migration,
+                },
+                status,
+                reason,
+                listing: manifest.map(|m| {
+                    Box::new(data::bundled_listing(
+                        &m,
+                        installed_version.clone(),
+                        problem.as_deref(),
+                    ))
+                }),
+                installed_version,
+                installable,
+            });
+        }
+        Response::BundledPlugins { plugins }
+    }
+
+    /// The verified manifest and translations of the bundled copy `pin`
+    /// (cached for the agent's run: the bundle does not change under it).
+    fn bundled_listing(&mut self, pin: &Pin) -> Result<BundledListing, String> {
+        let key = format!("{}@{}", pin.id, pin.version);
+        self.bundled_listings
+            .entry(key)
+            .or_insert_with(|| {
+                let package = bundled::verified(&self.bundle, pin)?;
+                let manifest = package.manifest().clone();
+                let catalog = manifest
+                    .catalog(|path| package.files().get(path).cloned())
+                    .unwrap_or_default();
+                Ok(BundledListing {
+                    manifest,
+                    catalog: Arc::new(catalog),
+                })
+            })
+            .clone()
     }
 
     /// The running module changed: its host is restarted on demand.

@@ -230,6 +230,21 @@ keys. A fresh install that wants GitHub actions gets `deckpilot.github` from
 the Marketplace. Until the registry is live, the built-in stays the
 fresh-install path ([§5.8](#58-fresh-installs)).
 
+The class decides what is installed **automatically**, never what the user
+can see or install. Every pinned plugin is listed by `listBundledPlugins`
+(feature `bundledCatalog`) with its lifecycle state (`available`,
+`enabled`, `disabled`, `migrationPending`, `incompatible`, `held`), and the
+Plugins catalog offers DeckPilot's own copy of one that is not installed
+(`installBundledPlugin`): verified against the compiled pins and the code
+seal exactly as seeding verifies it, installed as source `bundled` with the
+low-tier permissions only, the rest asked for in the normal consent dialog.
+So a fresh computer can install `deckpilot.projects` without a profile that
+has projects. A migration that becomes eligible later finds the bundled
+copy installed and keeps it (§5.6 step 2): no second install, the user's
+grants and revocations stay (derived grants never overwrite a decision),
+and a copy the user turned off (its tombstone) keeps the migration
+`not_eligible`. Seeding still installs only the `default` class.
+
 ### 4.4 Who signs bundled plugins
 
 The registry roles (root, index and timestamp keys) are not approved yet

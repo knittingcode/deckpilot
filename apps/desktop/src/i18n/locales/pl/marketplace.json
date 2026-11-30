@@ -107,7 +107,8 @@
     "migrationDeclined": "{{module}} pozostaje modułem wbudowanym",
     "migrationConsent": "{{module}}: zapisano zgodę",
     "restored": "Przywrócono: {{name}}",
-    "reinstalled": "Zainstalowano ponownie: {{name}}"
+    "reinstalled": "Zainstalowano ponownie: {{name}}",
+    "installedBundled": "Zainstalowano z kopii dołączonej do DeckPilot: {{name}}"
   },
   "refresh": "Odśwież",
   "classes": {
@@ -208,6 +209,9 @@
     "noActions": "Ta wtyczka nie dodaje żadnych akcji.",
     "needsDeckPilot": "Wymaga DeckPilot {{range}}.",
     "bundledOnly": "Jest dołączona do DeckPilot i instalowana razem z nim; nie instaluje się jej z Marketplace.",
+    "bundledInstallable": "Jest dołączona do DeckPilot. Instalacja używa zweryfikowanej kopii DeckPilot; uprawnienia zatwierdzisz w następnym kroku.",
+    "bundledMigrationPending": "Przenoszenie ustawień do tej wtyczki trwa albo czeka na Twoją decyzję; dokończ je w Ustawieniach › Wtyczki.",
+    "bundledIncompatible": "Kopia dołączona do DeckPilot nie może tu działać: {{reason}}",
     "withdrawnShort": "Rejestr wycofał wszystkie wersje.",
     "manage": "Zarządzaj",
     "version": "Wersja",
@@ -406,6 +410,7 @@
     "incompatible": "Niezgodna",
     "withdrawn": "Niedostępna",
     "bundled": "Dołączona do DeckPilot",
+    "migrationPending": "Migracja w toku",
     "retry": "Ponów",
     "retryNamed": "Spróbuj ponownie zainstalować {{name}}",
     "retryUpdateNamed": "Spróbuj ponownie zaktualizować {{name}}",

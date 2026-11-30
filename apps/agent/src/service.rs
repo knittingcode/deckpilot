@@ -1875,6 +1875,8 @@ impl Agent {
             | Request::PlanPluginRemoval { .. }
             | Request::RemovePlugin { .. }
             | Request::RestoreBundledPlugin { .. }
+            | Request::InstallBundledPlugin { .. }
+            | Request::ListBundledPlugins
             | Request::ListPluginConnections { .. }
             | Request::CreatePluginConnection { .. }
             | Request::SetPluginConnectionSecret { .. }

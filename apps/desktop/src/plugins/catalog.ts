@@ -11,6 +11,7 @@ import { hasStorefrontFeature } from "./storefront-api"
 import type { EditorialSectionId } from "./storefront/resolve"
 import type { MarketplaceActions } from "./marketplace"
 import {
+  bundledOf,
   categoryLabel,
   compareSemver,
   declaredConfiguration,
@@ -20,6 +21,8 @@ import {
 import type {
   AvailablePlugin,
   AvailableVersion,
+  BundledPlugin,
+  BundledStatus,
   KnownPlugin,
   MarketplaceSnapshot,
   ModuleMigration,
@@ -88,6 +91,7 @@ export function officialIds(
       .filter((p) => p.summary.origin.type === "bundled")
       .map((p) => p.summary.id),
     ...(snapshot.known ?? []).filter((k) => k.restorable === true).map((k) => k.id),
+    ...(snapshot.bundled ?? []).map((b) => b.id),
     ...migrations.map((m) => m.plugin),
     ...(agentDerivesBadges(snapshot.runtime) ? [] : BUNDLED_ONLY_PLUGINS),
   ])
@@ -136,8 +140,19 @@ export type EntryState =
   /** No version runs on this DeckPilot or platform. */
   | { kind: "incompatible"; version: AvailableVersion | undefined }
   | { kind: "withdrawn"; reason: string }
-  /** Comes with DeckPilot; never installed from the Marketplace. */
-  | { kind: "bundled"; restorable: boolean }
+  /**
+   * Comes with DeckPilot and is not installed: never from the registry.
+   * `installable`: DeckPilot's own copy can be installed now
+   * (`installBundledPlugin`); `status` and `reason` are the agent's
+   * lifecycle state of it, when the agent lists bundled plugins.
+   */
+  | {
+      kind: "bundled"
+      restorable: boolean
+      installable?: boolean
+      status?: BundledStatus
+      reason?: string
+    }
   | { kind: "failed"; failure: PluginFailure }
 
 export interface EntryContext {
@@ -152,6 +167,10 @@ export interface EntryContext {
   canRun: boolean
   /** Only ever DeckPilot's bundled copy (`isBundledOnly`); by default from the plugin alone. */
   bundledOnly?: boolean
+  /** What the agent says about DeckPilot's bundled copy (`listBundledPlugins`). */
+  bundled?: BundledPlugin
+  /** The agent installs bundled copies on request (`bundledCatalog`). */
+  canInstallBundled?: boolean
 }
 
 /** The newest version the registry lists, installable or not. */
@@ -186,6 +205,16 @@ export function entryState(plugin: AvailablePlugin, ctx: EntryContext): EntrySta
       return { kind: "configure" }
     }
     return { kind: "installed" }
+  }
+  // A plugin DeckPilot bundles is only ever installed as its own copy.
+  if (ctx.bundled) {
+    return {
+      kind: "bundled",
+      restorable: ctx.restorable,
+      installable: ctx.canInstallBundled === true && ctx.bundled.installable === true,
+      status: ctx.bundled.status,
+      ...(ctx.bundled.reason ? { reason: ctx.bundled.reason } : {}),
+    }
   }
   if (ctx.bundledOnly ?? isBundledOnly(plugin)) {
     return { kind: "bundled", restorable: ctx.restorable }
@@ -371,6 +400,7 @@ export function entryContextOf(
   updates: UpdateCandidate[],
   actions: MarketplaceActions,
 ): EntryContext {
+  const bundled = bundledOf(snapshot, plugin.id)
   return {
     installed: snapshot.installed.find((p) => p.summary.id === plugin.id),
     update: updates.find((u) => u.plugin.summary.id === plugin.id),
@@ -381,6 +411,8 @@ export function entryContextOf(
       (snapshot.known ?? []).some((k) => k.id === plugin.id && k.restorable === true),
     canRun: actions.canRun,
     bundledOnly: isBundledOnly(plugin, snapshot.runtime),
+    ...(bundled ? { bundled } : {}),
+    canInstallBundled: actions.canInstallBundled,
   }
 }
 

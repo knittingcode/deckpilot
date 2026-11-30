@@ -1144,6 +1144,21 @@ pub enum Request {
     RestoreBundledPlugin {
         plugin: String,
     },
+    /// Every first-party plugin the application bundles, installed or
+    /// not, with its lifecycle state and (when the bundled copy verifies)
+    /// its catalog entry; answers [`Response::BundledPlugins`]. Since
+    /// protocol 10, feature [`plugins::feature::BUNDLED_CATALOG`].
+    ListBundledPlugins,
+    /// The user's install of a bundled first-party `plugin` from the
+    /// application bundle (any class, `migration` included), verified
+    /// against the pins compiled into the agent; only the low-tier
+    /// permissions are granted, the others wait for the user's consent.
+    /// A plugin the user removed is restored (as
+    /// [`Request::RestoreBundledPlugin`]). Answers [`Response::Plugin`].
+    /// Since protocol 10, feature [`plugins::feature::BUNDLED_CATALOG`].
+    InstallBundledPlugin {
+        plugin: String,
+    },
     /// Opens a live preview session on `device` for `layout` of the active
     /// `profile`, owned by this connection (it replaces this connection's
     /// previous session); its working layout starts as the saved one. With
@@ -1342,6 +1357,7 @@ impl Request {
             | Self::RollbackPlugin { plugin }
             | Self::UninstallPlugin { plugin, .. }
             | Self::RestoreBundledPlugin { plugin }
+            | Self::InstallBundledPlugin { plugin }
             | Self::GetPluginSettings { plugin }
             | Self::ListPluginCredentials { plugin } => plugins::check_text("plugin", plugin),
             Self::SetPluginSettings { .. }
@@ -1690,6 +1706,11 @@ pub enum Response {
     /// Answer to `listKnownPlugins`. Since protocol 10.
     KnownPlugins {
         plugins: Vec<plugins::KnownPlugin>,
+    },
+    /// Answer to `listBundledPlugins`. Since protocol 10, feature
+    /// [`plugins::feature::BUNDLED_CATALOG`].
+    BundledPlugins {
+        plugins: Vec<plugins::BundledPlugin>,
     },
     /// Answer to `getPluginSettings` and `setPluginSettings`. Since
     /// protocol 10.
@@ -2128,6 +2149,8 @@ impl Request {
             | Self::PlanPluginRemoval { .. }
             | Self::RemovePlugin { .. }
             | Self::ListKnownPlugins
+            | Self::ListBundledPlugins
+            | Self::InstallBundledPlugin { .. }
             | Self::GetPluginSettings { .. }
             | Self::SetPluginSettings { .. }
             | Self::ListPluginCredentials { .. }
@@ -4344,6 +4367,57 @@ mod tests {
             serde_json::to_value(&restorable).unwrap()["restorable"],
             true
         );
+    }
+
+    #[test]
+    fn the_bundled_catalog_is_a_feature_of_protocol_10() {
+        let list: Request =
+            serde_json::from_value(serde_json::json!({"type": "listBundledPlugins"})).unwrap();
+        assert_eq!(list, Request::ListBundledPlugins);
+        assert_eq!(list.since_protocol(), 10);
+        let wire = serde_json::json!({"type": "installBundledPlugin",
+            "plugin": "deckpilot.projects"});
+        let install: Request = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(
+            install,
+            Request::InstallBundledPlugin {
+                plugin: "deckpilot.projects".into()
+            }
+        );
+        assert_eq!(serde_json::to_value(&install).unwrap(), wire);
+        assert_eq!(install.since_protocol(), 10);
+        assert_eq!(install.name(), "installBundledPlugin");
+        assert!(install.validate().is_ok());
+        assert!(
+            Request::InstallBundledPlugin {
+                plugin: String::new()
+            }
+            .validate()
+            .is_err()
+        );
+        let entry = plugins::BundledPlugin {
+            id: "deckpilot.projects".into(),
+            version: "0.1.1".into(),
+            class: plugins::BundledClass::Migration,
+            status: plugins::BundledStatus::Available,
+            reason: None,
+            installed_version: None,
+            installable: true,
+            listing: None,
+        };
+        let json = serde_json::to_value(&entry).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"id": "deckpilot.projects", "version": "0.1.1",
+                "class": "migration", "status": "available", "installable": true})
+        );
+        // A status of a newer agent reads as unknown, not as an error.
+        let newer: plugins::BundledPlugin = serde_json::from_value(serde_json::json!({
+            "id": "deckpilot.projects", "version": "0.1.1", "class": "default",
+            "status": "somethingNew"}))
+        .unwrap();
+        assert_eq!(newer.status, plugins::BundledStatus::Unknown);
+        assert!(!newer.installable);
     }
 
     #[test]
