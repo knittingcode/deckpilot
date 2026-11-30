@@ -44,7 +44,12 @@ import {
 import { catalogSignature, missingAction } from "@/lib/action-availability"
 import { withPluginTypes } from "@/lib/plugin-actions"
 import { missingSummary, unavailableText } from "@/components/missing-action-text"
-import { RUN_SCRIPT, WORKFLOWS_PLUGIN, useIsPluginActive } from "@/lib/plugin-features"
+import {
+  RUN_SCRIPT,
+  SCRIPTS_PLUGIN,
+  WORKFLOWS_PLUGIN,
+  useIsPluginActive,
+} from "@/lib/plugin-features"
 import { isSystemBack, systemBackControl } from "@/lib/folder-back"
 import { isFolderControl } from "@/lib/folder-control"
 import {
@@ -324,7 +329,10 @@ export function LayoutEditor({
   // run action: an entry puts an action that names the script by id (never
   // its code) on the control, reusing the profile's action that already
   // does exactly that.
-  const runScriptType = typeById.get(RUN_SCRIPT)
+  // Only while the Scripts plugin is on: a disabled plugin still lists
+  // its run action, but a key put on it would do nothing.
+  const scriptsActive = useIsPluginActive(SCRIPTS_PLUGIN)
+  const runScriptType = scriptsActive ? typeById.get(RUN_SCRIPT) : undefined
   const [scripts, setScripts] = useState<StoredScript[]>([])
   useEffect(() => {
     if (!runScriptType) return
