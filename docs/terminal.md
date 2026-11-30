@@ -59,8 +59,10 @@ reaches the page as `agent-terminals`. A secret arrives in the backend as
 typed is the field's value, cleared on send.
 
 **Not available on Windows yet.** The ConPTY path is in the tree and
-compiled, but in its first CI run no session produced output or an exit,
-so the agent refuses every start on Windows (`terminal.unavailable`,
+compiled, and sessions now start, print and end there (the console host's
+cursor query is answered, below), but Interrupt (Ctrl+C) did not end
+Windows PowerShell reliably while the whole terminal test suite ran in CI.
+So the agent still refuses every start on Windows (`terminal.unavailable`,
 "terminal sessions are not available on Windows yet", from the app and
 from `terminal.run`) and the `terminal` module declares macOS and Linux
 only, so the app shows it as unavailable there. What follows about
@@ -100,6 +102,23 @@ window always receives the whole output before the exit.
 
 What ends with a session, and what may not:
 
+- **Windows, the console host's cursor query**: portable-pty creates the
+  pseudo console with `PSEUDOCONSOLE_INHERIT_CURSOR`, so before it shows
+  anything the console host asks where the cursor is (`CSI 6 n`) and waits
+  for the answer. The agent answers it (row 1, column 1) and takes that
+  query out of the output, so a terminal widget replaying the output never
+  answers it a second time into the program. Without the answer no session
+  printed anything or ended (the first CI run, before Windows was turned
+  off). Only the first query is
+  answered, with a constant, into the program's input, before anything
+  the user typed: the console host answers the queries of the program
+  itself from its own screen, and a later query that does reach the output
+  passes like any other sequence (an attached widget answers it, as any
+  terminal would; with none attached, nothing does). The pseudo console is
+  closed on a thread of its own: if `ClosePseudoConsole` blocks (older
+  Windows versions wait for the console host), that thread and the pipes
+  it holds wait with it, never the session; the program itself has ended
+  by then, and the job object ends anything it left.
 - **Windows**: the program runs in a job object that ends its processes
   when it is closed (`KILL_ON_JOB_CLOSE`, `deckpilot_apps::native_windows_job`).
   Terminate ends the job; after an exit the job is closed, which ends what

@@ -616,8 +616,9 @@ impl Terminals {
         start: &TerminalStart,
         origin: TerminalOrigin,
     ) -> Result<TerminalSession, IpcError> {
-        // The ConPTY path does not work yet (no output, no exit in CI): it
-        // stays compiled, and nothing starts on Windows until it does.
+        // ConPTY sessions start and end now (the console host's cursor
+        // query is answered), but Ctrl+C did not end Windows PowerShell
+        // reliably in CI: nothing starts on Windows until it does.
         if cfg!(windows) {
             return Err(refused(
                 ErrorCode::Unsupported,
@@ -1057,6 +1058,10 @@ fn read_output(
     let mut filter = EscapeFilter::new();
     let mut buffer = vec![0u8; READ_CHUNK];
     let mut filtered = Vec::with_capacity(READ_CHUNK);
+    // ConPTY asks where the cursor is before it shows anything, and waits
+    // for the answer (portable-pty creates it with
+    // `PSEUDOCONSOLE_INHERIT_CURSOR`); nothing else may answer for it.
+    let mut cursor_query = cfg!(windows);
     loop {
         match reader.read(&mut buffer) {
             Ok(0) => break,
@@ -1064,8 +1069,17 @@ fn read_output(
                 if session.ended.load(Ordering::SeqCst) {
                     break;
                 }
+                let mut raw = &buffer[..read];
+                let answered;
+                if cursor_query && let Some(rest) = without_cursor_query(raw) {
+                    cursor_query = false;
+                    // The top left corner: a new console starts there.
+                    let _ = session.send(Input::Bytes(CURSOR_AT_ORIGIN.to_vec()));
+                    answered = rest;
+                    raw = &answered;
+                }
                 filtered.clear();
-                filter.filter(&buffer[..read], &mut filtered);
+                filter.filter(raw, &mut filtered);
                 session.read_echo();
                 if !filtered.is_empty() {
                     lock(&session.output).append(&filtered);
@@ -1084,6 +1098,38 @@ fn read_output(
     session.mark_reader_done();
 }
 
+/// The cursor position report ConPTY waits for: row 1, column 1.
+const CURSOR_AT_ORIGIN: &[u8] = b"\x1b[1;1R";
+/// The cursor position query (`CSI 6 n`, DSR).
+const CURSOR_QUERY: &[u8] = b"\x1b[6n";
+
+/// `output` without its first cursor position query, when it has one.
+/// Answered by the agent, the query is not passed on: a terminal widget
+/// that later replays the output would answer it again, into the program.
+fn without_cursor_query(output: &[u8]) -> Option<Vec<u8>> {
+    let at = output
+        .windows(CURSOR_QUERY.len())
+        .position(|window| window == CURSOR_QUERY)?;
+    let mut rest = output[..at].to_vec();
+    rest.extend_from_slice(&output[at + CURSOR_QUERY.len()..]);
+    Some(rest)
+}
+
+/// Closes the pseudo terminal without holding the session's lock while it
+/// closes: `ClosePseudoConsole` may wait for the console host, and on
+/// Windows it runs on a thread of its own, so a slow close never keeps the
+/// exit from being recorded.
+fn close_terminal(session: &Session) {
+    let master = lock(&session.master).take();
+    if cfg!(windows) {
+        let _ = std::thread::Builder::new()
+            .name("terminal-close".into())
+            .spawn(move || drop(master));
+    } else {
+        drop(master);
+    }
+}
+
 /// After the program exited: lets the reader take the last output, closes
 /// the terminal and records the exit.
 fn finish(session: &Session, status: std::io::Result<portable_pty::ExitStatus>) -> TerminalExit {
@@ -1091,7 +1137,7 @@ fn finish(session: &Session, status: std::io::Result<portable_pty::ExitStatus>) 
     // closed; a PTY does once every process closed its side.
     let drained = !cfg!(windows) && session.wait_reader(DRAIN);
     if !drained {
-        drop(lock(&session.master).take());
+        close_terminal(session);
         #[cfg(unix)]
         if let Some(group) = session
             .pid
@@ -1131,7 +1177,7 @@ fn finish(session: &Session, status: std::io::Result<portable_pty::ExitStatus>) 
     session.ended.store(true, Ordering::SeqCst);
     // No more input; the writer thread ends.
     drop(lock(&session.input).take());
-    drop(lock(&session.master).take());
+    close_terminal(session);
     // What the program left running ends with its job.
     #[cfg(windows)]
     drop(lock(&session.job).take());
@@ -1141,6 +1187,15 @@ fn finish(session: &Session, status: std::io::Result<portable_pty::ExitStatus>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_console_hosts_cursor_query_is_taken_out_once() {
+        assert_eq!(
+            without_cursor_query(b"\x1b[?25l\x1b[6nhello"),
+            Some(b"\x1b[?25lhello".to_vec())
+        );
+        assert_eq!(without_cursor_query(b"plain output"), None);
+    }
 
     #[test]
     fn loaders_and_deckpilot_names_are_refused() {
