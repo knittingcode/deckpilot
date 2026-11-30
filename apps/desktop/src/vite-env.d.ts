@@ -10,7 +10,8 @@ interface ImportMetaEnv {
    * "1" (with VITE_DECKPILOT_PLUGINS=1) builds the connections UI in:
    * Settings › Connections and "Link remote…". It needs plugin API 1.14,
    * which no released agent provides yet; unset in release builds
-   * (src/plugins/connections/availability.ts).
+   * (src/plugins/connections/availability.ts). Removed once a released
+   * agent provides plugin API 1.14 and bundles Git Providers.
    */
   readonly VITE_DECKPILOT_CONNECTIONS?: string
   /**
