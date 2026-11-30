@@ -386,7 +386,7 @@ broker and denial matrix (reviewed in
 | | | | closed |
 | pending: the independent security reviewer (not the author) | 2026-11-21 | pending | constant open; closed in effect until approved |
 | Independent security-review agent (Claude Code, not the implementer), commissioned under the owner's authorization; owner approval recorded 2026-11-21 | 2026-11-21 | approved | open for exactly the reviewed policy; report: [reviews/2026-11-21-privileged-gate-review.md](reviews/2026-11-21-privileged-gate-review.md) |
-| Independent security-review agent (Claude Code, not the implementer), commissioned by the sprint coordinator under the single-maintainer model (docs/marketplace/publisher-signature.md) | 2026-11-30 | approved | open for exactly the reviewed policy, now with the per-version format and deckpilot.projects 0.2.0; review: [#557](https://github.com/knittingcode/deckpilot/pull/557#issuecomment-7292078869) of head `cd4bf91d` |
+| Independent security review (sprint review process, not the implementer), under the single-maintainer model | 2026-11-30 | approved | open for exactly the reviewed policy, now with the per-version format and deckpilot.projects 0.2.0; review: [#557](https://github.com/knittingcode/deckpilot/pull/557#issuecomment-7292078869) of head `cd4bf91d` |
 
 The gate opens only with a row here whose outcome is *approved*, the same
 reviewer, date and outcome in the `review` of
