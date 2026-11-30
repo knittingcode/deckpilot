@@ -39,14 +39,17 @@ function node(run: NodeRun) {
   return element
 }
 
+/** A node's run, its `data-run-state` and what the node says. */
+const STATES: [NodeRun, string, string][] = [
+  [{ state: "running" }, "running", "Running"],
+  [{ state: "done", report: report("succeeded") }, "succeeded", "Succeeded"],
+  [{ state: "done", report: report("failed") }, "failed", "Failed"],
+  [{ state: "done", report: report("skipped") }, "skipped", "Skipped"],
+  [{ state: "paused" }, "paused", "Waiting for you"],
+]
+
 describe("node states on the canvas", () => {
-  it.each([
-    [{ state: "running" }, "running", "Running"],
-    [{ state: "done", report: report("succeeded") }, "succeeded", "Succeeded"],
-    [{ state: "done", report: report("failed") }, "failed", "Failed"],
-    [{ state: "done", report: report("skipped") }, "skipped", "Skipped"],
-    [{ state: "paused" }, "paused", "Waiting for you"],
-  ])("shows %o as %s", (run, state, words) => {
+  it.each(STATES)("shows %o as %s", (run, state, words) => {
     expect(node(run)).toHaveAttribute("data-run-state", state)
     expect(screen.getByText(words)).toBeInTheDocument()
   })
