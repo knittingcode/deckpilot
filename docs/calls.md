@@ -28,6 +28,82 @@ control capability is `Unsupported { providerHasNoApi }`, and the keys for
 it are shown disabled with that reason. Nothing claims that a Teams control
 works. Full control is exercised by the mock provider of the tests only.
 
+## Operating-system event sources
+
+What each platform offers, through supported and documented mechanisms
+only, to tell that a call or meeting is going on. Private APIs (Teams'
+local caches, logs, window titles, its retired device API), accessibility
+automation and network sniffing are never used. Four questions are kept
+apart, because the answers differ:
+
+- **Process detection**: is a call app running? Says nothing about a
+  call.
+- **Meeting detection**: is a call or meeting *probably* going on? From
+  the operating system's view of the microphone and camera; always
+  `inferred`, never the call app's own word.
+- **Call-state detection**: ringing, dialing, connected, ended, as the call
+  app reports it. Only a call app with a supported local API gives it.
+- **Call controls**: answer, reject, end, mute. Only a call app with a
+  supported local API, and only what it confirms.
+
+| | macOS | Windows | Linux |
+| --- | --- | --- | --- |
+| Process detection | `NSWorkspace.runningApplications` (bundle id; no permission) | process enumeration, the package family name of packaged apps (`GetPackageFamilyName`) | `/proc` (executable name only) |
+| Microphone in use, any app | Core Audio: `kAudioHardwarePropertyProcessObjectList` with `kAudioProcessPropertyIsRunningInput` (macOS 14.2 and later); before that `kAudioDevicePropertyDeviceIsRunningSomewhere` of input devices | WASAPI: the sessions of the capture endpoints (`IAudioSessionManager2`, `AudioSessionStateActive`) | PipeWire: running `Stream/Input/Audio` nodes (`pw-dump`); PulseAudio: `pactl list source-outputs`. Both also count capture from an output's monitor (screen recorders, visualisers, effect chains such as EasyEffects): over-reports |
+| Microphone in use, by which app | the process object's PID and bundle id (the bundle id still needs the code signature checked before it is trusted) | the session's process id | the node's `application.process.binary` |
+| Camera in use | CoreMediaIO `kCMIODevicePropertyDeviceIsRunningSomewhere`, or `AVCaptureDevice.isInUseByAnotherApplication`: not attributed to an app | Media Foundation's sensor activity monitor (`MFCreateSensorActivityMonitor`, `IMFSensorActivitiesReport`, `IMFSensorProcessActivity`; Windows 10 2004 and later): streaming per camera and per process | PipeWire `Stream/Input/Video` nodes, only for apps that use the camera through PipeWire |
+| Call state of the user's call app | none for Teams, Zoom or browsers | none for Teams; `GlobalSystemMediaTransportControlsSessionManager` is media playback (play, pause, track), not calls | none |
+| Controls | none for Teams (see above) | none for Teams | none |
+
+**Permissions.** Reading whether an input device or a process is
+*running* input reads Core Audio's object properties; it records no audio
+and shows **no prompt**. It is not free of permission checks, though: on
+macOS 27.2, reading the process objects made `coreaudiod` run TCC
+*preflight* checks about the reading process, for the microphone
+(`kTCCServiceMicrophone`, not granted) and for screen capture
+(`kTCCServiceScreenCapture`, granted there through the terminal that
+launched the probe). No permission is requested, but what Core Audio
+reveals about other processes may depend on those authorizations.
+
+**Not verified, owner checks before any claim that it works:**
+
+- that the readings follow a real recording (an app records, then stops);
+- that they do so **from the agent's own process** (an installed agent,
+  its own responsible process, without the terminal's screen-capture
+  grant), both while an app records and while none does. Without that
+  grant the agent might always read "not in use".
+
+WASAPI session enumeration and `pw-dump` need no permission; a Flatpak
+sandbox may hide other apps' PipeWire nodes.
+
+**Not used, and why:**
+
+- *Windows' camera-in-use* through the sensor activity monitor: a
+  supported API, not used yet (the camera says less about a meeting than
+  the microphone, and no Windows source is built).
+- *Windows' `CapabilityAccessManager\ConsentStore` registry values*
+  (`LastUsedTimeStart`, `LastUsedTimeStop`), which the privacy indicator
+  shows: an undocumented registry layout, not an API.
+- *`GlobalSystemMediaTransportControlsSessionManager`*: media sessions,
+  which call apps do not use for calls; it shows no call state.
+- *Microsoft Graph presence* (`/me/presence`, `InACall`, `InAMeeting`):
+  supported, but a cloud service that needs an Entra app registration and
+  the tenant's consent, so it is not a local signal; detection only if it
+  is ever added. It controls nothing.
+- *CallKit's `CXCallObserver`*: reports only calls that a CallKit provider
+  reports; desktop Teams, Zoom and browsers are not known to report their
+  calls through it on macOS.
+- *Calendar (EventKit, Outlook)*: a scheduled meeting is not a meeting
+  going on, and it needs the calendar permission.
+
+**What DeckPilot can honestly say from these:** "the microphone is in use"
+and "the microphone is no longer in use" (meeting detection, `inferred`,
+debounced: 2 s before it is believed, 8 s gone before it ends). It never
+says "a Teams meeting ended", "muted" or "not muted": an app holding the
+microphone may be muted in the app, and dictation, a voice memo or a
+browser tab hold it too. Teams stays detection only, and no control is
+claimed for it on any platform.
+
 ## Providers (`deckpilot-calls::provider`)
 
 A provider is an adapter compiled into the agent (never loaded from the
