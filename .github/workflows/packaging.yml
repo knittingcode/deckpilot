@@ -520,6 +520,15 @@ jobs:
       - name: Names, versions, app, agent, plugin runtime, distribution record and updater signatures
         shell: bash
         run: tools/ci/check-packages.sh windows "$RUNNER_TEMP"
+      # Silent installs and uninstalls of the NSIS installer into a folder of
+      # their own: an update keeps the agent's autostart entry, uninstalling
+      # removes this installation's entry only, and the user's data stays
+      # (packaging/windows/installer-hooks.nsh).
+      - name: Uninstalling removes this installation's autostart entry and keeps the data
+        shell: pwsh
+        run: |
+          $version = (Get-Content apps/desktop/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          tools/ci/check-nsis-uninstall.ps1 -Setup "target/release/bundle/nsis/DeckPilot_${version}_x64-setup.exe" -Dir "$env:RUNNER_TEMP\nsis-uninstall"
 
   # Builds the macOS .app, its updater archive (.app.tar.gz) and the disk
   # image with the release configuration, for the runner's architecture
