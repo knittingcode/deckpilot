@@ -56,6 +56,7 @@ export const FIELD_LABEL = translatedLabels<EventField>({
   previousProjectKey: "workflows:triggers.field.previousProjectKey",
   deviceId: "workflows:triggers.field.deviceId",
   deviceModel: "workflows:triggers.field.deviceModel",
+  eventId: "workflows:triggers.field.eventId",
 })
 
 export const EVENT_FIELDS = Object.keys(FIELD_LABEL) as EventField[]
@@ -68,12 +69,17 @@ export function fieldKind(field: EventField): ValueKind {
 /** Whether events of `trigger` carry `field` (`EventField::available`). */
 export function fieldAvailable(field: EventField, trigger: WorkflowTrigger): boolean {
   const event = trigger.type === "lifecycle" ? trigger.event : undefined
+  if (trigger.type === "event") {
+    return ["firedAt", "profileName", "projectKey", "projectName", "eventId"].includes(field)
+  }
   switch (field) {
     case "previousProjectKey":
       return event === "projectChanged"
     case "deviceId":
     case "deviceModel":
       return event === "deviceConnected" || event === "deviceDisconnected"
+    case "eventId":
+      return false
     default:
       return true
   }
@@ -106,9 +112,14 @@ export function describeSchedule(schedule: Schedule): string {
 
 /** One line about a trigger. */
 export function describeTrigger(trigger: WorkflowTrigger): string {
-  return trigger.type === "schedule"
-    ? describeSchedule(trigger.schedule)
-    : LIFECYCLE_LABEL[trigger.event]
+  switch (trigger.type) {
+    case "schedule":
+      return describeSchedule(trigger.schedule)
+    case "lifecycle":
+      return LIFECYCLE_LABEL[trigger.event]
+    case "event":
+      return i18n.t("workflows:triggers.hostEvent", { source: trigger.source })
+  }
 }
 
 /** The start node's summary of a workflow's triggers. */
@@ -130,6 +141,7 @@ export function triggerText(run: Pick<ExecutionSummary, "trigger" | "triggerDeta
       return detail
         ? i18n.t("workflows:triggers.startedBy.scheduleDetail", { detail })
         : i18n.t("workflows:triggers.startedBy.schedule")
+    case "event":
     case "lifecycle":
       return detail
         ? i18n.t("workflows:triggers.startedBy.eventDetail", { detail })

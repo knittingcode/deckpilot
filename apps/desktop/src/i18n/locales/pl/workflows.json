@@ -675,6 +675,8 @@
     "title": "Wyzwalacze",
     "paused": "Wstrzymane",
     "pausedSummary": "Wstrzymane · {{triggers}}",
+    "hostEvent": "Zdarzenie {{source}}",
+    "hostEventReadOnly": "Uruchamiane przez to zdarzenie, gdy zgłosi je część DeckPilota; to samo wystąpienie uruchamia przepływ raz w ciągu {{minutes}} min. Nie można go jeszcze wybrać.",
     "description": "Uruchamiaj ten przepływ pracy według harmonogramu lub gdy coś się wydarzy, gdy DeckPilot jest odblokowany, a ten profil jest aktywny. Uruchomienie jest pomijane, dopóki trwa poprzednie; pominięte terminy nie są nadrabiane.",
     "group": "Wyzwalacz {{index}}: {{trigger}}",
     "remove": "Usuń wyzwalacz {{index}}",
@@ -729,7 +731,8 @@
       "projectName": "Nazwa projektu",
       "previousProjectKey": "Klucz poprzedniego projektu",
       "deviceId": "Numer seryjny urządzenia",
-      "deviceModel": "Model urządzenia"
+      "deviceModel": "Model urządzenia",
+      "eventId": "Identyfikator zdarzenia"
     },
     "input": {
       "required": "wymagane",

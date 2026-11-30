@@ -38,26 +38,37 @@ async fn an_event_starts_its_workflows_once_per_occurrence() {
     agent.handle.host_event("test.pinged", "locked");
     agent.unlock().await;
 
+    // Every report goes through the agent's command queue, as requests
+    // do: once a request after it is answered, the report was handled and
+    // any run it started is listed. Each step also waits until no run is
+    // going, so the "already running" rule never hides a second start —
+    // without de-duplication the repeat below would start a second run.
+    let settle = |count: usize| {
+        let agent = &agent;
+        let id = after.id;
+        async move {
+            agent.status().await;
+            agent
+                .wait_for_runs(id, |runs| {
+                    runs.len() == count && runs.iter().all(|r| r.state == ExecutionState::Succeeded)
+                })
+                .await
+        }
+    };
+
     agent.handle.host_event("test.pinged", "call-1");
-    let runs = agent
-        .wait_for_runs(after.id, |runs| {
-            runs.len() == 1 && runs[0].state == ExecutionState::Succeeded
-        })
-        .await;
+    let runs = settle(1).await;
     assert_eq!(runs[0].trigger, ExecutionTrigger::Event);
     assert_eq!(runs[0].trigger_detail.as_deref(), Some("test.pinged"));
 
-    // The same occurrence again, another event, then a new occurrence:
-    // commands are handled in order, so once the new one ran the repeat
-    // was already ignored.
+    // The same occurrence again, after the first run ended: ignored.
     agent.handle.host_event("test.pinged", "call-1");
+    settle(1).await;
+    // Another event: not this trigger's.
     agent.handle.host_event("test.other", "call-2");
+    settle(1).await;
+    // A new occurrence starts it again.
     agent.handle.host_event("test.pinged", "call-2");
-    let runs = agent
-        .wait_for_runs(after.id, |runs| {
-            runs.len() >= 2 && runs.iter().all(|r| r.state == ExecutionState::Succeeded)
-        })
-        .await;
-    assert_eq!(runs.len(), 2, "{runs:#?}");
+    settle(2).await;
     agent.shutdown().await;
 }
