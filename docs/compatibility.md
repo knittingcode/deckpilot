@@ -305,17 +305,18 @@ validate only with `^1.12`, only with exactly their source's type, only for
 a bundled first-party plugin with `projectContext` (privileged constructs,
 so the reviewed privileged policy must list them before a plugin may use
 them), and a structured type only with a host source. A `^1.9` manifest
-without them validates exactly as before. The validator knows 1.12; the
-agent's `PLUGIN_API` stays 1.11 until the release that bundles Projects
-0.2.0, so an agent reports a `^1.12` version `incompatible` until then.
-The host side is complete: the agent's host sources build the values
+without them validates exactly as before. The agent's `PLUGIN_API` is
+1.12 (raised once the host side, its compatibility tests and the reviewed
+policy entry were complete; an agent of 1.11 reports a `^1.12` version
+`incompatible`). The bundled Projects stays 0.1.1 (`^1.9`, unaffected)
+until 0.2.0 is released and bundled. The host side: the agent's host sources build the values
 (`apps/agent/src/plugins/variables.rs`), and
 `apps/agent/tests/plugins_projects_repositories.rs` runs Projects 0.2.0 as
 reviewed (its files in
 `crates/deckpilot-plugin-registry/publisher/reviewed/deckpilot.projects-0.2.0/`
-over the released module, which 0.2.0 does not change) at 1.12 through the test-only
-`DECKPILOT_TEST_PLUGIN_API` (feature `test-hooks`, never in a release
-build), and checks that an agent of 1.11 never installs it: seeding,
+over the released module, which 0.2.0 does not change) at 1.12, and,
+through the test-only `DECKPILOT_TEST_PLUGIN_API` (feature `test-hooks`,
+never in a release build), checks that an agent of 1.11 never installs it: seeding,
 bundled updates, migrations, restores and the user's install all refuse a
 bundled copy that needs a plugin API the agent does not provide (before,
 seeding installed such a copy, which then stayed disabled). The reviewed
