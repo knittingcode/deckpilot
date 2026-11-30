@@ -1,0 +1,58 @@
+{
+  "id": "6d1f2a52-3c34-4d0e-9c43-0b8f8f1d5a10",
+  "name": "Daily Scrum",
+  "description": "Asks whether you attended the Scrum meeting, which project it was about, and keeps a checklist of what to do after it.",
+  "steps": [],
+  "projectScope": "execution",
+  "graph": {
+    "version": 1,
+    "nodes": [
+      { "id": "start", "type": "trigger", "position": { "x": 0, "y": 0 } },
+      {
+        "id": "attended",
+        "type": "question",
+        "label": "Attended?",
+        "prompt": "Did you attend the Scrum meeting?",
+        "answer": { "type": "yesNo" },
+        "position": { "x": 240, "y": 0 }
+      },
+      {
+        "id": "project",
+        "type": "question",
+        "label": "Project",
+        "prompt": "Which project was discussed?",
+        "answer": {
+          "type": "choice",
+          "fromProjects": true,
+          "options": [
+            { "key": "project_a", "label": "Project A" },
+            { "key": "project_b", "label": "Project B" },
+            { "key": "project_c", "label": "Project C" }
+          ]
+        },
+        "position": { "x": 480, "y": -80 }
+      },
+      {
+        "id": "after_meeting",
+        "type": "checklist",
+        "label": "After the meeting",
+        "title": "After the {{ steps.project.output.label }} Scrum",
+        "items": [
+          { "key": "report_jira", "label": "Report the meeting in JIRA" },
+          { "key": "update_worklog", "label": "Update worklog" },
+          { "key": "send_summary", "label": "Send summary" }
+        ],
+        "completion": { "type": "allRequired" },
+        "autoContinue": true,
+        "position": { "x": 720, "y": -80 }
+      },
+      { "id": "done", "type": "stop", "label": "Done", "position": { "x": 960, "y": -80 } }
+    ],
+    "edges": [
+      { "from": "start", "port": "out", "to": "attended" },
+      { "from": "attended", "port": "true", "to": "project" },
+      { "from": "project", "port": "out", "to": "after_meeting" },
+      { "from": "after_meeting", "port": "out", "to": "done" }
+    ]
+  }
+}

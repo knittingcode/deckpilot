@@ -40,6 +40,7 @@ mod upgrade_tests;
 pub mod variable_references;
 pub mod variables;
 pub mod vault;
+pub mod waiting_runs;
 pub mod work_sessions;
 
 use deckpilot_core::{

@@ -17,6 +17,7 @@
 //! * [`live_preview`]: the editor's live preview of protocol 16.
 //! * [`display_templates`]: variables in key titles, protocol 17.
 //! * [`terminal`]: interactive terminal sessions, protocol 23.
+//! * [`interactions`]: paused interactive workflows, protocol 24.
 //!
 //! Every connection starts with a `hello` carrying the protocol version and a
 //! random token that the agent writes to a file readable only by the current
@@ -30,6 +31,7 @@ pub mod display_templates;
 pub mod endpoint;
 pub mod framing;
 pub mod instance;
+pub mod interactions;
 pub mod live_preview;
 pub mod paths;
 pub mod plugin_answers;

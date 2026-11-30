@@ -37,6 +37,9 @@ pub const WORK_SESSION_EVENT: &str = "agent-work-session";
 pub const CALLS_EVENT: &str = "agent-calls";
 /// Every terminal session, when one starts, ends or is closed (protocol 23).
 pub const TERMINALS_EVENT: &str = "agent-terminals";
+/// Paused workflow runs changed (`pendingInteractionsChanged`, protocol
+/// 24): the windows read the list again. Ids only, never an answer.
+pub const PENDING_EVENT: &str = "agent-pending-interactions";
 /// Event with a plugin operation's progress or a plugin's new state: the
 /// agent's `pluginEvent` payload as it is (`progress`, `changed`,
 /// `migrationChanged`; `dialogOpened` and `dialogClosed` to the main
@@ -603,6 +606,9 @@ async fn subscribe<R: Runtime>(app: &AppHandle<R>, paths: &AgentPaths) -> Result
             // The Terminals page is in the main window only.
             AgentEvent::TerminalsChanged { sessions } => {
                 let _ = app.emit_to(crate::windows::MAIN, TERMINALS_EVENT, sessions);
+            }
+            AgentEvent::PendingInteractionsChanged { execution } => {
+                let _ = app.emit(PENDING_EVENT, execution);
             }
         }
     }

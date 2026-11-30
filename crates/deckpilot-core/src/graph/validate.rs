@@ -474,6 +474,24 @@ impl<'a> Checker<'a> {
                 ),
                 None => Provided::Unknown,
             },
+            NodeKind::Question(super::interactive::Question {
+                answer:
+                    super::AnswerSpec::Choice {
+                        from_projects: true,
+                        multiple: true,
+                        ..
+                    },
+                ..
+            }) if !matches!(key, "answer" | "count") => {
+                // Per-project outputs depend on the profile when asked.
+                Provided::Unknown
+            }
+            NodeKind::Question(_) | NodeKind::Checklist(_) => found(
+                super::interactive_outputs(&source.kind)
+                    .iter()
+                    .find(|o| o.key == key)
+                    .map(|o| o.sensitive),
+            ),
             _ => Provided::No,
         }
     }
@@ -670,6 +688,12 @@ impl<'a> Checker<'a> {
                 .iter()
                 .find(|o| o.key == key)
                 .map(|o| o.kind),
+            NodeKind::Question(_) | NodeKind::Checklist(_) => {
+                super::interactive_outputs(&source.kind)
+                    .into_iter()
+                    .find(|o| o.key == key)
+                    .map(|o| o.kind)
+            }
             _ => None,
         }
     }
@@ -988,6 +1012,20 @@ impl<'a> Checker<'a> {
 
     /// Recursion and depth of a nested workflow (Loop, Call).
     fn nested(&mut self, id: &NodeId, owner: WorkflowId, workflow: WorkflowId) {
+        if let Some(callee) = self.profile.workflow(workflow)
+            && callee
+                .graph
+                .as_ref()
+                .is_some_and(WorkflowGraph::is_interactive)
+        {
+            self.issues.push(GraphIssue::error(
+                Some(id),
+                format!(
+                    "{} asks questions or waits; it cannot run inside another workflow",
+                    callee.name
+                ),
+            ));
+        }
         match nesting(self.profile, workflow, &mut vec![owner]) {
             Err(message) => self.issues.push(GraphIssue::error(Some(id), message)),
             Ok(depth) if depth >= MAX_NESTING => self.issues.push(GraphIssue::error(
@@ -1010,28 +1048,7 @@ impl<'a> Checker<'a> {
                     mappings,
                     policy,
                 } => self.action_node(id, *action, overrides, mappings, *policy),
-                NodeKind::Condition { predicate } => match predicate {
-                    Predicate::Equals { reference, .. } | Predicate::NotEmpty { reference } => {
-                        let reference = reference.clone();
-                        self.check_reference(id, &reference);
-                    }
-                    Predicate::Succeeded { node } => {
-                        if !self.is_ancestor(node, id) {
-                            self.issues.push(GraphIssue::error(
-                                Some(id),
-                                format!("`{node}` does not run before this node"),
-                            ));
-                        }
-                    }
-                    Predicate::ActiveProject { key } => {
-                        if !self.profile.projects.iter().any(|p| p.key.as_str() == key) {
-                            self.issues.push(GraphIssue::error(
-                                Some(id),
-                                format!("this profile has no project `{key}`"),
-                            ));
-                        }
-                    }
-                },
+                NodeKind::Condition { predicate } => self.predicate(id, predicate),
                 NodeKind::Loop { workflow, times } => {
                     if *times == 0 || *times > MAX_LOOP_ITERATIONS {
                         self.issues.push(GraphIssue::error(
@@ -1059,6 +1076,9 @@ impl<'a> Checker<'a> {
                 } => self.call_node(id, owner, *workflow, inputs, *policy),
                 NodeKind::Output { values } => self.output_node(id, values),
                 NodeKind::SetVariable { values } => self.set_variable_node(id, values),
+                NodeKind::Question(_) | NodeKind::Checklist(_) | NodeKind::Wait { .. } => {
+                    self.interactive_node(node);
+                }
                 NodeKind::Delay { ms } => {
                     if *ms > MAX_DELAY_MS {
                         self.issues
@@ -1075,6 +1095,275 @@ impl<'a> Checker<'a> {
                     Some(id),
                     "this node cannot be reached from the start node",
                 ));
+            }
+        }
+    }
+
+    /// A Question, Checklist or Wait: texts and their placeholders, option
+    /// and item keys, answer limits, and answers that lead nowhere.
+    #[allow(clippy::too_many_lines)]
+    fn interactive_node(&mut self, node: &super::Node) {
+        use super::interactive::{
+            AnswerSpec, Completion, MAX_CHECKLIST_ITEMS, MAX_OPTIONS, MAX_PROMPT, MAX_TEXT_ANSWER,
+            MAX_WAIT_MINUTES, RESERVED_OUTPUTS,
+        };
+        let id = &node.id;
+        let text = |checker: &mut Self, what: &str, value: &str, required: bool| {
+            if required && value.trim().is_empty() {
+                checker
+                    .issues
+                    .push(GraphIssue::error(Some(id), format!("{what} is empty")));
+            }
+            if value.chars().count() > MAX_PROMPT {
+                checker.issues.push(GraphIssue::error(
+                    Some(id),
+                    format!("{what} is longer than {MAX_PROMPT} characters"),
+                ));
+            }
+            if value.contains("{{") {
+                let mapping = Mapping::Template {
+                    template: value.to_owned(),
+                };
+                if checker.check_mapping(id, &mapping) {
+                    checker.issues.push(GraphIssue::error(
+                        Some(id),
+                        format!("{what} shows a sensitive value; questions and checklists cannot"),
+                    ));
+                }
+            }
+        };
+        let keys = |checker: &mut Self, what: &str, list: Vec<&str>| {
+            let mut seen = BTreeSet::new();
+            for key in list {
+                if !is_value_key(key) {
+                    checker.issues.push(GraphIssue::error(
+                        Some(id),
+                        format!("the {what} key `{key}` is not valid: use letters, digits and `_`"),
+                    ));
+                } else if RESERVED_OUTPUTS.contains(&key) || key == "checked" {
+                    checker.issues.push(GraphIssue::error(
+                        Some(id),
+                        format!("`{key}` is used by the node itself; choose another {what} key"),
+                    ));
+                }
+                if !seen.insert(key) {
+                    checker.issues.push(GraphIssue::error(
+                        Some(id),
+                        format!("the {what} key `{key}` is used twice"),
+                    ));
+                }
+            }
+        };
+        let connected: BTreeSet<Port> = self.graph.outgoing(id).map(|e| e.port).collect();
+        match &node.kind {
+            NodeKind::Question(question) => {
+                text(self, "the question", &question.prompt, true);
+                text(self, "the description", &question.description, false);
+                match &question.answer {
+                    AnswerSpec::YesNo => {
+                        if connected.is_empty() {
+                            self.issues.push(GraphIssue::warning(
+                                Some(id),
+                                "neither answer leads anywhere; connect Yes or No",
+                            ));
+                        }
+                    }
+                    AnswerSpec::Confirm => {}
+                    AnswerSpec::Choice {
+                        options,
+                        from_projects,
+                        multiple,
+                        min,
+                        max,
+                        branch,
+                    } => {
+                        if *from_projects {
+                            if *branch {
+                                self.issues.push(GraphIssue::error(
+                                    Some(id),
+                                    "a question about projects cannot branch per option; use Condition nodes",
+                                ));
+                            }
+                            if self.profile.projects.is_empty() && options.is_empty() {
+                                self.issues.push(GraphIssue::warning(
+                                    Some(id),
+                                    "this profile has no projects to choose from",
+                                ));
+                            }
+                        }
+                        if (!*from_projects && options.is_empty()) || options.len() > MAX_OPTIONS {
+                            self.issues.push(GraphIssue::error(
+                                Some(id),
+                                format!("a choice has 1 to {MAX_OPTIONS} options"),
+                            ));
+                        }
+                        keys(
+                            self,
+                            "option",
+                            options.iter().map(|o| o.key.as_str()).collect(),
+                        );
+                        for option in options {
+                            text(self, "an option's label", &option.label, true);
+                        }
+                        if *multiple && *branch {
+                            self.issues.push(GraphIssue::error(
+                                Some(id),
+                                "a question with several answers cannot branch per option",
+                            ));
+                        }
+                        if !*multiple && (min.is_some() || max.is_some()) {
+                            self.issues.push(GraphIssue::error(
+                                Some(id),
+                                "limits apply to questions with several answers",
+                            ));
+                        }
+                        if let (Some(min), Some(max)) = (min, max)
+                            && min > max
+                        {
+                            self.issues.push(GraphIssue::error(
+                                Some(id),
+                                "the least number of choices is above the most",
+                            ));
+                        }
+                        let available = u32::try_from(options.len()).unwrap_or(u32::MAX);
+                        if !*from_projects && min.is_some_and(|min| min > available) {
+                            self.issues.push(GraphIssue::error(
+                                Some(id),
+                                "more choices are required than there are options",
+                            ));
+                        }
+                        if *branch && !*multiple && !*from_projects && !connected.is_empty() {
+                            let open: Vec<&str> = options
+                                .iter()
+                                .enumerate()
+                                .filter(|(index, _)| {
+                                    u8::try_from(*index)
+                                        .is_ok_and(|i| !connected.contains(&Port::Option(i)))
+                                })
+                                .map(|(_, o)| o.label.as_str())
+                                .collect();
+                            if !open.is_empty() {
+                                self.issues.push(GraphIssue::warning(
+                                    Some(id),
+                                    format!(
+                                        "choosing {} ends this branch; connect it if it should go on",
+                                        open.join(", ")
+                                    ),
+                                ));
+                            }
+                        }
+                    }
+                    AnswerSpec::Text {
+                        min_length,
+                        max_length,
+                        ..
+                    } => {
+                        let max = max_length.unwrap_or(u32::try_from(MAX_TEXT_ANSWER).unwrap_or(0));
+                        if usize::try_from(max).unwrap_or(usize::MAX) > MAX_TEXT_ANSWER || max == 0
+                        {
+                            self.issues.push(GraphIssue::error(
+                                Some(id),
+                                format!(
+                                    "a text answer has 1 to {MAX_TEXT_ANSWER} characters at most"
+                                ),
+                            ));
+                        }
+                        if *min_length > max {
+                            self.issues.push(GraphIssue::error(
+                                Some(id),
+                                "the shortest answer is longer than the longest",
+                            ));
+                        }
+                    }
+                    AnswerSpec::Number { min, max } => {
+                        if let (Some(min), Some(max)) = (min, max)
+                            && min > max
+                        {
+                            self.issues.push(GraphIssue::error(
+                                Some(id),
+                                "the smallest number is above the largest",
+                            ));
+                        }
+                    }
+                }
+            }
+            NodeKind::Checklist(checklist) => {
+                text(self, "the title", &checklist.title, false);
+                if checklist.items.is_empty() || checklist.items.len() > MAX_CHECKLIST_ITEMS {
+                    self.issues.push(GraphIssue::error(
+                        Some(id),
+                        format!("a checklist has 1 to {MAX_CHECKLIST_ITEMS} items"),
+                    ));
+                }
+                keys(
+                    self,
+                    "item",
+                    checklist.items.iter().map(|i| i.key.as_str()).collect(),
+                );
+                for item in &checklist.items {
+                    text(self, "an item's label", &item.label, true);
+                    if let Some(predicate) = &item.condition {
+                        self.predicate(id, predicate);
+                    }
+                }
+                match checklist.completion {
+                    Completion::AtLeast { count } => {
+                        let total = u32::try_from(checklist.items.len()).unwrap_or(u32::MAX);
+                        if count == 0 || count > total {
+                            self.issues.push(GraphIssue::error(
+                                Some(id),
+                                "the checklist needs between 1 and all of its items ticked",
+                            ));
+                        }
+                    }
+                    Completion::AllRequired
+                        if checklist.auto_continue
+                            && !checklist.items.is_empty()
+                            && checklist.items.iter().all(|i| i.optional) =>
+                    {
+                        self.issues.push(GraphIssue::warning(
+                            Some(id),
+                            "every item is optional, so the checklist continues at once",
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+            NodeKind::Wait { minutes } => {
+                if *minutes == 0 || *minutes > MAX_WAIT_MINUTES {
+                    self.issues.push(GraphIssue::error(
+                        Some(id),
+                        "a wait lasts from 1 minute to 7 days",
+                    ));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// A condition's predicate (Condition nodes, conditional checklist
+    /// items).
+    fn predicate(&mut self, id: &NodeId, predicate: &Predicate) {
+        match predicate {
+            Predicate::Equals { reference, .. } | Predicate::NotEmpty { reference } => {
+                let reference = reference.clone();
+                self.check_reference(id, &reference);
+            }
+            Predicate::Succeeded { node } => {
+                if !self.is_ancestor(node, id) {
+                    self.issues.push(GraphIssue::error(
+                        Some(id),
+                        format!("`{node}` does not run before this node"),
+                    ));
+                }
+            }
+            Predicate::ActiveProject { key } => {
+                if !self.profile.projects.iter().any(|p| p.key.as_str() == key) {
+                    self.issues.push(GraphIssue::error(
+                        Some(id),
+                        format!("this profile has no project `{key}`"),
+                    ));
+                }
             }
         }
     }

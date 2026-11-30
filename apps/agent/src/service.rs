@@ -41,6 +41,7 @@ mod display_redraws;
 mod executions;
 mod folders;
 mod gestures;
+mod interactions;
 mod live_preview;
 #[cfg(feature = "plugins")]
 pub(crate) mod plugin_calls;
@@ -1242,6 +1243,7 @@ impl Agent {
                     self.check_work_session();
                     self.check_auto_lock();
                     self.expire_cancelled_executions();
+                    self.continue_due_waits();
                     self.tick_schedules();
                     Flow::Continue
                 }
@@ -1754,6 +1756,27 @@ impl Agent {
                 self.clear_execution_history(workflow)?;
                 Ok(Response::Ok)
             }
+            Request::ListPendingInteractions => Ok(Response::PendingInteractions {
+                runs: self.list_pending_interactions()?,
+            }),
+            Request::AnswerInteraction {
+                execution,
+                node,
+                answer,
+            } => {
+                self.answer_interaction(execution, &node, answer)?;
+                Ok(Response::PendingRun { run: None })
+            }
+            Request::SetChecklistItem {
+                execution,
+                node,
+                item,
+                checked,
+            } => Ok(Response::PendingRun {
+                run: self
+                    .set_checklist_item(execution, &node, &item, checked)?
+                    .map(Box::new),
+            }),
             Request::RefreshDevices => {
                 self.refresh_devices();
                 Ok(Response::Ok)
