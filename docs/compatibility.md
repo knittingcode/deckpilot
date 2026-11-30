@@ -342,7 +342,14 @@ Also in protocol 20, with the plugin runtime feature `legacyImport`:
 (read-only, `legacy_source` set) and, only with `token`, copies its saved
 token into it inside the agent. It is idempotent and all or nothing, and
 the old plugin's settings, token and consents are kept unchanged; its keys
-and workflows keep running on it.
+and workflows keep running on it. The old plugin's `timeoutSeconds` (20 s
+when never changed) is written into Git Providers' setting for that old
+plugin's legacy actions (`legacyGithubTimeoutSeconds`,
+`legacyGitlabTimeoutSeconds`) in the same transaction, only when the
+connection is created (owner decision A9: never silently 20 s). A time
+limit that cannot be kept (outside the setting's bounds, or not the default
+for a Git Providers without the setting) refuses the import with the
+reason `time-limit` and writes nothing; no other answer changes.
 
 Also in protocol 20, with the plugin runtime feature `repositoryRemotes`:
 `listRepositoryRemotes {profile, project, repository}` answers the git
