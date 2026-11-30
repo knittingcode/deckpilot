@@ -9,6 +9,8 @@ import { SharedVariablesSettings } from "@/pages/shared-variables"
 import { api, resetApi } from "@/test/api-mock"
 import { installDomStubs } from "@/test/dom"
 import { agentConnection, profileView, project } from "@/test/fixtures"
+import { pluginModules } from "@/lib/plugin-actions"
+import { projectsPlugin } from "@/test/first-party"
 import { renderWithApp } from "@/test/render"
 import { resetToasts, toast } from "@/test/toast"
 import { type FakeVariable, fakeVariableAgent } from "@/test/variables"
@@ -78,7 +80,10 @@ beforeEach(() => {
     { id: "jira", updatedAt: 0 },
   ])
 })
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.unstubAllEnvs()
+})
 
 async function renderPage(variables: SharedVariable[] = [root, token, github]) {
   api.listSharedVariables.mockResolvedValue(variables)
@@ -172,6 +177,37 @@ describe("Shared Variables settings", () => {
       default: { type: "integer", value: 4 },
     })
     expect(toast.success).toHaveBeenCalledWith("Variable created")
+  })
+
+  it("offers the project type and scope only while the Projects plugin is on", async () => {
+    vi.stubEnv("VITE_DECKPILOT_PLUGINS", "1")
+    api.listSharedVariables.mockResolvedValue([root])
+    const { user, rerender, context } = renderWithApp(<SharedVariablesSettings />, {
+      pluginModules: [],
+    })
+    await screen.findByRole("textbox", { name: "Search variables" })
+    await user.click(screen.getByRole("button", { name: "New variable" }))
+    expect(screen.queryByRole("checkbox", { name: /^Project/ })).not.toBeInTheDocument()
+    await user.click(screen.getByLabelText("Type"))
+    expect(screen.queryByRole("option", { name: "Project" })).not.toBeInTheDocument()
+    await user.keyboard("{Escape}")
+
+    rerender(<SharedVariablesSettings />, {
+      ...context,
+      pluginModules: pluginModules([projectsPlugin()]),
+    })
+    expect(screen.getByRole("checkbox", { name: /^Project/ })).toBeInTheDocument()
+    await user.click(screen.getByLabelText("Type"))
+    expect(screen.getByRole("option", { name: "Project" })).toBeInTheDocument()
+  })
+
+  it("keeps a saved project scope shown while the Projects plugin is off", async () => {
+    vi.stubEnv("VITE_DECKPILOT_PLUGINS", "1")
+    api.listSharedVariables.mockResolvedValue([root])
+    const { user } = renderWithApp(<SharedVariablesSettings />, { pluginModules: [] })
+    await screen.findByRole("textbox", { name: "Search variables" })
+    await user.click(screen.getByRole("button", { name: "Edit shared.paths.root" }))
+    expect(screen.getByRole("checkbox", { name: /^Project/ })).toBeChecked()
   })
 
   it("edits a variable and its values per scope", async () => {
