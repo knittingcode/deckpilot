@@ -477,6 +477,27 @@ function Builder({
     change(pasted.graph)
     selectOnly(pasted.ids)
   }
+  // Cut: copied, then removed in one undo step (never the start node).
+  const doCut = () => {
+    const copied = copy(graph, selected)
+    if (!copied) return
+    clipboard.current = copied
+    change(
+      removeNodes(
+        graph,
+        copied.nodes.map((n) => n.id),
+      ),
+    )
+    selectOnly([])
+  }
+  // Duplicate: a copy next to the selection, without touching the clipboard.
+  const doDuplicate = () => {
+    const copied = copy(graph, selected)
+    if (!copied) return
+    const pasted = paste(graph, copied)
+    change(pasted.graph)
+    selectOnly(pasted.ids)
+  }
   const doLayout = () => {
     change(autoLayout(graph))
     window.requestAnimationFrame(() => {
@@ -485,7 +506,15 @@ function Builder({
   }
 
   // Keyboard shortcuts of the editor (deleting is handled by the canvas).
-  useEditorShortcuts({ undo: doUndo, redo: doRedo, copy: doCopy, paste: doPaste, save })
+  useEditorShortcuts({
+    undo: doUndo,
+    redo: doRedo,
+    copy: doCopy,
+    cut: doCut,
+    paste: doPaste,
+    duplicate: doDuplicate,
+    save,
+  })
 
   useTitlebar({
     actions: [
@@ -594,6 +623,22 @@ function Builder({
     [graph.edges, selectedEdges, run, t],
   )
 
+  // A deletion on the canvas reaches the builder as removed nodes and removed
+  // connections, in separate calls of the same moment (deleting a node
+  // removes its connections too). Each applies to the graph as it is by
+  // then, and together they are one undo step: undo brings the node back
+  // with its connections.
+  const removal = useRef<string | null>(null)
+  const removalStep = () => {
+    if (removal.current === null) {
+      removal.current = `remove:${String(Date.now())}:${String(Math.random())}`
+      queueMicrotask(() => {
+        removal.current = null
+      })
+    }
+    return removal.current
+  }
+
   const onNodesChange = (changes: NodeChange<FlowNode>[]) => {
     let next = graph
     let selection: string[] | null = null
@@ -619,7 +664,8 @@ function Builder({
     if (Object.keys(measuredNow).length > 0) setSizes((current) => ({ ...current, ...measuredNow }))
     const removed = changes.filter((c) => c.type === "remove").map((c) => c.id)
     if (removed.length > 0) {
-      change(removeNodes(next, removed))
+      const step = removalStep()
+      setState((s) => commit(s, removeNodes(s.present, removed), step))
       setSelected([])
       return
     }
@@ -640,10 +686,15 @@ function Builder({
   const onEdgesChange = (changes: EdgeChange[]) => {
     const removed = changes.filter((c) => c.type === "remove").map((c) => c.id)
     if (removed.length > 0) {
-      change(
-        removeEdges(
-          graph,
-          graph.edges.filter((e) => removed.includes(edgeId(e))),
+      const step = removalStep()
+      setState((s) =>
+        commit(
+          s,
+          removeEdges(
+            s.present,
+            s.present.edges.filter((e) => removed.includes(edgeId(e))),
+          ),
+          step,
         ),
       )
     }
