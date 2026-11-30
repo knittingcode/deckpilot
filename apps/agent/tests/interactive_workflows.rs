@@ -204,7 +204,7 @@ async fn daily_scrum_survives_an_agent_restart_in_the_middle_of_the_checklist() 
         // History never keeps the answers.
         assert!(node.output.is_empty(), "{id}: {:?}", node.output);
     }
-    assert!(pending(&agent).await.is_empty());
+    assert_eq!(pending(&agent).await, Vec::new());
     agent.shutdown().await;
 }
 
@@ -266,7 +266,7 @@ async fn answers_are_checked_runs_can_be_cancelled_and_only_the_app_may_answer()
         agent.execution(run.id).await.summary.state,
         ExecutionState::Cancelled
     );
-    assert!(pending(&agent).await.is_empty());
+    assert_eq!(pending(&agent).await, Vec::new());
     agent.shutdown().await;
 }
 
@@ -314,6 +314,6 @@ async fn a_wait_continues_when_its_time_has_come() {
         assert!(tokio::time::Instant::now() < deadline, "{state:?}");
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
-    assert!(pending(&agent).await.is_empty());
+    assert_eq!(pending(&agent).await, Vec::new());
     agent.shutdown().await;
 }
