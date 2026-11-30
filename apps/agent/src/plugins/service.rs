@@ -2681,11 +2681,12 @@ impl PluginService {
                 .err()
                 .map(|why| format!("the bundled copy does not verify: {why}"));
             if let Some(manifest) = &manifest
-                && !manifest.engines.plugin_api.is_satisfied_by(PLUGIN_API)
+                && !manifest.engines.plugin_api.is_satisfied_by(plugin_api())
             {
                 problem.get_or_insert(format!(
-                    "needs plugin API {}; this DeckPilot provides {PLUGIN_API}",
-                    manifest.engines.plugin_api
+                    "needs plugin API {}; this DeckPilot provides {}",
+                    manifest.engines.plugin_api,
+                    plugin_api()
                 ));
             }
             if !super::execution_supported() {
