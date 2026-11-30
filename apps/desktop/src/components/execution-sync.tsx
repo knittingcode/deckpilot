@@ -111,6 +111,10 @@ export function ExecutionSync() {
             void api.cancelExecution(run.id).catch(() => undefined)
           },
         })
+      } else if (run.state === "waiting") {
+        // Paused until answered: not an operation in progress, and not
+        // over. It starts again when the run continues.
+        if (existing) status.operations.remove(id)
       } else if (existing?.status === "running") {
         status.operations.finish(
           id,

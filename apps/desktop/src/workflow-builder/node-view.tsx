@@ -4,6 +4,7 @@ import { Handle, type Node, type NodeProps, Position } from "@xyflow/react"
 import {
   CircleAlert,
   CircleCheck,
+  CirclePause,
   CircleSlash,
   GitBranch,
   LogOut,
@@ -33,6 +34,8 @@ import { formatMs } from "./describe"
 export type NodeRun =
   | { state: "running"; attempt?: number; progress?: NodeProgress }
   | { state: "done"; report: NodeReport }
+  /** The run is paused here until the user answers (or the wait is over). */
+  | { state: "paused" }
 
 export interface NodeViewData extends Record<string, unknown> {
   type: NodeType
@@ -90,6 +93,14 @@ function RunBadge({ run }: { run: NodeRun }) {
       </span>
     )
   }
+  if (run.state === "paused") {
+    return (
+      <span className="flex items-center gap-1 text-xs text-amber-700 dark:text-amber-400">
+        <CirclePause className="size-3.5" aria-hidden />
+        {t("workflows:node.run.paused")}
+      </span>
+    )
+  }
   const { report } = run
   const icon = {
     succeeded: <CircleCheck className="size-3.5 text-emerald-600 dark:text-emerald-400" />,
@@ -126,6 +137,7 @@ export function NodeView({ data, selected }: NodeProps<FlowNode>) {
         selected && "ring-2 ring-ring",
         errors.length > 0 && "border-destructive",
         status === "running" && "border-primary ring-2 ring-primary/40",
+        status === "paused" && "border-amber-500 ring-2 ring-amber-500/40",
         status === "succeeded" && "border-emerald-600/60",
         status === "failed" && "border-destructive ring-2 ring-destructive/30",
         (status === "skipped" || status === "cancelled") && "opacity-60",

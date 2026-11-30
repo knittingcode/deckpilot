@@ -383,6 +383,7 @@
     "run": {
       "attempt": "Próba {{attempt}}",
       "running": "Trwa",
+      "paused": "Czeka na Ciebie",
       "succeeded": "Powodzenie",
       "failed": "Niepowodzenie",
       "skipped": "Pominięto",
@@ -542,6 +543,7 @@
     "attempts_other": "{{count}} próby",
     "state": {
       "running": "W toku",
+      "waiting": "Wstrzymano",
       "succeeded": "Powodzenie",
       "failed": "Niepowodzenie",
       "cancelled": "Anulowano",

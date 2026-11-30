@@ -1031,7 +1031,13 @@ export interface NodeReport {
   setsVariables?: boolean
 }
 
-export type ExecutionState = "running" | "succeeded" | "failed" | "cancelled" | "interrupted"
+/**
+ * `waiting`: paused at a question, checklist or wait (agent protocol 23,
+ * capability `interactiveWorkflows`); it continues when answered. An older
+ * agent never sends it, and shows a paused run to an older app as `running`.
+ */
+export type ExecutionState =
+  "running" | "waiting" | "succeeded" | "failed" | "cancelled" | "interrupted"
 export type ExecutionTrigger = "app" | "device" | "schedule" | "lifecycle" | "workSession" | "other"
 
 export interface ExecutionSummary {

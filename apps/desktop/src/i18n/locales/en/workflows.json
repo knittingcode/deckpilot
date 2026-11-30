@@ -369,6 +369,7 @@
     "run": {
       "attempt": "Attempt {{attempt}}",
       "running": "Running",
+      "paused": "Waiting for you",
       "succeeded": "Succeeded",
       "failed": "Failed",
       "skipped": "Skipped",
@@ -522,6 +523,7 @@
     "attempts_other": "{{count}} attempts",
     "state": {
       "running": "Running",
+      "waiting": "Paused",
       "succeeded": "Succeeded",
       "failed": "Failed",
       "cancelled": "Cancelled",
