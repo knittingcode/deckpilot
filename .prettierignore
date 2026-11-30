@@ -7,6 +7,9 @@ apps/desktop/src-tauri/icons/
 *.md
 # Written by DeckPilot itself and compared byte for byte.
 apps/agent/tests/fixtures/
+# Reviewed files of privileged plugin versions, byte for byte the plugin
+# repository's (the policy's review covers exactly those bytes).
+crates/deckpilot-plugin-registry/publisher/reviewed/
 # Stores of released versions (database and vault), kept as they wrote them.
 crates/deckpilot-storage/tests/fixtures/
 # Expected outputs of tools/distribution/test.sh, compared byte for byte.

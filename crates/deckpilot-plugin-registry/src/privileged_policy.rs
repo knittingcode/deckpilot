@@ -73,10 +73,11 @@ pub const MIN_THRESHOLD: u64 = 2;
 
 /// The plugins a policy may name: DeckPilot's own plugins that use the
 /// privileged kinds. Any other id makes the policy invalid.
-pub const PRIVILEGED_PLUGIN_IDS: [&str; 5] = [
+pub const PRIVILEGED_PLUGIN_IDS: [&str; 6] = [
     "deckpilot.docker",
     "deckpilot.git",
     "deckpilot.projects",
+    "deckpilot.scripts",
     "deckpilot.workflows",
     "deckpilot.workspace",
 ];
@@ -631,12 +632,27 @@ mod tests {
         serde_json::to_vec_pretty(&manifest).unwrap()
     }
 
-    /// The source a policy entry was reviewed against: the contract of the
-    /// bundled release at that version. Projects 0.1.1 and 0.2.0, bundled
-    /// before 0.3.0, are the 0.3.0 contract without what each later
-    /// version added ([`projects_as_of`]).
+    /// The manifest of a reviewed version whose release is not bundled yet
+    /// (`publisher/reviewed/<id>-<version>/`), byte for byte its source's.
+    fn reviewed_source(id: &str, version: &str) -> Option<&'static str> {
+        match (id, version) {
+            ("deckpilot.scripts", "0.1.0") => Some(include_str!(
+                "../publisher/reviewed/deckpilot.scripts-0.1.0/manifest.json"
+            )),
+            _ => None,
+        }
+    }
+
+    /// The source a policy entry was reviewed against: a version not yet
+    /// bundled, as kept for the review ([`reviewed_source`]), else the
+    /// contract of the bundled release at that version. Projects 0.1.1 and
+    /// 0.2.0, bundled before 0.3.0, are the 0.3.0 contract without what
+    /// each later version added ([`projects_as_of`]).
     fn reviewed_manifest(plugin: &ReviewedPlugin) -> Vec<u8> {
         let version = plugin.version.to_string();
+        if let Some(text) = reviewed_source(plugin.id.as_str(), &version) {
+            return text.as_bytes().to_vec();
+        }
         let name = plugin.id.as_str().strip_prefix("deckpilot.").unwrap();
         if name != "projects" {
             return at_version(name, &version);
@@ -815,7 +831,7 @@ mod tests {
     }
 
     #[test]
-    fn the_policy_names_the_five_privileged_plugins_at_their_reviewed_version() {
+    fn the_policy_names_the_six_privileged_plugins_at_their_reviewed_version() {
         let policy = compiled_policy().unwrap();
         let entries: Vec<(&str, String)> = policy
             .plugins
@@ -823,9 +839,9 @@ mod tests {
             .map(|p| (p.id.as_str(), p.version.to_string()))
             .collect();
         // The bundled 0.1.1 of each, Projects 0.2.0 (plugin API 1.12, the
-        // typed repository variables) and Projects 0.3.0 (plugin API 1.13,
-        // `repository.open` with `resources.open`), reviewed before its
-        // release.
+        // typed repository variables), Projects 0.3.0 (plugin API 1.13,
+        // `repository.open` with `resources.open`) and Scripts 0.1.0,
+        // each reviewed before its release.
         assert_eq!(
             entries,
             [
@@ -834,6 +850,7 @@ mod tests {
                 ("deckpilot.projects", "0.1.1".to_owned()),
                 ("deckpilot.projects", "0.2.0".to_owned()),
                 ("deckpilot.projects", "0.3.0".to_owned()),
+                ("deckpilot.scripts", "0.1.0".to_owned()),
                 ("deckpilot.workflows", "0.1.1".to_owned()),
                 ("deckpilot.workspace", "0.1.1".to_owned()),
             ]
@@ -902,6 +919,68 @@ mod tests {
             .unwrap_or_else(|e| panic!("{}: {e}", plugin.id));
             assert!(matches!(found, Privileged::Reviewed { .. }));
         }
+    }
+
+    /// Scripts 0.1.0's entry is exactly its runtime's privileges: the
+    /// `scripts` permission (files, processes, shells) and `hostViews`, the
+    /// `script` parameter, the `scripts` view and the runtime limits; no
+    /// `tools`, `network`, `credentials`, `openUrl` or context write.
+    #[test]
+    fn scripts_0_1_0_is_its_runtime_and_nothing_more() {
+        let policy = compiled_policy().unwrap();
+        let id = PluginId::parse("deckpilot.scripts").unwrap();
+        let entry = policy
+            .plugin(&id, &Version::new(0, 1, 0))
+            .expect("the Scripts entry");
+        let kinds: Vec<&str> = entry
+            .permissions
+            .iter()
+            .map(|p| p["kind"].as_str().unwrap())
+            .collect();
+        assert_eq!(kinds, ["scripts", "hostViews"]);
+        let paths: Vec<&str> = entry.constructs.iter().map(|c| c.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            [
+                "permissions[0]",
+                "permissions[1]",
+                "contributes.actions[0].parameters[0].kind",
+                "contributes.views[0].kind",
+                "runtime.limits",
+                "runtime.hostCalls",
+            ]
+        );
+        assert_eq!(policy.versions(&id).len(), 1, "one reviewed version");
+    }
+
+    /// The reviewed C code of Scripts 0.1.0 (`vendored-c.json`): the
+    /// rquickjs crates, the QuickJS-NG commit and the wasi-libc archive,
+    /// each a full sha256 or commit. A change is a new review.
+    #[test]
+    fn the_reviewed_scripts_c_code_is_pinned() {
+        let record: Value = serde_json::from_str(include_str!(
+            "../publisher/reviewed/deckpilot.scripts-0.1.0/vendored-c.json"
+        ))
+        .unwrap();
+        let hex = |v: &Value, len: usize| {
+            v.as_str()
+                .is_some_and(|s| s.len() == len && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        };
+        assert_eq!(record["rquickjs"]["version"], "0.15.0");
+        assert!(hex(&record["rquickjs"]["commit"], 40));
+        let crates = record["rquickjs"]["crates"].as_object().unwrap();
+        assert_eq!(
+            crates.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["rquickjs", "rquickjs-core", "rquickjs-sys"]
+        );
+        assert!(crates.values().all(|c| hex(c, 64)));
+        assert!(hex(&record["quickjsNg"]["commit"], 40));
+        assert!(hex(&record["wasiLibc"]["libcASha256"], 64));
+        assert!(hex(&record["wasiLibc"]["sysrootArchiveSha256"], 64));
+        assert_eq!(
+            record["wasiLibc"]["libcASha256"],
+            "566b9d6322cb3f339963cb1e6719b0bb0c932724fafa3418cf6aebe763dc2036"
+        );
     }
 
     #[test]

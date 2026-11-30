@@ -564,6 +564,57 @@
       ]
     },
     {
+      "id": "deckpilot.scripts",
+      "version": "0.1.0",
+      "permissions": [
+        {
+          "kind": "scripts",
+          "fs": true,
+          "process": true,
+          "shell": true,
+          "justification": "t:permissions.scripts"
+        },
+        {
+          "kind": "hostViews",
+          "justification": "t:permissions.hostViews"
+        }
+      ],
+      "constructs": [
+        {
+          "path": "permissions[0]",
+          "what": "the `scripts` permission"
+        },
+        {
+          "path": "permissions[1]",
+          "what": "the `hostViews` permission"
+        },
+        {
+          "path": "contributes.actions[0].parameters[0].kind",
+          "what": "a `script` parameter",
+          "value": {
+            "type": "script"
+          }
+        },
+        {
+          "path": "contributes.views[0].kind",
+          "what": "the `scripts` view",
+          "value": "scripts"
+        },
+        {
+          "path": "runtime.limits",
+          "what": "`runtime.limits`",
+          "value": {
+            "continuousMs": 2000
+          }
+        },
+        {
+          "path": "runtime.hostCalls",
+          "what": "`runtime.hostCalls`",
+          "value": 4096
+        }
+      ]
+    },
+    {
       "id": "deckpilot.workflows",
       "version": "0.1.1",
       "permissions": [

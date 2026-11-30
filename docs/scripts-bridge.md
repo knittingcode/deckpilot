@@ -62,27 +62,21 @@ moves to 1.14 only when every item below is
 done. The terminal lane's later integration of Scripts with terminal
 sessions is a separate seam and is not part of this list.
 
-1. **The plugin's manifest must validate here (release blocker).**
-   deckpilot-plugins `official/scripts/manifest.json` declares
-   `"contexts": []` on the `check` action. This host refuses an empty
-   list (`contributes.actions[1].contexts`: "declare at least one
-   context, or leave the field out for all five";
-   [action-contexts.md](action-contexts.md#plugin-actions)), and so does
-   the schema. This repository's copy,
+1. **Done: the plugin's manifest validates here.** deckpilot-plugins
+   `official/scripts/manifest.json` declared `"contexts": []` on the
+   `check` action, which this host and the schema refuse
+   ([action-contexts.md](action-contexts.md#plugin-actions)).
+   deckpilot-plugins #112 hides `check` from the Action Library with
+   `deprecated` (until plugin API 1.14's `internal`) and leaves
+   `contexts` out. This repository's copy,
    `crates/deckpilot-plugin-manifest/tests/fixtures/scripts-manifest.json`,
-   leaves the field out, so the host's tests pass on a manifest the
-   plugin does not ship. This needs a decision, then the plugin's fix,
-   then a fixture that is the plugin's manifest byte for byte. The
-   options:
-   - `check` keeps all five contexts, so it can be placed as "Check
-     script";
-   - it names the contexts where it makes sense (`workflow`);
-   - it is hidden from the Action Library (`deprecated`, until plugin
-     API 1.14's `internal`).
-2. **The supply-chain finding.** deckpilot-plugins #111 (independent
-   review) found one MEDIUM issue: the vendored QuickJS-NG predates
-   upstream memory-safety fixes. Move to `rquickjs` 0.15.0 and repeat the
-   checks before the release.
+   is the plugin's manifest byte for byte (deckpilot-plugins `9d25daa`,
+   `pluginApi` `^1.14`).
+2. **Done: the supply-chain finding.** deckpilot-plugins #111
+   (independent review) found one MEDIUM issue: the vendored QuickJS-NG
+   predated upstream memory-safety fixes. deckpilot-plugins #113 moved to
+   `rquickjs` 0.15.0 (QuickJS-NG `d06a85c1`, after v0.18.0) and repeated
+   the checks (deckpilot-plugins `docs/scripts-supply-chain-review.md`).
 3. **The privileged policy entry** for `deckpilot.scripts` 0.1.0, in the
    per-version format of #557, with its reviewed files. The entry admits
    exactly these permissions:
