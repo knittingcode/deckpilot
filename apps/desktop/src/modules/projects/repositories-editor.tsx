@@ -10,7 +10,9 @@
 // connections ("Link remote…", Git Providers K1–K3): the dialog writes the
 // link at once through the app (`link_repository_remote`), not with the
 // form's save, and the form only shows the remotes; its save never sends
-// them (the backend keeps them by id).
+// them (the backend keeps them by id). Only in builds with connections
+// (`connectionsAvailable`, plugin API 1.14): elsewhere the remotes are only
+// shown.
 
 import {
   DndContext,
@@ -52,6 +54,7 @@ import { failureDetail } from "@/lib/failure"
 import { STATUS } from "@/lib/resource-status"
 import { baseName } from "@/lib/system-actions"
 import type { RepositoryRemote, ResourceCheck } from "@/lib/types"
+import { connectionsAvailable } from "@/plugins/connections/availability"
 import { LinkRemoteDialog } from "@/plugins/connections/link-remote-dialog"
 
 import { MAX_REPOSITORY_NAME, type RepositoryRow, proposeKey, rowProblems } from "./repositories"
@@ -229,7 +232,7 @@ export function RepositoriesEditor({
           {t("workspace:projects.repositories.roleStays")}
         </p>
       )}
-      {link && linking && (
+      {link && linking && connectionsAvailable() && (
         <LinkRemoteDialog
           profileId={link.profileId}
           projectId={link.projectId}
@@ -506,19 +509,21 @@ function RepositoryItem({
           <span className="text-sm font-medium" id={`${ids}-remotes`}>
             {t("workspace:projects.repositories.remotes")}
           </span>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={!linkable}
-            title={linkable ? undefined : t("workspace:projects.repositories.linkNeedsSave")}
-            aria-label={t("workspace:projects.repositories.linkFor", {
-              name: savedName || label,
-            })}
-            onClick={onLink}
-          >
-            <Link2 /> {t("workspace:projects.repositories.link")}
-          </Button>
+          {connectionsAvailable() && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!linkable}
+              title={linkable ? undefined : t("workspace:projects.repositories.linkNeedsSave")}
+              aria-label={t("workspace:projects.repositories.linkFor", {
+                name: savedName || label,
+              })}
+              onClick={onLink}
+            >
+              <Link2 /> {t("workspace:projects.repositories.link")}
+            </Button>
+          )}
         </div>
         {remotes.length === 0 ? (
           <p className="text-xs text-muted-foreground">

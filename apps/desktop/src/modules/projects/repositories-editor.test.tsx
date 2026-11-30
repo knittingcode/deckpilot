@@ -61,8 +61,14 @@ beforeEach(() => {
   resetApi()
   resetToasts()
   dialog.open.mockReset()
+  // A build with connections (plugin API 1.14); see the test without.
+  vi.stubEnv("VITE_DECKPILOT_PLUGINS", "1")
+  vi.stubEnv("VITE_DECKPILOT_CONNECTIONS", "1")
 })
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.unstubAllEnvs()
+})
 
 const PLUGIN = "deckpilot.git-providers"
 const CONNECTION = "cn_01JD7Q0000000000000000000B"
@@ -578,6 +584,23 @@ describe("Repositories in the project form", () => {
     expect(
       within(row(form, "blog")).getByRole("button", { name: "Link remote for blog" }),
     ).toBeDisabled()
+  })
+
+  it("offers no Link remote in a build without connections (plugin API 1.14), only the remotes", async () => {
+    for (const [plugins, connections] of [
+      ["1", ""],
+      ["", "1"],
+      ["", ""],
+    ]) {
+      vi.stubEnv("VITE_DECKPILOT_PLUGINS", plugins)
+      vi.stubEnv("VITE_DECKPILOT_CONNECTIONS", connections)
+      const { form, client } = await openEditor()
+      expect(within(form).queryByRole("button", { name: /^Link remote/ })).toBeNull()
+      // The stored remote is still shown.
+      expect(within(row(form, "CMS")).getByText("https://example.com/cms.git")).toBeInTheDocument()
+      expect(client.listPlugins).not.toHaveBeenCalled()
+      cleanup()
+    }
   })
 
   it("shows a project's repositories in the list", async () => {
