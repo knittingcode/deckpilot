@@ -35,6 +35,7 @@ mod shared_layouts;
 mod shared_variables;
 pub(crate) mod storefront;
 mod system;
+pub(crate) mod terminal;
 pub(crate) mod unsaved;
 mod variables;
 pub(crate) mod windows;
@@ -218,6 +219,17 @@ pub fn handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + 
         calls::set_calls_back_to_work,
         calls::calls_preview_begin,
         calls::calls_preview_end,
+        terminal::terminal_list,
+        terminal::terminal_start,
+        terminal::terminal_attach,
+        terminal::terminal_detach,
+        terminal::terminal_input,
+        terminal::terminal_secure_input,
+        terminal::terminal_resize,
+        terminal::terminal_interrupt,
+        terminal::terminal_terminate,
+        terminal::terminal_close,
+        terminal::terminal_resolve_program,
         plugins::get_plugin_runtime,
         plugins::list_plugins,
         plugins::list_plugin_navigation,

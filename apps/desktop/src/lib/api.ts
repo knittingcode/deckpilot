@@ -6,6 +6,11 @@ import { errorCode, rawErrorMessage } from "./backend-error"
 import type {
   Script,
   ScriptCommandClass,
+  TerminalAttached,
+  TerminalProgram,
+  TerminalSession,
+  TerminalSize,
+  TerminalStart,
   ScriptGrants,
   ScriptReview,
   ScriptSettings,
@@ -631,6 +636,28 @@ export const api = {
   callsPreviewBegin: (device: DeviceId, page: CallsPageKind) =>
     invoke<null>("calls_preview_begin", { device, page }),
   callsPreviewEnd: () => invoke<null>("calls_preview_end"),
+
+  // Terminal sessions (protocol 23, docs/terminal.md). The agent owns them;
+  // these go over the backend's viewer connection, and with an agent below
+  // protocol 23 they reject with "terminalAgentTooOld".
+  terminalList: () => invoke<TerminalSession[]>("terminal_list"),
+  terminalStart: (start: TerminalStart) => invoke<TerminalSession>("terminal_start", { start }),
+  /** The session's output follows as `agent-terminal` events, from what it kept on. */
+  terminalAttach: (session: number) => invoke<TerminalAttached>("terminal_attach", { session }),
+  terminalDetach: (session: number) => invoke<null>("terminal_detach", { session }),
+  terminalInput: (session: number, data: string) =>
+    invoke<null>("terminal_input", { session, data }),
+  /** A password: written to the program only, never logged or kept. */
+  terminalSecureInput: (session: number, data: string) =>
+    invoke<null>("terminal_secure_input", { session, data }),
+  terminalResize: (session: number, size: TerminalSize) =>
+    invoke<null>("terminal_resize", { session, size }),
+  terminalInterrupt: (session: number) => invoke<null>("terminal_interrupt", { session }),
+  terminalTerminate: (session: number) => invoke<null>("terminal_terminate", { session }),
+  terminalClose: (session: number) => invoke<null>("terminal_close", { session }),
+  /** Which file a program is and whether sessions may run it. */
+  terminalResolveProgram: (program: string) =>
+    invoke<TerminalProgram>("terminal_resolve_program", { program }),
 }
 
 /** Backend event carrying the latest {@link AgentConnection}. */
