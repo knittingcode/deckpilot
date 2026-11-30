@@ -102,6 +102,9 @@ function useStateText() {
  */
 export function TerminalsPage() {
   const { t } = useTranslation()
+  const { modules } = useAppContext()
+  // The module says where sessions work (not on Windows yet).
+  const unavailable = modules.find((m) => m.id === TERMINAL_MODULE)?.supported === false
   const [load, setLoad] = useState<Load>({ status: "loading" })
   const [selected, setSelected] = useState<number | null>(null)
   const [starting, setStarting] = useState(false)
@@ -160,13 +163,13 @@ export function TerminalsPage() {
         label: t("workspace:terminal.new"),
         icon: Plus,
         placement: "primary" as const,
-        disabled: load.status !== "ready",
+        disabled: load.status !== "ready" || unavailable,
         onSelect: () => {
           setStarting(true)
         },
       },
     ],
-    [load.status, t],
+    [load.status, t, unavailable],
   )
 
   return (
@@ -175,6 +178,11 @@ export function TerminalsPage() {
       description={t("workspace:terminal.page.description")}
       actions={actions}
     >
+      {unavailable && (
+        <Alert>
+          <AlertDescription>{t("workspace:terminal.unavailable")}</AlertDescription>
+        </Alert>
+      )}
       {load.status === "loading" && <Loading />}
       {load.status === "tooOld" && <ErrorNotice error={t("workspace:terminal.tooOld")} />}
       {load.status === "error" && <ErrorNotice error={load.error} />}
@@ -453,7 +461,11 @@ function StartDialog({
           // Shown as the start's failure below.
         }
       }
-      setError(failureMessage(t("workspace:terminal.startFailed"), reason))
+      setError(
+        why === "terminal.unavailable"
+          ? t("workspace:terminal.unavailable")
+          : failureMessage(t("workspace:terminal.startFailed"), reason),
+      )
     }
   }
 

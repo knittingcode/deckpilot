@@ -312,6 +312,36 @@ describe("Terminals page", () => {
     expect(await screen.findByText(/hidden input is not available here/)).toBeInTheDocument()
   })
 
+  it("says that terminal sessions are not available on Windows yet", async () => {
+    api.terminalList.mockResolvedValue([])
+    const { titlebar } = renderWithApp(<TerminalsPage />, {
+      modules: [{ id: "terminal", supported: false, configValues: {} }] as never,
+    })
+    expect(
+      await screen.findByText("Terminal sessions are not available on Windows yet."),
+    ).toBeInTheDocument()
+    const action = titlebar.getSnapshot().actions?.find((a) => a.id === "terminal.new")
+    expect(action?.disabled).toBe(true)
+  })
+
+  it("explains the agent's refusal on Windows when a start gets there", async () => {
+    api.terminalList.mockResolvedValue([])
+    api.terminalStart.mockRejectedValue({
+      code: "agent.unsupported",
+      message: "terminal sessions are not available on Windows yet",
+      params: { reason: "terminal.unavailable" },
+    })
+    const { user, titlebarAction } = renderWithApp(<TerminalsPage />)
+    await screen.findByText("No terminal sessions")
+    titlebarAction("terminal.new")
+    await user.type(await screen.findByLabelText("Program"), "cmd.exe")
+    await user.click(screen.getByRole("button", { name: "Start" }))
+    expect(
+      await screen.findByText("Terminal sessions are not available on Windows yet."),
+    ).toBeInTheDocument()
+    expect(api.terminalResolveProgram).not.toHaveBeenCalled()
+  })
+
   it("says when the agent is too old", async () => {
     api.terminalList.mockRejectedValue({
       code: "invalid.terminalAgentTooOld",

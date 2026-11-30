@@ -38,6 +38,9 @@ terminal widget (xterm.js 6, `@xterm/xterm`, MIT, with `@xterm/addon-fit`).
   user's explicit consent adds exactly that file to the allowed executables
   (Settings › Modules › Terminal) and starts it. For a program that never
   runs (`terminal.denied`) it says so and offers nothing.
+- On Windows, where terminal sessions are not available yet, the module is
+  unsupported, so the page is not in the rail; reached anyway, it says so
+  and offers no New session.
 - On Windows the agent refuses hidden input (it cannot tell whether the
   program would show it), and the page says to type into the terminal.
 - A session a key starts (`terminal.run`) is chosen on the page if it is

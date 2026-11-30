@@ -736,6 +736,7 @@
     "allowExplain": "Terminal sessions run only the executables you allow on this computer (Settings › Modules › Terminal). Allowing it lets this app and keys with “Run in terminal” start it.",
     "allowAndStart": "Allow and start",
     "allowFailed": "The executable was not allowed",
-    "denied": "{{path}} never runs in a terminal session: programs that act as another user and container runtimes are not allowed, even when listed."
+    "denied": "{{path}} never runs in a terminal session: programs that act as another user and container runtimes are not allowed, even when listed.",
+    "unavailable": "Terminal sessions are not available on Windows yet."
   }
 }

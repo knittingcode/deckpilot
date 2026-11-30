@@ -752,6 +752,7 @@
     "allowExplain": "Sesje terminala uruchamiają tylko programy dozwolone na tym komputerze (Ustawienia › Moduły › Terminal). Zezwolenie pozwoli tej aplikacji i klawiszom z akcją „Uruchom w terminalu” go uruchamiać.",
     "allowAndStart": "Zezwól i uruchom",
     "allowFailed": "Program nie został dozwolony",
-    "denied": "{{path}} nigdy nie działa w sesji terminala: programy działające jako inny użytkownik i środowiska kontenerów są niedozwolone, nawet gdy są na liście."
+    "denied": "{{path}} nigdy nie działa w sesji terminala: programy działające jako inny użytkownik i środowiska kontenerów są niedozwolone, nawet gdy są na liście.",
+    "unavailable": "Sesje terminala nie są jeszcze dostępne w systemie Windows."
   }
 }
