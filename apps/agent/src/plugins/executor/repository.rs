@@ -24,7 +24,9 @@
 //! plans the launch ([`deckpilot_core::ide::plan`]): a program and an
 //! argument array, never a shell; `ide-not-found` when the IDE is not
 //! installed where DeckPilot looks, or the executable that was set does
-//! not exist. The launch goes through the same launcher as
+//! not exist (also when it cannot be started; any other launch failure is
+//! `open-failed`, its details in the agent's log only). The launch goes
+//! through the same launcher as
 //! `resource.open` (and the same test hook), and counts against its 5 per
 //! invocation.
 //!
@@ -57,7 +59,8 @@ fn call_code(code: &str) -> CallErrorCode {
         | "repository-unbound"
         | "not-found"
         | "invalid-path"
-        | "ide-not-found" => CallErrorCode::Failed,
+        | "ide-not-found"
+        | "open-failed" => CallErrorCode::Failed,
         _ => CallErrorCode::Unavailable,
     }
 }
@@ -183,7 +186,8 @@ impl Executor {
             Refused::new(code, call_code(code), describe(&target, &e))
         })?;
         self.count_resource_open()?;
-        self.launch(&plan)?;
+        self.launch_plan(&plan)
+            .map_err(|e| launch_refused(plugin, &target, &e))?;
         Ok(RepositoryOpened {
             project_id: target.project.id,
             project_key: target.project.key,
@@ -223,6 +227,45 @@ fn inside(target: &RepositoryTarget, working_directory: Option<&str>) -> Result<
         )),
         // Missing ones are the plan's to report (`not-found`).
         _ => Ok(()),
+    }
+}
+
+/// A launch that failed: `ide-not-found` when the program is missing or
+/// cannot be run, `open-failed` otherwise. The message names the
+/// repository and the project only; the program, its arguments and the
+/// folder go to the agent's log, never to the plugin.
+fn launch_refused(
+    plugin: &PluginId,
+    target: &RepositoryTarget,
+    error: &deckpilot_core::launch::LaunchError,
+) -> Refused {
+    use deckpilot_core::launch::LaunchError;
+    tracing::warn!(plugin = %plugin, project = %target.project.key, repository = %target.key,
+        %error, "repository.open could not start the IDE");
+    let missing = matches!(
+        error,
+        LaunchError::Spawn { source, .. }
+            if matches!(
+                source.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
+            )
+    );
+    let (repository, project) = (&target.key, &target.project.name);
+    if missing {
+        Refused::new(
+            "ide-not-found",
+            CallErrorCode::Failed,
+            format!(
+                "the IDE of `{repository}` ({}) could not be started on this computer",
+                target.ide.kind.as_str()
+            ),
+        )
+    } else {
+        Refused::new(
+            "open-failed",
+            CallErrorCode::Failed,
+            format!("`{repository}` of {project} could not be opened in its IDE"),
+        )
     }
 }
 

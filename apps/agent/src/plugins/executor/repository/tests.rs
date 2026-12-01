@@ -107,6 +107,14 @@ impl Fixture {
     }
 
     fn executor(&self, run: RunContext) -> Executor {
+        self.executor_with(run, self.launcher.clone())
+    }
+
+    fn executor_with(
+        &self,
+        run: RunContext,
+        launcher: Arc<dyn deckpilot_core::launch::Launcher>,
+    ) -> Executor {
         let (events, _) = broadcast::channel(4);
         let sink = self.audit.clone();
         let audit: PrivilegedAudit = Arc::new(move |entry: &PrivilegedEntry| {
@@ -126,7 +134,7 @@ impl Fixture {
             Opener::System,
         )
         .with_audit(audit)
-        .with_launcher(Os::Linux, self.launcher.clone())
+        .with_launcher(Os::Linux, launcher)
         .with_projects(Some(self.agent.clone() as Arc<dyn ProjectHost>))
         .with_run(run)
     }
@@ -447,4 +455,52 @@ fn a_workflow_run_asks_for_the_runs_project_unless_one_is_named() {
             },
         ]
     );
+}
+
+/// A launcher whose every start fails as `kind`, naming the program.
+#[derive(Debug)]
+struct FailingLauncher(std::io::ErrorKind);
+
+impl deckpilot_core::launch::Launcher for FailingLauncher {
+    fn launch(
+        &self,
+        plan: &deckpilot_core::launch::LaunchPlan,
+    ) -> Result<(), deckpilot_core::launch::LaunchError> {
+        Err(deckpilot_core::launch::LaunchError::Spawn {
+            program: plan.program.clone(),
+            source: std::io::Error::new(self.0, format!("{} {:?}", plan.program, plan.args)),
+        })
+    }
+}
+
+/// A launch that fails reaches the plugin with a code and the
+/// repository's key and project's name only: never the program, its
+/// arguments or the folder.
+#[cfg(unix)]
+#[test]
+fn a_failed_launch_names_no_path() {
+    let fx = Fixture::new(GRANTS);
+    let folder = fx.folder("Projekty źródła/PLG/WWW");
+    let ide = fx.executable("Tools dir/phpstorm.sh");
+    fx.answer(Ok(target(Some(&folder), phpstorm(&ide, &["--wait"]))));
+    for (kind, code) in [
+        (std::io::ErrorKind::NotFound, "ide-not-found"),
+        (std::io::ErrorKind::PermissionDenied, "ide-not-found"),
+        (std::io::ErrorKind::Other, "open-failed"),
+    ] {
+        let mut executor = fx.executor_with(key(), Arc::new(FailingLauncher(kind)));
+        let (call, message) = refused(&fx.call(&mut executor, &json!({"repository": "www"})));
+        assert_eq!(call, CallErrorCode::Failed, "{message}");
+        assert!(message.starts_with(&format!("{code}: ")), "{message}");
+        for leaked in [
+            fx.dir.path().display().to_string(),
+            "phpstorm.sh".to_owned(),
+            "--wait".to_owned(),
+            "Projekty".to_owned(),
+        ] {
+            assert!(!message.contains(&leaked), "{message} contains {leaked}");
+        }
+        let audit = fx.audit.lock().unwrap();
+        assert_eq!(audit.last().unwrap().record.outcome, Some(code));
+    }
 }

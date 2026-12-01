@@ -325,12 +325,17 @@ impl Executor {
         self
     }
 
-    pub(super) fn launch(&self, plan: &LaunchPlan) -> Result<(), Refused> {
-        let result = match &self.opens.launcher {
+    fn launch(&self, plan: &LaunchPlan) -> Result<(), Refused> {
+        self.launch_plan(plan)
+            .map_err(|e| Refused::new(e.code(), CallErrorCode::Failed, e.to_string()))
+    }
+
+    /// Runs `plan` with the system's launcher, or a test's.
+    pub(super) fn launch_plan(&self, plan: &LaunchPlan) -> Result<(), launch::LaunchError> {
+        match &self.opens.launcher {
             Some(launcher) => launcher.launch(plan),
             None => launch::SystemLauncher.launch(plan),
-        };
-        result.map_err(|e| Refused::new(e.code(), CallErrorCode::Failed, e.to_string()))
+        }
     }
 
     /// `resource.open`, which the broker allowed (granted, a run the user

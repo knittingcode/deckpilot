@@ -576,8 +576,13 @@ is a result, not an error. A refusal starts with its reason code:
   folder or the working directory does not exist), `invalid-path`
   (invalid configuration, or a working directory that leads outside the
   folder), `ide-not-found` (the IDE is not installed where DeckPilot
-  looks, or the executable that was set does not exist) or
-  `not-permitted`; a broker refusal is `NotPermitted`.
+  looks, or the executable that was set does not exist or cannot be
+  started), `open-failed` (the IDE was found but could not be started;
+  the details stay in the agent's log, never with the plugin),
+  `not-permitted`, `no-active-profile` (no profile is active),
+  `locked` (DeckPilot is locked) or `unavailable` (the agent's project
+  context did not answer, or this agent has none); a broker refusal is
+  `NotPermitted`. No refusal names a path, a program or an argument.
 - No operation is available in a [state call](actions.md#key-state).
 - Every call, allowed or denied, is audited by operation, never by value.
 
