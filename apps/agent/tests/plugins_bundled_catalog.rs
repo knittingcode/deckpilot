@@ -366,8 +366,8 @@ async fn a_migration_that_becomes_eligible_asks_for_the_consent_still_pending() 
     );
 }
 
-/// An agent whose plugin API is below the bundled copy's (here 1.8 for
-/// Projects' `^1.9`, set with the test-only `DECKPILOT_TEST_PLUGIN_API`):
+/// An agent whose plugin API is below the bundled copy's (here 1.11 for
+/// Projects 0.2.0's `^1.12`, set with the test-only `DECKPILOT_TEST_PLUGIN_API`):
 /// the catalog lists it `incompatible` and not installable, and a direct
 /// `installBundledPlugin` is refused with the reason `incompatible` (not a
 /// verification failure); nothing is installed.
@@ -375,7 +375,7 @@ async fn a_migration_that_becomes_eligible_asks_for_the_consent_still_pending() 
 async fn an_install_needing_a_higher_plugin_api_is_refused_as_incompatible() {
     let mut env = fresh("plugins-bundled-catalog-api");
     env.extra_env
-        .push(("DECKPILOT_TEST_PLUGIN_API".into(), "1.8".into()));
+        .push(("DECKPILOT_TEST_PLUGIN_API".into(), "1.11".into()));
     let agent = env.start().await;
     let entry = bundled(&agent).await;
     assert_eq!(entry.status, BundledStatus::Incompatible, "{entry:?}");
@@ -388,7 +388,7 @@ async fn an_install_needing_a_higher_plugin_api_is_refused_as_incompatible() {
     {
         Err(ClientError::Agent(e)) => {
             assert_eq!(e.reason.as_deref(), Some(reason::INCOMPATIBLE), "{e:?}");
-            assert!(e.message.contains("needs plugin API ^1.9"), "{e:?}");
+            assert!(e.message.contains("needs plugin API ^1.12"), "{e:?}");
         }
         other => panic!("the install must be refused: {other:?}"),
     }
