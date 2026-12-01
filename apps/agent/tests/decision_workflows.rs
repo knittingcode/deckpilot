@@ -1981,3 +1981,36 @@ async fn a_session_stopped_by_the_user_makes_the_run_ask() {
     );
     agent.shutdown().await;
 }
+
+/// No program of a workflow command outlives the agent: stopping it stops
+/// the command (and what it started) and waits until it is gone.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_command_outlives_the_agent() {
+    let dir = TempDir::new("deckpilot-idw-no-orphans");
+    let (tool, log) = fixture(&dir);
+    let mut profile = Profile::new("Work");
+    let workflow = command_workflow("Slow", &format!("{}\nslow\n30", tool.display()), false);
+    profile.workflows.push(workflow.clone());
+    let (paths, key_) = support::data_dir(&dir, &profile, &command_settings(true, &[&tool]));
+    let agent = TestAgent::start_unlocked(&paths, &key_, &MockBackend::new(), None).await;
+    agent.start_workflow(workflow.id).await.unwrap();
+    let deadline = tokio::time::Instant::now() + support::TIMEOUT;
+    while calls(&log).is_empty() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the command did not start"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    agent.shutdown().await;
+    let running = std::process::Command::new("pgrep")
+        .args(["-f", &tool.to_string_lossy()])
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&running.stdout).trim(),
+        "",
+        "the command's program outlived the agent"
+    );
+}

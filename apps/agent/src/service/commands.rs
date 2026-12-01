@@ -332,6 +332,17 @@ fn run_program(
 ) -> CommandOutcome {
     let executable = path.to_string_lossy().into_owned();
     let cwd = request.working_directory.as_deref();
+    // Counted before the cancellation is checked: a stopping agent waits
+    // for the program, or the program never starts (a run cancelled — the
+    // agent stopping — before its command started never starts it).
+    let guard = terminals.command_started();
+    if guard.is_none() || cancel.is_cancelled() {
+        terminals.audit_command(&run.audit(CommandEvent::Cancelled, &executable, cwd));
+        return CommandOutcome::Failed {
+            code: code::CANCELLED.into(),
+            message: "the run was stopped before the command started".into(),
+        };
+    }
     let mut command = std::process::Command::new(path);
     command.args(&request.args).current_dir(folder);
     minimal_environment(&mut command, &[]);

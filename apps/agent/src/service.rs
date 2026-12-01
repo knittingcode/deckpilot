@@ -76,6 +76,9 @@ const DEFAULT_BRIGHTNESS: u8 = 60;
 const SERVER_STOP: Duration = Duration::from_secs(2);
 /// How long a stopping agent waits for its terminal sessions to end.
 const TERMINALS_STOP: Duration = Duration::from_secs(3);
+/// How long a stopping agent waits for the programs of workflow commands
+/// it stopped (a polite stop, then a forced one after 2 s).
+const COMMANDS_STOP: Duration = Duration::from_secs(5);
 /// Detached actions (plugin actions from keys and `runAction`) that may run
 /// at the same time; more are refused at once. Each plugin also queues at
 /// most a few invocations for its host.
@@ -1346,9 +1349,18 @@ impl Agent {
         self.work_session_shutdown();
         self.states.reset();
         self.interrupt_executions();
-        // Terminal sessions end with the agent that owns them.
+        // Terminal sessions end with the agent that owns them, and so do
+        // the programs of workflow commands: their runs were cancelled
+        // above, which stops each program (and what it started); the agent
+        // waits until they are gone, so none outlives it.
         let terminals = self.handle.terminals.clone();
-        let _ = tokio::task::spawn_blocking(move || terminals.shutdown(TERMINALS_STOP)).await;
+        let _ = tokio::task::spawn_blocking(move || {
+            terminals.shutdown(TERMINALS_STOP);
+            if !terminals.wait_for_commands(COMMANDS_STOP) {
+                warn!("a workflow command did not stop in time");
+            }
+        })
+        .await;
         let _ = self.handle.events.send(AgentEvent::ShuttingDown {
             reason: Some(reason),
         });

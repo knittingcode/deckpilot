@@ -43,7 +43,7 @@ mod scrollback;
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -71,6 +71,15 @@ fn file_stamp(file: &Path) -> Option<(u64, Option<SystemTime>)> {
     std::fs::metadata(file)
         .ok()
         .map(|m| (m.len(), m.modified().ok()))
+}
+
+/// Counts a workflow command whose program may run ([`Terminals::command_started`]).
+pub(crate) struct CommandGuard<'a>(&'a Terminals);
+
+impl Drop for CommandGuard<'_> {
+    fn drop(&mut self) {
+        self.0.commands.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 /// What happened to a workflow's Run Command.
@@ -318,6 +327,9 @@ pub(crate) struct Terminals {
     allowed: Mutex<Vec<PathBuf>>,
     /// Consent questions of workflow runs, by (execution, node).
     consents: Mutex<BTreeMap<(String, String), Consent>>,
+    /// Workflow commands (Run Command) whose program may be running: the
+    /// agent waits for them when it stops, so none outlives it.
+    commands: AtomicUsize,
     audit: AuditLog,
 }
 
@@ -361,6 +373,7 @@ impl Terminals {
             stopping: AtomicBool::new(false),
             allowed: Mutex::new(Vec::new()),
             consents: Mutex::new(BTreeMap::new()),
+            commands: AtomicUsize::new(0),
             audit: AuditLog::new(log_dir),
         }
     }
@@ -449,6 +462,30 @@ impl Terminals {
                 );
             }
         }
+    }
+
+    /// A workflow command about to start its program, counted until the
+    /// guard drops; `None` when the agent is stopping (nothing starts
+    /// then). Take it before checking the run's cancellation, so a stop
+    /// that cancels runs either sees it counted or the command sees the
+    /// cancellation.
+    pub(crate) fn command_started(&self) -> Option<CommandGuard<'_>> {
+        self.commands.fetch_add(1, Ordering::SeqCst);
+        let guard = CommandGuard(self);
+        (!self.stopping.load(Ordering::SeqCst)).then_some(guard)
+    }
+
+    /// Waits (at most `wait`) until no workflow command runs a program;
+    /// whether none does.
+    pub(crate) fn wait_for_commands(&self, wait: Duration) -> bool {
+        let deadline = Instant::now() + wait;
+        while self.commands.load(Ordering::SeqCst) > 0 {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        true
     }
 
     /// Forgets the consent questions of a run that ended.
