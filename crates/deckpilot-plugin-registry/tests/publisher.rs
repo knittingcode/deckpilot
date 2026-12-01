@@ -1368,9 +1368,9 @@ const LOCKED: [(&str, &str, &str, u64); 9] = [
     ),
     (
         "deckpilot.projects",
-        "0.1.1",
-        "05ddf8331b3ea60d6a3aa95292c299261f7cacdc24590f7f17104c8d0753900d",
-        110_926,
+        "0.2.0",
+        "2a4270ef4ba81d873b4efd096ce68ea85e7f074b99ff304a916c501111bd7108",
+        111_084,
     ),
     (
         "deckpilot.workflows",

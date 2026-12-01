@@ -815,11 +815,8 @@ fn a_migration_plugin_never_installed_is_available_and_installed_on_request() {
         install_by_user(&mut manager, &bundle, &id()),
         Err(RestoreRefusal::Installed(_))
     ));
-    // The next start keeps it as it is.
-    assert_eq!(
-        only(seed(&mut manager, &bundle)),
-        Seeded::Skipped("migration class: installed by the migration engine only".into())
-    );
+    // The next start keeps it as it is: the pinned copy, still disabled.
+    assert_eq!(only(seed(&mut manager, &bundle)), Seeded::Current);
     assert_eq!(record_state(&manager), PluginState::Disabled);
 }
 
@@ -922,4 +919,78 @@ fn a_bundled_install_needs_the_plugin_api_of_the_copy() {
     assert!(record(&manager).is_none());
     bundle.plugin_api = Some(deckpilot_plugin_manifest::ApiLevel::new(1, 12));
     assert!(install_by_user(&mut manager, &bundle, &id()).is_ok());
+}
+
+/// A `migration`-class plugin the user installed from the catalog follows
+/// the app's bundle forward at the next start, as a `default`-class one
+/// does: updated to the pinned version, enabled as before, its grants (and
+/// a revocation) kept. Before, seeding skipped every `migration`-class pin,
+/// so the installed copy stayed at a version the agent no longer pins and
+/// was refused at load.
+#[test]
+fn an_installed_migration_plugin_is_updated_to_the_pinned_version() {
+    let env = Env::new();
+    let old = env.bundle("0.1.0", &with_network(), BundleClass::Migration);
+    let mut manager = env.open();
+    install_by_user(&mut manager, &old, &id()).unwrap();
+    let network: deckpilot_plugin_store::GrantKey = "network:api.example.com".parse().unwrap();
+    manager
+        .grant(&id(), &Consent::of([network.clone()], "user:test"))
+        .unwrap();
+    let enabled = super::super::execution_supported();
+    if enabled {
+        manager.enable(&id()).unwrap();
+    }
+    let before = record_state(&manager);
+    let grants_before = manager.store().grants(&id()).unwrap();
+
+    let new = env.bundle("0.2.0", &with_network(), BundleClass::Migration);
+    assert_eq!(only(seed(&mut manager, &new)), Seeded::Updated);
+    let stored = record(&manager).unwrap();
+    assert_eq!(stored.active().unwrap().version.to_string(), "0.2.0");
+    assert_eq!(stored.source, InstallSource::Bundled);
+    assert_eq!(record_state(&manager), before);
+    let grants_after = manager.store().grants(&id()).unwrap();
+    assert_eq!(
+        grants_after
+            .iter()
+            .map(|g| (&g.key, g.status))
+            .collect::<Vec<_>>(),
+        grants_before
+            .iter()
+            .map(|g| (&g.key, g.status))
+            .collect::<Vec<_>>()
+    );
+    // And it loads: its files are the pinned ones.
+    assert_eq!(only(seed(&mut manager, &new)), Seeded::Current);
+}
+
+/// Seeding never installs a `migration`-class plugin nobody installed,
+/// and never touches one the user disabled or removed.
+#[test]
+fn seeding_never_installs_or_revives_a_migration_plugin() {
+    let env = Env::new();
+    let old = env.bundle("0.1.0", &notifications(), BundleClass::Migration);
+    let mut manager = env.open();
+    assert!(matches!(
+        only(seed(&mut manager, &old)),
+        Seeded::Skipped(why) if why.contains("installed by its migration or by the user only")
+    ));
+    assert!(record(&manager).is_none());
+
+    install_by_user(&mut manager, &old, &id()).unwrap();
+    if super::super::execution_supported() {
+        assert_eq!(record_state(&manager), PluginState::Enabled);
+        manager.disable_by_user(&id()).unwrap();
+        let new = env.bundle("0.2.0", &notifications(), BundleClass::Migration);
+        assert!(matches!(only(seed(&mut manager, &new)), Seeded::Skipped(_)));
+        let stored = record(&manager).unwrap();
+        assert_eq!(stored.active().unwrap().version.to_string(), "0.1.0");
+        assert_eq!(record_state(&manager), PluginState::Disabled);
+        manager
+            .uninstall_by_user(&id(), Retention::default())
+            .unwrap();
+        assert!(matches!(only(seed(&mut manager, &new)), Seeded::Skipped(_)));
+        assert!(record(&manager).is_none());
+    }
 }

@@ -631,29 +631,29 @@ mod tests {
         serde_json::to_vec_pretty(&manifest).unwrap()
     }
 
-    /// The manifest of a reviewed version whose release is not locked yet
-    /// (`publisher/reviewed/<id>-<version>/`), byte for byte its source's.
-    fn reviewed_source(id: &str, version: &str) -> Option<&'static str> {
-        match (id, version) {
-            ("deckpilot.projects", "0.2.0") => Some(include_str!(
-                "../publisher/reviewed/deckpilot.projects-0.2.0/manifest.json"
-            )),
-            _ => None,
-        }
-    }
-
-    /// The source a policy entry was reviewed against: a version not yet
-    /// released, as kept for the review, else the contract of the bundled
-    /// release at that version.
+    /// The source a policy entry was reviewed against: the contract of the
+    /// bundled release at that version. Projects 0.1.1, bundled before
+    /// 0.2.0, is the 0.2.0 contract without the two variables of the
+    /// plugin API 1.12 host sources (all 0.2.0 added).
     fn reviewed_manifest(plugin: &ReviewedPlugin) -> Vec<u8> {
         let version = plugin.version.to_string();
-        reviewed_source(plugin.id.as_str(), &version).map_or_else(
-            || {
-                let name = plugin.id.as_str().strip_prefix("deckpilot.").unwrap();
-                at_version(name, &version)
-            },
-            |text| text.as_bytes().to_vec(),
-        )
+        let name = plugin.id.as_str().strip_prefix("deckpilot.").unwrap();
+        if (name, version.as_str()) != ("projects", "0.1.1") {
+            return at_version(name, &version);
+        }
+        let mut manifest: Value = serde_json::from_slice(&at_version(name, &version)).unwrap();
+        manifest["contributes"]["variables"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|v| {
+                !matches!(
+                    v["source"].as_str(),
+                    Some("host:project.repositories" | "host:project.repository")
+                )
+            });
+        manifest["engines"]["pluginApi"] = "^1.9".into();
+        manifest["engines"]["deckpilot"] = ">=0.10.0 <1.0.0".into();
+        serde_json::to_vec_pretty(&manifest).unwrap()
     }
 
     fn approved() -> PrivilegedPolicy {
@@ -863,49 +863,6 @@ mod tests {
             )
             .unwrap_or_else(|e| panic!("{}: {e}", plugin.id));
             assert!(matches!(found, Privileged::Reviewed { .. }));
-        }
-    }
-
-    /// The reviewed files of Projects 0.2.0 are its bundled release's but
-    /// for the additions of plugin API 1.12: the same LICENSE and icon, and
-    /// every text of the bundled locales unchanged.
-    #[test]
-    fn the_reviewed_projects_0_2_0_keeps_the_bundled_release_s_files() {
-        macro_rules! pair {
-            ($file:literal) => {
-                (
-                    include_bytes!(concat!(
-                        "../publisher/reviewed/deckpilot.projects-0.2.0/",
-                        $file
-                    ))
-                    .as_slice(),
-                    include_bytes!(concat!(
-                        "../../../plugins/first-party/contracts/deckpilot.projects/",
-                        $file
-                    ))
-                    .as_slice(),
-                )
-            };
-        }
-        fn contains(new: &Value, old: &Value) -> bool {
-            match (new, old) {
-                (Value::Object(n), Value::Object(o)) => o
-                    .iter()
-                    .all(|(k, v)| n.get(k).is_some_and(|nv| contains(nv, v))),
-                _ => new == old,
-            }
-        }
-        for (new, old) in [pair!("LICENSE"), pair!("assets/icon-128.png")] {
-            assert_eq!(new, old);
-        }
-        for (new, old) in [pair!("locales/en.json"), pair!("locales/pl.json")] {
-            let new: Value = serde_json::from_slice(new).unwrap();
-            let old: Value = serde_json::from_slice(old).unwrap();
-            assert!(
-                contains(&new, &old),
-                "a text of the bundled release changed"
-            );
-            assert_ne!(new, old, "0.2.0 names its new variables");
         }
     }
 

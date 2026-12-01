@@ -308,21 +308,21 @@ them), and a structured type only with a host source. A `^1.9` manifest
 without them validates exactly as before. The agent's `PLUGIN_API` is
 1.12 (raised once the host side, its compatibility tests and the reviewed
 policy entry were complete; an agent of 1.11 reports a `^1.12` version
-`incompatible`). The bundled Projects stays 0.1.1 (`^1.9`, unaffected)
-until 0.2.0 is released and bundled. The host side: the agent's host sources build the values
+`incompatible`). DeckPilot bundles Projects 0.2.0, its signed release
+from `knittingcode/deckpilot-plugins` (`plugins/first-party/artifacts.json`;
+the contract `plugins/first-party/contracts/deckpilot.projects/` is its
+files); an installed 0.1.1 is updated to it at the next start as every
+bundled copy is (its grants kept; 0.2.0 declares no new permission). The
+host side: the agent's host sources build the values
 (`apps/agent/src/plugins/variables.rs`), and
-`apps/agent/tests/plugins_projects_repositories.rs` runs Projects 0.2.0 as
-reviewed (its files in
-`crates/deckpilot-plugin-registry/publisher/reviewed/deckpilot.projects-0.2.0/`
-over the released module, which 0.2.0 does not change) at 1.12, and,
-through the test-only `DECKPILOT_TEST_PLUGIN_API` (feature `test-hooks`,
-never in a release build), checks that an agent of 1.11 never installs it: seeding,
-bundled updates, migrations, restores and the user's install all refuse a
-bundled copy that needs a plugin API the agent does not provide (before,
-seeding installed such a copy, which then stayed disabled). The reviewed
-privileged policy lists Projects 0.2.0 next to the bundled 0.1.1 (one
-entry per reviewed version), with the two host sources as its only new
-constructs.
+`apps/agent/tests/plugins_projects_repositories.rs` runs the released 0.2.0
+at 1.12 and, through the test-only `DECKPILOT_TEST_PLUGIN_API` (feature
+`test-hooks`, never in a release build), checks that an agent of 1.11 never
+installs it: seeding, bundled updates, migrations, restores and the user's
+install all refuse a bundled copy that needs a plugin API the agent does
+not provide. The reviewed privileged policy lists Projects 0.2.0 next to
+0.1.1 (one entry per reviewed version), with the two host sources as its
+only new constructs.
 Scalar references, templates and stored `{{ … }}` texts resolve exactly as
 before; text of 7 to 9 segments under a module or plugin root, which was not
 a reference, now parses as a member reference and resolves as unknown. No
