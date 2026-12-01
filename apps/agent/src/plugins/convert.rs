@@ -105,7 +105,14 @@ pub fn permissions(manifest: &Manifest, stored: &[StoredGrant]) -> Vec<ipc::Plug
                 Some(g) if g.status == GrantStatus::Granted && g.scope.covers(scope) => {
                     ipc::PermissionStatus::Granted
                 }
-                Some(g) if g.status == GrantStatus::Revoked => ipc::PermissionStatus::Revoked,
+                // A widened scope a bundled update left for the user's
+                // approval was never granted: not granted, not revoked.
+                Some(g)
+                    if g.status == GrantStatus::Revoked
+                        && g.decided_by != deckpilot_plugin_store::WIDENING_PENDING =>
+                {
+                    ipc::PermissionStatus::Revoked
+                }
                 _ => ipc::PermissionStatus::NotGranted,
             };
             permission(manifest, key, scope, status)
@@ -133,9 +140,20 @@ pub fn unavailable(record: &PluginRecord) -> Option<String> {
 pub fn unavailable_with(record: &PluginRecord, stored: &[StoredGrant]) -> Option<String> {
     unavailable(record).or_else(|| {
         let manifest = &record.active()?.manifest;
+        // A widening sub-grant held back (left for the user's approval by a
+        // bundled update, or revoked by the user) does not stop the plugin:
+        // it runs with the narrower grant, and the broker refuses what
+        // needs the wider one.
         permissions(manifest, stored)
             .into_iter()
-            .find(|p| !p.optional && p.status != ipc::PermissionStatus::Granted)
+            .find(|p| {
+                !p.optional
+                    && p.status != ipc::PermissionStatus::Granted
+                    && !p
+                        .key
+                        .parse::<GrantKey>()
+                        .is_ok_and(|key| deckpilot_plugin_store::is_withheld_widening(stored, &key))
+            })
             .map(|p| format!("the permission `{}` is not granted", p.key))
     })
 }

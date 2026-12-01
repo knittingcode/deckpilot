@@ -320,15 +320,15 @@ them), and a structured type only with a host source. A `^1.9` manifest
 without them validates exactly as before. The agent's `PLUGIN_API` is
 1.12 (raised once the host side, its compatibility tests and the reviewed
 policy entry were complete; an agent of 1.11 reports a `^1.12` version
-`incompatible`). DeckPilot bundles Projects 0.2.0, its signed release
-from `knittingcode/deckpilot-plugins` (`plugins/first-party/artifacts.json`;
-the contract `plugins/first-party/contracts/deckpilot.projects/` is its
-files); an installed 0.1.1 is updated to it at the next start as every
-bundled copy is (its grants kept; 0.2.0 declares no new permission). The
+`incompatible`). DeckPilot 0.17.0 bundles Projects 0.2.0, its signed
+release from `knittingcode/deckpilot-plugins`; an installed 0.1.1 is
+updated to it at the next start as every bundled copy is (its grants kept;
+0.2.0 declares no new permission). Later builds bundle 0.3.0 (plugin API
+1.13, below). The
 host side: the agent's host sources build the values
 (`apps/agent/src/plugins/variables.rs`), and
-`apps/agent/tests/plugins_projects_repositories.rs` runs the released 0.2.0
-at 1.12 and, through the test-only `DECKPILOT_TEST_PLUGIN_API` (feature
+`apps/agent/tests/plugins_projects_repositories.rs` runs the bundled
+release and, through the test-only `DECKPILOT_TEST_PLUGIN_API` (feature
 `test-hooks`, never in a release build), checks that an agent of 1.11 never
 installs it: seeding, bundled updates, migrations, restores and the user's
 install all refuse a bundled copy that needs a plugin API the agent does
@@ -361,12 +361,43 @@ and the IDE's kind only. The agent's `PLUGIN_API` is 1.13, so a `^1.13`
 plugin installs; an agent of 1.12 reports it `incompatible`. The plugin
 API levels are raised one at a time: the Scripts plugin's constructs,
 defined at 1.13 until then, move unchanged to 1.14 next to connections,
-and 1.14 is not provided. `apps/agent/tests/projects_acceptance.rs` runs
-the owner's PLG/FRG/Shared scenario through the real agent and host with
-a test fixture standing in for Projects 0.3.0 (released and bundled
-separately). The reviewed privileged policy lists Projects 0.3.0 next to
-0.1.1 and 0.2.0; its only change is `resources` with `open`. No IPC
-protocol, database, document or export change.
+and 1.14 is not provided. DeckPilot bundles Projects 0.3.0, its signed
+release from `knittingcode/deckpilot-plugins`
+(`plugins/first-party/artifacts.json`; the contract
+`plugins/first-party/contracts/deckpilot.projects/` is its files), still
+of class `migration`. On a fresh computer nothing installs it: the catalog
+lists it as available and the user installs it. When the data already
+uses projects, its migration installs the bundled copy disabled, waiting
+for the user's consent to its high-tier permissions; it is never enabled
+without that consent. Its new action `open-repository` calls
+`repository.open`; its only change in permissions widens `resources`
+with `open` (high tier). An installed 0.2.0 follows the app at the next
+start: 0.3.0 is active with exactly the grants given before (nothing
+granted by the update), enabled if it was enabled and off if the user
+turned it off; its switching actions, the Projects view and its variables
+keep working, and `resources:open` is listed as not granted until the
+user allows it, which grants exactly that permission; until then
+`open-repository` is refused `not-permitted` by the broker. The plugin
+store applies a bundled update without consent only when it declares
+what the active version declares or, besides, only widens a permission
+the user granted (an explicitly listed sub-grant, today only
+`resources:open` of a granted `resources`; never a key split on `:`;
+`apply_bundled_update_unchanged`), for bundled copies
+following the app only, never a downgrade, a marketplace or a sideloaded
+copy, with the signature and file checks unchanged; the widened scope gets
+a not-granted row (`bundled-update:widening-pending`, reported as not
+granted) that lets the copy run without it. Revoking such a sub-grant
+later works the same way: the plugin keeps running with the narrower
+grant, and only what needs the revoked scope is refused. A new kind of permission, a new required permission, a
+changed scope or a widening of a permission the user did not grant stays
+staged for the user's approval. `apps/agent/tests/projects_acceptance.rs` runs the
+owner's PLG/FRG/Shared scenario through the real agent and host, with the
+bundled 0.3.0 (open, next and previous, a restart, its view and variables
+off and on again) and with a test fixture for the refusals
+(`plugins/first-party/test-fixtures/projects-open`). The reviewed
+privileged policy lists Projects 0.3.0 next to 0.1.1 and 0.2.0; its only
+change is `resources` with `open`. No IPC protocol, database, document or
+export change.
 
 IPC protocol 23 (0.17.0): interactive terminal sessions
 (capability `terminal`, [terminal.md](terminal.md); macOS and Linux only

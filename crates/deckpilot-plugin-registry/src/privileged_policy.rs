@@ -632,34 +632,63 @@ mod tests {
     }
 
     /// The source a policy entry was reviewed against: the contract of the
-    /// bundled release at that version. Projects 0.1.1, bundled before
-    /// 0.2.0, is the 0.2.0 contract without the two variables of the
-    /// plugin API 1.12 host sources (all 0.2.0 added).
+    /// bundled release at that version. Projects 0.1.1 and 0.2.0, bundled
+    /// before 0.3.0, are the 0.3.0 contract without what each later
+    /// version added ([`projects_as_of`]).
     fn reviewed_manifest(plugin: &ReviewedPlugin) -> Vec<u8> {
         let version = plugin.version.to_string();
         let name = plugin.id.as_str().strip_prefix("deckpilot.").unwrap();
-        if (name, version.as_str()) == ("projects", "0.3.0") {
-            // Reviewed before its release: its files but the module, from
-            // the plugin repository, in `publisher/reviewed/`.
-            return include_bytes!("../publisher/reviewed/deckpilot.projects-0.3.0/manifest.json")
-                .to_vec();
-        }
-        if (name, version.as_str()) != ("projects", "0.1.1") {
+        if name != "projects" {
             return at_version(name, &version);
         }
         let mut manifest: Value = serde_json::from_slice(&at_version(name, &version)).unwrap();
-        manifest["contributes"]["variables"]
-            .as_array_mut()
-            .unwrap()
-            .retain(|v| {
-                !matches!(
-                    v["source"].as_str(),
-                    Some("host:project.repositories" | "host:project.repository")
-                )
-            });
-        manifest["engines"]["pluginApi"] = "^1.9".into();
-        manifest["engines"]["deckpilot"] = ">=0.10.0 <1.0.0".into();
+        projects_as_of(&mut manifest, &version);
         serde_json::to_vec_pretty(&manifest).unwrap()
+    }
+
+    /// The Projects manifest of an earlier reviewed version, from the contract
+    /// of the bundled 0.3.0: 0.2.0 had neither `open-repository` (plugin API
+    /// 1.13) nor its error codes, and `resources` without `open`; 0.1.1 had
+    /// neither variable of plugin API 1.12's host sources either.
+    fn projects_as_of(manifest: &mut Value, version: &str) {
+        if !matches!(version, "0.1.1" | "0.2.0") {
+            return;
+        }
+        if let Some(actions) = manifest["contributes"]["actions"].as_array_mut() {
+            actions.retain(|a| a["id"] != "open-repository");
+        }
+        if let Some(codes) = manifest["contributes"]["errorCodes"].as_object_mut() {
+            for code in [
+                "ide-not-found",
+                "invalid-path",
+                "not-found",
+                "repository-not-in-project",
+                "repository-unbound",
+            ] {
+                codes.remove(code);
+            }
+        }
+        if let Some(permissions) = manifest["permissions"].as_array_mut() {
+            for permission in permissions.iter_mut().filter(|p| p["kind"] == "resources") {
+                if let Some(resources) = permission.as_object_mut() {
+                    resources.remove("open");
+                    resources.insert("justification".into(), "t:permissions.resources".into());
+                }
+            }
+        }
+        manifest["engines"]["pluginApi"] = "^1.12".into();
+        if version == "0.1.1" {
+            if let Some(variables) = manifest["contributes"]["variables"].as_array_mut() {
+                variables.retain(|v| {
+                    !matches!(
+                        v["source"].as_str(),
+                        Some("host:project.repositories" | "host:project.repository")
+                    )
+                });
+            }
+            manifest["engines"]["pluginApi"] = "^1.9".into();
+            manifest["engines"]["deckpilot"] = ">=0.10.0 <1.0.0".into();
+        }
     }
 
     fn approved() -> PrivilegedPolicy {

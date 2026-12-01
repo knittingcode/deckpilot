@@ -375,11 +375,14 @@ pub(super) fn refresh(
             let low = diff.added.iter().all(|g| g.tier == Tier::Low)
                 && diff.broadened.iter().all(|b| b.tier == Tier::Low);
             if !low {
-                // Unless the new version declares exactly what the active
-                // one declares: the "escalation" is then only what still
-                // waits for the user's consent (a copy the migration
-                // engine installed), and the update applies without
-                // granting anything.
+                // Unless the new version declares what the active one
+                // declares, or only widens a permission the user granted
+                // (`resources` gaining `open`): the "escalation" is then
+                // only what still waits for the user's consent (a copy the
+                // migration engine installed) or the widened scope, and the
+                // update applies without granting anything. The copy keeps
+                // running with the grants it had; the widened scope waits
+                // for the user, and the broker refuses what needs it.
                 return match manager.apply_bundled_update_unchanged(&pin.id) {
                     Ok(Some(_)) => Seeded::Updated,
                     Ok(None) => Seeded::UpdateAwaitingConsent,

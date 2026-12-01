@@ -1,11 +1,11 @@
 //! Plugin API 1.12 in the host (`docs/variables.md` §2.8,
 //! `docs/compatibility.md` "Plugin API 1.12") with the released Projects
-//! 0.2.0 bundled as the release bundles it (its typed repository variables
+//! bundled as the release bundles it (its typed repository variables
 //! `current.repositories` and `current.repository`, of the host sources
 //! `host:project.repositories` and `host:project.repository`), through the
 //! real agent and the real sandboxed host.
 //!
-//! The agent provides plugin API 1.12; the refusal by an agent of 1.11 is
+//! The agent provides plugin API 1.13; the refusal by an agent of 1.11 is
 //! run with the test-only `DECKPILOT_TEST_PLUGIN_API` (feature
 //! `test-hooks`):
 //!
@@ -15,8 +15,8 @@
 //!   member by member for the context's project, the default repository by
 //!   decision OD-3; a folder reaches the app's preview but never a key
 //!   title; a whole map previews as `structured`, never as text;
-//! * `an_agent_of_1_11_refuses_the_released_0_2_0`: at 1.11 the same copy
-//!   is not seeded (`^1.12` is incompatible) and the legacy
+//! * `an_agent_of_1_11_refuses_the_released_copy`: at 1.11 the same copy
+//!   is not seeded (`^1.13` is incompatible) and the legacy
 //!   spellings resolve as unavailable, as the documentation says.
 #![cfg(feature = "plugins")]
 
@@ -104,7 +104,12 @@ async fn the_repository_variables_resolve_through_the_plugin_at_1_12() {
     let f = fixture("plugins-projects-repositories", None);
     let agent = f.env.start().await;
     let summary = agent.seeded().await;
-    assert_eq!(summary.version, "0.2.0", "{}", agent.log());
+    assert_eq!(
+        summary.version,
+        support::official::locked_version(PROJECTS.id),
+        "{}",
+        agent.log()
+    );
     agent.enable().await;
     assert_eq!(agent.summary().await.unwrap().state, PluginState::Enabled);
 
@@ -193,14 +198,14 @@ async fn the_repository_variables_resolve_through_the_plugin_at_1_12() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_agent_of_1_11_refuses_the_released_0_2_0() {
+async fn an_agent_of_1_11_refuses_the_released_copy() {
     let f = fixture("plugins-projects-repositories-1-11", Some("1.11"));
     let agent = f.env.start().await;
     // Seeding refused it: nothing installed.
     let deadline = std::time::Instant::now() + first_party::SETTLE;
     while !agent
         .log()
-        .contains("needs plugin API ^1.12; this DeckPilot provides 1.11")
+        .contains("needs plugin API ^1.13; this DeckPilot provides 1.11")
     {
         assert!(std::time::Instant::now() < deadline, "{}", agent.log());
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;

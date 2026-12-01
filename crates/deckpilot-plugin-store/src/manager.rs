@@ -1133,10 +1133,15 @@ impl PluginManager {
     /// Activates the staged update of a plugin installed **from the
     /// application's bundle** when the staged version declares exactly the
     /// permissions of the active one (keys, scopes and optional ones,
-    /// declared against declared, not against what is granted). Nothing is
-    /// granted: the stored grants carry over, intersected with what the new
-    /// version declares, and a permission still waiting for the user's
-    /// consent keeps waiting for it.
+    /// declared against declared, not against what is granted), or the
+    /// same but for **widened scopes** ([`crate::grants::widenings`]):
+    /// sub-grants of a
+    /// declared permission the user granted (`resources` gaining `open`).
+    /// Nothing is granted: the stored grants carry over, intersected with
+    /// what the new version declares, a permission still waiting for the
+    /// user's consent keeps waiting for it, and each widened scope gets a
+    /// not-granted row ([`crate::grants::WIDENING_PENDING`]) that lets the
+    /// plugin run without it until the user grants it.
     ///
     /// [`update`](Self::update) compares an update with the *granted*
     /// permissions, so a bundled copy installed by the migration engine and
@@ -1154,7 +1159,9 @@ impl PluginManager {
         let (Some(active), Some(staged)) = (plugin.active(), plugin.staged()) else {
             return Ok(None);
         };
-        if active.grants() != staged.grants() {
+        if crate::grants::widenings(&active.grants(), &staged.grants(), &self.store.grants(id)?)
+            .is_none()
+        {
             return Ok(None);
         }
         let staged = staged.clone();
@@ -1172,20 +1179,24 @@ impl PluginManager {
             let plugin =
                 store::load_plugin(tx, id)?.ok_or_else(|| StoreError::NotInstalled(id.clone()))?;
             // The same checks again, inside the transaction.
-            let unchanged = plugin.source == InstallSource::Bundled
-                && plugin.staged().is_some_and(|s| s.version == staged.version)
-                && plugin
-                    .active()
-                    .is_some_and(|a| a.grants() == staged.grants());
-            if !unchanged {
+            let stored = store::load_grants(tx, id)?;
+            let widened = match (plugin.active(), plugin.staged()) {
+                (Some(active), Some(s))
+                    if plugin.source == InstallSource::Bundled && s.version == staged.version =>
+                {
+                    crate::grants::widenings(&active.grants(), &staged.grants(), &stored)
+                }
+                _ => None,
+            };
+            let Some(widened) = widened else {
                 return Ok(None);
-            }
+            };
             let candidate = staged.grants();
-            let diff = PermissionDiff::compute(&store::load_grants(tx, id)?, &candidate);
+            let diff = PermissionDiff::compute(&stored, &candidate);
             let ungranted = diff
                 .escalations()
                 .into_iter()
-                .any(|key| !candidate.is_optional(&key));
+                .any(|key| !candidate.is_optional(&key) && !widened.contains(&key));
             if ungranted && plugin.state == PluginState::Enabled {
                 return Ok(None);
             }
@@ -1199,15 +1210,22 @@ impl PluginManager {
                 &diff,
                 &candidate,
             )?;
+            // Each widened scope: not granted, left for the user.
+            let version = staged.version.to_string();
+            record_pending_widenings(tx, ctx, id, &version, &widened, &candidate)?;
             ctx.audit(
                 tx,
                 id,
                 event(
-                    Some(&staged.version.to_string()),
+                    Some(&version),
                     "update",
                     None,
                     "applied",
-                    Some("bundled update with the same declared permissions; nothing granted"),
+                    Some(if widened.is_empty() {
+                        "bundled update with the same declared permissions; nothing granted"
+                    } else {
+                        "bundled update widening granted permissions; nothing granted"
+                    }),
                 ),
             )?;
             Ok(Some(retired))
@@ -2217,11 +2235,56 @@ fn activate(
     switch_versions(tx, ctx, id, prior, version)
 }
 
+/// A not-granted row for each widened scope of a bundled update
+/// ([`crate::grants::widenings`]), marked [`crate::grants::WIDENING_PENDING`], and its audit
+/// record: nothing is granted.
+fn record_pending_widenings(
+    tx: &Connection,
+    ctx: Ctx,
+    id: &PluginId,
+    version: &str,
+    widened: &[GrantKey],
+    candidate: &GrantSet,
+) -> Result<()> {
+    for key in widened {
+        let scope = candidate
+            .get(key)
+            .cloned()
+            .ok_or_else(|| unknown(id, key))?;
+        store::upsert_grant(
+            tx,
+            id,
+            &StoredGrant {
+                key: key.clone(),
+                scope,
+                status: GrantStatus::Revoked,
+                source: GrantSource::Update,
+                decided_by: crate::grants::WIDENING_PENDING.to_owned(),
+                decided_at: ctx.now,
+                granted_for_version: version.to_owned(),
+            },
+        )?;
+        ctx.audit(
+            tx,
+            id,
+            event(
+                Some(version),
+                "grant",
+                Some(key),
+                "pending",
+                Some("widened by a bundled update; waits for the user's consent"),
+            ),
+        )?;
+    }
+    Ok(())
+}
+
 /// [`activate`] for a bundled update that declares exactly what the
-/// active version declares ([`PluginManager::apply_bundled_update_unchanged`]):
-/// no consent, so nothing is granted; covered, narrowed and removed keys
-/// are written as for any update, and a permission that is not granted
-/// stays so (the plugin keeps waiting for the user's consent).
+/// active version declares, or only widens a granted permission
+/// ([`PluginManager::apply_bundled_update_unchanged`]): no consent, so
+/// nothing is granted; covered, narrowed and removed keys are written as
+/// for any update, and a permission that is not granted stays so (the
+/// plugin keeps waiting for the user's consent).
 fn activate_without_consent(
     tx: &Connection,
     ctx: Ctx,

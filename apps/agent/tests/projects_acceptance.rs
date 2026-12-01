@@ -6,12 +6,12 @@
 //! with its own folder on this computer (paths with spaces and non-ASCII
 //! letters), a remote typed by hand and, for some, its own IDE.
 //!
-//! Projects 0.3.0, which opens repositories, is not released yet; the test
-//! fixture `plugins/first-party/test-fixtures/projects-open` stands in for
-//! it, bundled as `deckpilot.projects` (the project context provider):
-//! `open-repository` calls `repository.open`, `cycle` and `current` the
-//! project context. The full plugin-in-the-loop version runs once Projects
-//! 0.3.0 is released and bundled.
+//! Most of it runs twice over: with the test fixture
+//! `plugins/first-party/test-fixtures/projects-open`, bundled as
+//! `deckpilot.projects` (the project context provider), whose manifest the
+//! refusal tests change (no `resources.open`, `^1.12`) and whose
+//! `open-repository` passes `projectId` and `path` through; and with the
+//! released Projects 0.3.0 as the release bundles it (below).
 //!
 //! No IDE is ever started: the IDEs are fake executables in the test's
 //! folder, and every program the agent would start goes to a file
@@ -29,6 +29,23 @@
 //! * `a_plugin_without_resources_open_is_refused` and
 //!   `a_manifest_below_1_13_cannot_open_a_repository`: refused with
 //!   `not-permitted`, nothing launched.
+//!
+//! With the released Projects 0.3.0, bundled as the release bundles it
+//! (`migration` class: never enabled without the user's consent):
+//!
+//! * `the_released_plugin_opens_plg_frg_and_shared`: its own
+//!   `open-repository` key opens PLG's www in `PhpStorm` and FRG's in VS
+//!   Code, each with its own project's folder; Shared has no www
+//!   (`repository-not-in-project`, naming Shared); its `next` and
+//!   `previous` keys wrap; the active project survives a restart;
+//! * `the_released_plugin_s_view_and_variables_follow_its_state`: while it
+//!   is off, the Projects view is not listed and its project variables do
+//!   not resolve, and every project stays; turned on again, both are back;
+//! * `an_update_from_0_2_0_keeps_projects_working`: 0.2.0 enabled, then the
+//!   app update bundles 0.3.0: it follows at the next start, enabled with
+//!   exactly the grants given before; `next` works, `open-repository` is
+//!   refused (`not-permitted`) and opens nothing until the user allows
+//!   `resources:open`, then it opens.
 #![cfg(feature = "plugins")]
 
 #[path = "support/first_party.rs"]
@@ -539,4 +556,339 @@ async fn a_manifest_below_1_13_cannot_open_a_repository() {
         "not-permitted",
     );
     assert_eq!(env.launched(), Vec::new());
+}
+
+// ------------------------------------------- the released Projects 0.3.0
+
+/// The scenario with the released Projects bundled as the release bundles
+/// it (`migration` class).
+fn released(name: &str) -> (Env, Scenario) {
+    let root = support::TempDir::new(&format!("{name}-root"));
+    let scenario = scenario(root.path());
+    let env = Env::new(
+        name,
+        first_party::PROJECTS,
+        BundleClass::Migration,
+        Some((&scenario.profile, Some(scenario.plg))),
+        Some(&scenario.machine),
+    );
+    // The scenario's folders live as long as the test.
+    std::mem::forget(root);
+    (env, scenario)
+}
+
+/// The plugin enabled with the user's consent to every permission it
+/// declares (`resources:open` among them). Data that already uses projects
+/// makes its migration eligible, which installs the bundled copy waiting
+/// for that consent (never enabled without it); otherwise the user
+/// installs it from the catalog.
+async fn install_and_consent(agent: &first_party::Agent) {
+    let released = support::official::locked_version(first_party::PROJECTS.id);
+    match agent.summary().await {
+        Some(summary) => {
+            assert_ne!(summary.state, PluginState::Enabled, "not without consent");
+            assert_eq!(summary.version, released);
+        }
+        None => match agent
+            .ok(Request::InstallBundledPlugin {
+                plugin: first_party::PROJECTS.id.into(),
+            })
+            .await
+        {
+            Response::Plugin { plugin } => assert_eq!(plugin.summary.version, released),
+            other => panic!("unexpected {other:?}"),
+        },
+    }
+    let consent = agent.enable().await;
+    assert!(consent.iter().any(|k| k == "resources:open"), "{consent:?}");
+}
+
+/// One press of a key bound to the plugin's `next` or `previous`: the
+/// project it switched to. A press refused as throttled (2 switches a
+/// second) switched nothing and is pressed again.
+async fn press(agent: &first_party::Agent, action: &str) -> String {
+    let deadline = std::time::Instant::now() + first_party::SETTLE;
+    loop {
+        let outcome = agent.invoke(action, &json!({})).await;
+        if outcome.code.as_deref() == Some("throttled") && std::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            continue;
+        }
+        assert!(outcome.ok, "{outcome:?}\n{}", agent.log());
+        return outcome.data["projectKey"].clone();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_released_plugin_opens_plg_frg_and_shared() {
+    let (env, s) = released("projects-acceptance-released");
+    let agent = env.start().await;
+    install_and_consent(&agent).await;
+
+    ok(
+        &open(&agent, json!({"repository": "www"})).await,
+        "PLG",
+        "www",
+        "phpstorm",
+    );
+    let mut expected = vec![(
+        s.phpstorm.display().to_string(),
+        vec![s.folders["PLG/www"].display().to_string()],
+    )];
+    assert_eq!(env.launched(), expected);
+
+    assert_eq!(press(&agent, "next").await, "FRG");
+    ok(
+        &open(&agent, json!({"repository": "www"})).await,
+        "FRG",
+        "www",
+        "vscode",
+    );
+    expected.push((
+        s.vscode.display().to_string(),
+        vec![
+            "--new-window".into(),
+            s.folders["FRG/www"].display().to_string(),
+        ],
+    ));
+    assert_eq!(env.launched(), expected);
+
+    assert_eq!(press(&agent, "next").await, "Shared");
+    let outcome = open(&agent, json!({"repository": "www"})).await;
+    refused(&outcome, "repository-not-in-project");
+    assert!(outcome.message.contains("Shared"), "{outcome:?}");
+    assert_eq!(env.launched(), expected, "nothing opened");
+
+    // Next wraps to PLG; previous goes back the other way.
+    assert_eq!(press(&agent, "next").await, "PLG");
+    assert_eq!(press(&agent, "previous").await, "Shared");
+    assert_eq!(press(&agent, "previous").await, "FRG");
+    assert_eq!(active(&agent).await, Some(s.frg));
+
+    // The active project survives a restart of the agent.
+    agent.stop().await;
+    let agent = env.start().await;
+    agent.wait_state(PluginState::Enabled).await;
+    assert_eq!(active(&agent).await, Some(s.frg));
+    ok(
+        &open(&agent, json!({"repository": "www"})).await,
+        "FRG",
+        "www",
+        "vscode",
+    );
+    assert_eq!(env.launched().len(), 3);
+    agent.stop().await;
+}
+
+const VARIABLES: [&str; 2] = [
+    "plugins.deckpilot.projects.current.key",
+    "plugins.deckpilot.projects.current.name",
+];
+
+fn resolved(statuses: &[deckpilot_core::variables::ReferenceStatus]) -> Vec<Option<String>> {
+    use deckpilot_core::variables::{ReferenceStatus, VariableValue};
+    statuses
+        .iter()
+        .map(|status| match status {
+            ReferenceStatus::Resolved {
+                value: VariableValue::String(text),
+                ..
+            } => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn views(summary: &deckpilot_ipc::plugins::PluginSummary) -> Vec<String> {
+    summary
+        .navigation
+        .iter()
+        .map(|entry| entry.view.kind.clone())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_released_plugin_s_view_and_variables_follow_its_state() {
+    let (env, s) = released("projects-acceptance-released-off");
+    let agent = env.start().await;
+    install_and_consent(&agent).await;
+    let profile = s.profile.id;
+
+    // On: the Projects view is listed, the variables are the active
+    // project's.
+    let summary = agent.wait_state(PluginState::Enabled).await;
+    assert_eq!(views(&summary), ["projects"]);
+    let on = [Some("PLG".to_owned()), Some("PLG".to_owned())];
+    assert_eq!(resolved(&agent.preview(profile, &VARIABLES).await), on);
+
+    // Off: neither, and switching is unavailable.
+    agent.disable().await;
+    let summary = agent.summary().await.unwrap();
+    assert_eq!(views(&summary), Vec::<String>::new(), "{summary:?}");
+    assert_eq!(
+        resolved(&agent.preview(profile, &VARIABLES).await),
+        [None, None]
+    );
+    assert!(
+        agent
+            .request(Request::CycleProject {
+                direction: CycleDirection::Next,
+            })
+            .await
+            .is_err()
+    );
+    agent.stop().await;
+
+    // Every project is kept while it is off.
+    {
+        let store = support::open_store(&env.paths, &env.key);
+        let stored = store.load_profile(profile).unwrap().unwrap();
+        assert_eq!(stored.projects, s.profile.projects);
+        assert_eq!(store.active_project(profile).unwrap(), Some(s.plg));
+    }
+
+    // On again: the view and the variables are back, and it opens.
+    let agent = env.start().await;
+    agent.enable().await;
+    let summary = agent.wait_state(PluginState::Enabled).await;
+    assert_eq!(views(&summary), ["projects"]);
+    assert_eq!(resolved(&agent.preview(profile, &VARIABLES).await), on);
+    ok(
+        &open(&agent, json!({"repository": "www"})).await,
+        "PLG",
+        "www",
+        "phpstorm",
+    );
+    agent.stop().await;
+}
+
+/// Projects 0.2.0, as v0.17.0 bundled it, from the contract of the bundled
+/// 0.3.0: without `open-repository` and its error codes, `resources`
+/// without `open`.
+fn as_0_2_0(manifest: &mut Value) {
+    manifest["version"] = "0.2.0".into();
+    manifest["engines"]["pluginApi"] = "^1.12".into();
+    if let Some(actions) = manifest["contributes"]["actions"].as_array_mut() {
+        actions.retain(|a| a["id"] != "open-repository");
+    }
+    if let Some(codes) = manifest["contributes"]["errorCodes"].as_object_mut() {
+        for code in [
+            "ide-not-found",
+            "invalid-path",
+            "not-found",
+            "repository-not-in-project",
+            "repository-unbound",
+        ] {
+            codes.remove(code);
+        }
+    }
+    if let Some(permissions) = manifest["permissions"].as_array_mut() {
+        for permission in permissions.iter_mut().filter(|p| p["kind"] == "resources") {
+            if let Some(resources) = permission.as_object_mut() {
+                resources.remove("open");
+                resources.insert("justification".into(), "t:permissions.resources".into());
+            }
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_update_from_0_2_0_keeps_projects_working() {
+    let (env, s) = released("projects-acceptance-update");
+    env.restage(BundleClass::Migration, &|_, manifest| as_0_2_0(manifest));
+    let agent = env.start().await;
+    if agent.summary().await.is_none() {
+        agent
+            .ok(Request::InstallBundledPlugin {
+                plugin: first_party::PROJECTS.id.into(),
+            })
+            .await;
+    }
+    let consent = agent.enable().await;
+    assert!(
+        !consent.iter().any(|k| k == "resources:open"),
+        "{consent:?}"
+    );
+    assert_eq!(agent.details().await.summary.version, "0.2.0");
+    agent.stop().await;
+
+    // The app update bundles 0.3.0.
+    env.restage(BundleClass::Migration, &|_, _| {});
+    let agent = env.start().await;
+    let released = support::official::locked_version(first_party::PROJECTS.id);
+    let deadline = std::time::Instant::now() + first_party::SETTLE;
+    let details = loop {
+        let details = agent.details().await;
+        if details.summary.version == released {
+            break details;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{details:?}\n{}",
+            agent.log()
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    };
+    assert_eq!(
+        details.summary.state,
+        PluginState::Enabled,
+        "{}",
+        agent.log()
+    );
+    let pending: Vec<&str> = details
+        .permissions
+        .iter()
+        .filter(|p| p.status != deckpilot_ipc::plugins::PermissionStatus::Granted)
+        .map(|p| p.key.as_str())
+        .collect();
+    assert_eq!(pending, ["resources:open"], "nothing new granted");
+    assert!(
+        details
+            .permissions
+            .iter()
+            .filter(|p| p.key == "resources:open")
+            .all(|p| p.status == deckpilot_ipc::plugins::PermissionStatus::NotGranted),
+        "pending, not revoked: {:?}",
+        details.permissions
+    );
+
+    // Once its project context is up again (the plugin's own variable
+    // resolves), switching works; opening waits for the user.
+    let deadline = std::time::Instant::now() + first_party::SETTLE;
+    while resolved(&agent.preview(s.profile.id, &VARIABLES[..1]).await) != [Some("PLG".to_owned())]
+    {
+        assert!(std::time::Instant::now() < deadline, "{}", agent.log());
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(press(&agent, "next").await, "FRG");
+    refused(
+        &open(&agent, json!({"repository": "www"})).await,
+        "not-permitted",
+    );
+    assert_eq!(env.launched(), Vec::new(), "nothing opened");
+
+    // Allowed: it opens.
+    agent
+        .ok(Request::GrantPluginPermissions {
+            plugin: first_party::PROJECTS.id.into(),
+            permissions: vec!["resources:open".into()],
+        })
+        .await;
+    ok(
+        &open(&agent, json!({"repository": "www"})).await,
+        "FRG",
+        "www",
+        "vscode",
+    );
+    assert_eq!(
+        env.launched(),
+        [(
+            s.vscode.display().to_string(),
+            vec![
+                "--new-window".to_owned(),
+                s.folders["FRG/www"].display().to_string(),
+            ],
+        )]
+    );
+    agent.stop().await;
 }

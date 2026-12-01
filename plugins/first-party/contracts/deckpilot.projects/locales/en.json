@@ -7,7 +7,8 @@
     "projectContext": "Reads your profile's projects and switches the active project when you press a project key. Other actions then work on the project you chose.",
     "resources": "Looks up a project's resources on this computer, with the folder or file they are bound to, for the resource actions.",
     "profile": "Reads the active project and the project an action names.",
-    "hostViews": "Shows DeckPilot's own Projects screen, the active project in the status bar and its dashboard card."
+    "hostViews": "Shows DeckPilot's own Projects screen, the active project in the status bar and its dashboard card.",
+    "resourcesOpen": "Looks up a project's resources on this computer, with the folder or file they are bound to, for the resource actions, and opens a repository of a project in its IDE when you start Open repository."
   },
   "category": "Projects",
   "actions": {
@@ -46,6 +47,10 @@
     "active": {
       "name": "Get active project",
       "description": "Reports the active project of the profile."
+    },
+    "open-repository": {
+      "name": "Open repository",
+      "description": "Opens a repository of the current project, or of the project you choose, in its IDE, by the repository's key in that project."
     }
   },
   "params": {
@@ -60,6 +65,14 @@
     "resource": {
       "label": "Resource",
       "description": "The resource name in the project, for example repository or docs."
+    },
+    "repository": {
+      "label": "Repository",
+      "description": "The repository's key in the project, for example www. The same key in another project is that project's repository."
+    },
+    "repositoryId": {
+      "label": "Repository id",
+      "description": "Instead of a key: the repository's id, which stays the same when its key changes."
     }
   },
   "outputs": {
@@ -70,7 +83,11 @@
     "resource": "Resource name",
     "resourceKey": "Resource key",
     "kind": "Resource kind",
-    "value": "Value on this computer"
+    "value": "Value on this computer",
+    "repositoryId": "Repository id",
+    "repositoryKey": "Repository key",
+    "repositoryName": "Repository name",
+    "ide": "IDE"
   },
   "settings": {
     "wrapAround": {
@@ -108,7 +125,12 @@
     "at-last-project": "Already at the last project.",
     "at-first-project": "Already at the first project.",
     "project-not-in-profile": "The project does not belong to the active profile.",
-    "projects-off": "No project context is available."
+    "projects-off": "No project context is available.",
+    "repository-not-in-project": "The repository is not configured for this project.",
+    "repository-unbound": "The repository has no folder on this computer.",
+    "not-found": "The repository's folder is missing.",
+    "invalid-path": "The repository's folder or working directory is not valid.",
+    "ide-not-found": "The repository's IDE is not installed."
   },
   "messages": {
     "only-project": "{{key}} is the only project",
@@ -119,6 +141,15 @@
     "no-active-project": "no project is active",
     "not-in-profile": "the project does not belong to the active profile",
     "no-resource": "no resource configured",
-    "resolved": "{{key}} {{role}}: {{value}}"
+    "resolved": "{{key}} {{role}}: {{value}}",
+    "opened": "{{project}}: opened {{repository}}",
+    "no-repository": "name one repository: its key or its id",
+    "not-a-repository": "{{repository}} is not a repository key or id",
+    "not-configured": "{{repository}} is not configured for {{project}}",
+    "unbound": "{{repository}} has no folder on this computer",
+    "folder-missing": "the folder of {{repository}} is missing",
+    "invalid-configuration": "the folder or working directory of {{repository}} is not valid",
+    "ide-missing": "the IDE of {{repository}} is not installed",
+    "cannot-open": "this DeckPilot cannot open repositories"
   }
 }

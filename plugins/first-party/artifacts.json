@@ -52,10 +52,10 @@
     },
     {
       "id": "deckpilot.projects",
-      "version": "0.2.0",
-      "url": "https://github.com/knittingcode/deckpilot-plugins/releases/download/deckpilot.projects--v0.2.0/deckpilot.projects-0.2.0.dpplugin",
-      "sha256": "2a4270ef4ba81d873b4efd096ce68ea85e7f074b99ff304a916c501111bd7108",
-      "size": 111084,
+      "version": "0.3.0",
+      "url": "https://github.com/knittingcode/deckpilot-plugins/releases/download/deckpilot.projects--v0.3.0/deckpilot.projects-0.3.0.dpplugin",
+      "sha256": "decb40e20262359dc935798394fe01c8aee21da4f8039ac6fd52a46ad2271066",
+      "size": 120343,
       "keyIds": ["BDCDC80985EB60B5", "8C3C4E42700FA702"]
     },
     {
