@@ -126,7 +126,22 @@ fn fake_ide(path: &Path) -> PathBuf {
         use std::os::unix::fs::PermissionsExt as _;
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-    path.canonicalize().unwrap()
+    plain(path.canonicalize().unwrap())
+}
+
+/// `path` as a person picks it: on Windows `canonicalize` answers a
+/// verbatim `\\?\C:\…` path, which the IDE settings refuse (`:` after
+/// the drive) and no file picker returns, so the prefix is dropped.
+fn plain(path: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let text = path.display().to_string();
+        let drive = |rest: &&str| rest.as_bytes().get(1) == Some(&b':');
+        if let Some(rest) = text.strip_prefix(r"\\?\").filter(drive) {
+            return PathBuf::from(rest);
+        }
+    }
+    path
 }
 
 struct Scenario {
@@ -157,7 +172,7 @@ fn scenario(root: &Path) -> Scenario {
         if let Some(label) = bound {
             let folder = base.join(project).join(name);
             std::fs::create_dir_all(folder.join("public")).unwrap();
-            let folder = folder.canonicalize().unwrap();
+            let folder = plain(folder.canonicalize().unwrap());
             machine.set_binding(MachineResourceBinding {
                 key: ResourceKey::new(&resource).unwrap(),
                 kind: ResourceKind::Directory,
