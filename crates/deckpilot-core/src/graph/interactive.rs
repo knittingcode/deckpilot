@@ -24,7 +24,8 @@
 //! | Question, number | `number` | `answer` (whole number) | `out` |
 //! | Question, date/time | `dateTime` | `answer` (`YYYY-MM-DD`, `HH:MM` or `YYYY-MM-DDTHH:MM`, local) | `out` |
 //! | Question, optional or hidden | `skip` | `skipped` (`true`) | `skipped` when connected, else `out` (`false` for yes/no) |
-//! | Checklist | `checklist` (checked keys) | per shown item `true`/`false`, `checked`, `total` | `out` (`overdue` fires once when its deadline passes) |
+//! | Checklist | `checklist` (checked keys) | per shown item `true`/`false`, `checked`, `total` | `out` |
+//! | Checklist past its deadline | `timedOut` (sent by the caller at `due_at`) | the ticks so far, `checked`, `total`, `overdue` (`true`) | `overdue` (the branch ends when it is not connected) |
 //! | Wait | `continue` | — | `out` |
 //! | Wait for User | `continue` | — | `out` |
 //! | Dynamic Choice | `choice` (values) | `value`, `label`, `description`, `group`, `meta_<k>`; several: `values`, `count` | `out` (`empty`, `error` before asking) |
@@ -477,6 +478,7 @@ pub fn interactive_outputs(kind: &NodeKind) -> Vec<OutputSpec> {
             outputs
         }
         NodeKind::Command(_) => super::command::command_outputs(),
+        NodeKind::Terminal(_) => super::command::terminal_outputs(),
         NodeKind::BuildUrl(_) => vec![
             OutputSpec::new("url", "URL", ValueKind::Url),
             OutputSpec::new("errorCode", "Error code", ValueKind::Text).optional(),
@@ -504,6 +506,9 @@ pub fn interactive_outputs(kind: &NodeKind) -> Vec<OutputSpec> {
                 OutputSpec::new("checked", "Items ticked", ValueKind::Integer),
                 OutputSpec::new("total", "Items shown", ValueKind::Integer),
             ];
+            if checklist.deadline_minutes.is_some() {
+                outputs.push(OutputSpec::new("overdue", "Overdue", ValueKind::Boolean).optional());
+            }
             outputs.extend(checklist.items.iter().map(|item| {
                 let output = OutputSpec::new(&item.key, &item.label, ValueKind::Boolean);
                 // A conditional item may not be shown, and has no output then.
@@ -560,6 +565,15 @@ pub enum InteractionKind {
         items: Vec<PendingItem>,
         completion: Completion,
         auto_continue: bool,
+        /// Minutes after it was asked until it is overdue (graph format
+        /// 2); `None`: no deadline.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        deadline_minutes: Option<u32>,
+        /// When it is overdue, in milliseconds since the Unix epoch; set
+        /// by the caller when the run suspends, which then answers
+        /// [`Answer::TimedOut`] at that time.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        due_at: Option<u64>,
     },
     #[serde(rename_all = "camelCase")]
     Wait {
@@ -629,6 +643,12 @@ pub enum InteractionKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         due_at: Option<u64>,
     },
+    /// Interactive Terminal: a terminal session of the agent runs
+    /// `program` (never its arguments here); the run continues when the
+    /// session ends (`sessionEnded`, from the agent) or the user continues
+    /// (`continue`).
+    #[serde(rename_all = "camelCase")]
+    TerminalSession { session: u64, program: String },
 }
 
 impl InteractionKind {
@@ -644,7 +664,8 @@ impl InteractionKind {
             | Self::ConfirmAction { .. }
             | Self::Failure { .. }
             | Self::Interrupted { .. }
-            | Self::Event { .. } => true,
+            | Self::Event { .. }
+            | Self::TerminalSession { .. } => true,
         }
     }
 }
@@ -707,8 +728,15 @@ pub enum Answer {
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         fields: BTreeMap<String, String>,
     },
-    /// A Wait for Event's time is over (delivered by the agent).
+    /// A Wait for Event's time is over, or a checklist's deadline passed
+    /// (delivered by the agent).
     TimedOut,
+    /// An Interactive Terminal's session ended with `exit_code`
+    /// (delivered by the agent, never a user).
+    #[serde(rename_all = "camelCase")]
+    SessionEnded {
+        exit_code: i32,
+    },
 }
 
 /// What an accepted answer does: the node's outputs and the port it takes.
@@ -954,6 +982,30 @@ impl Interaction {
                 outputs.insert("timedOut".into(), "false".into());
                 Ok(accepted(outputs, Port::Out, "the event arrived"))
             }
+            // The deadline passed before the checklist was complete: it
+            // ends through `overdue` with the ticks so far.
+            (
+                InteractionKind::Checklist {
+                    items,
+                    deadline_minutes: Some(_),
+                    ..
+                },
+                Answer::TimedOut,
+            ) => {
+                let mut outputs: BTreeMap<String, String> = items
+                    .iter()
+                    .map(|item| (item.key.clone(), item.checked.to_string()))
+                    .collect();
+                let ticked = items.iter().filter(|i| i.checked).count();
+                outputs.insert("checked".into(), ticked.to_string());
+                outputs.insert("total".into(), items.len().to_string());
+                outputs.insert("overdue".into(), "true".into());
+                Ok(accepted(
+                    outputs,
+                    Port::Overdue,
+                    &format!("overdue: {ticked} of {} items done", items.len()),
+                ))
+            }
             (InteractionKind::Event { .. }, Answer::TimedOut) => Ok(accepted(
                 single("timedOut", "true".into()),
                 Port::Timeout,
@@ -993,6 +1045,21 @@ impl Interaction {
                     &format!("{ticked} of {} items done", items.len()),
                 ))
             }
+            (InteractionKind::TerminalSession { .. }, Answer::SessionEnded { exit_code }) => {
+                Ok(accepted(
+                    BTreeMap::from([
+                        ("exitCode".to_owned(), exit_code.to_string()),
+                        ("ended".to_owned(), "true".to_owned()),
+                    ]),
+                    Port::Out,
+                    "the terminal session ended",
+                ))
+            }
+            (InteractionKind::TerminalSession { .. }, Answer::Continue) => Ok(accepted(
+                single("ended", "false".into()),
+                Port::Out,
+                "continued",
+            )),
             (InteractionKind::Wait { .. }, Answer::Continue) => {
                 Ok(accepted(BTreeMap::new(), Port::Out, "waited"))
             }

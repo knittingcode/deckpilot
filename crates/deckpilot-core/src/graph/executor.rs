@@ -942,6 +942,9 @@ impl Executor<'_> {
                     items,
                     completion: checklist.completion,
                     auto_continue: checklist.auto_continue,
+                    deadline_minutes: checklist.deadline_minutes,
+                    // The caller sets it when the run suspends.
+                    due_at: None,
                 }
             }
             NodeKind::DynamicChoice(choice) => {
@@ -1213,7 +1216,7 @@ impl Executor<'_> {
         let command = self
             .graph
             .node(&id)
-            .is_some_and(|n| matches!(n.kind, NodeKind::Command(_)));
+            .is_some_and(|n| matches!(n.kind, NodeKind::Command(_) | NodeKind::Terminal(_)));
         if outcome.report.status == NodeStatus::Succeeded
             || (command && !outcome.report.output.is_empty())
         {
@@ -1226,7 +1229,10 @@ impl Executor<'_> {
         let is_action = self.graph.node(&id).is_some_and(|n| {
             matches!(
                 n.kind,
-                NodeKind::Action { .. } | NodeKind::Call { .. } | NodeKind::Command(_)
+                NodeKind::Action { .. }
+                    | NodeKind::Call { .. }
+                    | NodeKind::Command(_)
+                    | NodeKind::Terminal(_)
             )
         });
         if is_action {
@@ -1418,7 +1424,14 @@ impl Executor<'_> {
                 command,
                 &self.sources(outputs, &resolution),
                 started_ms,
-                go,
+                (go, false),
+            ),
+            NodeKind::Terminal(command) => self.run_command(
+                id,
+                command,
+                &self.sources(outputs, &resolution),
+                started_ms,
+                (go, true),
             ),
             NodeKind::BuildUrl(build) => {
                 self.build_url_node(id, build, &self.sources(outputs, &resolution), started_ms)
@@ -2406,9 +2419,12 @@ impl Executor<'_> {
     fn node_effect(&self, id: &NodeId) -> super::ActionEffect {
         use super::ActionEffect;
         match self.graph.node(id).map(|n| &n.kind) {
-            Some(NodeKind::Command(_) | NodeKind::Call { .. } | NodeKind::Loop { .. }) => {
-                ActionEffect::Modifies
-            }
+            Some(
+                NodeKind::Command(_)
+                | NodeKind::Terminal(_)
+                | NodeKind::Call { .. }
+                | NodeKind::Loop { .. },
+            ) => ActionEffect::Modifies,
             Some(NodeKind::Action { action, .. }) => self
                 .profile
                 .action(*action)
@@ -2661,13 +2677,16 @@ impl Executor<'_> {
                     .into(),
             )));
         };
-        let variable = matches!(
-            choice.options.source,
-            super::decision::ChoiceSource::Variable { .. }
+        // The flag admits only private data a program or service returned
+        // (a command's output, a response body); a secret (a sensitive
+        // answer, variable, input, called workflow's or plugin's output)
+        // is never shown, whatever the node allows.
+        let private_data = matches!(
+            &choice.options.source,
+            super::decision::ChoiceSource::Output { reference }
+                if super::private_data_output(self.graph, self.profile, self.registry, reference)
         );
-        // A sensitive variable is a secret: never shown, whatever the node
-        // allows; the flag admits sensitive node outputs only.
-        if sensitive && (variable || !choice.shows_sensitive_source) {
+        if sensitive && !(private_data && choice.shows_sensitive_source) {
             let mut outcome = fail(
                 "choice-sensitive-source",
                 "the options come from a value kept out of history; the node does not allow showing it"
@@ -2763,6 +2782,16 @@ impl Executor<'_> {
                     }],
                 )))
             }
+            // The terminal session ended: its exit code decides like a
+            // command's; the user continuing goes on through `out`.
+            (InteractionKind::TerminalSession { .. }, Answer::SessionEnded { exit_code }) => {
+                self.session_ended(id, *exit_code, accepted.outputs, started_ms)?
+            }
+            (InteractionKind::TerminalSession { .. }, _) => {
+                let mut report = done(id, started_ms, "continued while the session ran");
+                report.output = accepted.outputs;
+                Continued::Done(Box::new(finished(report, vec![Port::Out])))
+            }
             (InteractionKind::Interrupted { .. }, _) => {
                 let mut report = done(id, started_ms, "marked as done after an interruption");
                 report.output = accepted.outputs;
@@ -2772,10 +2801,42 @@ impl Executor<'_> {
         })
     }
 
+    /// An Interactive Terminal's session ended: its exit code decides
+    /// like a command's.
+    fn session_ended(
+        &self,
+        id: &NodeId,
+        exit_code: i32,
+        outputs: BTreeMap<String, String>,
+        started_ms: u64,
+    ) -> Option<Continued> {
+        let Some(NodeKind::Terminal(command)) = self.graph.node(id).map(|n| &n.kind) else {
+            return None;
+        };
+        if command.accepts(exit_code) {
+            let mut report = done(id, started_ms, &format!("exited with {exit_code}"));
+            report.output = outputs;
+            return Some(Continued::Done(Box::new(finished(report, vec![Port::Out]))));
+        }
+        let mut outcome = self.coded_failure(
+            id,
+            started_ms,
+            (
+                "command-exit",
+                format!("the program exited with {exit_code}"),
+            ),
+            command.policy.on_error,
+        );
+        outcome.report.output.extend(outputs);
+        Some(Continued::Done(Box::new(outcome)))
+    }
+
     /// A Run Command node (design D7): the argv from its mapping, checked
     /// for what can be told here, then run by the runner, which applies
     /// this computer's policy (commands allowed, allow-list, consent,
-    /// denied classes, audit).
+    /// denied classes, audit). With `terminal` (an Interactive Terminal
+    /// node) the runner starts it as a terminal session instead and the
+    /// run waits until the session ends or the user continues.
     #[allow(clippy::too_many_lines)] // The checks in the order they apply.
     fn run_command(
         &self,
@@ -2783,7 +2844,7 @@ impl Executor<'_> {
         command: &super::command::CommandNode,
         sources: &Sources<'_>,
         started_ms: u64,
-        go: Go,
+        (go, terminal): (Go, bool),
     ) -> Outcome {
         use super::command::{
             CommandOutcome, CommandRequest, MAX_COMMAND_ITEM_CHARS, MAX_COMMAND_ITEMS,
@@ -2900,10 +2961,17 @@ impl Executor<'_> {
             return outcome;
         }
         let Some(runner) = self.services.commands else {
-            return fail(
-                "command-unavailable",
-                "commands run only in the DeckPilot agent".into(),
-            );
+            return if terminal {
+                fail(
+                    crate::terminal::codes::UNAVAILABLE,
+                    "terminal sessions run only in the DeckPilot agent".into(),
+                )
+            } else {
+                fail(
+                    "command-unavailable",
+                    "commands run only in the DeckPilot agent".into(),
+                )
+            };
         };
         let request = CommandRequest {
             workflow: self.workflow,
@@ -2917,7 +2985,24 @@ impl Executor<'_> {
             interpolated: reads,
             consented: go.consented,
         };
-        match runner.run(&request, self.cancel) {
+        let outcome = if terminal {
+            runner.start_session(&request, self.cancel)
+        } else {
+            runner.run(&request, self.cancel)
+        };
+        match outcome {
+            CommandOutcome::SessionStarted { session } if terminal => paused(
+                id,
+                started_ms,
+                InteractionKind::TerminalSession {
+                    session,
+                    program: program.clone(),
+                },
+            ),
+            CommandOutcome::SessionStarted { .. } => fail(
+                "command-failed",
+                "the runner started a session for a command".into(),
+            ),
             CommandOutcome::Finished {
                 exit_code,
                 stdout,

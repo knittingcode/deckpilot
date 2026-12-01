@@ -339,6 +339,7 @@ url, states, test_mode}.rs`, `executor.rs`; reference example
 | `buildUrl` | builds a web address from a base and encoded parts | `out`, `error` | `url`; on `error`: `errorCode` |
 | `waitEvent` | waits for an event of `source` matching `match` | `out`, `timeout` | `eventId`, `source`, the matched fields, `timedOut` |
 | `transition` | moves the run's business state | `out`, `error` | `state`, `previous`; on `error`: `errorCode` |
+| `terminal` | Interactive Terminal: starts the program in a terminal session the user works in and waits until it ends or the user continues | `out`, `error` | `exitCode` (when it ended), `ended`; on `error`: `errorCode` |
 | `wait` without `minutes` | Wait for User: until the user continues | `out` | — |
 | `stop` with `outcome: failed` | ends the run as failed with `message` | — | — |
 
@@ -351,8 +352,11 @@ Extensions: questions take `required: false` (the user may skip; output
 linear-time `regex` crate, at most 256 characters, matching the whole
 answer) and a number `step`; checklists take `itemsFrom` (items read from
 data like a Dynamic Choice's options, never from a sensitive value) and
-`deadlineMinutes` (validated and stored; the `overdue` port is
-reserved for the agent's deadline handling); actions take `confirm`
+`deadlineMinutes` (the waiting checklist carries `deadlineMinutes` and
+the `dueAt` its caller sets; at that time the caller answers `timedOut`
+and the checklist ends through `overdue` with the ticks so far, its
+outputs plus `overdue` = `true`; the branch ends when `overdue` is not
+connected); actions take `confirm`
 (`{prompt}`: the run asks before the action runs, showing its name;
 declined → `error` when connected, else the branch ends) and
 `policy.onError: ask` (see *Failures* below); conditions take `compare`
@@ -378,14 +382,28 @@ surrounding spaces, label 500, description 2000. Every problem is a code:
 `choice-duplicate-value`, `choice-source-too-large`, `choice-too-many`,
 `choice-invalid-value`; no options → `empty` (or `choice-empty` when it is
 not connected). Nothing partial is offered, and **nothing is chosen for
-the user**: one option still asks. A sensitive node output as the
-source (a command's `stdout`, a response body) is refused unless the node
-says `showsSensitiveSource: true` (decision 4, `choice-sensitive-source`);
-a sensitive variable (a secret) is refused whatever the node says. With
-the flag the options' `label`, `description`, `group` and `meta_*`
-outputs are sensitive (out of history and events, never shown again);
-the chosen `value` (one line, at most 256 characters) is the user's pick
-and stays usable, for example in a Build URL.
+the user**: one option still asks. Sensitive values are of two kinds
+(`OutputSpec::sensitivity`): **private data** a program or service
+returned — a Run Command node's or the Run Command action's `stdout` and
+`stderr`, an HTTP request's `body` and extracted `value` — and
+**secrets**: everything else that is sensitive (a sensitive answer, run
+variable, workflow input or shared variable, a called workflow's output,
+a secret reference, any output a plugin declares sensitive; plugins
+cannot declare private data). Private data as the source is refused
+unless the node says `showsSensitiveSource: true` (decision 4,
+`choice-sensitive-source`); a secret is refused whatever the node says,
+so it can never become an option. With the flag the options' `label`,
+`description`, `group` and `meta_*` outputs are sensitive (out of history
+and events, never shown again); the chosen `value` (one line, at most 256
+characters) is the user's pick and stays usable, for example in a Build
+URL.
+
+*Residual risk:* the engine cannot tell what a program prints. A command
+that prints a secret into the field mapped to `value` (a token in the
+task list's `key`) makes it an option and, once chosen, an ordinary
+value that later nodes may use and history may keep. Map `value` only
+to fields that are identifiers, and do not set `showsSensitiveSource` for
+a program that may print secrets.
 Option texts are plain one-line text; the resolved options live only in
 the paused run (encrypted database), never in history.
 
@@ -419,6 +437,20 @@ reference (`interpolated`), so the runner refuses a shell with it. Exit
 codes outside `acceptExitCodes` fail the node (`command-exit`; the
 outputs stay readable on the error path); `timeout` when it ran out of
 time.
+
+**Interactive Terminal** (`terminal`) takes the same `command`,
+`workingDirectory`, `acceptExitCodes`, `confirm` and `policy` as Run
+Command, under the same rules (no shell with interpolated arguments, no
+line breaks, no secrets or sensitive values, never retried by itself);
+`timeoutSeconds` and `maxOutputKib` do not apply (the user ends the
+session). The agent's runner starts it with `CommandRunner::start_session`
+through the terminal's gates (sessions allowed, allow-list, denied
+classes, consent, audit; refused where sessions are not supported) and
+the run waits with a **Terminal session** interaction (`session`,
+`program`). When the session ends the agent answers `sessionEnded`
+(`exitCode`): an accepted code continues through `out`, another fails the
+node (`command-exit`). The user may also continue while it runs
+(`ended` = `false`, no `exitCode`). A test run mocks or skips it.
 
 **Build URL** takes `base` (a variable such as
 `{{ projects.current.jira_base_url }}` or a literal; `https`, or `http`

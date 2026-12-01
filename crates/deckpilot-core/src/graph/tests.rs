@@ -205,6 +205,7 @@ impl Fixture {
                             kind: ValueKind::Text,
                             always: true,
                             sensitive: false,
+                            sensitivity: crate::graph::Sensitivity::Secret,
                         }],
                         retry_safe: true,
                         idempotent: true,

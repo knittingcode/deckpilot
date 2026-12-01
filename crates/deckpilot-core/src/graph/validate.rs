@@ -546,6 +546,7 @@ impl<'a> Checker<'a> {
             | NodeKind::Checklist(_)
             | NodeKind::DynamicChoice(_)
             | NodeKind::Command(_)
+            | NodeKind::Terminal(_)
             | NodeKind::BuildUrl(_)
             | NodeKind::WaitEvent { .. }
             | NodeKind::Transition { .. } => found(
@@ -754,6 +755,7 @@ impl<'a> Checker<'a> {
             | NodeKind::Checklist(_)
             | NodeKind::DynamicChoice(_)
             | NodeKind::Command(_)
+            | NodeKind::Terminal(_)
             | NodeKind::BuildUrl(_)
             | NodeKind::WaitEvent { .. }
             | NodeKind::Transition { .. } => super::interactive_outputs(&source.kind)
@@ -1131,6 +1133,15 @@ impl<'a> Checker<'a> {
                 NodeKind::Condition { predicate } => self.predicate(id, predicate),
                 NodeKind::DynamicChoice(choice) => self.dynamic_choice(id, choice),
                 NodeKind::Command(command) => self.command_node(id, command),
+                NodeKind::Terminal(command) => {
+                    self.command_node(id, command);
+                    if command.timeout_seconds.is_some() || command.max_output_kib.is_some() {
+                        self.issues.push(GraphIssue::error(
+                            Some(id),
+                            "a terminal session has no timeout or output limit: the user ends it",
+                        ));
+                    }
+                }
                 NodeKind::BuildUrl(build) => self.build_url(id, build),
                 NodeKind::WaitEvent {
                     source,
@@ -1705,17 +1716,20 @@ impl<'a> Checker<'a> {
         self.prompt_text(id, "the question", &choice.prompt, true);
         self.prompt_text(id, "the description", &choice.description, false);
         let sensitive = self.dynamic_source(id, &choice.options);
-        let variable = matches!(
-            choice.options.source,
-            super::decision::ChoiceSource::Variable { .. }
+        let private_data = matches!(
+            &choice.options.source,
+            super::decision::ChoiceSource::Output { reference }
+                if super::private_data_output(self.graph, self.profile, self.registry, reference)
         );
-        if sensitive && variable {
-            // A sensitive variable is a secret: never shown, whatever the
-            // node allows (the flag admits sensitive node outputs only).
+        if sensitive && !private_data {
+            // A secret (a sensitive answer, variable, input, called
+            // workflow's or plugin's output) is never shown, whatever the
+            // node allows: the flag admits only private data a program or
+            // service returned (a command's output, a response body).
             self.issues.push(GraphIssue::coded(
                 Some(id),
                 "choice-sensitive-source",
-                "the options come from a sensitive variable, which is never shown",
+                "the options come from a secret (a sensitive answer, variable, input or output), which is never shown",
             ));
         } else if sensitive && !choice.shows_sensitive_source {
             self.issues.push(GraphIssue::coded(

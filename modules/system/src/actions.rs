@@ -921,8 +921,8 @@ impl RunCommand {
                     icon: Some("terminal".into()),
                     outputs: vec![
                         OutputSpec::new("exitCode", "Exit code", ValueKind::Integer),
-                        OutputSpec::new("stdout", "Output", ValueKind::Text).sensitive(),
-                        OutputSpec::new("stderr", "Error output", ValueKind::Text).sensitive(),
+                        OutputSpec::new("stdout", "Output", ValueKind::Text).private_data(),
+                        OutputSpec::new("stderr", "Error output", ValueKind::Text).private_data(),
                         OutputSpec::new("outputTruncated", "Output truncated", ValueKind::Boolean),
                         OutputSpec::new("durationMs", "Duration (ms)", ValueKind::Integer),
                     ],

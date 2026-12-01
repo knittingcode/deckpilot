@@ -346,6 +346,7 @@ pub(crate) fn output(key: &str, label: &str) -> OutputSpec {
         kind: ValueKind::Text,
         always: false,
         sensitive: false,
+        sensitivity: deckpilot_core::graph::Sensitivity::Secret,
     }
 }
 

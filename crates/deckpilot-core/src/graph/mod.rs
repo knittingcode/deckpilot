@@ -541,6 +541,12 @@ pub enum NodeKind {
     /// Runs a program with arguments and captures its output (graph
     /// version 2, [`command`]).
     Command(command::CommandNode),
+    /// Interactive Terminal (graph version 2): starts the program in a
+    /// terminal session the user works in, and waits until the session
+    /// ends or the user continues. The same command rules as
+    /// [`NodeKind::Command`]; `timeoutSeconds` and `maxOutputKib` do not
+    /// apply (the user ends the session).
+    Terminal(command::CommandNode),
     /// Builds a web address from a base and encoded parts (graph version
     /// 2, [`url`]).
     BuildUrl(url::BuildUrl),
@@ -575,6 +581,7 @@ impl NodeKind {
             Self::Action { .. }
             | Self::Call { .. }
             | Self::Command(_)
+            | Self::Terminal(_)
             | Self::BuildUrl(_)
             | Self::Transition { .. } => vec![Port::Out, Port::Error],
             Self::Condition { .. } => vec![Port::True, Port::False],
@@ -619,7 +626,7 @@ impl NodeKind {
             Self::Action {
                 confirm, policy, ..
             } => confirm.is_some() || policy.on_error == OnError::Ask,
-            Self::Command(_) => true,
+            Self::Command(_) | Self::Terminal(_) => true,
             other => other.is_interactive(),
         }
     }
@@ -629,6 +636,7 @@ impl NodeKind {
         match self {
             Self::DynamicChoice(_)
             | Self::Command(_)
+            | Self::Terminal(_)
             | Self::BuildUrl(_)
             | Self::WaitEvent { .. }
             | Self::Transition { .. } => true,
@@ -671,6 +679,7 @@ impl NodeKind {
             Self::Wait { .. } => "wait",
             Self::DynamicChoice(_) => "dynamicChoice",
             Self::Command(_) => "command",
+            Self::Terminal(_) => "terminal",
             Self::BuildUrl(_) => "buildUrl",
             Self::WaitEvent { .. } => "waitEvent",
             Self::Transition { .. } => "transition",
@@ -832,6 +841,52 @@ pub struct OutputSpec {
     /// execution history and live run events leave it out.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sensitive: bool,
+    /// Why a sensitive output is sensitive. Only built-in nodes and
+    /// modules say [`Sensitivity::PrivateData`] (through
+    /// [`OutputSpec::private_data`]); it is not part of the stored or
+    /// exchanged form, so an output declared sensitive by a plugin is a
+    /// [`Sensitivity::Secret`].
+    #[serde(skip)]
+    pub sensitivity: Sensitivity,
+}
+
+/// Why a value is sensitive.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Sensitivity {
+    /// A secret (a password, a token, a sensitive answer or variable):
+    /// never shown, never declassified.
+    #[default]
+    Secret,
+    /// Data a program or a service returned (a command's output, a
+    /// response body): kept out of history, but a node may show values
+    /// read from it when it says so (a Dynamic Choice's
+    /// `showsSensitiveSource`).
+    PrivateData,
+}
+
+/// Whether `reference` names an output that is sensitive as private data
+/// only ([`Sensitivity::PrivateData`]: a Run Command's `stdout` or
+/// `stderr`, an HTTP response body), not a secret. Workflow inputs, run
+/// variables, called workflows' outputs and plugin outputs are never
+/// private data only.
+pub(crate) fn private_data_output(
+    graph: &WorkflowGraph,
+    profile: &crate::Profile,
+    registry: &crate::ActionRegistry,
+    reference: &Reference,
+) -> bool {
+    let key = reference.output.as_str();
+    let is_private = |spec: &OutputSpec| {
+        spec.key == key && spec.sensitive && spec.sensitivity == Sensitivity::PrivateData
+    };
+    match graph.node(&reference.node).map(|n| &n.kind) {
+        Some(NodeKind::Action { action, .. }) => profile
+            .action(*action)
+            .and_then(|instance| registry.definition(&instance.action_type))
+            .is_some_and(|d| d.node.outputs.iter().any(is_private)),
+        Some(NodeKind::Trigger | NodeKind::Call { .. }) | None => false,
+        Some(kind) => interactive_outputs(kind).iter().any(is_private),
+    }
 }
 
 impl OutputSpec {
@@ -843,6 +898,7 @@ impl OutputSpec {
             kind,
             always: true,
             sensitive: false,
+            sensitivity: Sensitivity::Secret,
         }
     }
 
@@ -856,10 +912,22 @@ impl OutputSpec {
     }
 
     /// Kept out of history and live events; see [`OutputSpec::sensitive`].
+    /// A secret unless [`OutputSpec::private_data`] says otherwise.
     #[must_use]
     pub fn sensitive(self) -> Self {
         Self {
             sensitive: true,
+            ..self
+        }
+    }
+
+    /// Sensitive as private data a program or service returned, not as a
+    /// secret ([`Sensitivity::PrivateData`]).
+    #[must_use]
+    pub fn private_data(self) -> Self {
+        Self {
+            sensitive: true,
+            sensitivity: Sensitivity::PrivateData,
             ..self
         }
     }

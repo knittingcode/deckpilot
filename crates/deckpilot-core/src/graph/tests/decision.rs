@@ -1576,3 +1576,335 @@ fn test_and_real_runs_never_continue_as_each_other() {
     assert_eq!(report.node(&n("sync")).unwrap().message, "skipped (test)");
     assert_eq!(runner.calls().len(), 0);
 }
+
+/// Review M2b: the flag admits only private data a program returned (a
+/// command's output); a secret (here a sensitive answer) is never a
+/// source of options, flag or not, so it can never become a `value`.
+#[test]
+fn a_sensitive_answer_is_never_a_source_of_options() {
+    let runner = Arc::new(ScriptedRunner::new(vec![]));
+    let mut f = decision_fixture(&runner);
+    let workflow = f.workflow(graph(
+        vec![
+            node("start", NodeKind::Trigger),
+            node(
+                "password",
+                question(
+                    "Password?",
+                    AnswerSpec::Text {
+                        min_length: 1,
+                        max_length: None,
+                        multiline: false,
+                        sensitive: true,
+                        pattern: None,
+                    },
+                ),
+            ),
+            // `showsSensitiveSource` is set.
+            node("task", task_choice("steps.password.output.answer")),
+        ],
+        vec![
+            edge("start", Port::Out, "password"),
+            edge("password", Port::Out, "task"),
+        ],
+    ));
+    let codes: Vec<String> = f
+        .issues(workflow)
+        .into_iter()
+        .filter_map(|i| i.code)
+        .collect();
+    assert!(
+        codes.contains(&"choice-sensitive-source".to_owned()),
+        "{codes:?}"
+    );
+    let refused = f.engine.execute_workflow_as(
+        &f.profile,
+        &MachineConfig::new(Os::current()),
+        &mut ActiveProjectContext::new(&f.profile),
+        workflow,
+        &BTreeMap::new(),
+        &Invocation::default(),
+        &CancellationToken::new(),
+        &|_| {},
+    );
+    assert!(refused.is_err(), "{refused:?}");
+
+    // A command's output is private data: admitted with the flag
+    // (scenario A), and its kind is known.
+    let reference = crate::graph::Reference {
+        node: n("list_tasks"),
+        output: "stdout".into(),
+    };
+    let scenario = after_meeting(&mut f);
+    let graph = f.profile.workflow(scenario).unwrap().graph.clone().unwrap();
+    assert!(crate::graph::private_data_output(
+        &graph,
+        &f.profile,
+        f.engine.registry(),
+        &reference
+    ));
+    let answer = crate::graph::Reference {
+        node: n("minutes"),
+        output: "answer".into(),
+    };
+    assert!(!crate::graph::private_data_output(
+        &graph,
+        &f.profile,
+        f.engine.registry(),
+        &answer
+    ));
+}
+
+/// A checklist with a deadline: the caller answers `timedOut` at
+/// `due_at` and the checklist ends through `overdue`, keeping the ticks
+/// so far; without a deadline `timedOut` does not fit.
+#[test]
+fn an_overdue_checklist_continues_through_overdue_with_its_ticks() {
+    use crate::graph::interactive::{Checklist, ChecklistItem, Completion};
+    for deadline in [Some(30), None] {
+        let runner = Arc::new(ScriptedRunner::new(vec![]));
+        let mut f = decision_fixture(&runner);
+        let item = |key: &str| ChecklistItem {
+            key: key.into(),
+            label: key.into(),
+            optional: false,
+            condition: None,
+        };
+        let mut edges = vec![
+            edge("start", Port::Out, "todo"),
+            edge("todo", Port::Out, "done"),
+        ];
+        let mut nodes = vec![node("done", NodeKind::stop())];
+        if deadline.is_some() {
+            edges.push(edge("todo", Port::Overdue, "late"));
+            nodes.push(node("late", NodeKind::stop()));
+        }
+        nodes.extend([
+            node("start", NodeKind::Trigger),
+            node(
+                "todo",
+                NodeKind::Checklist(Checklist {
+                    title: "After the meeting".into(),
+                    items: vec![item("notes"), item("jira")],
+                    completion: Completion::AllRequired,
+                    auto_continue: true,
+                    items_from: None,
+                    deadline_minutes: deadline,
+                }),
+            ),
+        ]);
+        let workflow = f.workflow(graph(nodes, edges));
+        let invocation = Invocation::default();
+        let mut snapshot = paused(&step(&f, workflow, None, &[], &invocation));
+        let waiting = snapshot.waiting.get_mut(&n("todo")).unwrap();
+        let InteractionKind::Checklist {
+            deadline_minutes, ..
+        } = &waiting.kind
+        else {
+            panic!("a checklist")
+        };
+        assert_eq!(*deadline_minutes, deadline);
+        waiting.set_checked("notes", true).unwrap();
+        if deadline.is_none() {
+            assert!(waiting.accept(&Answer::TimedOut).is_err());
+            continue;
+        }
+        let report = step(
+            &f,
+            workflow,
+            Some(&snapshot),
+            &[("todo", Answer::TimedOut)],
+            &invocation,
+        );
+        assert_eq!(report.status, RunStatus::Succeeded, "{:#?}", report.nodes);
+        assert_eq!(status(&report, "late"), NodeStatus::Succeeded);
+        assert_eq!(status(&report, "done"), NodeStatus::Skipped);
+        assert_eq!(output(&report, "todo", "overdue"), Some("true"));
+        assert_eq!(output(&report, "todo", "checked"), Some("1"));
+        assert_eq!(output(&report, "todo", "notes"), Some("true"));
+        assert_eq!(output(&report, "todo", "jira"), Some("false"));
+    }
+}
+
+/// `start → term (Interactive Terminal) → after`, `term.error → failed`.
+fn with_terminal(f: &mut Fixture, text: &str) -> WorkflowId {
+    let NodeKind::Command(terminal) = command(text) else {
+        unreachable!()
+    };
+    f.workflow(graph(
+        vec![
+            node("start", NodeKind::Trigger),
+            node("term", NodeKind::Terminal(terminal)),
+            node("after", NodeKind::stop()),
+            node("failed", NodeKind::stop()),
+        ],
+        vec![
+            edge("start", Port::Out, "term"),
+            edge("term", Port::Out, "after"),
+            edge("term", Port::Error, "failed"),
+        ],
+    ))
+}
+
+/// Interactive Terminal: the session starts through the runner's gates,
+/// the run waits until it ends (its exit code decides) or the user
+/// continues; consent, test mode and the command rules apply as for Run
+/// Command.
+#[test]
+fn an_interactive_terminal_waits_for_its_session() {
+    let started = || CommandOutcome::SessionStarted { session: 7 };
+    for (answer, port_node, exit_code) in [
+        (Answer::SessionEnded { exit_code: 0 }, "after", Some("0")),
+        (Answer::SessionEnded { exit_code: 2 }, "failed", Some("2")),
+        (Answer::Continue, "after", None),
+    ] {
+        let runner = Arc::new(ScriptedRunner::new(vec![started()]));
+        let mut f = decision_fixture(&runner);
+        let workflow = with_terminal(&mut f, "bonprix\nlogin\n--sso");
+        let invocation = Invocation::default();
+        let snapshot = paused(&step(&f, workflow, None, &[], &invocation));
+        let InteractionKind::TerminalSession { session, program } =
+            &snapshot.waiting[&n("term")].kind
+        else {
+            panic!("a terminal session")
+        };
+        assert_eq!((*session, program.as_str()), (7, "bonprix"));
+        assert_eq!(runner.calls()[0].args, ["login", "--sso"]);
+        let report = step(
+            &f,
+            workflow,
+            Some(&snapshot),
+            &[("term", answer.clone())],
+            &invocation,
+        );
+        assert_eq!(report.status, RunStatus::Succeeded, "{answer:?}");
+        assert_eq!(
+            status(&report, port_node),
+            NodeStatus::Succeeded,
+            "{answer:?}"
+        );
+        assert_eq!(output(&report, "term", "exitCode"), exit_code);
+        assert_eq!(
+            output(&report, "term", "ended"),
+            Some(if exit_code.is_some() { "true" } else { "false" })
+        );
+        assert_eq!(runner.calls().len(), 1, "never started again");
+    }
+
+    // Consent first, then the session.
+    let runner = Arc::new(ScriptedRunner::new(vec![
+        CommandOutcome::NeedsConsent {
+            executable: "/opt/bonprix/bin/bonprix".into(),
+            working_directory: None,
+        },
+        started(),
+    ]));
+    let mut f = decision_fixture(&runner);
+    let workflow = with_terminal(&mut f, "bonprix\nlogin");
+    let asked = paused(&step(&f, workflow, None, &[], &Invocation::default()));
+    let report = step(
+        &f,
+        workflow,
+        Some(&asked),
+        &[("term", Answer::Consent { allow: true })],
+        &Invocation::default(),
+    );
+    assert!(runner.calls()[1].consented);
+    assert!(matches!(
+        paused(&report).waiting[&n("term")].kind,
+        InteractionKind::TerminalSession { .. }
+    ));
+
+    // A test run starts no session.
+    let test = Invocation {
+        test: Some(TestMode::default()),
+        ..Invocation::default()
+    };
+    let report = step(&f, workflow, None, &[], &test);
+    assert_eq!(report.node(&n("term")).unwrap().message, "skipped (test)");
+    assert_eq!(runner.calls().len(), 2);
+}
+
+/// A runner without sessions, and the command rules of the node.
+#[test]
+fn an_interactive_terminal_follows_the_command_rules() {
+    struct NoSessions;
+    impl crate::graph::command::CommandRunner for NoSessions {
+        fn run(
+            &self,
+            _request: &crate::graph::command::CommandRequest,
+            _cancel: &CancellationToken,
+        ) -> CommandOutcome {
+            unreachable!("a terminal node never runs a command")
+        }
+    }
+    let runner = Arc::new(ScriptedRunner::new(vec![]));
+    let mut f = decision_fixture(&runner);
+    f.engine = std::mem::take(&mut f.engine).with_commands(Arc::new(NoSessions));
+    let workflow = with_terminal(&mut f, "bonprix\nlogin");
+    let report = step(&f, workflow, None, &[], &Invocation::default());
+    assert_eq!(
+        output(&report, "term", "errorCode"),
+        Some("terminal-unavailable")
+    );
+
+    // No interpolated argument to a shell, no secret, no timeout.
+    for (text, code) in [
+        (
+            "bash\n{{ projects.current.jira_base_url }}",
+            "command-shell-interpolation",
+        ),
+        ("bonprix\n{{ steps.list.output.stdout }}", "command-secret"),
+    ] {
+        let workflow = with_terminal(&mut f, text);
+        let graph = f
+            .profile
+            .workflows
+            .last_mut()
+            .unwrap()
+            .graph
+            .as_mut()
+            .unwrap();
+        graph.nodes.push(node("list", command("bonprix\ntasks")));
+        graph.edges[0] = edge("start", Port::Out, "list");
+        graph.edges.push(edge("list", Port::Out, "term"));
+        let codes: Vec<String> = f
+            .issues(workflow)
+            .into_iter()
+            .filter_map(|i| i.code)
+            .collect();
+        assert!(codes.contains(&code.to_owned()), "{text}: {codes:?}");
+    }
+    let workflow = with_terminal(&mut f, "bonprix\nlogin");
+    if let Some(NodeKind::Terminal(c)) = f
+        .profile
+        .workflows
+        .last_mut()
+        .and_then(|w| w.graph.as_mut())
+        .and_then(|g| g.nodes.iter_mut().find(|n| n.id.as_str() == "term"))
+        .map(|n| &mut n.kind)
+    {
+        c.timeout_seconds = Some(30);
+    }
+    assert!(
+        f.issues(workflow)
+            .iter()
+            .any(|i| i.severity == IssueSeverity::Error && i.message.contains("terminal session")),
+    );
+    // Only graph format 2 has it.
+    let node = NodeKind::Terminal(match command("bonprix") {
+        NodeKind::Command(c) => c,
+        _ => unreachable!(),
+    });
+    assert!(node.is_version_2() && node.may_pause());
+    assert_eq!(node.name(), "terminal");
+    let stored = serde_json::to_value(crate::graph::Node {
+        id: n("term"),
+        kind: node,
+        label: String::new(),
+        position: crate::graph::Position::default(),
+    })
+    .unwrap();
+    assert_eq!(stored["type"], "terminal");
+    assert_eq!(stored["command"]["template"], "bonprix");
+}

@@ -93,8 +93,8 @@ impl CommandNode {
 pub fn command_outputs() -> Vec<OutputSpec> {
     vec![
         OutputSpec::new("exitCode", "Exit code", ValueKind::Integer),
-        OutputSpec::new("stdout", "Output", ValueKind::Text).sensitive(),
-        OutputSpec::new("stderr", "Errors", ValueKind::Text).sensitive(),
+        OutputSpec::new("stdout", "Output", ValueKind::Text).private_data(),
+        OutputSpec::new("stderr", "Errors", ValueKind::Text).private_data(),
         OutputSpec::new("truncated", "Output was cut", ValueKind::Boolean),
         OutputSpec::new("timedOut", "Timed out", ValueKind::Boolean),
         OutputSpec::new("durationMs", "Duration (ms)", ValueKind::Integer),
@@ -104,7 +104,20 @@ pub fn command_outputs() -> Vec<OutputSpec> {
     ]
 }
 
-/// What a Run Command node asks the runner to run.
+/// The outputs of an Interactive Terminal node: the program's exit code
+/// when the session ended (absent when the user continued while it ran or
+/// after it was lost), and whether it ended.
+pub fn terminal_outputs() -> Vec<OutputSpec> {
+    vec![
+        OutputSpec::new("exitCode", "Exit code", ValueKind::Integer).optional(),
+        OutputSpec::new("ended", "Session ended", ValueKind::Boolean),
+        OutputSpec::new("errorCode", "Error code", ValueKind::Text).optional(),
+    ]
+}
+
+/// What a Run Command node asks the runner to run (and an Interactive
+/// Terminal node to start as a session: `timeout_seconds` and
+/// `max_output_bytes` do not apply then).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandRequest {
     pub workflow: WorkflowId,
@@ -151,6 +164,10 @@ pub enum CommandOutcome {
     Refused { code: String, message: String },
     /// It could not start or was cancelled: code and message.
     Failed { code: String, message: String },
+    /// An interactive terminal session started
+    /// ([`CommandRunner::start_session`]); the run waits until the session
+    /// ends (`Answer::SessionEnded`) or the user continues.
+    SessionStarted { session: u64 },
 }
 
 /// Runs commands for Run Command nodes; implemented by the agent with the
@@ -159,6 +176,26 @@ pub enum CommandOutcome {
 /// `allow_side_effects` (the node is mocked or skipped).
 pub trait CommandRunner: Send + Sync {
     fn run(&self, request: &CommandRequest, cancel: &super::CancellationToken) -> CommandOutcome;
+
+    /// Starts `request` as an interactive terminal session (an Interactive
+    /// Terminal node) through the terminal module's gates (sessions
+    /// allowed, allow-list, denied classes, consent, audit; refused where
+    /// sessions are not supported) and returns at once:
+    /// [`CommandOutcome::SessionStarted`], `NeedsConsent`, `Refused` or
+    /// `Failed`. When the session ends the caller answers the waiting run
+    /// with `Answer::SessionEnded`. Without an implementation sessions are
+    /// unavailable (`terminal-unavailable`).
+    fn start_session(
+        &self,
+        request: &CommandRequest,
+        cancel: &super::CancellationToken,
+    ) -> CommandOutcome {
+        let _ = (request, cancel);
+        CommandOutcome::Refused {
+            code: crate::terminal::codes::UNAVAILABLE.into(),
+            message: "terminal sessions run only in the DeckPilot agent".into(),
+        }
+    }
 }
 
 /// A runner that records requests and answers from a script, for tests on
@@ -202,6 +239,15 @@ impl CommandRunner for ScriptedRunner {
                 code: "test-no-answer".into(),
                 message: "the scripted runner has no answer left".into(),
             })
+    }
+
+    /// Scripted like [`CommandRunner::run`] (the same calls and answers).
+    fn start_session(
+        &self,
+        request: &CommandRequest,
+        cancel: &super::CancellationToken,
+    ) -> CommandOutcome {
+        self.run(request, cancel)
     }
 }
 
