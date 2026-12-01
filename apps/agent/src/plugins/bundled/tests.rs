@@ -312,23 +312,21 @@ fn a_user_disable_sticks_across_restarts() {
     }
     for _ in 0..2 {
         let mut manager = env.open();
-        let outcome = only(seed(&mut manager, &bundle));
-        assert!(
-            matches!(&outcome, Seeded::Skipped(why) if why.contains("disabled by the user")),
-            "{outcome:?}"
-        );
+        assert_eq!(only(seed(&mut manager, &bundle)), Seeded::Current);
         assert_eq!(record(&manager).unwrap().state, PluginState::Disabled);
     }
-    // A newer app with a newer bundled version does not touch it either.
+    // A newer app with a newer bundled version updates it, and it stays
+    // disabled with the user's tombstone: it loads when turned on again.
     let newer = env.bundle("0.2.0", &notifications(), BundleClass::Default);
     let mut manager = env.open();
-    assert!(matches!(
-        only(seed(&mut manager, &newer)),
-        Seeded::Skipped(_)
-    ));
-    let record = record(&manager).unwrap();
-    assert_eq!(record.state, PluginState::Disabled);
-    assert_eq!(record.active().unwrap().version, Version::new(0, 1, 0));
+    assert_eq!(only(seed(&mut manager, &newer)), Seeded::Updated);
+    let stored = record(&manager).unwrap();
+    assert_eq!(stored.state, PluginState::Disabled);
+    assert_eq!(stored.active().unwrap().version, Version::new(0, 2, 0));
+    assert_eq!(
+        manager.store().tombstone(&id()).unwrap().unwrap().decision,
+        TombstoneDecision::Disabled
+    );
 }
 
 #[test]
@@ -965,8 +963,9 @@ fn an_installed_migration_plugin_is_updated_to_the_pinned_version() {
     assert_eq!(only(seed(&mut manager, &new)), Seeded::Current);
 }
 
-/// Seeding never installs a `migration`-class plugin nobody installed,
-/// and never touches one the user disabled or removed.
+/// Seeding never installs a `migration`-class plugin nobody installed or
+/// one the user removed, and never enables one the user disabled (it is
+/// updated, and stays off).
 #[test]
 fn seeding_never_installs_or_revives_a_migration_plugin() {
     let env = Env::new();
@@ -983,10 +982,12 @@ fn seeding_never_installs_or_revives_a_migration_plugin() {
         assert_eq!(record_state(&manager), PluginState::Enabled);
         manager.disable_by_user(&id()).unwrap();
         let new = env.bundle("0.2.0", &notifications(), BundleClass::Migration);
-        assert!(matches!(only(seed(&mut manager, &new)), Seeded::Skipped(_)));
+        // Turned off by the user: updated, still off, tombstone kept.
+        assert_eq!(only(seed(&mut manager, &new)), Seeded::Updated);
         let stored = record(&manager).unwrap();
-        assert_eq!(stored.active().unwrap().version.to_string(), "0.1.0");
+        assert_eq!(stored.active().unwrap().version.to_string(), "0.2.0");
         assert_eq!(record_state(&manager), PluginState::Disabled);
+        assert!(manager.store().tombstone(&id()).unwrap().is_some());
         manager
             .uninstall_by_user(&id(), Retention::default())
             .unwrap();
