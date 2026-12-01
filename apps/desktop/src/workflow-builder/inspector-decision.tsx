@@ -30,7 +30,6 @@ import {
   MAX_COLUMNS,
   privateDataOutput,
   WAIT_EVENT_SOURCES,
-  WAIT_EVENT_SOURCE_LABEL,
   choiceErrorText,
   previewOptions,
   sourceProblems,
@@ -38,6 +37,7 @@ import {
 } from "./decision-model"
 import { outputOptions } from "./mapping"
 import { OutputSelect } from "./mapping-editor"
+import { eventSourceLabel } from "./trigger-model"
 
 const DELIMITERS: { value: ChoiceDelimiter; label: TranslationKey }[] = [
   { value: "tab", label: "workflows:decision.source.delimiter.tab" },
@@ -479,7 +479,7 @@ export function WaitEventEditor(props: InspectorProps) {
             )}
             {WAIT_EVENT_SOURCES.map((source) => (
               <SelectItem key={source} value={source}>
-                {(WAIT_EVENT_SOURCE_LABEL as Record<string, string>)[source]}
+                {eventSourceLabel(source)}
               </SelectItem>
             ))}
           </SelectContent>

@@ -22,7 +22,7 @@ import type {
   WorkflowRevision,
 } from "@/lib/types"
 
-import { translatedLabels } from "./variable-reference"
+import { EVENT_SOURCES } from "./trigger-model"
 
 export const MAX_SOURCE_BYTES = 256 * 1024
 export const MAX_DYNAMIC_OPTIONS = 200
@@ -465,16 +465,13 @@ export function choiceErrorText(preview: Extract<ChoicePreview, { error: string 
 }
 
 /**
- * The events a Wait for Event can wait for: the event sources this build
- * reports (`EVENT_SOURCES` in crates/deckpilot-core/src/trigger.rs, the
- * same list the trigger editor offers since #549). Only these are offered;
- * one the workflow names that is not here is shown as not reported.
+ * The events a Wait for Event can wait for: the one list of event sources
+ * this build reports, the trigger editor's (`EVENT_SOURCES` of
+ * `trigger-model.ts`, #549), named with its `eventSourceLabel`. Only these
+ * are offered; one the workflow names that is not here is shown as not
+ * reported.
  */
-export const WAIT_EVENT_SOURCE_LABEL = translatedLabels<"calls.meetingEnded">({
-  "calls.meetingEnded": "workflows:decision.event.sourceName.meetingEnded",
-})
-
-export const WAIT_EVENT_SOURCES: string[] = Object.keys(WAIT_EVENT_SOURCE_LABEL)
+export const WAIT_EVENT_SOURCES: string[] = EVENT_SOURCES
 
 /**
  * What the references in a text field must fill: text, so a secret (which

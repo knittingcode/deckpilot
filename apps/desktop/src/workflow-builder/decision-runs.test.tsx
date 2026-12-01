@@ -250,7 +250,7 @@ describe("Decision interactions", () => {
     pendingTasks([
       run([{ node: "ended", type: "event", source: "calls.meetingEnded", timeoutMinutes: 90 }]),
     ])
-    expect(screen.getByText("Waiting for “Meeting ended”")).toBeInTheDocument()
+    expect(screen.getByText("Waiting for “Meeting ended (manual key)”")).toBeInTheDocument()
     expect(screen.getByText(/within 90 minutes/)).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Continue" })).toBeNull()
   })

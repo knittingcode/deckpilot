@@ -85,7 +85,6 @@
     "markDone": "Zakończył się: kontynuuj"
   },
   "event": {
-    "meetingEnded": "Spotkanie zakończone",
     "waiting": "Oczekiwanie na „{{source}}”",
     "match": "Tylko gdy {{fields}}",
     "until": "Jeśli nie nastąpi do {{time}}, przebieg będzie kontynuowany bez tego.",

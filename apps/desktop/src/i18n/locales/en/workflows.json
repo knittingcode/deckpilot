@@ -1268,9 +1268,6 @@
       "timeout": "Give up after (minutes)",
       "timeoutHint": "Optional, at most {{max}}; then Timed out.",
       "ports": "The event continues through Next; a time limit that passes takes Timed out.",
-      "sourceName": {
-        "meetingEnded": "Meeting ended (manual key)"
-      },
       "sourceHint": {
         "meetingEnded": "Continues when you press a “Meeting ended (manual)” key. DeckPilot never detects the end of a meeting by itself and never controls a call."
       }

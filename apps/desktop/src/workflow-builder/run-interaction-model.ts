@@ -62,15 +62,6 @@ export function groupOptions(options: DynamicOption[]): [string, DynamicOption[]
   return [...groups.entries()]
 }
 
-/**
- * The name of an event source the user knows; the source key otherwise.
- * The one place the run view names event sources: at integration this
- * becomes `eventSourceLabel` of `trigger-model.ts` (#549).
- */
-export function eventSourceName(source: string): string {
-  return source === "calls.meetingEnded" ? i18n.t("runs:event.meetingEnded") : source
-}
-
 /** The modes of a date/time question. */
 export type DateTimeMode = "date" | "time" | "dateTime"
 

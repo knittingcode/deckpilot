@@ -79,7 +79,6 @@
     "markDone": "It finished: continue"
   },
   "event": {
-    "meetingEnded": "Meeting ended",
     "waiting": "Waiting for “{{source}}”",
     "match": "Only when {{fields}}",
     "until": "If it does not happen by {{time}}, the run continues without it.",

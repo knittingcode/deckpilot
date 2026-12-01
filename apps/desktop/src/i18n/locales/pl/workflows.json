@@ -1316,9 +1316,6 @@
       "timeout": "Zrezygnuj po (minuty)",
       "timeoutHint": "Opcjonalnie, najwyżej {{max}}; potem Przekroczony czas.",
       "ports": "Zdarzenie kontynuuje wyjściem Dalej; upływ limitu czasu idzie wyjściem Przekroczony czas.",
-      "sourceName": {
-        "meetingEnded": "Spotkanie zakończone (klawisz ręczny)"
-      },
       "sourceHint": {
         "meetingEnded": "Kontynuuje, gdy naciśniesz klawisz „Spotkanie zakończone (ręcznie)”. DeckPilot nigdy sam nie wykrywa końca spotkania i nigdy nie steruje rozmową."
       }

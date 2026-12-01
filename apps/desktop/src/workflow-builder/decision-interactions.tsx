@@ -21,11 +21,11 @@ import {
   DATE_INPUT,
   type DateTimeMode,
   SEARCH_FROM,
-  eventSourceName,
   filterOptions,
   groupOptions,
   useTerminalSessionsAvailable,
 } from "./run-interaction-model"
+import { eventSourceLabel } from "./trigger-model"
 
 // The interactions of decision workflows (protocol 26, docs/workflow-graphs.md
 // "Decision nodes") as Pending tasks and the run view show them. The agent
@@ -356,7 +356,7 @@ export function EventWait({ interaction }: { interaction: Of<"event"> }) {
     <section className="grid gap-1 text-sm">
       <p className="flex items-center gap-2">
         <CalendarClock className="size-4 text-muted-foreground" aria-hidden />
-        {t("runs:event.waiting", { source: eventSourceName(interaction.source) })}
+        {t("runs:event.waiting", { source: eventSourceLabel(interaction.source) })}
       </p>
       {fields.length > 0 && (
         <p className="text-xs text-muted-foreground">
