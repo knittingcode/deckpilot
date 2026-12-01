@@ -3,7 +3,7 @@
 // from the run data the agent already sends (`ExecutionStore`: the run's
 // summary, node reports and running nodes).
 //
-// Paused runs (agent protocol 23, capability `interactiveWorkflows`) are
+// Paused runs (agent protocol 24, capability `interactiveWorkflows`) are
 // `waiting`, with the nodes they ran reported; the agent's events do not
 // say which nodes wait. The app's list of paused runs does
 // (`listPendingInteractions`: each run's interactions name their node);

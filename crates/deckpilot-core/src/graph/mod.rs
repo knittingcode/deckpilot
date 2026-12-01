@@ -14,6 +14,7 @@
 
 mod convert;
 pub(crate) mod executor;
+pub mod interactive;
 pub(crate) mod mapping;
 mod validate;
 
@@ -29,6 +30,10 @@ pub use convert::{Conversion, from_steps};
 pub use executor::{
     CancelReason, CancellationToken, ExecutionEvent, ExecutionLimits, GraphReport, NodeReport,
     NodeStatus, RunServices, RunStatus, StepError,
+};
+pub use interactive::{
+    Accepted, Answer, AnswerSpec, ChecklistItem, ChoiceOption, Completion, Interaction,
+    InteractionKind, PendingItem, RunSnapshot, interactive_outputs,
 };
 pub use mapping::{Reference, TemplateError, parse_template, references_in};
 pub use validate::{GraphIssue, IssueSeverity};
@@ -104,18 +109,67 @@ impl fmt::Display for NodeId {
 }
 
 /// An output port of a node. Which ports exist depends on the node kind.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+///
+/// Stored as a string: `out`, `error`, `true`, `false`, and `option<n>`
+/// for the options of a branching choice question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Port {
     /// Normal continuation (actions: on success, or on failure with
     /// `OnError::Continue`).
     Out,
     /// Action failure, when connected.
     Error,
-    /// Condition met.
+    /// Condition met; a yes/no question answered yes.
     True,
-    /// Condition not met.
+    /// Condition not met; a yes/no question answered no.
     False,
+    /// The option at this index of a branching choice question
+    /// ([`interactive::AnswerSpec::Choice`] with `branch`).
+    Option(u8),
+}
+
+impl Port {
+    pub fn as_string(self) -> String {
+        match self {
+            Self::Out => "out".into(),
+            Self::Error => "error".into(),
+            Self::True => "true".into(),
+            Self::False => "false".into(),
+            Self::Option(index) => format!("option{index}"),
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "out" => Some(Self::Out),
+            "error" => Some(Self::Error),
+            "true" => Some(Self::True),
+            "false" => Some(Self::False),
+            other => {
+                let index = other.strip_prefix("option")?;
+                // `option0`…`option15`: no sign, no leading zeros.
+                if index.is_empty() || (index.len() > 1 && index.starts_with('0')) {
+                    return None;
+                }
+                let index: u8 = index.parse().ok()?;
+                (usize::from(index) < interactive::MAX_OPTIONS).then_some(Self::Option(index))
+            }
+        }
+    }
+}
+
+impl Serialize for Port {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.as_string())
+    }
+}
+
+impl<'de> Deserialize<'de> for Port {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Self::parse(&text)
+            .ok_or_else(|| serde::de::Error::custom(format!("unknown output port `{text}`")))
+    }
 }
 
 /// Position in the editor; ignored by the engine.
@@ -274,25 +328,44 @@ pub enum NodeKind {
     },
     /// Waits, then continues. Cancellation interrupts the wait.
     Delay { ms: u32 },
+    /// Asks the user and waits for the answer; the run is paused (and
+    /// stored) meanwhile. See [`interactive`].
+    Question(interactive::Question),
+    /// Shows items to tick and waits until the checklist is complete.
+    Checklist(interactive::Checklist),
+    /// Waits `minutes` (at most [`interactive::MAX_WAIT_MINUTES`]); the run
+    /// is paused and stored meanwhile, so the wait survives restarts.
+    Wait { minutes: u32 },
     /// Ends the workflow successfully; running branches finish.
     Stop,
 }
 
 impl NodeKind {
     /// Output ports the kind offers.
-    pub fn ports(&self) -> &'static [Port] {
+    pub fn ports(&self) -> Vec<Port> {
         match self {
-            Self::Action { .. } | Self::Call { .. } => &[Port::Out, Port::Error],
-            Self::Condition { .. } => &[Port::True, Port::False],
-            Self::Stop => &[],
+            Self::Action { .. } | Self::Call { .. } => vec![Port::Out, Port::Error],
+            Self::Condition { .. } => vec![Port::True, Port::False],
+            Self::Stop => vec![],
+            Self::Question(question) => interactive::question_ports(question),
             Self::Trigger
             | Self::Parallel
             | Self::Join
             | Self::Loop { .. }
             | Self::Output { .. }
             | Self::SetVariable { .. }
-            | Self::Delay { .. } => &[Port::Out],
+            | Self::Delay { .. }
+            | Self::Checklist(_)
+            | Self::Wait { .. } => vec![Port::Out],
         }
+    }
+
+    /// Whether the run waits for the user (or time) at this node, paused.
+    pub fn is_interactive(&self) -> bool {
+        matches!(
+            self,
+            Self::Question(_) | Self::Checklist(_) | Self::Wait { .. }
+        )
     }
 
     pub fn name(&self) -> &'static str {
@@ -308,6 +381,9 @@ impl NodeKind {
             Self::SetVariable { .. } => "setVariable",
             Self::Delay { .. } => "delay",
             Self::Stop => "stop",
+            Self::Question(_) => "question",
+            Self::Checklist(_) => "checklist",
+            Self::Wait { .. } => "wait",
         }
     }
 }
@@ -359,6 +435,12 @@ impl Default for WorkflowGraph {
 impl WorkflowGraph {
     pub fn node(&self, id: &NodeId) -> Option<&Node> {
         self.nodes.iter().find(|n| &n.id == id)
+    }
+
+    /// Whether a run of the graph can pause for the user or for time
+    /// (Question, Checklist or Wait nodes).
+    pub fn is_interactive(&self) -> bool {
+        self.nodes.iter().any(|n| n.kind.is_interactive())
     }
 
     pub fn trigger(&self) -> Option<&Node> {

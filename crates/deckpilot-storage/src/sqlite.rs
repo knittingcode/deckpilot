@@ -107,6 +107,9 @@ const MIGRATIONS: &[&str] = &[
     // Scripts: two new, empty tables (`scripts::SCHEMA`), the portable
     // scripts of a profile and their machine-local trust. Additive.
     crate::scripts::SCHEMA,
+    // Schema 17: workflow runs paused at a question, checklist or wait
+    // (`waiting_runs.rs`). Additive: a new, empty table.
+    crate::waiting_runs::SCHEMA,
 ];
 
 /// A release build does not compile while a migration place is held
@@ -3172,7 +3175,7 @@ mod tests {
                      DROP TABLE script_trust; DROP TABLE scripts;
                      ALTER TABLE projects DROP COLUMN default_repository;
                      ALTER TABLE projects DROP COLUMN repositories;
-                     DROP TABLE managed_layouts;
+                     DROP TABLE managed_layouts; DROP TABLE workflow_waiting_runs;
                      PRAGMA user_version = 4;",
                 )
                 .unwrap();

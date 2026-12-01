@@ -110,7 +110,7 @@ impl WorkflowCause {
             {
                 Self::Startup
             }
-            T::Lifecycle => Self::Event,
+            T::Lifecycle | T::Event => Self::Event,
             T::WorkSession => Self::WorkSession,
             T::Simulated => Self::Simulated,
             T::Other => Self::Other,

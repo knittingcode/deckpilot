@@ -1,4 +1,4 @@
-// Paused runs (`waiting`, agent protocol 23): the agent announces a pause
+// Paused runs (`waiting`, agent protocol 24): the agent announces a pause
 // with `executionFinished` (state `waiting`) and the continuation with
 // `executionStarted` for the same run; its progress follows as usual.
 import { describe, expect, it } from "vitest"

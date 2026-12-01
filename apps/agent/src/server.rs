@@ -704,6 +704,24 @@ async fn handle_message(
     }
     if matches!(
         request,
+        Request::ListPendingInteractions
+            | Request::AnswerInteraction { .. }
+            | Request::SetChecklistItem { .. }
+    ) && client != ClientKind::Desktop
+    {
+        // What a paused workflow asks and what the user answers are for
+        // the configuration app only, never for a plugin or the command
+        // line. A policy guard: the IPC token is the authentication.
+        return ServerMessage::Error {
+            id: Some(id),
+            error: IpcError::new(
+                ErrorCode::Unauthorized,
+                "only the configuration app answers workflow questions",
+            ),
+        };
+    }
+    if matches!(
+        request,
         Request::PreviewCallsPage { .. } | Request::EndCallsPreview { .. }
     ) {
         // Only the configuration app's editor previews a call page; a

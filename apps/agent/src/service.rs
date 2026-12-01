@@ -41,6 +41,7 @@ mod display_redraws;
 mod executions;
 mod folders;
 mod gestures;
+mod interactions;
 mod live_preview;
 #[cfg(feature = "plugins")]
 pub(crate) mod plugin_calls;
@@ -187,6 +188,12 @@ pub(crate) enum Command {
     /// a reload does for them alone (tests: values that change in a storm).
     #[cfg(feature = "test-hooks")]
     ReloadVariables,
+    /// A part of DeckPilot observed an occurrence of a named event
+    /// ([`Agent::host_event`]).
+    HostEvent {
+        source: String,
+        id: String,
+    },
     /// Panic in the main loop (tests: a fatal agent failure ends the
     /// process, `crash.rs`).
     #[cfg(feature = "test-hooks")]
@@ -366,6 +373,17 @@ impl AgentHandle {
         let _ = self
             .events
             .send(AgentEvent::SharedVariablesChanged { keys });
+    }
+
+    /// Reports an occurrence `id` of the event `source` (e.g.
+    /// `calls.callEnded`): workflows with an event trigger for it start,
+    /// once per occurrence (`docs/workflow-graphs.md`, "Event triggers").
+    /// Only for occurrences that really happened.
+    pub fn host_event(&self, source: impl Into<String>, id: impl Into<String>) {
+        let _ = self.commands.send(Command::HostEvent {
+            source: source.into(),
+            id: id.into(),
+        });
     }
 
     /// Reads the shared variables again and announces the changed ones
@@ -806,6 +824,8 @@ pub struct Agent {
     _lock: Arc<InstanceLock>,
     /// Open while unlocked.
     store: Option<SqliteStore>,
+    /// When expired paused workflow runs were last looked for (ms).
+    interactions_checked_at: u64,
     /// Key of the open database, handed to the configuration app on request.
     key: Option<DatabaseKey>,
     security: SecurityState,
@@ -1020,6 +1040,7 @@ impl Agent {
             options,
             _lock: lock,
             store: None,
+            interactions_checked_at: 0,
             key: None,
             lock_reason: (security == SecurityState::Locked).then_some(LockReason::Startup),
             protection,
@@ -1242,6 +1263,7 @@ impl Agent {
                     self.check_work_session();
                     self.check_auto_lock();
                     self.expire_cancelled_executions();
+                    self.continue_due_waits();
                     self.tick_schedules();
                     Flow::Continue
                 }
@@ -1339,6 +1361,10 @@ impl Agent {
             }
             Command::ButtonState(update) => {
                 self.handle_button_state(update);
+                Flow::Continue
+            }
+            Command::HostEvent { source, id } => {
+                self.host_event(&source, &id);
                 Flow::Continue
             }
             #[cfg(feature = "test-hooks")]
@@ -1754,6 +1780,27 @@ impl Agent {
                 self.clear_execution_history(workflow)?;
                 Ok(Response::Ok)
             }
+            Request::ListPendingInteractions => Ok(Response::PendingInteractions {
+                runs: self.list_pending_interactions()?,
+            }),
+            Request::AnswerInteraction {
+                execution,
+                node,
+                answer,
+            } => {
+                self.answer_interaction(execution, &node, answer)?;
+                Ok(Response::PendingRun { run: None })
+            }
+            Request::SetChecklistItem {
+                execution,
+                node,
+                item,
+                checked,
+            } => Ok(Response::PendingRun {
+                run: self
+                    .set_checklist_item(execution, &node, &item, checked)?
+                    .map(Box::new),
+            }),
             Request::RefreshDevices => {
                 self.refresh_devices();
                 Ok(Response::Ok)

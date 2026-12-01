@@ -25,6 +25,7 @@ import type { ActionType, Conversion, ProfileView, Workflow } from "@/lib/types"
 import { type WorkflowSelection, shownWorkflow } from "@/lib/workflow-model"
 import { StepEditor } from "@/pages/workflow-steps"
 import { emptyGraph } from "@/workflow-builder/graph"
+import { PendingTasksEntry } from "@/workflow-builder/pending-tasks"
 import { WorkflowRun } from "@/workflow-builder/workflow-run"
 
 export function WorkflowsPage() {
@@ -48,7 +49,10 @@ function Workflows() {
   if (types.status === "error") return <ErrorNotice error={types.error} />
   if (!profileId) return null
   return (
-    <WorkflowsView view={state.data} types={types.data} profileId={profileId} reload={reload} />
+    <>
+      <PendingTasksEntry />
+      <WorkflowsView view={state.data} types={types.data} profileId={profileId} reload={reload} />
+    </>
   )
 }
 

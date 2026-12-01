@@ -340,7 +340,10 @@
       "output": "Wyjścia",
       "setVariable": "Ustaw zmienną",
       "delay": "Opóźnienie",
-      "stop": "Zatrzymaj"
+      "stop": "Zatrzymaj",
+      "question": "Pytanie",
+      "checklist": "Lista kontrolna",
+      "wait": "Czekaj"
     },
     "description": {
       "trigger": "Miejsce, w którym zaczyna się przepływ pracy.",
@@ -353,7 +356,10 @@
       "output": "Ustawia wyjścia tego przepływu pracy dla węzła, który go wywołuje.",
       "setVariable": "Przypisuje zmienne tego uruchomienia dla kolejnych węzłów.",
       "delay": "Czeka przed kontynuowaniem.",
-      "stop": "Kończy przepływ pracy pomyślnie."
+      "stop": "Kończy przepływ pracy pomyślnie.",
+      "question": "Pyta Cię i czeka na odpowiedź; w tym czasie przebieg jest wstrzymany.",
+      "checklist": "Punkty do odhaczenia; przebieg idzie dalej, gdy lista jest ukończona.",
+      "wait": "Wstrzymuje przebieg na od 1 minuty do 7 dni, także po ponownym uruchomieniu."
     },
     "port": {
       "out": "Dalej",
@@ -675,6 +681,8 @@
     "title": "Wyzwalacze",
     "paused": "Wstrzymane",
     "pausedSummary": "Wstrzymane · {{triggers}}",
+    "hostEvent": "Zdarzenie {{source}}",
+    "hostEventReadOnly": "Uruchamiane przez to zdarzenie, gdy zgłosi je część DeckPilota; to samo wystąpienie uruchamia przepływ raz w ciągu {{minutes}} min. Nie można go jeszcze wybrać.",
     "description": "Uruchamiaj ten przepływ pracy według harmonogramu lub gdy coś się wydarzy, gdy DeckPilot jest odblokowany, a ten profil jest aktywny. Uruchomienie jest pomijane, dopóki trwa poprzednie; pominięte terminy nie są nadrabiane.",
     "group": "Wyzwalacz {{index}}: {{trigger}}",
     "remove": "Usuń wyzwalacz {{index}}",
@@ -729,7 +737,8 @@
       "projectName": "Nazwa projektu",
       "previousProjectKey": "Klucz poprzedniego projektu",
       "deviceId": "Numer seryjny urządzenia",
-      "deviceModel": "Model urządzenia"
+      "deviceModel": "Model urządzenia",
+      "eventId": "Identyfikator zdarzenia"
     },
     "input": {
       "required": "wymagane",
@@ -960,6 +969,113 @@
       "oneTarget": "To wyjście jest już połączone z innym węzłem; rozgałęź za pomocą węzła Równolegle lub Warunek",
       "oneIncoming": "Ten węzeł ma już połączenie przychodzące; kilka może mieć tylko węzeł Złączenie",
       "cycle": "To połączenie tworzy cykl; do powtarzania użyj węzła Pętla"
+    }
+  },
+  "interactive": {
+    "defaults": {
+      "prompt": "Czy się udało?",
+      "item": "Pierwszy punkt"
+    },
+    "answerType": {
+      "yesNo": "Tak lub nie",
+      "confirm": "Potwierdzenie",
+      "choice": "Wybór",
+      "text": "Tekst",
+      "number": "Liczba"
+    },
+    "itemCount_one": "{{count}} punkt",
+    "itemCount_few": "{{count}} punkty",
+    "itemCount_many": "{{count}} punktów",
+    "itemCount_other": "{{count}} punktu",
+    "outputs": {
+      "answer": "Odpowiedź",
+      "chosen": "Wybrane opcje",
+      "count": "Liczba wybranych",
+      "label": "Etykieta odpowiedzi",
+      "checked": "Odhaczone punkty",
+      "total": "Pokazane punkty"
+    },
+    "placeholdersHint": "Może zawierać symbole {{ … }}, wypełniane, gdy przebieg tu dotrze.",
+    "moveUp": "Przesuń w górę",
+    "moveDown": "Przesuń w dół",
+    "question": {
+      "prompt": "Pytanie",
+      "description": "Szczegóły",
+      "answerType": "Odpowiedź",
+      "yesNoHint": "Przechodzi dalej przez Tak lub Nie. Niepodłączona odpowiedź kończy tam przepływ pracy.",
+      "minLength": "Najkrótsza odpowiedź",
+      "maxLength": "Najdłuższa odpowiedź",
+      "multiline": "Kilka wierszy",
+      "sensitive": "Poufna odpowiedź",
+      "sensitiveHint": "Kolejne węzły mogą jej użyć; historia i zdarzenia nigdy jej nie pokazują.",
+      "min": "Najmniejsza",
+      "max": "Największa",
+      "fromProjects": "Opcje z projektów profilu",
+      "fromProjectsHint": "Pokazuje projekty takie, jakie są w chwili pytania; opcje poniżej są używane, gdy profil nie ma projektów.",
+      "multiple": "Kilka odpowiedzi",
+      "branch": "Gałąź dla każdej opcji",
+      "branchHint": "Każda opcja ma własne wyjście. Nie przy kilku odpowiedziach ani opcjach z projektów.",
+      "minChoices": "Co najmniej",
+      "maxChoices": "Co najwyżej",
+      "fallbackOptions": "Opcje bez projektów",
+      "options": "Opcje",
+      "optionLabel": "Etykieta opcji {{n}}",
+      "optionKey": "Klucz opcji {{n}}",
+      "removeOption": "Usuń opcję {{n}}",
+      "addOption": "Dodaj opcję",
+      "keyHint": "Klucze odczytują kolejne węzły: litery, cyfry i _."
+    },
+    "checklist": {
+      "title": "Tytuł",
+      "items": "Punkty",
+      "itemLabel": "Etykieta punktu {{n}}",
+      "itemKey": "Klucz punktu {{n}}",
+      "removeItem": "Usuń punkt {{n}}",
+      "optional": "Opcjonalny",
+      "conditional": "Tylko gdy…",
+      "addItem": "Dodaj punkt",
+      "completionLabel": "Ukończona, gdy",
+      "completion": {
+        "allRequired": "Wszystkie wymagane punkty są odhaczone",
+        "all": "Wszystkie punkty są odhaczone",
+        "atLeast": "Odhaczono co najmniej kilka punktów"
+      },
+      "atLeastCount": "Punkty do odhaczenia",
+      "autoContinue": "Idź dalej samodzielnie",
+      "autoContinueHint": "W przeciwnym razie przechodzisz dalej sam, gdy lista jest ukończona.",
+      "localHint": "Odhaczenie jest zapisywane tylko w tym przebiegu. Nigdy nie kończy zadania gdzie indziej, chyba że przepływ pracy podłącza akcję, która to robi."
+    },
+    "wait": {
+      "minutes": "Minuty",
+      "hint": "Od 1 do {{max}} minut (7 dni). Oczekiwanie przetrwa zamknięcie aplikacji i ponowne uruchomienie."
+    }
+  },
+  "pending": {
+    "title": "Zadania oczekujące",
+    "open": "Zadania oczekujące",
+    "openCount": "Zadania oczekujące ({{count}})",
+    "description": "Przepływy pracy, które czekają na Ciebie. Czekają dalej po zamknięciu aplikacji i ponownym uruchomieniu agenta.",
+    "empty": "Nic na Ciebie nie czeka.",
+    "started": "Rozpoczęto {{time}}",
+    "definitionChanged": "Przepływ pracy zmieniono od tego czasu; ten przebieg kontynuuje wersję, z którą się rozpoczął.",
+    "workflowDeleted": "Przepływ pracy usunięto od tego czasu; nadal możesz odpowiedzieć lub anulować ten przebieg.",
+    "cancel": "Anuluj przebieg",
+    "progress": "Ukończono {{done}} z {{total}}",
+    "optional": "opcjonalny",
+    "continue": "Dalej",
+    "localHint": "Odhaczenie punktu nie kończy niczego poza tym przebiegiem.",
+    "waitUntil": "Wznowi się {{time}}",
+    "waitMinutes_one": "Czeka {{count}} minutę",
+    "waitMinutes_few": "Czeka {{count}} minuty",
+    "waitMinutes_many": "Czeka {{count}} minut",
+    "waitMinutes_other": "Czeka {{count}} minuty",
+    "yes": "Tak",
+    "no": "Nie",
+    "confirm": "Potwierdź",
+    "submit": "Odpowiedz",
+    "notification": {
+      "title": "{{workflow}} czeka na Ciebie",
+      "message": "Odpowiedz w Przepływach pracy, w zadaniach oczekujących."
     }
   }
 }

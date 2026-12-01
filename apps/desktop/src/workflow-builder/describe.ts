@@ -62,8 +62,63 @@ export function nodeOutputs(node: GraphNode, lookup: Lookup): NodeOutput[] {
       return named(lookup.inputs ?? [])
     case "call":
       return named(lookup.workflows.find((w) => w.id === node.workflow)?.outputs ?? [])
+    case "question":
+    case "checklist":
+      return interactiveOutputs(node)
     default:
       return []
+  }
+}
+
+/**
+ * The outputs of a question or checklist (the engine's
+ * `interactive_outputs`). Labels are the user's own texts where there are
+ * some; the fixed ones are translated.
+ */
+export function interactiveOutputs(node: GraphNode): NodeOutput[] {
+  const t = defaultT()
+  if (node.type === "checklist") {
+    return [
+      { key: "checked", label: t("workflows:interactive.outputs.checked"), kind: "integer" },
+      { key: "total", label: t("workflows:interactive.outputs.total"), kind: "integer" },
+      ...node.items.map((item) => ({
+        key: item.key,
+        label: item.label || item.key,
+        kind: "boolean" as const,
+      })),
+    ]
+  }
+  if (node.type !== "question") return []
+  const answer = t("workflows:interactive.outputs.answer")
+  const spec = node.answer
+  switch (spec.type) {
+    case "yesNo":
+    case "confirm":
+      return [{ key: "answer", label: answer, kind: "boolean" }]
+    case "number":
+      return [{ key: "answer", label: answer, kind: "integer" }]
+    case "text":
+      return [{ key: "answer", label: answer, kind: "text", sensitive: spec.sensitive === true }]
+    case "choice":
+      if (spec.multiple) {
+        return [
+          { key: "answer", label: t("workflows:interactive.outputs.chosen"), kind: "text" },
+          { key: "count", label: t("workflows:interactive.outputs.count"), kind: "integer" },
+          ...(spec.options ?? []).map((o) => ({
+            key: o.key,
+            label: o.label || o.key,
+            kind: "boolean" as const,
+          })),
+        ]
+      }
+      return [
+        {
+          key: "answer",
+          label: answer,
+          kind: spec.fromProjects && !spec.options?.length ? "projectKey" : "text",
+        },
+        { key: "label", label: t("workflows:interactive.outputs.label"), kind: "text" },
+      ]
   }
 }
 
@@ -158,6 +213,21 @@ export function describeNode(
       }
     case "delay":
       return { title: label || t(FLOW_TITLE.delay), detail: formatMs(node.ms, t) }
+    case "question":
+      return {
+        title: label || node.prompt || t(FLOW_TITLE.question),
+        detail: t(`workflows:interactive.answerType.${node.answer.type}`),
+      }
+    case "checklist":
+      return {
+        title: label || node.title || t(FLOW_TITLE.checklist),
+        detail: t("workflows:interactive.itemCount", { count: node.items.length }),
+      }
+    case "wait":
+      return {
+        title: label || t(FLOW_TITLE.wait),
+        detail: formatMs(node.minutes * 60_000, t),
+      }
     default:
       return { title: label || t(FLOW_TITLE[node.type]), detail: "" }
   }

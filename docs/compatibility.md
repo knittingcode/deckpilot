@@ -20,7 +20,7 @@ page says what happens then and how it is tested.
 | Release 0.14.0 | 0.14.0 | 17 | 13 |
 | Release 0.15.0 | 0.15.0 | 17 | 13 |
 | Release 0.16.0 | 0.16.0 | 22 | 16 |
-| Current main | see `Cargo.toml` | 23 | 16 |
+| Current main | see `Cargo.toml` | 24 | 17 |
 
 Besides these, 0.10.0 provides plugin API 1.9 (0.9.0 provides 1.4): the
 permissions `tools`, `resources`, `projectContext` and `hostViews`, an
@@ -351,6 +351,50 @@ The agent also writes `<log dir>/terminal-audit.jsonl`, which older
 versions do not read. No
 schema, document or export change: sessions live in the agent's memory
 only.
+
+IPC protocol 24 (after 0.16.0): interactive workflows (capability
+`interactiveWorkflows`, `docs/workflow-graphs.md` "Interactive nodes").
+New requests `listPendingInteractions`, `answerInteraction` and
+`setChecklistItem`, the event `pendingInteractionsChanged` (desktop
+clients only, ids only), and the execution state `waiting` for a run
+paused at a question, checklist or wait. A client of protocol 23 or older
+never sends the requests (refused locally and by the agent), receives no
+such event, and sees `waiting` as `running` in `startWorkflow`,
+`listExecutions`, `getExecution` and execution events
+(`Response::for_protocol`, `AgentEvent::for_protocol`): an older app shows
+a paused run as running and can cancel it, but cannot answer it. An app of
+24 with an older agent shows no Pending tasks. The requests are refused to
+clients that do not declare themselves the configuration app
+(`Unauthorized`); that is a policy guard, the IPC token is the access
+boundary.
+
+Workflow documents: graphs may hold the node types `question`,
+`checklist` and `wait`, and edges the ports `option0`…`option15`. The
+graph format stays version 1: every graph an older build saved reads and
+runs unchanged, and ports are still stored as the same strings. An older
+build cannot read a profile whose workflows use the new nodes (unknown
+node type), as for any new node type; exports holding them need a build
+that knows them.
+
+Schema **17**, after 16: workflow runs paused at an interactive node
+(`workflow_waiting_runs`, `crates/deckpilot-storage/src/waiting_runs.rs`).
+The migration is additive: one new, empty table; nothing existing is
+rewritten. A row holds the workflow definition the run started with and
+its version (SHA-256 of its JSON), the run's snapshot (outputs, contexts,
+variables, node reports, what it waits at, checklist ticks), what started
+it, and when a Wait is due. Rows are runtime state: never exported,
+deleted with their profile and when the run ends. Execution records may now
+be in the state `waiting`; they are neither pruned, cleared nor marked
+interrupted, and a record left `running` by a run that was continuing from
+a pause when the agent stopped goes back to `waiting` on the next start.
+It runs after an encrypted backup (`backups/deckpilot-schema16-*.db`, or
+the older schema's when several steps run in one upgrade). **Older builds
+refuse a schema 17 database** with `UnsupportedSchema` and change nothing.
+**Rollback** is the pre-migration backup, as above; it holds no paused
+runs, so runs paused after the upgrade are lost with it (their history
+records too). Forward migration is tested on every released fixture
+(`upgrade_tests.rs`: 0.5.0, 0.6.0, schema 8, 0.8.1, 0.13.0, 0.14.0) and on
+a schema 14 store.
 
 IPC protocol 22 (0.16.0): tray status (capability `trayStatus`,
 DP-TRAY-01). `AgentStatus.tray` says whether the agent's tray icon is
@@ -745,6 +789,7 @@ with schema 7 and have not been recorded again for protocol 9 and schema 9.
 | protocol 18 app or agent with a protocol 20 peer (plugin connections) | IPC tests `a_protocol_18_agent_is_never_sent_a_connection_or_its_token` (`tests/peers.rs`) and `requests_are_checked_and_never_show_the_token` (`connections.rs`) | the client does not send the connection requests below protocol 20 and refuses them locally, so no token leaves the app; the agent refuses them from an older connection; an older app shows no Connections settings; everything else works as before |
 | protocol 16 app or agent with a protocol 17 peer (variables in key titles, key labels) | IPC test `a_protocol_16_agent_is_never_asked_to_resolve_display_templates` (`tests/peers.rs`) | the client does not send `listDisplayVariables` or `resolveDisplayTemplates` below protocol 17 and refuses them locally; the app shows titles resolved by the core alone; labels travel only as optional fields that an older peer ignores; everything else works as before |
 | protocol 22 app or agent with a protocol 23 peer (terminal sessions) | agent test `only_the_configuration_app_of_protocol_23_uses_terminals` (`tests/terminal.rs`); IPC test `terminal_sessions_need_protocol_23` (`protocol.rs`) | the client does not send the terminal requests below protocol 23 and refuses them locally; the agent refuses them from an older connection and from clients that are not the configuration app; no `terminal` message or `terminalsChanged` reaches an older connection; everything else works as before |
+| protocol 23 app or agent with a protocol 24 peer (interactive workflows) | IPC test `interactive_workflows_need_protocol_24` (`protocol.rs`); agent test `answers_are_checked_runs_can_be_cancelled_and_only_the_app_may_answer` (`tests/interactive_workflows.rs`) | the client does not send the interaction requests below protocol 24; the agent refuses them from an older connection and from clients that are not the configuration app; no `pendingInteractionsChanged` reaches an older connection; a paused run reads as `running` |
 | agent temporarily unavailable | desktop tests (`stopped` state), connect timeouts (`deckpilot-ipc`) | stopped state; no request hangs |
 | agent restarted during a running workflow | agent test `runs_of_a_stopped_agent_are_recorded_as_interrupted` | run recorded as interrupted; history kept |
 | agent version changed while the app stays open | bridge reconnect (negotiates again); simulated peers per version | covered by the same negotiation; not tested end to end with a running app window |

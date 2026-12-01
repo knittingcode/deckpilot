@@ -1,12 +1,10 @@
 import { NeedsConfiguration } from "@/components/needs-configuration"
 import { isIncompleteIssue, missingParameters } from "@/lib/action-completeness"
 import { CircleAlert, Trash2, TriangleAlert } from "lucide-react"
-import type { ReactNode } from "react"
 
 import { ParameterField } from "@/components/parameter-field"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
 import {
   Select,
   SelectContent,
@@ -14,15 +12,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { Trans, type TranslationKey, useTranslation } from "@/i18n"
+import { Trans, useTranslation } from "@/i18n"
 import { initialValue } from "@/lib/parameters"
-import { PROJECTS_PLUGIN, useIsPluginActive } from "@/lib/plugin-features"
 import type {
   ErrorPolicy,
   GraphIssue,
   GraphMapping,
   GraphNode,
-  GraphPredicate,
   ParameterSpec,
   Project,
   ValueKind,
@@ -30,10 +26,13 @@ import type {
 } from "@/lib/types"
 
 import { FLOW_DESCRIPTION, FLOW_TITLE } from "./catalog"
+import { Field, Section } from "./inspector-fields"
+import { InteractiveEditor } from "./inspector-interactive"
+import { PredicateFields } from "./predicate-fields"
 import type { NodeRun } from "./node-view"
 import { NodeRunReport } from "./run-panel"
 import { type Lookup, actionOf, formatMs } from "./describe"
-import { MappingEditor, OutputSelect } from "./mapping-editor"
+import { MappingEditor } from "./mapping-editor"
 import { VARIABLE_PICKER } from "./variable-reference"
 import {
   type OutputOption,
@@ -43,46 +42,9 @@ import {
   referenceProblem,
 } from "./mapping"
 import { NodeDocumentation } from "./node-docs"
-import {
-  DEFAULT_CALL_TIMEOUT_MS,
-  MAX_DELAY_MS,
-  MAX_LOOP_ITERATIONS,
-  MAX_RETRIES,
-  upstream,
-} from "./graph"
+import { DEFAULT_CALL_TIMEOUT_MS, MAX_DELAY_MS, MAX_LOOP_ITERATIONS, MAX_RETRIES } from "./graph"
 import { supportsContext } from "@/lib/action-context"
 import { contextReason } from "@/lib/action-context-text"
-
-function Field({
-  label,
-  htmlFor,
-  children,
-  hint,
-}: {
-  label: string
-  htmlFor?: string
-  children: ReactNode
-  hint?: ReactNode
-}) {
-  return (
-    <div className="grid gap-1.5">
-      <Label htmlFor={htmlFor} className="text-xs">
-        {label}
-      </Label>
-      {children}
-      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
-    </div>
-  )
-}
-
-function Section({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="grid grid-cols-[minmax(0,1fr)] gap-3 border-t px-4 py-3">
-      <h3 className="text-xs font-medium text-muted-foreground uppercase">{title}</h3>
-      {children}
-    </section>
-  )
-}
 
 export function IssueList({
   issues,
@@ -135,6 +97,11 @@ export interface InspectorProps {
   /** Other workflows a loop or sub-workflow can run. */
   loopTargets: { id: string; name: string }[]
   onChange: Change
+  /**
+   * Changes the graph as a whole in one step (a choice option removed or
+   * moved takes its connection along). Without it, only the node changes.
+   */
+  onGraphChange?: (update: (graph: WorkflowGraph) => WorkflowGraph) => void
   onDelete: () => void
   /** The node in the run shown on the canvas. */
   run?: NodeRun
@@ -207,6 +174,10 @@ function KindEditor(props: InspectorProps) {
       return <OutputEditor {...props} />
     case "setVariable":
       return <SetVariableEditor {...props} />
+    case "question":
+    case "checklist":
+    case "wait":
+      return <InteractiveEditor {...props} />
     case "loop":
       return (
         <Section title={t("workflows:node.title.loop")}>
@@ -565,128 +536,22 @@ function ActionEditor({ graph, node, lookup, projects, values, onChange }: Inspe
   )
 }
 
-const PREDICATES: { value: GraphPredicate["type"]; label: TranslationKey }[] = [
-  { value: "succeeded", label: "workflows:inspector.condition.succeeded" },
-  { value: "equals", label: "workflows:inspector.condition.equals" },
-  { value: "notEmpty", label: "workflows:inspector.condition.notEmpty" },
-  { value: "activeProject", label: "workflows:inspector.condition.activeProject" },
-]
-
 function ConditionEditor({ graph, node, lookup, projects, onChange }: InspectorProps) {
   const { t } = useTranslation()
-  const projectsActive = useIsPluginActive(PROJECTS_PLUGIN)
   if (node.type !== "condition") return null
-  const predicate = node.predicate
-  const outputs = outputOptions(graph, node.id, lookup)
-  const earlier = upstream(graph, node.id)
-  // "Active project is …" comes with the Projects plugin; a condition that
-  // has it keeps it (shown) while the plugin is off.
-  const predicates = PREDICATES.filter(
-    (p) => projectsActive || p.value !== "activeProject" || predicate.type === "activeProject",
-  )
-  const set = (next: GraphPredicate) => {
-    onChange((n) => (n.type === "condition" ? { ...n, predicate: next } : n))
-  }
-  const defaults = (type: GraphPredicate["type"]): GraphPredicate | null => {
-    const reference = outputs[0]?.reference
-    switch (type) {
-      case "succeeded":
-        return { type, node: earlier.at(-1) ?? "start" }
-      case "equals":
-        return reference ? { type, reference, value: "" } : null
-      case "notEmpty":
-        return reference ? { type, reference } : null
-      case "activeProject":
-        return { type, key: projects[0]?.key ?? "" }
-    }
-  }
   return (
     <Section title={t("workflows:node.title.condition")}>
-      <Field label={t("workflows:inspector.condition.check")} htmlFor="condition-type">
-        <Select
-          value={predicate.type}
-          onValueChange={(type) => {
-            const next = defaults(type as GraphPredicate["type"])
-            if (next) set(next)
-          }}
-        >
-          <SelectTrigger id="condition-type" className="w-full">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {predicates.map((p) => (
-              <SelectItem key={p.value} value={p.value} disabled={defaults(p.value) === null}>
-                {t(p.label)}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </Field>
-      {predicate.type === "succeeded" && (
-        <Field label={t("workflows:inspector.condition.node")} htmlFor="condition-node">
-          <Select
-            value={predicate.node}
-            onValueChange={(id) => {
-              set({ type: "succeeded", node: id })
-            }}
-          >
-            <SelectTrigger id="condition-node" className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {[...new Set([...earlier, predicate.node])].map((id) => (
-                <SelectItem key={id} value={id}>
-                  {graph.nodes.find((n) => n.id === id)?.label || id}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </Field>
-      )}
-      {(predicate.type === "equals" || predicate.type === "notEmpty") && (
-        <Field label={t("workflows:inspector.condition.output")} htmlFor="condition-reference">
-          <OutputSelect
-            id="condition-reference"
-            value={predicate.reference}
-            options={outputs}
-            onChange={(reference) => {
-              set({ ...predicate, reference })
-            }}
-          />
-        </Field>
-      )}
-      {predicate.type === "equals" && (
-        <Field label={t("workflows:inspector.value")} htmlFor="condition-value">
-          <Input
-            id="condition-value"
-            value={predicate.value}
-            onChange={(e) => {
-              set({ ...predicate, value: e.target.value })
-            }}
-          />
-        </Field>
-      )}
-      {predicate.type === "activeProject" && (
-        <Field label={t("workflows:inspector.condition.project")} htmlFor="condition-project">
-          <Select
-            value={predicate.key || undefined}
-            onValueChange={(key) => {
-              set({ type: "activeProject", key })
-            }}
-          >
-            <SelectTrigger id="condition-project" className="w-full">
-              <SelectValue placeholder={t("workflows:inspector.condition.chooseProject")} />
-            </SelectTrigger>
-            <SelectContent>
-              {projects.map((p) => (
-                <SelectItem key={p.id} value={p.key}>
-                  {p.key} · {p.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </Field>
-      )}
+      <PredicateFields
+        idPrefix="condition"
+        graph={graph}
+        nodeId={node.id}
+        lookup={lookup}
+        projects={projects}
+        predicate={node.predicate}
+        onChange={(predicate) => {
+          onChange((n) => (n.type === "condition" ? { ...n, predicate } : n))
+        }}
+      />
       <p className="text-xs text-muted-foreground">{t("workflows:inspector.condition.hint")}</p>
     </Section>
   )

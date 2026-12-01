@@ -49,6 +49,9 @@ export const FLOW_TITLE: Record<NodeType, TranslationKey> = {
   output: "workflows:node.title.output",
   setVariable: "workflows:node.title.setVariable",
   delay: "workflows:node.title.delay",
+  question: "workflows:node.title.question",
+  checklist: "workflows:node.title.checklist",
+  wait: "workflows:node.title.wait",
   stop: "workflows:node.title.stop",
 }
 
@@ -64,6 +67,9 @@ export const FLOW_DESCRIPTION: Record<NodeType, TranslationKey> = {
   output: "workflows:node.description.output",
   setVariable: "workflows:node.description.setVariable",
   delay: "workflows:node.description.delay",
+  question: "workflows:node.description.question",
+  checklist: "workflows:node.description.checklist",
+  wait: "workflows:node.description.wait",
   stop: "workflows:node.description.stop",
 }
 
@@ -82,6 +88,9 @@ const FLOW_NAME: Record<NodeType, string> = {
   output: "Outputs",
   setVariable: "Set variable",
   delay: "Delay",
+  question: "Question",
+  checklist: "Checklist",
+  wait: "Wait",
   stop: "Stop",
 }
 
@@ -89,7 +98,11 @@ const FLOW_NAME: Record<NodeType, string> = {
  * Built-in nodes, titled in the current language (callers re-render on a
  * language change). A loop or sub-workflow needs another workflow to run.
  */
-export function flowEntries(otherWorkflow: string | undefined): CatalogEntry[] {
+export function flowEntries(
+  otherWorkflow: string | undefined,
+  /** The agent has `interactiveWorkflows`: it can pause runs. */
+  interactive = false,
+): CatalogEntry[] {
   const kinds: GraphNodeKind[] = [
     { type: "condition", predicate: { type: "succeeded", node: "start" } },
     { type: "parallel" },
@@ -103,6 +116,10 @@ export function flowEntries(otherWorkflow: string | undefined): CatalogEntry[] {
     { type: "output", values: {} },
     { type: "setVariable", values: {} },
     { type: "delay", ms: 1000 },
+    // Interactive: the run pauses (and is stored) until the user answers,
+    // ticks the items or the time has passed. Offered only when the agent
+    // can pause runs; an older agent could not run them.
+    ...interactiveKinds(interactive),
     { type: "stop" },
   ]
   return kinds.map((kind) => ({
@@ -113,6 +130,24 @@ export function flowEntries(otherWorkflow: string | undefined): CatalogEntry[] {
     name: FLOW_NAME[kind.type],
     kind,
   }))
+}
+
+function interactiveKinds(interactive: boolean): GraphNodeKind[] {
+  if (!interactive) return []
+  return [
+    {
+      type: "question",
+      prompt: i18n.t("workflows:interactive.defaults.prompt"),
+      answer: { type: "yesNo" },
+    },
+    {
+      type: "checklist",
+      items: [{ key: "item_1", label: i18n.t("workflows:interactive.defaults.item") }],
+      completion: { type: "allRequired" },
+      autoContinue: true,
+    },
+    { type: "wait", minutes: 5 },
+  ]
 }
 
 export function actionEntry(action: ActionInstance, type: ActionType | undefined): CatalogEntry {

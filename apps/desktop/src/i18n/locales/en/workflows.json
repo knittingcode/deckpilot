@@ -326,7 +326,10 @@
       "output": "Outputs",
       "setVariable": "Set variable",
       "delay": "Delay",
-      "stop": "Stop"
+      "stop": "Stop",
+      "question": "Question",
+      "checklist": "Checklist",
+      "wait": "Wait"
     },
     "description": {
       "trigger": "Where the workflow starts.",
@@ -339,7 +342,10 @@
       "output": "Sets this workflow's outputs for the node that calls it.",
       "setVariable": "Assigns variables of this run for the nodes after it.",
       "delay": "Waits before continuing.",
-      "stop": "Ends the workflow successfully."
+      "stop": "Ends the workflow successfully.",
+      "question": "Asks you and waits for the answer; the run pauses meanwhile.",
+      "checklist": "Items to tick; continues when the checklist is complete.",
+      "wait": "Pauses the run for 1 minute to 7 days, also across restarts."
     },
     "port": {
       "out": "Next",
@@ -649,6 +655,8 @@
     "title": "Triggers",
     "paused": "Paused",
     "pausedSummary": "Paused · {{triggers}}",
+    "hostEvent": "Event {{source}}",
+    "hostEventReadOnly": "Started by this event when a part of DeckPilot reports it; the same occurrence starts the workflow once within {{minutes}} min. Not available to choose yet.",
     "description": "Start this workflow on a schedule or when something happens, while DeckPilot is unlocked and this profile is active. A run is skipped while the previous one still runs; missed times are not made up.",
     "group": "Trigger {{index}}: {{trigger}}",
     "remove": "Remove trigger {{index}}",
@@ -699,7 +707,8 @@
       "projectName": "Project name",
       "previousProjectKey": "Previous project key",
       "deviceId": "Device serial",
-      "deviceModel": "Device model"
+      "deviceModel": "Device model",
+      "eventId": "Event id"
     },
     "input": {
       "required": "required",
@@ -922,6 +931,109 @@
       "oneTarget": "This output already connects to another node; branch with a Parallel or Condition node",
       "oneIncoming": "This node already has an incoming connection; only a Join node can have several",
       "cycle": "This connection makes a cycle; use a Loop node to repeat"
+    }
+  },
+  "interactive": {
+    "defaults": {
+      "prompt": "Did it work?",
+      "item": "First item"
+    },
+    "answerType": {
+      "yesNo": "Yes or no",
+      "confirm": "Confirmation",
+      "choice": "Choice",
+      "text": "Text",
+      "number": "Number"
+    },
+    "itemCount_one": "{{count}} item",
+    "itemCount_other": "{{count}} items",
+    "outputs": {
+      "answer": "Answer",
+      "chosen": "Chosen options",
+      "count": "Number chosen",
+      "label": "Answer label",
+      "checked": "Items ticked",
+      "total": "Items shown"
+    },
+    "placeholdersHint": "May contain {{ … }} placeholders, filled in when the run gets here.",
+    "moveUp": "Move up",
+    "moveDown": "Move down",
+    "question": {
+      "prompt": "Question",
+      "description": "Details",
+      "answerType": "Answer",
+      "yesNoHint": "Continues through Yes or No. An answer that is not connected ends the workflow there.",
+      "minLength": "Shortest answer",
+      "maxLength": "Longest answer",
+      "multiline": "Several lines",
+      "sensitive": "Sensitive answer",
+      "sensitiveHint": "Later nodes can use it; history and events never show it.",
+      "min": "Smallest",
+      "max": "Largest",
+      "fromProjects": "Options from the profile's projects",
+      "fromProjectsHint": "Offers the projects as they are when asked; the options below are used when the profile has none.",
+      "multiple": "Several answers",
+      "branch": "A branch per option",
+      "branchHint": "Each option gets its own output. Not with several answers or project options.",
+      "minChoices": "At least",
+      "maxChoices": "At most",
+      "fallbackOptions": "Options without projects",
+      "options": "Options",
+      "optionLabel": "Label of option {{n}}",
+      "optionKey": "Key of option {{n}}",
+      "removeOption": "Remove option {{n}}",
+      "addOption": "Add option",
+      "keyHint": "Keys are what later nodes read: letters, digits and _."
+    },
+    "checklist": {
+      "title": "Title",
+      "items": "Items",
+      "itemLabel": "Label of item {{n}}",
+      "itemKey": "Key of item {{n}}",
+      "removeItem": "Remove item {{n}}",
+      "optional": "Optional",
+      "conditional": "Only when…",
+      "addItem": "Add item",
+      "completionLabel": "Complete when",
+      "completion": {
+        "allRequired": "Every required item is ticked",
+        "all": "Every item is ticked",
+        "atLeast": "At least some items are ticked"
+      },
+      "atLeastCount": "Items to tick",
+      "autoContinue": "Continue by itself",
+      "autoContinueHint": "Otherwise you continue once the checklist is complete.",
+      "localHint": "A tick is recorded in this run only. It never completes a task elsewhere unless the workflow connects an action that does."
+    },
+    "wait": {
+      "minutes": "Minutes",
+      "hint": "1 to {{max}} minutes (7 days). The wait survives closing the app and restarts."
+    }
+  },
+  "pending": {
+    "title": "Pending tasks",
+    "open": "Pending tasks",
+    "openCount": "Pending tasks ({{count}})",
+    "description": "Workflows that wait for you. They keep waiting when you close the app or the agent restarts.",
+    "empty": "Nothing waits for you.",
+    "started": "Started {{time}}",
+    "definitionChanged": "The workflow was edited since; this run continues with the version it started with.",
+    "workflowDeleted": "The workflow was deleted since; you can still answer or cancel this run.",
+    "cancel": "Cancel run",
+    "progress": "{{done}} of {{total}} done",
+    "optional": "optional",
+    "continue": "Continue",
+    "localHint": "Ticking an item does not complete anything outside this run.",
+    "waitUntil": "Continues at {{time}}",
+    "waitMinutes_one": "Waits {{count}} minute",
+    "waitMinutes_other": "Waits {{count}} minutes",
+    "yes": "Yes",
+    "no": "No",
+    "confirm": "Confirm",
+    "submit": "Answer",
+    "notification": {
+      "title": "{{workflow}} waits for you",
+      "message": "Answer it in Workflows, Pending tasks."
     }
   }
 }

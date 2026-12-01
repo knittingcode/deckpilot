@@ -58,6 +58,8 @@ pub(crate) struct Triggers {
     observed: Option<Observed>,
     /// `agentStarted` was handled.
     started: bool,
+    /// Event occurrences already seen, per trigger.
+    events: deckpilot_core::trigger::EventDedupe,
 }
 
 /// The scheduler's view of `now` in the computer's time zone.
@@ -183,6 +185,57 @@ impl Agent {
             .with(EventField::ProjectName, project.map(|p| p.name.clone()))
     }
 
+    /// A part of DeckPilot reports an occurrence `id` of the event `source`
+    /// (`calls.callEnded`, …): starts the workflows of the active profile
+    /// whose event trigger names it, once per occurrence within the
+    /// trigger's `dedupeMinutes`, under the rules of every trigger (unlocked,
+    /// not paused, not already running). Only for real occurrences: a
+    /// source never reports one it did not observe.
+    pub(crate) fn host_event(&mut self, source: &str, id: &str) {
+        if !self.triggers_active() {
+            return;
+        }
+        let now = wall_time((self.options.clock)());
+        let Some(profile) = self.runtime.profile() else {
+            return;
+        };
+        let matching: Vec<(WorkflowId, usize, u32)> = profile
+            .workflows
+            .iter()
+            .flat_map(|workflow| {
+                workflow
+                    .triggers
+                    .iter()
+                    .enumerate()
+                    .filter_map(move |(index, trigger)| match &trigger.kind {
+                        TriggerKind::Event {
+                            source: wanted,
+                            dedupe_minutes,
+                        } if wanted == source => Some((
+                            workflow.id,
+                            index,
+                            dedupe_minutes
+                                .unwrap_or(deckpilot_core::trigger::DEFAULT_DEDUPE_MINUTES),
+                        )),
+                        _ => None,
+                    })
+            })
+            .collect();
+        let event = self.event_fields(&now).with(EventField::EventId, Some(id));
+        for (workflow, index, minutes) in matching {
+            let scope = format!("{workflow}/{index}/{source}");
+            if !self
+                .triggers
+                .events
+                .first(&scope, id, minutes, now.epoch_ms)
+            {
+                debug!(%source, "skipped: this occurrence already started the workflow");
+                continue;
+            }
+            self.fire(workflow, index, &event);
+        }
+    }
+
     fn fire_lifecycle(&mut self, kind: LifecycleEvent, event: &TriggerEvent) {
         let Some(profile) = self.runtime.profile() else {
             return;
@@ -228,6 +281,7 @@ impl Agent {
         let kind = match trigger.kind {
             TriggerKind::Schedule { .. } => ExecutionTrigger::Schedule,
             TriggerKind::Lifecycle { .. } => ExecutionTrigger::Lifecycle,
+            TriggerKind::Event { .. } => ExecutionTrigger::Event,
         };
         let inputs = match definition.trigger_inputs(trigger, event, profile) {
             Ok(inputs) => inputs,

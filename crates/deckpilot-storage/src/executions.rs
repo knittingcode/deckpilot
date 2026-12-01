@@ -157,7 +157,7 @@ pub(crate) fn prune(connection: &Connection, retention: Retention) -> Result<()>
     let per_workflow = i64::try_from(retention.per_workflow).unwrap_or(i64::MAX);
     let per_profile = i64::try_from(retention.per_profile).unwrap_or(i64::MAX);
     connection.execute(
-        "DELETE FROM workflow_executions WHERE state != ?1 AND id IN (
+        "DELETE FROM workflow_executions WHERE state NOT IN (?1, 'waiting') AND id IN (
              SELECT id FROM (
                  SELECT id, ROW_NUMBER() OVER (
                      PARTITION BY workflow_id ORDER BY started_at DESC, id) AS n
@@ -166,7 +166,7 @@ pub(crate) fn prune(connection: &Connection, retention: Retention) -> Result<()>
         params![ExecutionState::Running.as_str(), per_workflow],
     )?;
     connection.execute(
-        "DELETE FROM workflow_executions WHERE state != ?1 AND id IN (
+        "DELETE FROM workflow_executions WHERE state NOT IN (?1, 'waiting') AND id IN (
              SELECT id FROM (
                  SELECT id, ROW_NUMBER() OVER (
                      PARTITION BY profile_id ORDER BY started_at DESC, id) AS n
@@ -185,7 +185,8 @@ pub(crate) fn clear(
 ) -> Result<usize> {
     Ok(connection.execute(
         "DELETE FROM workflow_executions
-         WHERE profile_id = ?1 AND (?2 IS NULL OR workflow_id = ?2) AND state != ?3",
+         WHERE profile_id = ?1 AND (?2 IS NULL OR workflow_id = ?2)
+               AND state NOT IN (?3, 'waiting')",
         params![
             profile.to_string(),
             workflow.map(|w| w.to_string()),
