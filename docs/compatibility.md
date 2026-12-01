@@ -21,7 +21,7 @@ page says what happens then and how it is tested.
 | Release 0.15.0 | 0.15.0 | 17 | 13 |
 | Release 0.16.0 | 0.16.0 | 22 | 16 |
 | Release 0.17.0 | 0.17.0 | 24 | 17 |
-| Current main | see `Cargo.toml` | 24 | 17 |
+| Current main | see `Cargo.toml` | 24 | 18 |
 
 Besides these, 0.10.0 provides plugin API 1.9 (0.9.0 provides 1.4): the
 permissions `tools`, `resources`, `projectContext` and `hostViews`, an
@@ -407,6 +407,35 @@ runs, so runs paused after the upgrade are lost with it (their history
 records too). Forward migration is tested on every released fixture
 (`upgrade_tests.rs`: 0.5.0, 0.6.0, schema 8, 0.8.1, 0.13.0, 0.14.0) and on
 a schema 14 store.
+
+Schema **18**, after 17: a project's default IDE (`projects.default_ide`,
+JSON such as `{"kind":"phpstorm"}`, `NULL` when the project has none;
+`crates/deckpilot-storage/src/repositories.rs`, `DEFAULT_IDE_SCHEMA`). The
+migration is additive: one nullable column, no row rewritten. A
+repository's `ide`, `workingDirectory` and `commands` are new optional
+fields of the `repositories` JSON (schema 14) and need no migration; they
+are left out when empty, so every project 0.17.0 stored reads and writes
+back the same JSON, and a reader that does not know them ignores them.
+Remote URLs typed by hand may now also be `http://` and `git://`. It runs
+after an encrypted backup (`backups/deckpilot-schema17-*.db`, or the
+older schema's when several steps run in one upgrade). **Older builds
+refuse a schema 18 database** with `UnsupportedSchema` and change nothing.
+**Rollback** is the pre-migration backup; it holds no default IDEs, and
+IDE settings, working directories and commands of repositories saved after
+the upgrade are lost with it. Exports keep the payload version: the new
+fields are optional; an IDE's `executable` and `args` and a repository's
+commands are machine-local, never exported and dropped on import (an
+imported file never decides what runs or with which arguments), while the
+IDE `kind` and the working directory travel; an older importer ignores
+what it does not know. An IDE `kind` this build does not know is kept as
+it was and opens like `system`, so a newer kind never makes a profile
+unreadable. Tested by
+`project_ide_settings_are_stored_and_survive_the_upgrade_to_18`
+(`sqlite.rs`), the upgrade tests (every released fixture to 18), and
+`ide_kinds_and_working_directories_travel_without_machine_local_fields`,
+`an_import_drops_executables_arguments_and_commands_a_file_carries`
+(`deckpilot-portability`) and `an_unknown_ide_kind_keeps_the_profile_readable`. The IPC protocol and the plugin API are
+unchanged.
 
 IPC protocol 22 (0.16.0): tray status (capability `trayStatus`,
 DP-TRAY-01). `AgentStatus.tray` says whether the agent's tray icon is

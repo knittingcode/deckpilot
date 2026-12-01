@@ -481,6 +481,29 @@ fn repository_code(error: &deckpilot_core::RepositoryError) -> (String, Params) 
         | E::InvalidName(key)
         | E::DescriptionTooLong(key) => params([("key", key.clone().into())]),
         E::DuplicateRemote(name) => params([("name", name.clone().into())]),
+        E::InvalidIde(key, error) => {
+            params([("key", key.clone().into()), ("reason", error.code().into())])
+        }
+        E::InvalidDefaultIde(error) => params([("reason", error.code().into())]),
+        E::InvalidWorkingDirectory(key, _) | E::DuplicateCommand(key) => {
+            params([("key", key.clone().into())])
+        }
+        E::TooManyCommands(key) => params([
+            ("key", key.clone().into()),
+            (
+                "max",
+                deckpilot_core::project::MAX_COMMANDS_PER_REPOSITORY.into(),
+            ),
+        ]),
+        E::InvalidCommand {
+            repository,
+            index,
+            field,
+        } => params([
+            ("key", repository.clone().into()),
+            ("number", (index + 1).into()),
+            ("field", field.as_str().into()),
+        ]),
         E::InvalidRemote(field) => params([("field", (*field).into())]),
         E::TooMany => params([(
             "max",

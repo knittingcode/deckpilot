@@ -74,7 +74,8 @@ fn a_schema_14_store_gets_migrations_15_and_16() {
         connection
             .execute_batch(
                 "DROP TABLE workflow_waiting_runs; DROP TABLE script_trust; DROP TABLE scripts; \
-                 DROP TABLE managed_layouts; PRAGMA user_version = 14;",
+                 DROP TABLE managed_layouts; ALTER TABLE projects DROP COLUMN default_ide; \
+                 PRAGMA user_version = 14;",
             )
             .unwrap();
     }
@@ -85,6 +86,20 @@ fn a_schema_14_store_gets_migrations_15_and_16() {
     assert_eq!(upgraded.version, CURRENT);
     for (table, (sql, rows)) in &at_14.tables {
         let (new_sql, new_rows) = &upgraded.tables[table];
+        if table == "projects" {
+            // Migration 18 adds one nullable column, NULL in every row.
+            let expected = sql.replace(
+                "default_repository TEXT,",
+                "default_repository TEXT, default_ide TEXT,",
+            );
+            assert_eq!(*new_sql, expected, "the definition of projects changed");
+            let expected: Vec<String> = rows
+                .iter()
+                .map(|row| format!("{}, Null]", row.strip_suffix(']').unwrap()))
+                .collect();
+            assert_eq!(*new_rows, expected, "rows of projects changed");
+            continue;
+        }
         assert_eq!(new_sql, sql, "the definition of {table} changed");
         if table == "migration_history" {
             assert_eq!(new_rows.len(), rows.len() + 1);
