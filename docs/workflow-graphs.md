@@ -378,9 +378,14 @@ surrounding spaces, label 500, description 2000. Every problem is a code:
 `choice-duplicate-value`, `choice-source-too-large`, `choice-too-many`,
 `choice-invalid-value`; no options → `empty` (or `choice-empty` when it is
 not connected). Nothing partial is offered, and **nothing is chosen for
-the user**: one option still asks. A sensitive source (a command's
-`stdout`, a response body) is refused unless the node says
-`showsSensitiveSource: true` (decision 4, `choice-sensitive-source`).
+the user**: one option still asks. A sensitive node output as the
+source (a command's `stdout`, a response body) is refused unless the node
+says `showsSensitiveSource: true` (decision 4, `choice-sensitive-source`);
+a sensitive variable (a secret) is refused whatever the node says. With
+the flag the options' `label`, `description`, `group` and `meta_*`
+outputs are sensitive (out of history and events, never shown again);
+the chosen `value` (one line, at most 256 characters) is the user's pick
+and stays usable, for example in a Build URL.
 Option texts are plain one-line text; the resolved options live only in
 the paused run (encrypted database), never in history.
 
@@ -391,10 +396,17 @@ splits, quotes or interprets it. `workingDirectory`, `timeoutSeconds`
 (default `[0]`) and `confirm` are optional; it is never retried
 automatically. The engine refuses, before anything runs: a node output or
 variable with a line break in an item (`command-line-break`, the M1 and
-OD-6 rules), a secret (`command-secret`), more than 64 items or items
+OD-6 rules), a secret or any sensitive value — a sensitive variable or
+node output, in the command or its working folder (`command-secret`:
+other programs on this computer can read a command line) — more than 64
+items or items
 longer than 4096 characters (`invalid-arguments`); validation also refuses
-a shell or a program that runs its arguments typed into the command with
-interpolated arguments (`command-shell-interpolation`) and a privileged or
+a shell, a program that runs any program it is given, or one that runs
+what its arguments say (`git`, `tar`, `rsync`, `scp`, `awk`, `sed`,
+`nodejs`…; one list with the terminal,
+`script_grants::RUNS_WHAT_ARGUMENTS_SAY`) typed into the command with
+interpolated arguments (`command-shell-interpolation`; the agent's runner
+judges the program it actually finds, by the same list) and a privileged or
 container program (`command-denied-class`). Everything that needs this
 computer is the agent's `CommandRunner` (`graph/command.rs`): the
 machine-local *Allow running commands*, the terminal's executable
@@ -445,9 +457,17 @@ recorded, the engine hands the agent a snapshot of the run whose
 runs that can pause only). See *Restarts*.
 
 **Test runs** (decision 8, `Invocation::test`): a node with a mock returns
-it and never runs; without one a Run Command node and an action that
-opens or changes something are skipped (`skipped (test)`, empty outputs)
-unless side effects are allowed for the run; read-only actions run.
+it and never runs (a mocked `exitCode` outside `acceptExitCodes` fails the
+Run Command node like the command would); without one a Run Command node
+and an action that opens or changes something are skipped (`skipped
+(test)`, empty outputs) unless side effects are allowed for the run;
+read-only actions run. Workflows run by Call, Loop or a state's entry or
+exit run as tests too — steps that act are skipped the same way — without
+the mocks, which name the started workflow's nodes only (mock the Call or
+Loop node to replace a nested workflow). A test run continues after a
+pause only with its own test settings (`resume_workflow_as` refuses a
+test snapshot without them, and a real run with them): the agent never
+continues a test run after a restart.
 
 **Snapshots** are version 3: `revision`, `businessState`, `checkpoints`,
 `inFlight` and `test` are new; the captured project context of version 2

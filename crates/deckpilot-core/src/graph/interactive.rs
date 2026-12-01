@@ -447,14 +447,29 @@ pub fn interactive_outputs(kind: &NodeKind) -> Vec<OutputSpec> {
                     OutputSpec::new("count", "Number chosen", ValueKind::Integer),
                 ]
             } else {
+                // Options read from a sensitive output (the node's explicit
+                // flag): their texts stay sensitive (out of history and
+                // events, never shown again). The chosen `value` is the
+                // user's explicit pick of a bounded key (at most 256
+                // characters, one line) and stays usable, for example in a
+                // Build URL.
+                let shown = |spec: OutputSpec| {
+                    if choice.shows_sensitive_source {
+                        spec.sensitive()
+                    } else {
+                        spec
+                    }
+                };
                 let mut outputs = vec![
                     OutputSpec::new("value", "Value", ValueKind::Text),
-                    OutputSpec::new("label", "Label", ValueKind::Text),
-                    OutputSpec::new("description", "Description", ValueKind::Text).optional(),
-                    OutputSpec::new("group", "Group", ValueKind::Text).optional(),
+                    shown(OutputSpec::new("label", "Label", ValueKind::Text)),
+                    shown(
+                        OutputSpec::new("description", "Description", ValueKind::Text).optional(),
+                    ),
+                    shown(OutputSpec::new("group", "Group", ValueKind::Text).optional()),
                 ];
                 outputs.extend(choice.options.map.metadata.keys().map(|key| {
-                    OutputSpec::new(format!("meta_{key}"), key, ValueKind::Text).optional()
+                    shown(OutputSpec::new(format!("meta_{key}"), key, ValueKind::Text).optional())
                 }));
                 outputs
             };

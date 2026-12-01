@@ -1705,7 +1705,19 @@ impl<'a> Checker<'a> {
         self.prompt_text(id, "the question", &choice.prompt, true);
         self.prompt_text(id, "the description", &choice.description, false);
         let sensitive = self.dynamic_source(id, &choice.options);
-        if sensitive && !choice.shows_sensitive_source {
+        let variable = matches!(
+            choice.options.source,
+            super::decision::ChoiceSource::Variable { .. }
+        );
+        if sensitive && variable {
+            // A sensitive variable is a secret: never shown, whatever the
+            // node allows (the flag admits sensitive node outputs only).
+            self.issues.push(GraphIssue::coded(
+                Some(id),
+                "choice-sensitive-source",
+                "the options come from a sensitive variable, which is never shown",
+            ));
+        } else if sensitive && !choice.shows_sensitive_source {
             self.issues.push(GraphIssue::coded(
                 Some(id),
                 "choice-sensitive-source",
@@ -1748,15 +1760,11 @@ impl<'a> Checker<'a> {
             max_items: Some(super::command::MAX_COMMAND_ITEMS),
             max_length: Some(super::command::MAX_COMMAND_ITEM_CHARS),
         };
-        self.check_typed_mapping(id, "command", &command.command, &lines);
+        let mut sensitive = self.check_typed_mapping(id, "command", &command.command, &lines);
         if let Mapping::Variable { reference, .. } = &command.command
             && self.peek_type(reference) == Some(VariableType::SecretRef)
         {
-            self.issues.push(GraphIssue::coded(
-                Some(id),
-                "command-secret",
-                "a secret cannot be part of a command",
-            ));
+            sensitive = true;
         }
         if let Mapping::Template { template } = &command.command {
             let mut lines = template.lines();
@@ -1764,11 +1772,7 @@ impl<'a> Checker<'a> {
             let interpolated = lines.any(|line| line.contains("{{"));
             if !program.contains("{{")
                 && interpolated
-                && matches!(
-                    crate::script_grants::command_class(program),
-                    crate::script_grants::CommandClass::Shell
-                        | crate::script_grants::CommandClass::RunsAnyProgram
-                )
+                && crate::script_grants::runs_what_arguments_say(program)
             {
                 self.issues.push(GraphIssue::coded(
                     Some(id),
@@ -1795,7 +1799,17 @@ impl<'a> Checker<'a> {
                 multiline: false,
                 max_length: Some(4096),
             };
-            self.check_typed_mapping(id, "workingDirectory", directory, &text);
+            sensitive |= self.check_typed_mapping(id, "workingDirectory", directory, &text);
+        }
+        // A secret or any sensitive value (a sensitive variable, a node
+        // output such as a response body) never becomes part of a command
+        // line: other programs on this computer can read it.
+        if sensitive {
+            self.issues.push(GraphIssue::coded(
+                Some(id),
+                "command-secret",
+                "a secret or sensitive value cannot be part of a command or its working folder",
+            ));
         }
         if command
             .timeout_seconds

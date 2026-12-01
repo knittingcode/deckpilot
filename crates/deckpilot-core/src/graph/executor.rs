@@ -1461,6 +1461,20 @@ impl Executor<'_> {
                     vec![port],
                 )
             }
+            // In a test run a mock replaces the nested workflow; without
+            // one it runs as a test too (its nodes that act are skipped).
+            NodeKind::Loop { .. } | NodeKind::Call { .. }
+                if let Some(outcome) = self.test_mock(
+                    id,
+                    started_ms,
+                    match &node.kind {
+                        NodeKind::Call { policy, .. } => policy.on_error,
+                        _ => OnError::Stop,
+                    },
+                ) =>
+            {
+                outcome
+            }
             NodeKind::Loop { workflow, times } => {
                 self.run_loop(id, *workflow, *times, context, started_ms)
             }
@@ -2335,7 +2349,7 @@ fn expects(kind: &ParameterKind) -> &'static str {
 }
 
 /// The message of a node a test run did not run (it would have acted).
-const TEST_SKIPPED: &str = "skipped (test)";
+pub(crate) const TEST_SKIPPED: &str = "skipped (test)";
 
 /// A comparison of two texts (`condition-not-a-number` when a numeric
 /// comparison gets text that is not a number).
@@ -2476,18 +2490,8 @@ impl Executor<'_> {
         on_error: OnError,
     ) -> Option<Outcome> {
         let test = self.services.test?;
-        if let Some(mock) = test.mocks.get(id) {
-            if let Some(code) = &mock.fail {
-                return Some(self.coded_failure(
-                    id,
-                    started_ms,
-                    (code, "the mock of this test run failed".into()),
-                    on_error,
-                ));
-            }
-            let mut report = done(id, started_ms, "mocked (test)");
-            report.output.clone_from(&mock.outputs);
-            return Some(finished(report, vec![Port::Out]));
+        if let Some(outcome) = self.test_mock(id, started_ms, on_error) {
+            return Some(outcome);
         }
         if effect != super::ActionEffect::ReadOnly && !test.allow_side_effects {
             let mut report = idle(id, NodeStatus::Skipped, started_ms);
@@ -2495,6 +2499,28 @@ impl Executor<'_> {
             return Some(finished(report, vec![Port::Out]));
         }
         None
+    }
+
+    /// The mock of `id` in a test run, as its outcome: its outputs (with
+    /// `exitCode` when it names one), or its failure.
+    fn test_mock(&self, id: &NodeId, started_ms: u64, on_error: OnError) -> Option<Outcome> {
+        let mock = self.services.test?.mocks.get(id)?;
+        if let Some(code) = &mock.fail {
+            return Some(self.coded_failure(
+                id,
+                started_ms,
+                (code, "the mock of this test run failed".into()),
+                on_error,
+            ));
+        }
+        let mut report = done(id, started_ms, "mocked (test)");
+        report.output.clone_from(&mock.outputs);
+        if let Some(exit_code) = mock.exit_code {
+            report
+                .output
+                .insert("exitCode".into(), exit_code.to_string());
+        }
+        Some(finished(report, vec![Port::Out]))
     }
 
     /// A failure with a stable code, also given as the `errorCode` output:
@@ -2635,7 +2661,13 @@ impl Executor<'_> {
                     .into(),
             )));
         };
-        if sensitive && !choice.shows_sensitive_source {
+        let variable = matches!(
+            choice.options.source,
+            super::decision::ChoiceSource::Variable { .. }
+        );
+        // A sensitive variable is a secret: never shown, whatever the node
+        // allows; the flag admits sensitive node outputs only.
+        if sensitive && (variable || !choice.shows_sensitive_source) {
             let mut outcome = fail(
                 "choice-sensitive-source",
                 "the options come from a value kept out of history; the node does not allow showing it"
@@ -2770,20 +2802,25 @@ impl Executor<'_> {
                 format!("{{{{ {reference} }}}} has a line break, which would add arguments"),
             );
         }
+        let secret = || {
+            fail(
+                "command-secret",
+                "a secret or sensitive value cannot be part of a command".into(),
+            )
+        };
         let resolved = match resolve_value(&command.command, sources) {
-            Ok((resolved, _)) => resolved,
+            // A sensitive value would be readable by other programs on
+            // this computer (the process list) and by whatever the
+            // program logs.
+            Ok((_, true)) => return secret(),
+            Ok((resolved, false)) => resolved,
             Err(error) => return fail(error.code(), error.message()),
         };
         let reads =
             !matches!(&command.command, Mapping::Template { template } if !template.contains("{{"));
         let items: Vec<String> = match resolved {
             Resolved::Value(crate::variables::VariableValue::Argv(items)) => items,
-            Resolved::Value(crate::variables::VariableValue::SecretRef(_)) => {
-                return fail(
-                    "command-secret",
-                    "a secret cannot be part of a command".into(),
-                );
-            }
+            Resolved::Value(crate::variables::VariableValue::SecretRef(_)) => return secret(),
             Resolved::Value(value) => match value.render_text() {
                 Some(text) => lines(&text),
                 None => {
@@ -2812,7 +2849,8 @@ impl Executor<'_> {
         }
         let working_directory = match &command.working_directory {
             Some(mapping) => match resolve_text(mapping, sources) {
-                Ok((text, _)) => Some(text),
+                Ok((_, true)) => return secret(),
+                Ok((text, false)) => Some(text),
                 Err(error) => return fail(error.code(), error.message()),
             },
             None => None,
@@ -2832,6 +2870,30 @@ impl Executor<'_> {
                 ),
                 Err(error) => fail(error.code(), error.message()),
             };
+        }
+        // A mocked exit code outside the accepted ones fails like the
+        // command would.
+        if let Some(mock) = self.services.test.and_then(|t| t.mocks.get(id))
+            && mock.fail.is_none()
+            && let Some(exit_code) = mock.exit_code
+            && !command.accepts(exit_code)
+        {
+            let mut outcome = fail(
+                "command-exit",
+                format!("the command exited with {exit_code} (mocked)"),
+            );
+            for (key, value) in &mock.outputs {
+                outcome
+                    .report
+                    .output
+                    .entry(key.clone())
+                    .or_insert_with(|| value.clone());
+            }
+            outcome
+                .report
+                .output
+                .insert("exitCode".into(), exit_code.to_string());
+            return outcome;
         }
         let effect = super::ActionEffect::Modifies;
         if let Some(outcome) = self.test_result(id, effect, started_ms, on_error) {

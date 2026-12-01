@@ -107,23 +107,17 @@ pub fn command(text: Option<&str>) -> Result<(String, PathBuf, Vec<String>), Fai
     Ok((named.trim().to_owned(), path, items))
 }
 
-/// Programs that also run or write what their arguments say, besides the
-/// shells and the programs that run any program they are given
-/// (`deckpilot_core::script_grants::command_class`): `git -c
-/// core.sshCommand=…`, `tar --to-command`, `rsync -e`, `awk 'system(…)'`,
-/// interpreters and terminal multiplexers.
-pub const RUNS_WHAT_ARGUMENTS_SAY: &[&str] = &[
-    "git", "nodejs", "tar", "rsync", "scp", "awk", "gawk", "mawk", "nawk", "sed", "gsed", "expect",
-    "tmux", "screen", "script", "pypy", "pypy3", "rscript", "julia",
-];
+/// Programs that also run or write what their arguments say (one list
+/// with a workflow's Run Command node, kept in the core).
+pub use deckpilot_core::script_grants::RUNS_WHAT_ARGUMENTS_SAY;
 
 /// Whether the program `named` (as written) and found at `path` is a shell
 /// or a program that runs any other program it is given (an interpreter,
-/// `env`, `xargs`…; `deckpilot_core::script_grants::command_class`), or one
-/// of [`RUNS_WHAT_ARGUMENTS_SAY`], by the name written, the path found or
-/// the file it is: values put into its arguments can make it run anything.
+/// `env`, `xargs`…), or one of [`RUNS_WHAT_ARGUMENTS_SAY`], by the name
+/// written, the path found or the file it is: values put into its
+/// arguments can make it run anything
+/// (`deckpilot_core::script_grants::runs_what_arguments_say`).
 pub fn runs_what_it_is_given(named: &str, path: &Path) -> bool {
-    use deckpilot_core::script_grants::{CommandClass, command_class};
     let file = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     [
         named.to_owned(),
@@ -131,33 +125,7 @@ pub fn runs_what_it_is_given(named: &str, path: &Path) -> bool {
         file.to_string_lossy().into_owned(),
     ]
     .iter()
-    .any(|name| {
-        matches!(
-            command_class(name),
-            CommandClass::Shell | CommandClass::RunsAnyProgram
-        ) || RUNS_WHAT_ARGUMENTS_SAY.contains(&program_name(name).as_str())
-    })
-}
-
-/// The file name `command` stands for, lowercase, without a program
-/// extension, and without a version suffix (`pypy3.10`, `julia-1.11`).
-fn program_name(command: &str) -> String {
-    let mut name = command
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(command)
-        .to_lowercase();
-    for ext in [".exe", ".com", ".cmd", ".bat"] {
-        if let Some(stem) = name.strip_suffix(ext) {
-            name = stem.to_owned();
-            break;
-        }
-    }
-    if RUNS_WHAT_ARGUMENTS_SAY.contains(&name.as_str()) {
-        return name;
-    }
-    name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.' || c == '-')
-        .to_owned()
+    .any(|name| deckpilot_core::script_grants::runs_what_arguments_say(name))
 }
 
 fn find_on_path(name: &str) -> Option<PathBuf> {

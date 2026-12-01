@@ -694,7 +694,25 @@ impl Engine {
                 "the workflow has no graph".into(),
             ));
         }
-        let invocation = invocation.clone().with_workflow(workflow);
+        let mut invocation = invocation.clone().with_workflow(workflow);
+        // A test run continues only with its own test settings, from the
+        // caller that keeps it (it is never continued after the agent
+        // restarted: its nodes that act are not journalled); a run that
+        // is not a test never continues as one.
+        match (&snapshot.test, &invocation.test) {
+            (Some(_), None) => {
+                return Err(EngineError::InvalidWorkflow(
+                    "a test run is not continued after a restart; start the test again".into(),
+                ));
+            }
+            (None, Some(_)) => {
+                return Err(EngineError::InvalidWorkflow(
+                    "a run that is not a test cannot continue as one".into(),
+                ));
+            }
+            (Some(test), Some(_)) => invocation.test = Some(test.mode.clone()),
+            (None, None) => {}
+        }
         let resolver = self.resolver(profile, machine, None);
         let without_paths = resolver.with_private_paths(false);
         let services = RunServices {
@@ -774,6 +792,11 @@ impl Engine {
                 "not run".clone_into(&mut report.message);
             } else if !run {
                 "condition not met".clone_into(&mut report.message);
+            } else if self.skipped_in_test(profile, step.action, invocation) {
+                // A test run (decision 8) acts nowhere: a step that opens
+                // or changes something is skipped like such a graph node.
+                crate::graph::executor::TEST_SKIPPED.clone_into(&mut report.message);
+                previous = Some(true);
             } else {
                 on_event(ExecutionEvent::NodeStarted { node: node.clone() });
                 let begun = std::time::Instant::now();
@@ -840,6 +863,26 @@ impl Engine {
             context_conflict: None,
             suspended: None,
         })
+    }
+
+    /// Whether a step running `action` is skipped in `invocation`'s test
+    /// run: it opens or changes something (or its type is unknown) and
+    /// the test does not allow side effects. Mocks name graph nodes of
+    /// the started workflow only, never steps.
+    fn skipped_in_test(
+        &self,
+        profile: &Profile,
+        action: crate::ActionInstanceId,
+        invocation: &Invocation,
+    ) -> bool {
+        let Some(test) = &invocation.test else {
+            return false;
+        };
+        let effect = profile
+            .action(action)
+            .and_then(|instance| self.registry.definition(&instance.action_type))
+            .map_or(crate::graph::ActionEffect::Modifies, |d| d.node.effect);
+        effect != crate::graph::ActionEffect::ReadOnly && !test.allow_side_effects
     }
 
     /// Runs the graph of `workflow`. The graph is validated first; a graph
@@ -972,6 +1015,24 @@ impl Engine {
                 Some(outputs),
             )
         };
+        // A nested workflow of a test run is tested too, without the
+        // mocks: they name the started workflow's nodes, and a nested
+        // node with the same id is another node (mock the Call or Loop
+        // node to replace a nested workflow).
+        let nested_invocation = Invocation {
+            test: invocation
+                .test
+                .as_ref()
+                .map(|test| crate::graph::test_mode::TestMode {
+                    mocks: std::collections::BTreeMap::new(),
+                    allow_side_effects: test.allow_side_effects,
+                }),
+            ..invocation.clone()
+        };
+        let nested_services = RunServices {
+            test: nested_invocation.test.as_ref(),
+            ..services
+        };
         // Nested workflows report their progress as part of the Loop or
         // Call node; their own nodes are not reported.
         let run_nested = |nested: WorkflowId,
@@ -991,8 +1052,8 @@ impl Engine {
                     &values,
                     token,
                     &|_| {},
-                    (depth + 1, services),
-                    &invocation.clone().with_workflow(nested),
+                    (depth + 1, nested_services),
+                    &nested_invocation.clone().with_workflow(nested),
                     None,
                 )?;
                 if report.status == RunStatus::Waiting {
@@ -1021,7 +1082,7 @@ impl Engine {
                     nested,
                     token,
                     &|_| {},
-                    &invocation.clone().with_workflow(nested),
+                    &nested_invocation.clone().with_workflow(nested),
                 )?;
                 (report, std::collections::BTreeMap::new())
             };

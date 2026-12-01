@@ -519,6 +519,81 @@ async fn a_paused_run_keeps_its_values_across_an_agent_restart() {
     agent.stop().await;
 }
 
+/// A run paused by the previous release (snapshot version 2, with its
+/// captured context and none of version 3's fields) continues under
+/// version 3 with the values it captured.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_version_2_snapshot_resumes_under_version_3() {
+    let mut profile = scenario();
+    let workflow = logging_workflow(
+        &mut profile,
+        "Ask first",
+        Some((
+            json!({
+                "id": "first", "type": "question", "label": "Go?",
+                "prompt": "Go on?", "answer": {"type": "yesNo"},
+            }),
+            "true",
+        )),
+    );
+    let f = fixture("project-variables-v2", profile);
+    let agent = started(&f).await;
+    let execution = start(&agent, workflow).await;
+    assert_eq!(
+        agent.finished(execution).await.summary.state,
+        ExecutionState::Waiting
+    );
+    agent.stop().await;
+
+    // As version 0.18 stored it: version 2, captured context, no
+    // revision, business state, checkpoints, in-flight nodes or test.
+    let store = support::open_store(&f.env.paths, &f.env.key);
+    let mut waiting = store.waiting_run(execution).unwrap().unwrap();
+    let mut json = serde_json::to_value(&waiting.snapshot).unwrap();
+    json["version"] = json!(2);
+    for field in [
+        "revision",
+        "businessState",
+        "checkpoints",
+        "inFlight",
+        "test",
+    ] {
+        json.as_object_mut().unwrap().remove(field);
+    }
+    assert!(json.get("captured").is_some(), "{json:#}");
+    waiting.snapshot = serde_json::from_value(json).unwrap();
+    assert_eq!(waiting.snapshot.version, 2);
+    store.save_waiting_run(&waiting).unwrap();
+    // Today's FRG differs from when it paused.
+    let mut today = store.load_profile(f.profile.id).unwrap().unwrap();
+    today.projects[1]
+        .variables
+        .insert(key("environment"), text("frg-today"));
+    store.save_profile(&today).unwrap();
+    drop(store);
+
+    let agent = f.env.start().await;
+    agent
+        .wait_state(deckpilot_ipc::plugins::PluginState::Enabled)
+        .await;
+    agent.client().await;
+    let mut app =
+        deckpilot_ipc::AgentClient::connect(&f.env.paths, deckpilot_ipc::ClientKind::Desktop)
+            .await
+            .unwrap();
+    app.request(Request::AnswerInteraction {
+        execution,
+        node: n("first"),
+        answer: Answer::YesNo { value: true },
+    })
+    .await
+    .unwrap();
+    let run = agent.finished(execution).await;
+    // The captured values, not today's.
+    assert_eq!(message(&run, "log").1, "frg|", "{run:#?}");
+    agent.stop().await;
+}
+
 /// Criterion 10: unknown variables, required ones without a value, values
 /// of the wrong type and values that look like references fail safely or
 /// stay text; nothing resolves while the Projects plugin is off.

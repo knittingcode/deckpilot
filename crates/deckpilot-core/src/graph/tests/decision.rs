@@ -23,6 +23,11 @@ use crate::variables::project_variables::{
 
 const JIRA: &str = "https://jira.example.test";
 
+/// An action type like the probe that changes something.
+fn changer_type() -> ActionTypeId {
+    ActionTypeId::new("test.changer").unwrap()
+}
+
 fn template(text: &str) -> Mapping {
     Mapping::Template {
         template: text.into(),
@@ -93,8 +98,30 @@ fn jira_url() -> NodeKind {
 /// `jira_base_url` is the fixture host.
 fn decision_fixture(runner: &Arc<ScriptedRunner>) -> Fixture {
     let mut f = Fixture::new();
+    // The probe, and a probe that changes something (`changer`).
+    let mut actions = ActionRegistry::default();
+    let probe = f
+        .engine
+        .registry()
+        .definition(&probe_type())
+        .unwrap()
+        .clone();
+    let mut changer = probe.clone();
+    changer.id = changer_type();
+    changer.node.effect = crate::graph::ActionEffect::Modifies;
+    for definition in [probe, changer] {
+        actions
+            .register(Box::new(Probe {
+                definition,
+                log: f.log.clone(),
+                calls: f.calls.clone(),
+                concurrency: f.concurrency.clone(),
+            }))
+            .unwrap();
+    }
+    actions.register(Box::new(Select::new())).unwrap();
     let registry = crate::variables::structured_tests::registry();
-    f.engine = std::mem::take(&mut f.engine)
+    f.engine = Engine::new(actions)
         .with_variable_registry(Arc::new(registry))
         .with_commands(runner.clone());
     let key = ProjectVariableKey::new("jira_base_url").unwrap();
@@ -536,7 +563,10 @@ fn command_refuses_line_break_from_output() {
         vec![
             node("start", NodeKind::Trigger),
             action("text", text),
-            node("run", command("git\nfetch\n{{ steps.text.output.value }}")),
+            node(
+                "run",
+                command("bonprix\nfetch\n{{ steps.text.output.value }}"),
+            ),
         ],
         vec![
             edge("start", Port::Out, "text"),
@@ -1153,4 +1183,396 @@ fn checklist_items_come_from_data() {
     };
     let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
     assert_eq!(labels, ["Fix login", "Export report"]);
+}
+
+/// A shared variable `key` with `value`, sensitive or not, for this
+/// engine's runs.
+fn shared_variable(f: &mut Fixture, key: &str, value: &str, sensitive: bool) {
+    use crate::variables::doubles::MemoryVariables;
+    use crate::variables::{
+        ScopeKey, VariableDefinition, VariableKey, VariableScope, VariableType,
+    };
+    let key = VariableKey::new(key).unwrap();
+    let mut definition =
+        VariableDefinition::new(key.clone(), VariableType::String, &[VariableScope::Global]);
+    definition.sensitive = sensitive;
+    let variables = MemoryVariables::new(f.profile.clone())
+        .define(definition)
+        .set(&key, ScopeKey::Global, VariableValue::String(value.into()));
+    f.engine = std::mem::take(&mut f.engine).with_variables(Arc::new(variables));
+}
+
+/// Review H1: a sensitive variable never becomes part of a command line
+/// or its working folder (the reviewer's probe), and the validator
+/// refuses a sensitive node output in a command.
+#[test]
+fn sensitive_values_never_reach_a_command() {
+    for in_directory in [false, true] {
+        let runner = Arc::new(ScriptedRunner::new(vec![finished_with("ok", 0)]));
+        let mut f = decision_fixture(&runner);
+        shared_variable(&mut f, "deploy.password", "hunter2", true);
+        let mut login = command(if in_directory {
+            "bonprix\nlogin"
+        } else {
+            "bonprix\nlogin\n--password={{ shared.deploy.password }}"
+        });
+        if in_directory && let NodeKind::Command(c) = &mut login {
+            c.working_directory = Some(template("/srv/{{ shared.deploy.password }}"));
+        }
+        let workflow = f.workflow(graph(
+            vec![node("start", NodeKind::Trigger), node("login", login)],
+            vec![edge("start", Port::Out, "login")],
+        ));
+        let report = step(&f, workflow, None, &[], &Invocation::default());
+        assert_eq!(report.status, RunStatus::Failed, "{in_directory}");
+        let error = report.node(&n("login")).unwrap().error.clone().unwrap();
+        assert_eq!(error.code, "command-secret", "{in_directory}");
+        assert!(!error.message.contains("hunter2"));
+        assert_eq!(runner.calls().len(), 0, "the runner never saw it");
+    }
+
+    let runner = Arc::new(ScriptedRunner::new(vec![]));
+    let mut f = decision_fixture(&runner);
+    let workflow = f.workflow(graph(
+        vec![
+            node("start", NodeKind::Trigger),
+            node("list_tasks", command("bonprix\ntasks\nlist")),
+            node(
+                "open",
+                command("bonprix\nopen\n{{ steps.list_tasks.output.stderr }}"),
+            ),
+        ],
+        vec![
+            edge("start", Port::Out, "list_tasks"),
+            edge("list_tasks", Port::Out, "open"),
+        ],
+    ));
+    let codes: Vec<String> = f
+        .issues(workflow)
+        .into_iter()
+        .filter_map(|i| i.code)
+        .collect();
+    assert!(codes.contains(&"command-secret".to_owned()), "{codes:?}");
+}
+
+/// Review L1: the programs that run what their arguments say are one
+/// list for the terminal and the Run Command node.
+#[test]
+fn interpolated_arguments_are_refused_for_programs_that_run_them() {
+    for program in ["git", "tar", "rsync", "awk", "sed", "nodejs", "bash", "env"] {
+        let runner = Arc::new(ScriptedRunner::new(vec![]));
+        let mut f = decision_fixture(&runner);
+        let workflow = f.workflow(graph(
+            vec![
+                node("start", NodeKind::Trigger),
+                node(
+                    "run",
+                    command(&format!(
+                        "{program}\n{{{{ projects.current.jira_base_url }}}}"
+                    )),
+                ),
+            ],
+            vec![edge("start", Port::Out, "run")],
+        ));
+        let codes: Vec<String> = f
+            .issues(workflow)
+            .into_iter()
+            .filter_map(|i| i.code)
+            .collect();
+        assert!(
+            codes.contains(&"command-shell-interpolation".to_owned()),
+            "{program}: {codes:?}"
+        );
+    }
+    assert!(!crate::script_grants::runs_what_arguments_say("bonprix"));
+    assert!(crate::script_grants::runs_what_arguments_say(
+        "/usr/bin/pypy3.10"
+    ));
+}
+
+/// A step workflow (Multi Action) with one step running `action`.
+fn steps_workflow(f: &mut Fixture, action: crate::ActionInstanceId) -> WorkflowId {
+    let mut workflow = Workflow::new("Steps");
+    workflow.steps = vec![crate::workflow::WorkflowStep::new(
+        action,
+        crate::workflow::OnFailure::Stop,
+    )];
+    let id = workflow.id;
+    f.profile.workflows.push(workflow);
+    id
+}
+
+/// A test run (no side effects) mocking `node` with no outputs.
+fn mocking(node: &str) -> Invocation {
+    Invocation {
+        test: Some(TestMode {
+            mocks: BTreeMap::from([(
+                n(node),
+                Mock {
+                    outputs: BTreeMap::new(),
+                    exit_code: None,
+                    fail: None,
+                },
+            )]),
+            allow_side_effects: false,
+        }),
+        ..Invocation::default()
+    }
+}
+
+/// Review M1: a test run acts nowhere, also through Call and Loop into
+/// step workflows and a state's entry workflow; a parent's mock never
+/// applies to a nested workflow's node; a Call node can be mocked.
+#[test]
+fn test_runs_act_nowhere_in_nested_workflows() {
+    let runner = Arc::new(ScriptedRunner::new(vec![]));
+    let mut f = decision_fixture(&runner);
+    let change = f.add(
+        changer_type(),
+        "change",
+        crate::ActionParameters::new().with("message", ParameterValue::Text("changed".into())),
+    );
+    let steps = steps_workflow(&mut f, change);
+    let inner_read = f.probe("inner read", &[]);
+    let inner = f.workflow(graph(
+        vec![node("start", NodeKind::Trigger), action("x", inner_read)],
+        vec![edge("start", Port::Out, "x")],
+    ));
+    let workflow = f.workflow(graph(
+        vec![
+            node("start", NodeKind::Trigger),
+            node(
+                "call",
+                NodeKind::Call {
+                    workflow: steps,
+                    inputs: BTreeMap::new(),
+                    policy: ErrorPolicy::default(),
+                },
+            ),
+            node(
+                "repeat",
+                NodeKind::Loop {
+                    workflow: steps,
+                    times: 2,
+                },
+            ),
+            node(
+                "nested",
+                NodeKind::Call {
+                    workflow: inner,
+                    inputs: BTreeMap::new(),
+                    policy: ErrorPolicy::default(),
+                },
+            ),
+            node("done", NodeKind::Transition { to: "done".into() }),
+        ],
+        vec![
+            edge("start", Port::Out, "call"),
+            edge("call", Port::Out, "repeat"),
+            edge("repeat", Port::Out, "nested"),
+            edge("nested", Port::Out, "done"),
+        ],
+    ));
+    let state = |key: &str| BusinessState {
+        key: key.into(),
+        label: key.into(),
+        terminal: false,
+    };
+    f.profile.workflows.last_mut().unwrap().states = Some(StateMachine {
+        initial: "open".into(),
+        states: vec![state("open"), state("done")],
+        transitions: vec![StateTransition {
+            from: "open".into(),
+            to: "done".into(),
+            when: None,
+            reopen: false,
+        }],
+        on_enter: BTreeMap::from([("done".to_owned(), steps)]),
+        on_exit: BTreeMap::new(),
+    });
+    // The parent mocks its own `x`, which it does not have: the nested
+    // workflow's `x` still runs (it only reads).
+    let test = mocking("x");
+    let report = step(&f, workflow, None, &[], &test);
+    assert_eq!(report.status, RunStatus::Succeeded, "{:#?}", report.nodes);
+    assert_eq!(f.ran(), ["inner read"], "nothing changed, the read ran");
+
+    // A mock replaces the called workflow.
+    f.log.lock().unwrap().clear();
+    let mocked = mocking("nested");
+    let report = step(&f, workflow, None, &[], &mocked);
+    assert_eq!(report.node(&n("nested")).unwrap().message, "mocked (test)");
+    assert_eq!(f.ran(), Vec::<String>::new());
+
+    // A real run changes things four times: Call, Loop twice, entry.
+    f.log.lock().unwrap().clear();
+    let report = step(&f, workflow, None, &[], &Invocation::default());
+    assert_eq!(report.status, RunStatus::Succeeded);
+    assert_eq!(
+        f.ran(),
+        ["changed", "changed", "changed", "inner read", "changed"]
+    );
+}
+
+/// Review NIT: a mocked exit code counts like the command's own.
+#[test]
+fn a_mocked_exit_code_is_judged_like_the_command() {
+    for (exit_code, failed) in [(0, false), (3, true)] {
+        let runner = Arc::new(ScriptedRunner::new(vec![]));
+        let mut f = decision_fixture(&runner);
+        let workflow = f.workflow(graph(
+            vec![
+                node("start", NodeKind::Trigger),
+                node("run", command("bonprix\nsync")),
+                node("broken", NodeKind::stop()),
+            ],
+            vec![
+                edge("start", Port::Out, "run"),
+                edge("run", Port::Error, "broken"),
+            ],
+        ));
+        let test = Invocation {
+            test: Some(TestMode {
+                mocks: BTreeMap::from([(
+                    n("run"),
+                    Mock {
+                        outputs: BTreeMap::from([("stdout".to_owned(), "ok".to_owned())]),
+                        exit_code: Some(exit_code),
+                        fail: None,
+                    },
+                )]),
+                allow_side_effects: false,
+            }),
+            ..Invocation::default()
+        };
+        let report = step(&f, workflow, None, &[], &test);
+        let expected = exit_code.to_string();
+        assert_eq!(output(&report, "run", "exitCode"), Some(expected.as_str()));
+        assert_eq!(
+            output(&report, "run", "errorCode"),
+            failed.then_some("command-exit")
+        );
+        assert_eq!(
+            status(&report, "broken"),
+            if failed {
+                NodeStatus::Succeeded
+            } else {
+                NodeStatus::Skipped
+            }
+        );
+        assert_eq!(runner.calls().len(), 0);
+    }
+}
+
+/// Review M2: a sensitive variable is never a source of options, flag or
+/// not; options read from a sensitive output keep their texts sensitive.
+#[test]
+fn dynamic_choice_never_shows_a_sensitive_variable() {
+    let runner = Arc::new(ScriptedRunner::new(vec![]));
+    let mut f = decision_fixture(&runner);
+    shared_variable(&mut f, "team.tasks", TASKS, true);
+    let source = |reference: &str| crate::graph::decision::DynamicSource {
+        source: crate::graph::decision::ChoiceSource::Variable {
+            reference: crate::variables::VariableRef::parse(reference).unwrap(),
+        },
+        ..tasks_source("steps.list_tasks.output.stdout")
+    };
+    let choice = |reference: &str| {
+        NodeKind::DynamicChoice(DynamicChoice {
+            options: source(reference),
+            // The flag admits sensitive node outputs only.
+            shows_sensitive_source: true,
+            ..match task_choice("steps.x.output.y") {
+                NodeKind::DynamicChoice(c) => c,
+                _ => unreachable!(),
+            }
+        })
+    };
+    // In the run (the shared variable's sensitivity is known there).
+    let workflow = f.workflow(graph(
+        vec![
+            node("start", NodeKind::Trigger),
+            node("task", choice("shared.team.tasks")),
+        ],
+        vec![edge("start", Port::Out, "task")],
+    ));
+    let report = step(&f, workflow, None, &[], &Invocation::default());
+    assert_eq!(report.status, RunStatus::Failed);
+    assert_eq!(
+        output(&report, "task", "errorCode"),
+        Some("choice-sensitive-source")
+    );
+    // In validation: a sensitive workflow variable.
+    let workflow = f.workflow(graph(
+        vec![
+            node("start", NodeKind::Trigger),
+            node("task", choice("workflow.vars.tasks")),
+        ],
+        vec![edge("start", Port::Out, "task")],
+    ));
+    f.profile.workflows.last_mut().unwrap().variables = vec![WorkflowVariable {
+        sensitive: true,
+        ..WorkflowVariable::new("tasks", ValueKind::Text)
+    }];
+    let codes: Vec<String> = f
+        .issues(workflow)
+        .into_iter()
+        .filter_map(|i| i.code)
+        .collect();
+    assert!(
+        codes.contains(&"choice-sensitive-source".to_owned()),
+        "{codes:?}"
+    );
+
+    // From a command's output (flag set): label and the like stay
+    // sensitive; the chosen value is the user's pick.
+    let outputs = interactive_outputs(&task_choice("steps.list_tasks.output.stdout"));
+    let sensitive = |key: &str| outputs.iter().find(|o| o.key == key).unwrap().sensitive;
+    assert!(sensitive("label") && sensitive("description") && sensitive("group"));
+    assert!(!sensitive("value"));
+}
+
+/// Review L3: a test run is never continued as a real one (after a
+/// restart the agent has no test settings), nor a real run as a test.
+#[test]
+fn test_and_real_runs_never_continue_as_each_other() {
+    let runner = Arc::new(ScriptedRunner::new(vec![]));
+    let mut f = decision_fixture(&runner);
+    let workflow = with_side_effect(&mut f);
+    let test = Invocation {
+        test: Some(TestMode::default()),
+        ..Invocation::default()
+    };
+    let tested = paused(&step(&f, workflow, None, &[], &test));
+    let real = paused(&step(&f, workflow, None, &[], &Invocation::default()));
+    let mut context = ActiveProjectContext::new(&f.profile);
+    let machine = MachineConfig::new(Os::current());
+    let answers = BTreeMap::from([(n("ready"), Answer::Confirm)]);
+    for (snapshot, invocation) in [(&tested, Invocation::default()), (&real, test.clone())] {
+        let refused = f.engine.resume_workflow_as(
+            &f.profile,
+            &machine,
+            &mut context,
+            workflow,
+            snapshot,
+            &answers,
+            &invocation,
+            &CancellationToken::new(),
+            &|_| {},
+        );
+        assert!(
+            matches!(refused, Err(crate::EngineError::InvalidWorkflow(_))),
+            "{refused:?}"
+        );
+    }
+    // The test run continues as a test: the command is skipped.
+    let report = step(
+        &f,
+        workflow,
+        Some(&tested),
+        &[("ready", Answer::Confirm)],
+        &test,
+    );
+    assert_eq!(report.node(&n("sync")).unwrap().message, "skipped (test)");
+    assert_eq!(runner.calls().len(), 0);
 }
