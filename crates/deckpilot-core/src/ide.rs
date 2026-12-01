@@ -33,6 +33,9 @@ pub const MAX_IDE_ARG_CHARS: usize = 1024;
 /// Longest executable path, in characters.
 pub const MAX_IDE_EXECUTABLE_CHARS: usize = 4096;
 
+/// Longest unknown IDE kind name, in characters.
+pub const MAX_IDE_KIND_CHARS: usize = 64;
+
 /// Longest relative working directory, in characters.
 pub const MAX_WORKING_DIRECTORY_CHARS: usize = 1024;
 
@@ -162,13 +165,25 @@ impl IdeSettings {
         Self::new(IdeKind::System)
     }
 
-    /// Checks the executable and the arguments.
+    /// Checks the kind, the executable and the arguments.
+    ///
+    /// An unknown kind must be 1 to [`MAX_IDE_KIND_CHARS`] characters
+    /// without control characters; any other is refused here (on save),
+    /// never when reading, where it opens like [`IdeKind::System`].
     ///
     /// The executable must be absolute (on any system: `/…`, `C:\…` or a
     /// `\\server\share` path), without control characters, and not a
     /// batch file. Whether it exists is a question of this computer, not
     /// of the settings; [`plan`] answers it.
     pub fn check(&self) -> Result<(), IdeSettingsError> {
+        // Reading tolerates any unknown name (it opens like `system`);
+        // saving one needs it to be sane.
+        if let IdeKind::Unknown(name) = &self.kind {
+            let chars = name.chars().count();
+            if chars == 0 || chars > MAX_IDE_KIND_CHARS || name.chars().any(char::is_control) {
+                return Err(IdeSettingsError::InvalidKind);
+            }
+        }
         if let Some(executable) = &self.executable {
             check_executable(executable)?;
         }
@@ -225,6 +240,10 @@ impl fmt::Display for RefusedExecutable {
 /// Why [`IdeSettings`] are not valid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum IdeSettingsError {
+    #[error(
+        "an unknown IDE kind must be 1 to {MAX_IDE_KIND_CHARS} characters without control characters"
+    )]
+    InvalidKind,
     #[error("the IDE executable is not allowed: {0}")]
     RefusedExecutable(RefusedExecutable),
     #[error("an IDE takes at most {MAX_IDE_ARGS} arguments")]
@@ -240,6 +259,7 @@ impl IdeSettingsError {
             Self::RefusedExecutable(RefusedExecutable::BatchFile) => "batchFile",
             Self::RefusedExecutable(RefusedExecutable::Relative) => "relativeExecutable",
             Self::RefusedExecutable(_) => "invalidExecutable",
+            Self::InvalidKind => "invalidKind",
             Self::TooManyArguments => "tooManyArguments",
             Self::InvalidArgument { .. } => "invalidArgument",
         }

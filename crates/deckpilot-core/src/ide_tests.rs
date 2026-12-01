@@ -88,7 +88,7 @@ fn kinds_and_settings_serialize_as_the_contract_says() {
     }
     assert_eq!(IdeKind::parse("cursor"), None);
     // A name this build does not know is kept as it was, never refused.
-    for name in ["idea", "PhpStorm", ""] {
+    for name in ["idea", "PhpStorm", "", "a\nb"] {
         let kind: IdeKind = serde_json::from_value(serde_json::json!(name)).unwrap();
         assert_eq!(kind, IdeKind::Unknown(name.to_owned()));
         assert_eq!(IdeKind::from_name(name), kind);
@@ -101,6 +101,28 @@ fn kinds_and_settings_serialize_as_the_contract_says() {
     let unknown: IdeSettings =
         serde_json::from_value(serde_json::json!({"kind": "idea", "args": ["x"]})).unwrap();
     assert_eq!(unknown.check(), Ok(()));
+    // Out of bounds: read (and opened like `system`), refused on save.
+    let longest = "ż".repeat(MAX_IDE_KIND_CHARS);
+    assert_eq!(
+        IdeSettings::new(IdeKind::Unknown(longest.clone())).check(),
+        Ok(())
+    );
+    for name in [
+        String::new(),
+        format!("{longest}x"),
+        "a\nb".into(),
+        "a\0".into(),
+    ] {
+        let settings: IdeSettings =
+            serde_json::from_value(serde_json::json!({ "kind": name })).unwrap();
+        assert!(settings.kind.opens_like_system());
+        assert_eq!(
+            settings.check(),
+            Err(IdeSettingsError::InvalidKind),
+            "{name:?}"
+        );
+        assert_eq!(IdeSettingsError::InvalidKind.code(), "invalidKind");
+    }
     assert_eq!(
         serde_json::to_value(&unknown).unwrap(),
         serde_json::json!({"kind": "idea", "args": ["x"]})

@@ -2841,6 +2841,22 @@ mod tests {
             serde_json::json!({"kind": "idea", "args": ["x"]})
         );
         assert_eq!(default_ide, r#"{"kind":"fleet"}"#);
+
+        // An unknown name out of bounds still loads (and opens like
+        // `system`); only a save that validates the project refuses it.
+        store
+            .connection_for_tests()
+            .execute("UPDATE projects SET default_ide = ?1", [r#"{"kind":""}"#])
+            .unwrap();
+        let loaded = store.load_profile(profile.id).unwrap().unwrap();
+        let ide = loaded.projects[0].default_ide.clone().unwrap();
+        assert!(ide.kind.opens_like_system());
+        assert_eq!(
+            loaded.projects[0].validate_repositories(),
+            Err(deckpilot_core::RepositoryError::InvalidDefaultIde(
+                deckpilot_core::ide::IdeSettingsError::InvalidKind
+            ))
+        );
     }
 
     #[test]
