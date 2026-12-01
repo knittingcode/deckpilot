@@ -16,13 +16,8 @@
     "directory": "plugins/first-party/test-fixtures/projects-open"
   },
   "license": "Apache-2.0",
-  "keywords": [
-    "test",
-    "bundled"
-  ],
-  "categories": [
-    "other"
-  ],
+  "keywords": ["test", "bundled"],
+  "categories": ["other"],
   "engines": {
     "deckpilot": ">=0.17.0 <1.0.0",
     "pluginApi": "^1.13",
@@ -163,10 +158,7 @@
             "required": true,
             "kind": {
               "type": "choice",
-              "options": [
-                "next",
-                "previous"
-              ]
+              "options": ["next", "previous"]
             }
           }
         ],
