@@ -768,7 +768,7 @@
     "sourceHint": {
       "meetingEnded": "Starts when you press a “Meeting ended (manual)” key. DeckPilot never detects the end of a meeting by itself and never controls a call."
     },
-    "addHostEvent": "Add event",
+    "addHostEvent": "Reported event",
     "sourceSelect": "Event of trigger {{index}}",
     "unknownSource": "Nothing on this computer reports {{source}}: this trigger does not start the workflow here.",
     "dedupe": "Same event not again for (minutes)"

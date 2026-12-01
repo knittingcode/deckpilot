@@ -802,7 +802,7 @@
     "sourceHint": {
       "meetingEnded": "Uruchamia się po naciśnięciu klawisza „Spotkanie zakończone (ręcznie)”. DeckPilot nigdy sam nie wykrywa końca spotkania i nigdy nie steruje rozmową."
     },
-    "addHostEvent": "Dodaj zdarzenie",
+    "addHostEvent": "Zgłaszane zdarzenie",
     "sourceSelect": "Zdarzenie wyzwalacza {{index}}",
     "unknownSource": "Nic na tym komputerze nie zgłasza {{source}}: ten wyzwalacz nie uruchamia tu przepływu.",
     "dedupe": "To samo zdarzenie nie ponownie przez (minuty)"
