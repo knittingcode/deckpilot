@@ -349,12 +349,36 @@ before. An empty list is refused while the project keeps the `repository`
 role (`repository.lastWithRole`: the role would bring the repository back,
 R3); remove the role in the same save. Remotes are kept by repository id. `set_default_repository
 { profileId, projectId, repositoryId | null }` applies R2 in one save.
+A repository in `repositories` also carries what the Projects page shows,
+`ide?`, `workingDirectory?` and `commands?` (a field left out is cleared:
+the IDE is then the project's default), and `remoteUrl?`, the remote typed
+by hand: the first remote without a `connectionId`. Left out, the remotes
+stay as stored; `""` removes that remote; another URL sets it, or adds it
+as `origin` (`upstream`, `manual` when taken), primary when no remote is.
+Remotes linked to a connection are never changed by a save. The project's
+`defaultIde` is sent the same way (left out: the system default).
 Errors have the codes `repository.<code>` (`invalidKey`, `duplicateKey`,
 `duplicateId`, `invalidName`, `descriptionTooLong`, `tooMany`,
 `unknownDefault`, `invalidRemote`, `tooManyRemotes`, `duplicateRemote`,
-`severalPrimaryRemotes`, `notFound`, `lastWithRole`). `check_resources` lists a
+`severalPrimaryRemotes`, `invalidIde`, `invalidDefaultIde`,
+`invalidWorkingDirectory`, `tooManyCommands`, `duplicateCommand`,
+`invalidCommand`, `notFound`, `lastWithRole`). `check_resources` lists a
 repository's resource as used by `PROJECT repositories.<key>`; a missing
 folder is a status, never removed.
+
+`detect_ides` answers where PhpStorm and VS Code are installed on this
+computer (`{ phpstorm, vscode }`, `null` when not found;
+`deckpilot_core::ide::detect`). `open_repository { profileId, projectId,
+repositoryId }` opens a saved repository in its effective IDE with the
+core's plan (`ide::plan`: a program and its arguments, never a shell) and
+answers `{ repositoryName, ide }`; it fails with `invalid.<reason>`:
+`repositoryUnbound`, `repositoryFolderMissing`, `repositoryFolderInvalid`,
+`repositoryWorkingDirectoryInvalid`, `ideNotFound`, `ideExecutableNotFound`,
+`ideSettingsInvalid`, `ideLaunchFailed`. Both refuse while the Projects
+plugin is off (`invalid.pluginFeatureOff`). A repository's commands run
+from the page as Terminal sessions (`terminal_start`, docs/terminal.md),
+where the agent's allowed executables and the user's consent apply; the
+page offers them on macOS and Linux only.
 
 ## Scripts
 

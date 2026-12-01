@@ -189,7 +189,9 @@
       "delete": "Usuń {{key}}",
       "deleteTitle": "Usunąć {{key}}?",
       "deleteDescription": "Akcje, które odwołują się do jego zasobów przez aktywny projekt, przestaną je odnajdywać, dopóki żaden projekt ich nie zapewni.",
-      "deleteFailed": "Projekt {{key}} nie został usunięty"
+      "deleteFailed": "Projekt {{key}} nie został usunięty",
+      "moveUp": "Przenieś {{key}} wyżej",
+      "moveDown": "Przenieś {{key}} niżej"
     },
     "copy": {
       "title": "Kopiuj {{key}} do innego profilu",
@@ -296,7 +298,82 @@
       "linkNeedsSave": "Najpierw zapisz projekt, aby połączyć repozytorium zdalne.",
       "primaryRemote": "główne",
       "linkedRemote": "powiązane ({{id}})",
-      "linked": "Repozytorium zdalne połączone"
+      "linked": "Repozytorium zdalne połączone",
+      "folderUnbound": "Brak folderu na tym komputerze",
+      "folderInvalid": "To nie jest folder",
+      "remoteUrl": "Adres repozytorium zdalnego",
+      "remoteUrlHint": "Wpisany ręcznie i zapisany jako repozytorium zdalne {{name}}. Połączenia utworzone przez Połącz ze zdalnym… zostają bez zmian.",
+      "remoteUrlInvalid": "Wpisz adres https://, http://, ssh:// lub git:// albo użytkownik@host:ścieżka, bez spacji, hasła, zapytania i fragmentu.",
+      "remoteUrlTooLong": "Użyj najwyżej 2048 znaków."
+    },
+    "ide": {
+      "label": "IDE",
+      "system": "Domyślna aplikacja systemu",
+      "phpstorm": "PhpStorm",
+      "vscode": "VS Code",
+      "inherit": "Domyślne IDE projektu ({{ide}})",
+      "installedAt": "Zainstalowano w {{path}}",
+      "notFound": "Nie znaleziono {{ide}} na tym komputerze. Wybierz program poniżej.",
+      "executable": "Program",
+      "executableHint": "Program i jego argumenty są ustawiane tylko na tym komputerze i nigdy nie są eksportowane. Zostaw program pusty, aby użyć znalezionego na tym komputerze.",
+      "chooseProgram": "Wybierz…",
+      "chooseProgramFor": "Wybierz program {{ide}}",
+      "pickFailed": "Nie udało się wybrać programu",
+      "executableRelative": "Wpisz pełną ścieżkę programu.",
+      "executableScript": "Plików wsadowych (.bat, .cmd) nie można użyć: wybierz sam program.",
+      "executableInvalid": "Użyj najwyżej 4096 znaków, bez znaków sterujących.",
+      "args": "Argumenty (jeden w wierszu, przed folderem)",
+      "argsTooMany": "Użyj najwyżej {{max}} argumentów.",
+      "projectTitle": "Domyślne IDE",
+      "projectDescription": "Repozytoria otwierają się w tym IDE, chyba że wskazują własne.",
+      "unknown": "Zapisane jako „{{kind}}”, którego ta wersja nie zna: otwiera się jak domyślna aplikacja systemu i zostaje, dopóki nie wybierzesz IDE.",
+      "asSaved": "Domyślna aplikacja systemu (jak zapisano)",
+      "kindInvalid": "Tego ustawienia IDE nie można zapisać bez zmian: wybierz IDE."
+    },
+    "args": {
+      "invalid": "Każdy argument może mieć najwyżej 1024 znaki i nie może zawierać znaków sterujących."
+    },
+    "workingDirectory": {
+      "label": "Folder roboczy",
+      "hint": "Względem folderu repozytorium, z / między folderami. Tam startują jego IDE i polecenia.",
+      "absolute": "Wpisz ścieżkę wewnątrz folderu repozytorium, nie pełną ścieżkę.",
+      "parent": "Folder roboczy nie może wychodzić poza folder repozytorium (..).",
+      "invalid": "Używaj nazw folderów z jednym / między nimi, bez \\, :, znaków sterujących oraz nazw, które są . lub kończą się kropką albo spacją.",
+      "tooLong": "Użyj najwyżej 1024 znaków."
+    },
+    "commands": {
+      "title": "Polecenia",
+      "add": "Dodaj polecenie",
+      "empty": "Brak poleceń.",
+      "item": "Polecenie {{name}}",
+      "unnamed": "Polecenie {{number}}",
+      "name": "Nazwa polecenia",
+      "namePlaceholder": "Testy",
+      "program": "Program",
+      "args": "Argumenty (jeden w wierszu)",
+      "workingDirectory": "Folder roboczy",
+      "nameEmpty": "Wpisz nazwę.",
+      "programEmpty": "Wpisz nazwę programu lub jego pełną ścieżkę.",
+      "programInvalid": "Użyj najwyżej 1024 znaków, bez znaków sterujących.",
+      "argsTooMany": "Użyj najwyżej {{max}} argumentów.",
+      "tooMany": "Repozytorium może mieć najwyżej {{max}} poleceń.",
+      "run": "Uruchom {{name}}",
+      "remove": "Usuń {{name}}",
+      "unavailable": "Polecenia działają jako sesje terminala, które nie są jeszcze dostępne w systemie Windows.",
+      "needsFolder": "Folderu repozytorium nie ma na tym komputerze.",
+      "fixFirst": "Najpierw popraw polecenie.",
+      "started": "Uruchomiono {{name}}",
+      "startedHint": "Działa w Terminalach.",
+      "startFailed": "Nie uruchomiono {{name}}",
+      "allowFailed": "Program nie został dopuszczony",
+      "fixWorkingFolder": "Najpierw popraw folder roboczy repozytorium."
+    },
+    "open": {
+      "button": "Otwórz",
+      "label": "Otwórz {{name}} w {{ide}}",
+      "needsSave": "Najpierw zapisz projekt, aby otworzyć to repozytorium.",
+      "done": "Otwarto {{name}} w {{ide}}",
+      "failed": "Nie otwarto {{name}}"
     }
   },
   "workSession": {

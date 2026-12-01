@@ -11,10 +11,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
+use deckpilot_core::ide::{self, IdeEnvironment, IdeError};
+use deckpilot_core::launch::{Launcher, SystemLauncher};
 use deckpilot_core::{
-    ActiveProjectContext, CycleDirection, MachineResourceBinding, ProfileId, Project,
-    ProjectCatalog, ProjectId, ProjectKey, ProjectSwitcher, Repository, RepositoryId,
-    RepositoryKey, ResourceKey, ResourceKind,
+    ActiveProjectContext, CycleDirection, IdeKind, IdeSettings, MachineResourceBinding, ProfileId,
+    Project, ProjectCatalog, ProjectId, ProjectKey, ProjectSwitcher, Repository, RepositoryCommand,
+    RepositoryId, RepositoryKey, RepositoryRemote, ResourceKey, ResourceKind,
 };
 use deckpilot_ipc::{ClientError, Request, Response};
 use deckpilot_storage::ConfigStore;
@@ -53,6 +55,10 @@ pub struct ProjectInput {
     #[serde(default, deserialize_with = "some")]
     #[allow(clippy::option_option)] // Left out, `null` and an id differ.
     default_repository: Option<Option<RepositoryId>>,
+    /// The IDE of repositories without one of their own. Left out: the
+    /// system default (the editor sends what it shows, like the roles).
+    #[serde(default)]
+    default_ide: Option<IdeSettings>,
 }
 
 /// `Some` for a field that is present, also when it is `null`, so that a
@@ -65,9 +71,11 @@ where
     T::deserialize(deserializer).map(Some)
 }
 
-/// A repository as the editor sends it. Its remotes are not part of it:
-/// only the app writes them (Git Providers, after the user confirms), and
-/// every save keeps them.
+/// A repository as the editor sends it, with everything the editor shows:
+/// a field left out is cleared (the IDE is then the project's). Its remotes
+/// are not part of it: the app writes linked ones (Git Providers, after the
+/// user confirms) and every save keeps them by id, except the one typed by
+/// hand, which `remote_url` sets.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RepositoryInput {
@@ -83,6 +91,67 @@ pub struct RepositoryInput {
     resource: Option<String>,
     #[serde(default)]
     description: Option<String>,
+    /// The URL of the remote typed by hand: the first remote without a
+    /// connection. Left out: kept as stored; empty: that remote is removed;
+    /// another URL: it is set, as a new `origin` when there is none
+    /// ([`with_typed_remote`]).
+    #[serde(default)]
+    remote_url: Option<String>,
+    #[serde(default)]
+    ide: Option<IdeSettings>,
+    #[serde(default)]
+    working_directory: Option<String>,
+    #[serde(default)]
+    commands: Vec<RepositoryCommand>,
+}
+
+/// The remote names tried for a remote typed by hand, in order.
+const TYPED_REMOTE_NAMES: [&str; 3] = ["origin", "upstream", "manual"];
+
+/// `remotes` with the remote typed by hand (the first without a
+/// connection) set to `url`, or removed when `url` is empty. A new one is
+/// `origin` (or the first of [`TYPED_REMOTE_NAMES`] no remote uses) and
+/// the primary one when no remote is. Remotes linked to a connection are
+/// never changed, except that the first one becomes primary when the
+/// removed remote was. The result is checked with the repository.
+fn with_typed_remote(mut remotes: Vec<RepositoryRemote>, url: &str) -> Vec<RepositoryRemote> {
+    let url = url.trim();
+    let typed = remotes.iter().position(|r| r.connection_id.is_none());
+    match (typed, url.is_empty()) {
+        (Some(index), true) => {
+            let removed = remotes.remove(index);
+            // The primary one goes: the first remaining remote (a linked
+            // one) becomes primary, so `remote` still resolves.
+            if removed.primary
+                && let Some(first) = remotes.first_mut()
+            {
+                first.primary = true;
+            }
+        }
+        (Some(index), false) => {
+            let remote = &mut remotes[index];
+            remote.remote_url = Some(url.to_owned());
+            // A URL of another repository: the provider's id and branch
+            // were about the old one.
+            remote.remote_repository_id = None;
+            remote.default_branch = None;
+        }
+        (None, true) => {}
+        (None, false) => {
+            let name = TYPED_REMOTE_NAMES
+                .iter()
+                .find(|name| !remotes.iter().any(|r| r.name == **name))
+                .map_or_else(|| format!("manual-{}", remotes.len()), |n| (*n).to_owned());
+            let primary = !remotes.iter().any(|r| r.primary);
+            remotes.push(RepositoryRemote {
+                name,
+                primary,
+                remote_url: Some(url.to_owned()),
+                ..RepositoryRemote::default()
+            });
+        }
+    }
+    remotes
 }
 
 fn build_project(id: ProjectId, input: ProjectInput) -> CommandResult<Project> {
@@ -93,6 +162,7 @@ fn build_project(id: ProjectId, input: ProjectInput) -> CommandResult<Project> {
     };
     let mut project = Project::new(key, name);
     project.id = id;
+    project.default_ide = input.default_ide;
     for (role, resource) in input.resources {
         let role = role.trim();
         if role.is_empty() {
@@ -178,21 +248,30 @@ fn apply_repositories(
             .description
             .map(|d| d.trim().to_owned())
             .filter(|d| !d.is_empty());
-        // Remotes, the IDE, the working directory and the commands are
-        // not part of this input: they are kept by repository id.
-        let kept = shown
+        // Remotes are kept by repository id; the one typed by hand
+        // changes only when the input names a URL.
+        let mut remotes = shown
             .as_ref()
-            .and_then(|p| p.repositories.iter().find(|r| r.id == id));
+            .and_then(|p| p.repositories.iter().find(|r| r.id == id))
+            .map(|r| r.remotes.clone())
+            .unwrap_or_default();
+        if let Some(url) = &input.remote_url {
+            remotes = with_typed_remote(remotes, url);
+        }
+        let working_directory = input
+            .working_directory
+            .map(|d| d.trim().to_owned())
+            .filter(|d| !d.is_empty());
         built.push(Repository {
             id,
             key,
             name,
             resource,
             description,
-            remotes: kept.map(|r| r.remotes.clone()).unwrap_or_default(),
-            ide: kept.and_then(|r| r.ide.clone()),
-            working_directory: kept.and_then(|r| r.working_directory.clone()),
-            commands: kept.map(|r| r.commands.clone()).unwrap_or_default(),
+            remotes,
+            ide: input.ide,
+            working_directory,
+            commands: input.commands,
         });
     }
     project.repositories = built;
@@ -279,8 +358,6 @@ pub fn update_project(
     modify_projects(&state, profile_id, |profile| {
         let mut project = project;
         let stored = profile.project(project_id).cloned();
-        // Not part of this input yet: kept as stored.
-        project.default_ide = stored.as_ref().and_then(|p| p.default_ide.clone());
         apply_repositories(&mut project, stored.as_ref(), repositories, default, &taken)?;
         profile.update_project(project.clone())?;
         Ok(project)
@@ -432,6 +509,153 @@ pub async fn select_project(
             .store()?
             .set_active_project(profile_id, Some(project_id))?),
         Err(error) => Err(error.into()),
+    }
+}
+
+/// Where `PhpStorm` and VS Code are installed on this computer (`None`:
+/// not found where `DeckPilot` looks, [`ide::detect`]).
+#[derive(Debug, Serialize)]
+pub struct DetectedIdes {
+    phpstorm: Option<String>,
+    vscode: Option<String>,
+}
+
+#[tauri::command]
+pub async fn detect_ides(state: State<'_, AppState>) -> CommandResult<DetectedIdes> {
+    state.require_feature(PROJECTS_PLUGIN)?;
+    // Detection reads folders (bounded); off the main thread.
+    let found = tauri::async_runtime::spawn_blocking(|| {
+        let path = |kind| ide::detect(&kind).map(|p| p.to_string_lossy().into_owned());
+        DetectedIdes {
+            phpstorm: path(IdeKind::PhpStorm),
+            vscode: path(IdeKind::VsCode),
+        }
+    })
+    .await
+    .map_err(|e| CommandError::Invalid(e.to_string()))?;
+    Ok(found)
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenedRepository {
+    repository_name: String,
+    ide: IdeKind,
+}
+
+/// Opens a saved repository of a project in its IDE: the repository's,
+/// else the project's default, else the system default
+/// ([`Project::effective_ide`]). The folder is the repository's binding on
+/// this computer, and its working directory in it. The plan is the core's
+/// ([`ide::plan`]: a program and its arguments, never a shell); the
+/// Projects plugin must be on.
+#[tauri::command]
+pub async fn open_repository(
+    state: State<'_, AppState>,
+    profile_id: ProfileId,
+    project_id: ProjectId,
+    repository_id: RepositoryId,
+) -> CommandResult<OpenedRepository> {
+    state.require_feature(PROJECTS_PLUGIN)?;
+    let (project, folder) = {
+        let store = state.store()?;
+        let profile = load_profile(&store, profile_id)?;
+        let project = profile
+            .project(project_id)
+            .cloned()
+            .ok_or(CommandError::NotFound("project"))?;
+        let repository = project
+            .effective_repositories()
+            .iter()
+            .find(|r| r.id == repository_id)
+            .cloned()
+            .ok_or(CommandError::NotFound("repository"))?;
+        let folder = machine_config(&store)?
+            .binding(&repository.resource)
+            .map(|b| b.value.trim().to_owned());
+        ((project, repository), folder)
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let (project, repository) = project;
+        open_in_ide(
+            &project,
+            &repository,
+            folder.as_deref(),
+            &IdeEnvironment::current(),
+            &SystemLauncher,
+        )
+    })
+    .await
+    .map_err(|e| CommandError::Invalid(e.to_string()))?
+}
+
+/// [`open_repository`] once the repository and its folder are known.
+fn open_in_ide(
+    project: &Project,
+    repository: &Repository,
+    folder: Option<&str>,
+    environment: &IdeEnvironment,
+    launcher: &dyn Launcher,
+) -> CommandResult<OpenedRepository> {
+    let settings = project.effective_ide(repository);
+    let name = repository.name.clone();
+    let opened = ide::plan(
+        &settings,
+        folder.map(std::path::Path::new),
+        repository.working_directory.as_deref(),
+        environment,
+    )
+    .and_then(|plan| launcher.launch(&plan).map_err(IdeError::from));
+    match opened {
+        Ok(()) => Ok(OpenedRepository {
+            repository_name: name,
+            ide: settings.kind,
+        }),
+        Err(error) => Err(ide_error(&name, &error)),
+    }
+}
+
+/// An [`IdeError`] as the app reports it (`invalid.<reason>`), with the
+/// repository's name and what its translation names.
+fn ide_error(name: &str, error: &IdeError) -> CommandError {
+    let message = format!("{name}: {error}");
+    let name = || ("name", name.to_owned().into());
+    let shown = |path: &std::path::Path| ("path", path.to_string_lossy().into_owned().into());
+    let ide_name = |kind: &IdeKind| -> String {
+        match kind {
+            IdeKind::PhpStorm => "PhpStorm".to_owned(),
+            IdeKind::VsCode => "VS Code".to_owned(),
+            // Never looked up (they open with the system's handler): the
+            // stored name, never English prose in a translated message.
+            other @ (IdeKind::System | IdeKind::Unknown(_)) => other.as_str().to_owned(),
+        }
+    };
+    match error {
+        IdeError::Unbound => CommandError::invalid_with("repositoryUnbound", message, [name()]),
+        IdeError::FolderMissing(path) => {
+            CommandError::invalid_with("repositoryFolderMissing", message, [name(), shown(path)])
+        }
+        IdeError::InvalidPath { path, .. } => {
+            CommandError::invalid_with("repositoryFolderInvalid", message, [name(), shown(path)])
+        }
+        IdeError::InvalidWorkingDirectory(_) => {
+            CommandError::invalid_with("repositoryWorkingDirectoryInvalid", message, [name()])
+        }
+        IdeError::IdeNotFound {
+            kind,
+            executable: Some(path),
+        } => CommandError::invalid_with(
+            "ideExecutableNotFound",
+            message,
+            [("ide", ide_name(kind).into()), shown(path)],
+        ),
+        IdeError::IdeNotFound { kind, .. } => {
+            CommandError::invalid_with("ideNotFound", message, [("ide", ide_name(kind).into())])
+        }
+        IdeError::RefusedExecutable(_) | IdeError::InvalidArguments(_) => {
+            CommandError::invalid_with("ideSettingsInvalid", message, [name()])
+        }
+        IdeError::Launch(_) => CommandError::invalid_with("ideLaunchFailed", message, [name()]),
     }
 }
 
@@ -612,5 +836,300 @@ mod tests {
                 ResourceStatus::Missing
             );
         }
+    }
+
+    fn repository(key: &str, resource: &str) -> Repository {
+        Repository {
+            id: RepositoryId::new(),
+            key: RepositoryKey::new(key).unwrap(),
+            name: key.to_uppercase(),
+            resource: ResourceKey::new(resource).unwrap(),
+            description: None,
+            remotes: Vec::new(),
+            ide: None,
+            working_directory: None,
+            commands: Vec::new(),
+        }
+    }
+
+    fn linked() -> RepositoryRemote {
+        RepositoryRemote {
+            name: "origin".into(),
+            primary: true,
+            connection_id: Some("cn_1".into()),
+            remote_repository_id: Some("gl:4711".into()),
+            remote_url: Some("https://gitlab.example.com/plg/www.git".into()),
+            default_branch: Some("main".into()),
+        }
+    }
+
+    #[test]
+    fn a_remote_typed_by_hand_is_set_added_or_removed_and_linked_ones_stay() {
+        // Added as `origin`, the primary one.
+        let added = with_typed_remote(Vec::new(), " git@gitlab.example.com:plg/cms.git ");
+        assert_eq!(
+            added,
+            vec![RepositoryRemote {
+                name: "origin".into(),
+                primary: true,
+                remote_url: Some("git@gitlab.example.com:plg/cms.git".into()),
+                ..RepositoryRemote::default()
+            }]
+        );
+        // Changed in place.
+        let changed = with_typed_remote(added, "https://gitlab.example.com/plg/cms.git");
+        assert_eq!(changed.len(), 1);
+        assert_eq!(
+            changed[0].remote_url.as_deref(),
+            Some("https://gitlab.example.com/plg/cms.git")
+        );
+        assert!(changed[0].primary);
+        // Removed.
+        assert_eq!(with_typed_remote(changed, "  "), []);
+        // Next to a linked `origin`: a new name, not primary; the link stays.
+        let both = with_typed_remote(vec![linked()], "ssh://git@example.com/mirror/www.git");
+        assert_eq!(both[0], linked());
+        assert_eq!(both[1].name, "upstream");
+        assert!(!both[1].primary);
+        assert_eq!(with_typed_remote(both, ""), vec![linked()]);
+        // A primary remote typed by hand goes: the linked one becomes primary.
+        let mut secondary = linked();
+        secondary.name = "upstream".into();
+        secondary.primary = false;
+        let typed = with_typed_remote(vec![secondary.clone()], "https://example.com/www.git");
+        assert!(typed[1].primary);
+        assert_eq!(typed[1].name, "origin");
+        let promoted = with_typed_remote(typed, "");
+        assert_eq!(
+            promoted,
+            vec![RepositoryRemote {
+                primary: true,
+                ..secondary
+            }]
+        );
+    }
+
+    fn input(key: &str, value: serde_json::Value) -> RepositoryInput {
+        let mut value = value;
+        value["key"] = key.into();
+        value["name"] = key.to_uppercase().into();
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn repositories_save_their_ide_working_directory_commands_and_typed_remote() {
+        let mut stored = Project::new(ProjectKey::new("PLG").unwrap(), "Polska");
+        let mut www = repository("www", "plg.www");
+        www.remotes = vec![linked()];
+        www.ide = Some(IdeSettings::new(IdeKind::VsCode));
+        www.working_directory = Some("public".into());
+        let cms = repository("cms", "plg.cms");
+        stored.repositories = vec![www.clone(), cms.clone()];
+        let command = serde_json::json!({
+            "id": "6f1c1d4e-2a8b-4c55-9d0e-0a1b2c3d4e5f",
+            "name": "Tests",
+            "program": "composer",
+            "args": ["test", "--filter", "Unit tests"],
+            "workingDirectory": "app"
+        });
+        let inputs = vec![
+            input(
+                "www",
+                serde_json::json!({
+                    "id": www.id, "resource": "plg.www",
+                    "ide": { "kind": "phpstorm", "args": ["nosplash"] },
+                    "commands": [command]
+                }),
+            ),
+            input(
+                "cms",
+                serde_json::json!({
+                    "id": cms.id, "resource": "plg.cms",
+                    "remoteUrl": "git@gitlab.example.com:plg/cms.git",
+                    "workingDirectory": " src/Modules "
+                }),
+            ),
+        ];
+        let mut project = Project::new(ProjectKey::new("PLG").unwrap(), "Polska");
+        project.id = stored.id;
+        project.default_ide = Some(IdeSettings::new(IdeKind::VsCode));
+        apply_repositories(
+            &mut project,
+            Some(&stored),
+            Some(inputs),
+            None,
+            &BTreeSet::new(),
+        )
+        .unwrap();
+        let [www, cms] = project.repositories.as_slice() else {
+            panic!("two repositories");
+        };
+        // What the editor sent replaces the IDE and working directory; the
+        // linked remote is kept.
+        assert_eq!(
+            www.ide,
+            Some(IdeSettings {
+                kind: IdeKind::PhpStorm,
+                executable: None,
+                args: vec!["nosplash".into()],
+            })
+        );
+        assert_eq!(www.working_directory, None);
+        assert_eq!(www.remotes, vec![linked()]);
+        assert_eq!(www.commands.len(), 1);
+        assert_eq!(www.commands[0].args, ["test", "--filter", "Unit tests"]);
+        assert_eq!(www.commands[0].working_directory.as_deref(), Some("app"));
+        assert_eq!(cms.ide, None);
+        assert_eq!(cms.working_directory.as_deref(), Some("src/Modules"));
+        assert_eq!(
+            cms.primary_remote().and_then(|r| r.remote_url.as_deref()),
+            Some("git@gitlab.example.com:plg/cms.git")
+        );
+        // The IDE each opens in.
+        assert_eq!(project.effective_ide(www).kind, IdeKind::PhpStorm);
+        assert_eq!(project.effective_ide(cms).kind, IdeKind::VsCode);
+    }
+
+    #[test]
+    fn invalid_remote_urls_working_directories_and_commands_are_refused() {
+        let save = |value: serde_json::Value| {
+            let mut project = Project::new(ProjectKey::new("PLG").unwrap(), "Polska");
+            apply_repositories(
+                &mut project,
+                None,
+                Some(vec![input("www", value)]),
+                None,
+                &BTreeSet::new(),
+            )
+            .map(|()| project)
+        };
+        let code = |value| save(value).unwrap_err().code().0;
+        assert_eq!(
+            code(serde_json::json!({ "remoteUrl": "https://owner:secret@example.com/x.git" })),
+            "repository.invalidRemote"
+        );
+        assert_eq!(
+            code(serde_json::json!({ "workingDirectory": "../other" })),
+            "repository.invalidWorkingDirectory"
+        );
+        assert_eq!(
+            code(serde_json::json!({ "ide": { "kind": "phpstorm", "executable": "phpstorm" } })),
+            "repository.invalidIde"
+        );
+        assert_eq!(
+            code(serde_json::json!({ "commands": [{
+                "id": "6f1c1d4e-2a8b-4c55-9d0e-0a1b2c3d4e5f", "name": "", "program": "make"
+            }] })),
+            "repository.invalidCommand"
+        );
+        // http:// and git:// are remote URLs too.
+        let saved = save(serde_json::json!({ "remoteUrl": "git://git.example.com/plg/www.git" }));
+        assert!(saved.is_ok());
+    }
+
+    /// A folder whose path has a space and non-ASCII letters, and a fake
+    /// IDE program; nothing real is started (`RecordingLauncher`).
+    fn scratch() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Projekty źródła").join("PLG WWW");
+        std::fs::create_dir_all(folder.join("public")).unwrap();
+        let program = dir.path().join("Programy").join("phpstorm");
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+        std::fs::write(&program, b"").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        (dir, folder, program)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn opens_a_repository_in_its_ide_with_the_core_plan() {
+        use deckpilot_core::launch::RecordingLauncher;
+        let (_dir, folder, program) = scratch();
+        let mut project = Project::new(ProjectKey::new("PLG").unwrap(), "Polska");
+        project.default_ide = Some(IdeSettings::new(IdeKind::VsCode));
+        let mut www = repository("www", "plg.www");
+        www.ide = Some(IdeSettings {
+            kind: IdeKind::PhpStorm,
+            executable: Some(program.to_string_lossy().into_owned()),
+            args: vec!["nosplash".into()],
+        });
+        www.working_directory = Some("public".into());
+        let launcher = RecordingLauncher::new();
+        let environment = IdeEnvironment::empty(deckpilot_core::Os::Linux);
+        let opened = open_in_ide(
+            &project,
+            &www,
+            Some(&folder.to_string_lossy()),
+            &environment,
+            &launcher,
+        )
+        .unwrap();
+        assert_eq!(opened.ide, IdeKind::PhpStorm);
+        assert_eq!(opened.repository_name, "WWW");
+        let plans = launcher.plans();
+        assert_eq!(plans.len(), 1);
+        assert_eq!(plans[0].program, program.to_string_lossy());
+        assert_eq!(
+            plans[0].args,
+            [
+                "nosplash".to_owned(),
+                folder.join("public").to_string_lossy().into_owned()
+            ]
+        );
+    }
+
+    #[test]
+    fn an_ide_kind_this_build_does_not_know_opens_like_the_system_default() {
+        use deckpilot_core::launch::RecordingLauncher;
+        let (_dir, folder, _program) = scratch();
+        let project = Project::new(ProjectKey::new("PLG").unwrap(), "Polska");
+        let mut www = repository("www", "plg.www");
+        www.ide = Some(serde_json::from_value(serde_json::json!({ "kind": "fleet" })).unwrap());
+        let launcher = RecordingLauncher::new();
+        let environment = IdeEnvironment::empty(deckpilot_core::Os::Linux);
+        let opened = open_in_ide(
+            &project,
+            &www,
+            Some(&folder.to_string_lossy()),
+            &environment,
+            &launcher,
+        )
+        .unwrap();
+        // Answered with its name as stored; opened with the system's handler.
+        assert_eq!(serde_json::to_value(&opened).unwrap()["ide"], "fleet");
+        assert_eq!(launcher.plans()[0].program, "xdg-open");
+        assert_eq!(launcher.plans()[0].args, [folder.to_string_lossy()]);
+    }
+
+    #[test]
+    fn says_why_a_repository_does_not_open() {
+        use deckpilot_core::launch::RecordingLauncher;
+        let (_dir, folder, _program) = scratch();
+        let project = Project::new(ProjectKey::new("FRG").unwrap(), "France");
+        let mut www = repository("www", "frg.www");
+        www.ide = Some(IdeSettings::new(IdeKind::VsCode));
+        let launcher = RecordingLauncher::new();
+        // Nowhere to look: VS Code is not found.
+        let environment = IdeEnvironment::empty(deckpilot_core::Os::Linux);
+        let folder = folder.to_string_lossy().into_owned();
+        let code = |folder: Option<&str>| {
+            open_in_ide(&project, &www, folder, &environment, &launcher)
+                .unwrap_err()
+                .code()
+                .0
+        };
+        assert_eq!(code(Some(&folder)), "invalid.ideNotFound");
+        assert_eq!(code(None), "invalid.repositoryUnbound");
+        let gone = format!("{folder}-gone");
+        assert_eq!(code(Some(&gone)), "invalid.repositoryFolderMissing");
+        assert_eq!(
+            code(Some("relative/www")),
+            "invalid.repositoryFolderInvalid"
+        );
+        assert_eq!(launcher.plans(), []);
     }
 }

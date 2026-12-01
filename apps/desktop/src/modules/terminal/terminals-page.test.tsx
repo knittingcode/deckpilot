@@ -207,7 +207,7 @@ describe("Terminals page", () => {
     api.terminalStart.mockResolvedValue(session(5))
     const { user, titlebarAction } = renderWithApp(<TerminalsPage />)
     expect(await screen.findByText("No terminal sessions")).toBeInTheDocument()
-    titlebarAction("terminal.new")
+    await titlebarAction("terminal.new")
     await user.type(await screen.findByLabelText("Program"), "bonprix")
     await user.type(screen.getByLabelText("Arguments"), "start{Enter}--stage test")
     await user.click(screen.getByRole("button", { name: "Start" }))
@@ -243,7 +243,7 @@ describe("Terminals page", () => {
       modules: [terminalModule] as never,
     })
     await screen.findByText("No terminal sessions")
-    titlebarAction("terminal.new")
+    await titlebarAction("terminal.new")
     await user.type(await screen.findByLabelText("Program"), "bonprix")
     await user.click(screen.getByRole("button", { name: "Start" }))
     expect(
@@ -291,7 +291,7 @@ describe("Terminals page", () => {
     })
     const { user, titlebarAction } = renderWithApp(<TerminalsPage />)
     await screen.findByText("No terminal sessions")
-    titlebarAction("terminal.new")
+    await titlebarAction("terminal.new")
     await user.type(await screen.findByLabelText("Program"), "sudo")
     await user.click(screen.getByRole("button", { name: "Start" }))
     expect(await screen.findByText(/never runs in a terminal session/)).toBeInTheDocument()
@@ -333,7 +333,7 @@ describe("Terminals page", () => {
     })
     const { user, titlebarAction } = renderWithApp(<TerminalsPage />)
     await screen.findByText("No terminal sessions")
-    titlebarAction("terminal.new")
+    await titlebarAction("terminal.new")
     await user.type(await screen.findByLabelText("Program"), "cmd.exe")
     await user.click(screen.getByRole("button", { name: "Start" }))
     expect(
