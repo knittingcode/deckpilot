@@ -12,7 +12,7 @@
       "class": "default",
       "source": "artifact"
     },
-    { "id": "deckpilot.projects", "version": "0.1.1", "class": "migration", "source": "artifact" },
+    { "id": "deckpilot.projects", "version": "0.2.0", "class": "migration", "source": "artifact" },
     { "id": "deckpilot.workflows", "version": "0.1.1", "class": "default", "source": "artifact" },
     { "id": "deckpilot.workspace", "version": "0.1.1", "class": "migration", "source": "artifact" }
   ]

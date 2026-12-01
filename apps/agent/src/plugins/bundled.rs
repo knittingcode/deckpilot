@@ -12,8 +12,11 @@
 //!   ([`deckpilot_plugin_bundled::EMBEDDED_PINS`]); the `pins.json` next to
 //!   them is never trusted. On macOS the app bundle's code seal must also
 //!   hold ([`deckpilot_plugin_bundled::seal`]).
-//! * **Tombstones win.** A plugin the user uninstalled or disabled is never
-//!   installed, updated or enabled again; only the user undoes that.
+//! * **Tombstones win.** A plugin the user uninstalled is never installed
+//!   again, and one the user disabled is never enabled again; only the
+//!   user undoes that. A disabled copy is still updated to the pinned
+//!   version (it stays disabled), so that it loads when the user turns it
+//!   on again.
 //! * **No silent broad permissions.** Only the low-tier permissions the
 //!   manifest declares are granted (`derived`, decided by
 //!   `bundled:<app version>`). A plugin that declares anything else stays
@@ -25,10 +28,16 @@
 //!   serves a bundled id (`deckpilot_plugin_bundled::is_bundled_id`, refused
 //!   before any download) and a file or development copy may not use a
 //!   `deckpilot.*` id, so the rule is a safeguard.
-//! * **`default` class only.** `migration`-class plugins are installed by
-//!   the migration engine, never here; the user can install any bundled
-//!   plugin from the catalog ([`install_by_user`], `installBundledPlugin`),
-//!   which the class never prevents.
+//! * **Installs: `default` class only.** `migration`-class plugins are
+//!   installed by the migration engine, never here; the user can install
+//!   any bundled plugin from the catalog ([`install_by_user`],
+//!   `installBundledPlugin`), which the class never prevents. An installed
+//!   bundled copy of either class is updated here to the pinned version
+//!   ([`refresh`]) whatever its state: one that is off (turned off by
+//!   the user, waiting for consent, or turned off by the agent) is updated
+//!   and stays off, with its grants and the user's `disabled` tombstone.
+//!   One the user removed (a tombstone, no installed copy) is never
+//!   installed again.
 
 use std::path::{Path, PathBuf};
 
@@ -192,25 +201,39 @@ pub(super) fn seed(manager: &mut PluginManager, bundle: &Bundle) -> Vec<(PluginI
 }
 
 fn seed_one(manager: &mut PluginManager, bundle: &Bundle, pin: &Pin) -> Seeded {
-    if pin.class != BundleClass::Default {
-        return Seeded::Skipped(format!(
-            "{} class: installed by the migration engine only",
-            pin.class
-        ));
-    }
-    match manager.store().tombstone(&pin.id) {
-        Ok(Some(tombstone)) => {
-            return Seeded::Skipped(format!("{} by the user", tombstone.decision));
-        }
-        Ok(None) => {}
+    let tombstone = match manager.store().tombstone(&pin.id) {
+        Ok(tombstone) => tombstone,
         Err(e) => return Seeded::Failed(e.to_string()),
-    }
+    };
     let record = match manager.store().plugin(&pin.id) {
         Ok(record) => record,
         Err(e) => return Seeded::Failed(e.to_string()),
     };
     match record {
+        // Nothing is installed again that the user removed.
+        None if tombstone.is_some() => Seeded::Skipped(format!(
+            "{} by the user",
+            tombstone
+                .map(|t| t.decision.to_string())
+                .unwrap_or_default()
+        )),
+        // A `migration`-class plugin is never installed here: only its
+        // migration or the user's install (`installBundledPlugin`) does.
+        None if pin.class != BundleClass::Default => Seeded::Skipped(format!(
+            "{} class: installed by its migration or by the user only",
+            pin.class
+        )),
         None => install(manager, bundle, pin),
+        // An installed bundled copy of either class follows the app's
+        // bundle forward (`refresh`: never backwards, never over another
+        // source, its enabled or disabled state and its grants kept,
+        // anything new beyond the low tier waits for consent). A copy the
+        // user turned off is updated too: it stays off, its `disabled`
+        // tombstone stays, nothing enables it; when the user turns it on
+        // again it is the pinned version and loads at once. Without this
+        // a `migration`-class copy the user installed, one whose migration
+        // never cut over, or one the user turned off would be left at a
+        // version this agent no longer pins, and refused at load.
         Some(record) => refresh(manager, bundle, pin, &record),
     }
 }

@@ -1262,21 +1262,22 @@ async fn removing_or_disabling_the_plugin_sticks_across_restarts_and_upgrades() 
     assert_eq!(env.shown().len(), shown, "no fallback to the built-in");
     agent.stop().await;
 
-    // 3. An app update bundles a newer version: still disabled, still the
-    // released one.
+    // 3. An app update bundles a newer version: updated to it (so that it
+    // loads when the user turns it on again), still disabled, the user's
+    // tombstone kept.
     env.stage(Some("0.99.0"));
     let agent = env.start(true).await;
     let summary = agent.plugin().await.unwrap();
     assert_eq!(
         (summary.state, summary.version.as_str()),
-        (
-            PluginState::Disabled,
-            support::official::locked_version(ID).as_str()
-        )
+        (PluginState::Disabled, "0.99.0")
     );
-    assert!(
-        agent.log().contains("disabled by the user"),
-        "seeding says why it skipped"
+    assert_eq!(
+        env.plugin_store()
+            .tombstone(&plugin_id)
+            .unwrap()
+            .map(|t| t.decision),
+        Some(TombstoneDecision::Disabled)
     );
     agent
         .wait_migration(MigrationPhase::CutOver, MigrationRoute::PluginWithdrawn)

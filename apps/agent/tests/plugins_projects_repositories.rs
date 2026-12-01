@@ -1,11 +1,9 @@
 //! Plugin API 1.12 in the host (`docs/variables.md` §2.8,
-//! `docs/compatibility.md` "Plugin API 1.12") with Projects 0.2.0 exactly as
-//! reviewed (`crates/deckpilot-plugin-registry/publisher/reviewed/
-//! deckpilot.projects-0.2.0/`: its manifest and locales, which declare the
-//! typed repository variables `current.repositories` and
-//! `current.repository` with the host sources `host:project.repositories`
-//! and `host:project.repository`) over the released 0.1.1 module (0.2.0
-//! changes no code), through the real agent and the real sandboxed host.
+//! `docs/compatibility.md` "Plugin API 1.12") with the released Projects
+//! 0.2.0 bundled as the release bundles it (its typed repository variables
+//! `current.repositories` and `current.repository`, of the host sources
+//! `host:project.repositories` and `host:project.repository`), through the
+//! real agent and the real sandboxed host.
 //!
 //! The agent provides plugin API 1.12; the refusal by an agent of 1.11 is
 //! run with the test-only `DECKPILOT_TEST_PLUGIN_API` (feature
@@ -17,7 +15,7 @@
 //!   member by member for the context's project, the default repository by
 //!   decision OD-3; a folder reaches the app's preview but never a key
 //!   title; a whole map previews as `structured`, never as text;
-//! * `an_agent_of_1_11_refuses_the_reviewed_0_2_0`: at 1.11 the same copy
+//! * `an_agent_of_1_11_refuses_the_released_0_2_0`: at 1.11 the same copy
 //!   is not seeded (`^1.12` is incompatible) and the legacy
 //!   spellings resolve as unavailable, as the documentation says.
 #![cfg(feature = "plugins")]
@@ -35,12 +33,6 @@ use deckpilot_ipc::plugins::PluginState;
 use deckpilot_ipc::{Request, Response};
 use deckpilot_plugin_bundled::BundleClass;
 use first_party::{Env, PROJECTS};
-
-/// The reviewed files of Projects 0.2.0.
-fn reviewed() -> std::path::PathBuf {
-    first_party::repo()
-        .join("crates/deckpilot-plugin-registry/publisher/reviewed/deckpilot.projects-0.2.0")
-}
 
 struct Fixture {
     env: Env,
@@ -79,8 +71,6 @@ fn fixture(name: &str, api: Option<&str>) -> Fixture {
         Some((&profile, Some(project))),
         Some(&machine),
     );
-    env.overlays.push((PROJECTS.id, reviewed()));
-    env.restage(BundleClass::Default, &|_, _| {});
     if let Some(level) = api {
         env.extra_env
             .push(("DECKPILOT_TEST_PLUGIN_API".into(), level.into()));
@@ -200,7 +190,7 @@ async fn the_repository_variables_resolve_through_the_plugin_at_1_12() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_agent_of_1_11_refuses_the_reviewed_0_2_0() {
+async fn an_agent_of_1_11_refuses_the_released_0_2_0() {
     let f = fixture("plugins-projects-repositories-1-11", Some("1.11"));
     let agent = f.env.start().await;
     // Seeding refused it: nothing installed.

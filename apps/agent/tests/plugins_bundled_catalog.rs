@@ -366,8 +366,8 @@ async fn a_migration_that_becomes_eligible_asks_for_the_consent_still_pending() 
     );
 }
 
-/// An agent whose plugin API is below the bundled copy's (here 1.8 for
-/// Projects' `^1.9`, set with the test-only `DECKPILOT_TEST_PLUGIN_API`):
+/// An agent whose plugin API is below the bundled copy's (here 1.11 for
+/// Projects 0.2.0's `^1.12`, set with the test-only `DECKPILOT_TEST_PLUGIN_API`):
 /// the catalog lists it `incompatible` and not installable, and a direct
 /// `installBundledPlugin` is refused with the reason `incompatible` (not a
 /// verification failure); nothing is installed.
@@ -375,7 +375,7 @@ async fn a_migration_that_becomes_eligible_asks_for_the_consent_still_pending() 
 async fn an_install_needing_a_higher_plugin_api_is_refused_as_incompatible() {
     let mut env = fresh("plugins-bundled-catalog-api");
     env.extra_env
-        .push(("DECKPILOT_TEST_PLUGIN_API".into(), "1.8".into()));
+        .push(("DECKPILOT_TEST_PLUGIN_API".into(), "1.11".into()));
     let agent = env.start().await;
     let entry = bundled(&agent).await;
     assert_eq!(entry.status, BundledStatus::Incompatible, "{entry:?}");
@@ -388,10 +388,146 @@ async fn an_install_needing_a_higher_plugin_api_is_refused_as_incompatible() {
     {
         Err(ClientError::Agent(e)) => {
             assert_eq!(e.reason.as_deref(), Some(reason::INCOMPATIBLE), "{e:?}");
-            assert!(e.message.contains("needs plugin API ^1.9"), "{e:?}");
+            assert!(e.message.contains("needs plugin API ^1.12"), "{e:?}");
         }
         other => panic!("the install must be refused: {other:?}"),
     }
     assert!(!installed(&agent).await.iter().any(|id| id == PROJECTS.id));
+    agent.stop().await;
+}
+
+/// Projects installed from the catalog at an earlier bundled version
+/// (0.1.1, as v0.16.x bundled it: no plugin API 1.12 variables) and enabled
+/// with the user's consent; the app update bundles the released 0.2.0. At
+/// the next start the copy is updated to 0.2.0, still enabled, with exactly
+/// the grants the user gave; it is not left at a version this agent no
+/// longer pins (refused at load). Before the fix seeding skipped every
+/// `migration`-class plugin, so it stayed at 0.1.1.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_catalog_install_follows_the_app_to_the_next_bundled_version() {
+    let env = fresh("plugins-bundled-catalog-update");
+    let released = support::official::locked_version(PROJECTS.id);
+    env.restage(BundleClass::Migration, &|_, manifest| {
+        manifest["version"] = "0.1.1".into();
+        manifest["engines"]["pluginApi"] = "^1.9".into();
+        manifest["engines"]["deckpilot"] = ">=0.10.0 <1.0.0".into();
+        if let Some(variables) = manifest["contributes"]["variables"].as_array_mut() {
+            variables.retain(|v| {
+                !matches!(
+                    v["source"].as_str(),
+                    Some("host:project.repositories" | "host:project.repository")
+                )
+            });
+        }
+    });
+    let agent = env.start().await;
+    install_and_enable(&agent).await;
+    let before = agent.details().await;
+    assert_eq!(before.summary.version, "0.1.1");
+    agent.stop().await;
+
+    env.restage(BundleClass::Migration, &|_, _| {});
+    let agent = env.start().await;
+    let deadline = Instant::now() + SETTLE;
+    let after = loop {
+        let details = agent.details().await;
+        if details.summary.version == released {
+            break details;
+        }
+        assert!(Instant::now() < deadline, "{details:?}\n{}", agent.log());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert_eq!(after.summary.state, PluginState::Enabled, "{}", agent.log());
+    for permission in &before.permissions {
+        let now = after
+            .permissions
+            .iter()
+            .find(|p| p.key == permission.key)
+            .unwrap_or_else(|| panic!("{} is gone", permission.key));
+        assert_eq!(now.status, permission.status, "{}", permission.key);
+    }
+    let entry = bundled(&agent).await;
+    assert_eq!(entry.status, BundledStatus::Enabled, "{entry:?}");
+    assert_eq!(entry.installed_version, Some(released));
+    // It runs: the plugin's own answer from its module.
+    let outcome = agent.invoke("active", &serde_json::json!({})).await;
+    assert_eq!(
+        outcome.code.as_deref(),
+        Some("no-active-profile"),
+        "{outcome:?}"
+    );
+    agent.stop().await;
+}
+
+/// R1's probe: Projects 0.1.1 installed from the catalog and turned off by
+/// the user; the app update bundles 0.2.0. At the next start the copy is
+/// updated to 0.2.0, still off, the user's `disabled` tombstone kept (and
+/// nothing enabled it). Turned on again, it loads at once, without another
+/// restart (before, it stayed at 0.1.1 and was refused: "pins no bundled
+/// deckpilot.projects 0.1.1").
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_copy_the_user_turned_off_is_updated_and_loads_when_turned_on() {
+    let env = fresh("plugins-bundled-catalog-off-update");
+    let released = support::official::locked_version(PROJECTS.id);
+    env.restage(BundleClass::Migration, &|_, manifest| {
+        manifest["version"] = "0.1.1".into();
+        manifest["engines"]["pluginApi"] = "^1.9".into();
+        manifest["engines"]["deckpilot"] = ">=0.10.0 <1.0.0".into();
+        if let Some(variables) = manifest["contributes"]["variables"].as_array_mut() {
+            variables.retain(|v| {
+                !matches!(
+                    v["source"].as_str(),
+                    Some("host:project.repositories" | "host:project.repository")
+                )
+            });
+        }
+    });
+    let agent = env.start().await;
+    install_and_enable(&agent).await;
+    agent.disable().await;
+    agent.stop().await;
+    let id = PluginId::parse(PROJECTS.id).unwrap();
+    let decision = |env: &Env| {
+        env.plugin_store()
+            .tombstone(&id)
+            .unwrap()
+            .map(|t| t.decision)
+    };
+    assert_eq!(
+        decision(&env),
+        Some(deckpilot_plugin_store::TombstoneDecision::Disabled)
+    );
+
+    env.restage(BundleClass::Migration, &|_, _| {});
+    let agent = env.start().await;
+    let deadline = Instant::now() + SETTLE;
+    let after = loop {
+        let details = agent.details().await;
+        if details.summary.version == released {
+            break details;
+        }
+        assert!(Instant::now() < deadline, "{details:?}\n{}", agent.log());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert_eq!(after.summary.state, PluginState::Disabled, "still off");
+    let entry = bundled(&agent).await;
+    assert_eq!(entry.status, BundledStatus::Held, "{entry:?}");
+    agent.stop().await;
+    assert_eq!(
+        decision(&env),
+        Some(deckpilot_plugin_store::TombstoneDecision::Disabled),
+        "the user's decision stays"
+    );
+
+    // Turned on again: the pinned version, loaded at once.
+    let agent = env.start().await;
+    agent.enable().await;
+    let outcome = agent.invoke("active", &serde_json::json!({})).await;
+    assert_eq!(
+        outcome.code.as_deref(),
+        Some("no-active-profile"),
+        "{outcome:?}\n{}",
+        agent.log()
+    );
     agent.stop().await;
 }
