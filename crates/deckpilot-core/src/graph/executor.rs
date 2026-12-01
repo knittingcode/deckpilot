@@ -406,6 +406,11 @@ impl Executor<'_> {
                 // The caller, which knows what the run started with, puts
                 // it in ([`CapturedContext`](super::interactive::CapturedContext)).
                 captured: None,
+                revision: None,
+                business_state: None,
+                checkpoints: Vec::new(),
+                in_flight: None,
+                test: None,
             };
             return Ok(GraphReport {
                 workflow: self.workflow,
@@ -707,6 +712,8 @@ impl Executor<'_> {
                     prompt: text(&question.prompt)?,
                     description: text(&question.description)?,
                     answer,
+                    optional: !question.required,
+                    default: None,
                 }
             }
             NodeKind::Checklist(checklist) => {
@@ -732,9 +739,14 @@ impl Executor<'_> {
                     auto_continue: checklist.auto_continue,
                 }
             }
-            NodeKind::Wait { minutes } => InteractionKind::Wait {
+            NodeKind::Wait {
+                minutes: Some(minutes),
+            } => InteractionKind::Wait {
                 minutes: *minutes,
                 due_at: None,
+            },
+            NodeKind::Wait { minutes: None } => InteractionKind::WaitForUser {
+                prompt: String::new(),
             },
             _ => return Err(MappingError::Text("this node does not wait".into())),
         };
@@ -1084,6 +1096,7 @@ impl Executor<'_> {
         })
     }
 
+    #[allow(clippy::too_many_lines)] // One arm per kind of node.
     fn node(
         &self,
         id: &NodeId,
@@ -1107,14 +1120,43 @@ impl Executor<'_> {
             NodeKind::Parallel | NodeKind::Join => {
                 finished(done(id, started_ms, ""), vec![Port::Out])
             }
-            NodeKind::Stop => {
-                let mut outcome = finished(done(id, started_ms, "workflow stopped"), vec![]);
-                outcome.stops_workflow = true;
-                outcome
+            NodeKind::Stop { outcome, message } => {
+                let mut stopped = finished(done(id, started_ms, "workflow stopped"), vec![]);
+                stopped.stops_workflow = true;
+                if *outcome == super::StopOutcome::Failed {
+                    let mut report = idle(id, NodeStatus::Failed, started_ms);
+                    report.error = Some(StepError::new(
+                        "stopped",
+                        if message.is_empty() {
+                            "the workflow ended as failed"
+                        } else {
+                            message
+                        },
+                        false,
+                    ));
+                    stopped = finished(report, vec![]);
+                    stopped.fails_workflow = true;
+                }
+                stopped
             }
             // Handled before a node is started (`Executor::interactive`).
-            NodeKind::Question(_) | NodeKind::Checklist(_) | NodeKind::Wait { .. } => {
+            NodeKind::Question(_)
+            | NodeKind::Checklist(_)
+            | NodeKind::Wait { .. }
+            | NodeKind::DynamicChoice(_)
+            | NodeKind::WaitEvent { .. } => {
                 finished(idle(id, NodeStatus::Skipped, started_ms), vec![])
+            }
+            NodeKind::Command(_) | NodeKind::BuildUrl(_) | NodeKind::Transition { .. } => {
+                let mut report = idle(id, NodeStatus::Failed, started_ms);
+                report.error = Some(StepError::new(
+                    "unsupported",
+                    "this kind of node cannot run yet",
+                    false,
+                ));
+                let mut outcome = finished(report, vec![]);
+                outcome.fails_workflow = true;
+                outcome
             }
             NodeKind::Delay { ms: wait } => {
                 if self.cancel.wait(Duration::from_millis(u64::from(*wait))) {
@@ -1191,6 +1233,7 @@ impl Executor<'_> {
                 overrides,
                 mappings,
                 policy,
+                ..
             } => {
                 let Some(instance) = self.profile.action(*action) else {
                     let mut report = idle(id, NodeStatus::Failed, started_ms);
@@ -1231,6 +1274,12 @@ impl Executor<'_> {
                 .ok()
                 .flatten()
                 .is_some_and(|project| project.key.as_str() == key),
+            // Graph version 2 conditions run in a later change.
+            Predicate::Compare { .. }
+            | Predicate::IsEmpty { .. }
+            | Predicate::All { .. }
+            | Predicate::Any { .. }
+            | Predicate::Not { .. } => false,
         }
     }
 
@@ -1659,7 +1708,7 @@ impl Executor<'_> {
         }
         match on_error {
             OnError::Continue => finished(report, vec![Port::Out]),
-            OnError::Stop => {
+            OnError::Stop | OnError::Ask => {
                 let mut outcome = finished(report, vec![]);
                 outcome.fails_workflow = true;
                 outcome

@@ -12,10 +12,15 @@
 //! and the engine — outputs, timeout, retry safety — is declared in
 //! [`NodeSpec`] on the action type, so the editor never needs module code.
 
+pub mod command;
 mod convert;
+pub mod decision;
 pub(crate) mod executor;
 pub mod interactive;
 pub(crate) mod mapping;
+pub mod states;
+pub mod test_mode;
+pub mod url;
 mod validate;
 
 use std::collections::BTreeMap;
@@ -39,9 +44,26 @@ pub use interactive::{
 pub use mapping::{Reference, TemplateError, parse_template, references_in};
 pub use validate::{GraphIssue, IssueSeverity};
 
-/// Format version of [`WorkflowGraph`]. Bumped when the stored shape changes;
-/// older versions are migrated when a profile is loaded.
-pub const GRAPH_VERSION: u32 = 1;
+/// Newest format version of [`WorkflowGraph`] this build reads and writes.
+///
+/// Version 2 adds the decision nodes (Dynamic Choice, Run Command, Build
+/// URL, Wait for Event, State Transition), the question, checklist, wait,
+/// end and action extensions, the comparison and combined conditions and
+/// the ports `empty`, `timeout`, `overdue` and `skipped`
+/// ([`WorkflowGraph::required_version`]). A graph is written as version 1
+/// whenever it uses none of them, so untouched workflows and exports stay
+/// byte for byte what they were; a DeckPilot that reads only version 1
+/// refuses a version 2 graph instead of running part of it. (No graph was
+/// ever written as version 2 before: the format number was 1 from the
+/// first graph until this one.)
+pub const GRAPH_VERSION: u32 = 2;
+
+/// The first format version, still written when it suffices.
+pub const GRAPH_VERSION_1: u32 = 1;
+
+/// Depth and leaves of a combined condition, at most.
+pub const MAX_PREDICATE_DEPTH: usize = 4;
+pub const MAX_PREDICATE_LEAVES: usize = 16;
 
 /// Upper bounds that keep every workflow finite.
 pub const MAX_NODES: usize = 200;
@@ -127,6 +149,16 @@ pub enum Port {
     /// The option at this index of a branching choice question
     /// ([`interactive::AnswerSpec::Choice`] with `branch`).
     Option(u8),
+    /// A Dynamic Choice found no options (graph version 2).
+    Empty,
+    /// A Wait for Event's time ran out (graph version 2).
+    Timeout,
+    /// A checklist's deadline passed while it still waits (graph version
+    /// 2); the checklist keeps waiting.
+    Overdue,
+    /// An optional question was skipped, or a question was not shown
+    /// because its condition did not hold (graph version 2).
+    Skipped,
 }
 
 impl Port {
@@ -137,7 +169,19 @@ impl Port {
             Self::True => "true".into(),
             Self::False => "false".into(),
             Self::Option(index) => format!("option{index}"),
+            Self::Empty => "empty".into(),
+            Self::Timeout => "timeout".into(),
+            Self::Overdue => "overdue".into(),
+            Self::Skipped => "skipped".into(),
         }
+    }
+
+    /// Whether only graph version 2 has the port.
+    pub fn is_version_2(self) -> bool {
+        matches!(
+            self,
+            Self::Empty | Self::Timeout | Self::Overdue | Self::Skipped
+        )
     }
 
     pub fn parse(text: &str) -> Option<Self> {
@@ -146,6 +190,10 @@ impl Port {
             "error" => Some(Self::Error),
             "true" => Some(Self::True),
             "false" => Some(Self::False),
+            "empty" => Some(Self::Empty),
+            "timeout" => Some(Self::Timeout),
+            "overdue" => Some(Self::Overdue),
+            "skipped" => Some(Self::Skipped),
             other => {
                 let index = other.strip_prefix("option")?;
                 // `option0`…`option15`: no sign, no leading zeros.
@@ -194,6 +242,10 @@ pub enum OnError {
     Stop,
     /// The workflow continues through the `out` port.
     Continue,
+    /// The run pauses and asks the user: retry the node (an explicit
+    /// choice, never automatic), continue (through `error` when it is
+    /// connected, else `out`) or cancel the run (graph version 2).
+    Ask,
 }
 
 /// Retry of a failed action. Only allowed for action types that declare
@@ -260,6 +312,49 @@ impl Mapping {
     }
 }
 
+/// A side of a comparison: a reference of any root (resolved by the run's
+/// one resolver) or a literal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Operand {
+    Reference { reference: VariableRef },
+    Value { value: String },
+}
+
+/// How a comparison compares. `lt`, `le`, `gt` and `ge` compare numbers
+/// (whole or decimal); the others compare text. `in` holds when the left
+/// side is one of the right side's comma-separated items.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CompareOp {
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Contains,
+    StartsWith,
+    In,
+}
+
+impl CompareOp {
+    /// Whether it compares numbers.
+    pub fn is_numeric(self) -> bool {
+        matches!(self, Self::Lt | Self::Le | Self::Gt | Self::Ge)
+    }
+}
+
+/// Ask the user before a node acts (an action, a command): the run pauses
+/// with what it is about to do (a URL, a program's name; never arguments
+/// or secrets) until the user confirms or declines (graph version 2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfirmSpec {
+    /// What is asked; may contain `{{ … }}` placeholders.
+    pub prompt: String,
+}
+
 /// What a condition node tests.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -273,6 +368,87 @@ pub enum Predicate {
     /// The active project — as captured at the start or changed by an
     /// earlier node — is this project key.
     ActiveProject { key: String },
+    /// Compares two sides (graph version 2). A side that has no value makes
+    /// the comparison false; a numeric comparison of text that is not a
+    /// number fails the node (`condition-not-a-number`).
+    Compare {
+        left: Operand,
+        op: CompareOp,
+        right: Operand,
+    },
+    /// The side has no value or an empty one (graph version 2).
+    IsEmpty { operand: Operand },
+    /// Every one holds (graph version 2).
+    All { of: Vec<Predicate> },
+    /// At least one holds (graph version 2).
+    Any { of: Vec<Predicate> },
+    /// It does not hold (graph version 2).
+    Not { of: Box<Predicate> },
+}
+
+impl Predicate {
+    /// Whether only graph version 2 has it (or one of its parts).
+    pub fn is_version_2(&self) -> bool {
+        !matches!(
+            self,
+            Self::Equals { .. }
+                | Self::NotEmpty { .. }
+                | Self::Succeeded { .. }
+                | Self::ActiveProject { .. }
+        )
+    }
+
+    /// How deeply it nests and how many leaves it has.
+    pub fn shape(&self) -> (usize, usize) {
+        match self {
+            Self::All { of } | Self::Any { of } => of.iter().fold((1, 0), |(depth, leaves), p| {
+                let (d, l) = p.shape();
+                (depth.max(d + 1), leaves + l)
+            }),
+            Self::Not { of } => {
+                let (depth, leaves) = of.shape();
+                (depth + 1, leaves)
+            }
+            _ => (1, 1),
+        }
+    }
+
+    /// Every reference it reads (comparison sides, `steps.` references).
+    pub fn references(&self) -> Vec<VariableRef> {
+        let operand = |o: &Operand| match o {
+            Operand::Reference { reference } => Some(reference.clone()),
+            Operand::Value { .. } => None,
+        };
+        match self {
+            Self::Equals { reference, .. } | Self::NotEmpty { reference } => {
+                vec![VariableRef::Step(reference.clone())]
+            }
+            Self::Succeeded { .. } | Self::ActiveProject { .. } => Vec::new(),
+            Self::Compare { left, right, .. } => [operand(left), operand(right)]
+                .into_iter()
+                .flatten()
+                .collect(),
+            Self::IsEmpty { operand: side } => operand(side).into_iter().collect(),
+            Self::All { of } | Self::Any { of } => {
+                of.iter().flat_map(Predicate::references).collect()
+            }
+            Self::Not { of } => of.references(),
+        }
+    }
+}
+
+/// How a run ends at an End node.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StopOutcome {
+    #[default]
+    Succeeded,
+    /// The run ends as failed, with the node's message.
+    Failed,
+}
+
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -291,6 +467,9 @@ pub enum NodeKind {
         mappings: BTreeMap<String, Mapping>,
         #[serde(default)]
         policy: ErrorPolicy,
+        /// Ask the user before it runs (graph version 2).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        confirm: Option<ConfirmSpec>,
     },
     /// Continues through `true` or `false`.
     Condition { predicate: Predicate },
@@ -336,19 +515,70 @@ pub enum NodeKind {
     Checklist(interactive::Checklist),
     /// Waits `minutes` (at most [`interactive::MAX_WAIT_MINUTES`]); the run
     /// is paused and stored meanwhile, so the wait survives restarts.
-    Wait { minutes: u32 },
-    /// Ends the workflow successfully; running branches finish.
-    Stop,
+    /// Without `minutes` (graph version 2) it waits until the user
+    /// continues: Wait for User.
+    Wait {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        minutes: Option<u32>,
+    },
+    /// Ends the workflow; running branches finish. With `outcome: failed`
+    /// (graph version 2) the run ends as failed with `message`.
+    Stop {
+        #[serde(default, skip_serializing_if = "is_default")]
+        outcome: StopOutcome,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        message: String,
+    },
+    /// Asks the user to choose among options read from an earlier node's
+    /// output or a variable (graph version 2, [`decision`]).
+    DynamicChoice(decision::DynamicChoice),
+    /// Runs a program with arguments and captures its output (graph
+    /// version 2, [`command`]).
+    Command(command::CommandNode),
+    /// Builds a web address from a base and encoded parts (graph version
+    /// 2, [`url`]).
+    BuildUrl(url::BuildUrl),
+    /// Waits until an event of `source` arrives (matching `match`), or
+    /// until `timeout_minutes` pass (port `timeout`) (graph version 2).
+    #[serde(rename_all = "camelCase")]
+    WaitEvent {
+        source: String,
+        /// Event fields that must have these values.
+        #[serde(default, rename = "match", skip_serializing_if = "BTreeMap::is_empty")]
+        match_fields: BTreeMap<String, String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeout_minutes: Option<u32>,
+    },
+    /// Moves the run's business state to `to` along a declared transition
+    /// (graph version 2, [`states`]); `error` when none allows it.
+    Transition { to: String },
 }
 
 impl NodeKind {
+    /// An End node that ends the run successfully (the version 1 Stop).
+    pub fn stop() -> Self {
+        Self::Stop {
+            outcome: StopOutcome::Succeeded,
+            message: String::new(),
+        }
+    }
+
     /// Output ports the kind offers.
     pub fn ports(&self) -> Vec<Port> {
         match self {
-            Self::Action { .. } | Self::Call { .. } => vec![Port::Out, Port::Error],
+            Self::Action { .. }
+            | Self::Call { .. }
+            | Self::Command(_)
+            | Self::BuildUrl(_)
+            | Self::Transition { .. } => vec![Port::Out, Port::Error],
             Self::Condition { .. } => vec![Port::True, Port::False],
-            Self::Stop => vec![],
+            Self::Stop { .. } => vec![],
             Self::Question(question) => interactive::question_ports(question),
+            Self::Checklist(checklist) if checklist.deadline_minutes.is_some() => {
+                vec![Port::Out, Port::Overdue]
+            }
+            Self::DynamicChoice(_) => vec![Port::Out, Port::Empty, Port::Error],
+            Self::WaitEvent { .. } => vec![Port::Out, Port::Timeout],
             Self::Trigger
             | Self::Parallel
             | Self::Join
@@ -361,12 +591,60 @@ impl NodeKind {
         }
     }
 
-    /// Whether the run waits for the user (or time) at this node, paused.
+    /// Whether the run waits for the user, time or an event at this node,
+    /// paused: it never takes a thread.
     pub fn is_interactive(&self) -> bool {
         matches!(
             self,
-            Self::Question(_) | Self::Checklist(_) | Self::Wait { .. }
+            Self::Question(_)
+                | Self::Checklist(_)
+                | Self::Wait { .. }
+                | Self::DynamicChoice(_)
+                | Self::WaitEvent { .. }
         )
+    }
+
+    /// Whether a run may pause at this node: an interactive node, a Run
+    /// Command node (it may ask for consent), and a node that confirms
+    /// before it acts or asks after a failure. Such a workflow cannot run
+    /// inside another (Loop, Sub-workflow).
+    pub fn may_pause(&self) -> bool {
+        match self {
+            Self::Action {
+                confirm, policy, ..
+            } => confirm.is_some() || policy.on_error == OnError::Ask,
+            Self::Command(_) => true,
+            other => other.is_interactive(),
+        }
+    }
+
+    /// Whether only graph version 2 has this node as configured.
+    pub fn is_version_2(&self) -> bool {
+        match self {
+            Self::DynamicChoice(_)
+            | Self::Command(_)
+            | Self::BuildUrl(_)
+            | Self::WaitEvent { .. }
+            | Self::Transition { .. } => true,
+            Self::Action {
+                confirm, policy, ..
+            } => confirm.is_some() || policy.on_error == OnError::Ask,
+            Self::Call { policy, .. } => policy.on_error == OnError::Ask,
+            Self::Condition { predicate } => predicate.is_version_2(),
+            Self::Wait { minutes } => minutes.is_none(),
+            Self::Stop { outcome, message } => {
+                *outcome != StopOutcome::Succeeded || !message.is_empty()
+            }
+            Self::Question(question) => interactive::question_is_version_2(question),
+            Self::Checklist(checklist) => interactive::checklist_is_version_2(checklist),
+            Self::Trigger
+            | Self::Parallel
+            | Self::Join
+            | Self::Loop { .. }
+            | Self::Output { .. }
+            | Self::SetVariable { .. }
+            | Self::Delay { .. } => false,
+        }
     }
 
     pub fn name(&self) -> &'static str {
@@ -381,10 +659,15 @@ impl NodeKind {
             Self::Output { .. } => "output",
             Self::SetVariable { .. } => "setVariable",
             Self::Delay { .. } => "delay",
-            Self::Stop => "stop",
+            Self::Stop { .. } => "stop",
             Self::Question(_) => "question",
             Self::Checklist(_) => "checklist",
             Self::Wait { .. } => "wait",
+            Self::DynamicChoice(_) => "dynamicChoice",
+            Self::Command(_) => "command",
+            Self::BuildUrl(_) => "buildUrl",
+            Self::WaitEvent { .. } => "waitEvent",
+            Self::Transition { .. } => "transition",
         }
     }
 }
@@ -426,7 +709,7 @@ pub struct WorkflowGraph {
 impl Default for WorkflowGraph {
     fn default() -> Self {
         Self {
-            version: GRAPH_VERSION,
+            version: GRAPH_VERSION_1,
             nodes: Vec::new(),
             edges: Vec::new(),
         }
@@ -438,10 +721,29 @@ impl WorkflowGraph {
         self.nodes.iter().find(|n| &n.id == id)
     }
 
-    /// Whether a run of the graph can pause for the user or for time
-    /// (Question, Checklist or Wait nodes).
+    /// Whether a run of the graph can pause for the user, time or an
+    /// event (interactive nodes, Run Command, confirmations, failures that
+    /// ask; [`NodeKind::may_pause`]).
     pub fn is_interactive(&self) -> bool {
-        self.nodes.iter().any(|n| n.kind.is_interactive())
+        self.nodes.iter().any(|n| n.kind.may_pause())
+    }
+
+    /// The oldest format version that holds the graph: 2 when it uses a
+    /// construct of version 2, else 1.
+    pub fn required_version(&self) -> u32 {
+        let version_2 = self.nodes.iter().any(|n| n.kind.is_version_2())
+            || self.edges.iter().any(|e| e.port.is_version_2());
+        if version_2 {
+            GRAPH_VERSION
+        } else {
+            GRAPH_VERSION_1
+        }
+    }
+
+    /// Sets [`WorkflowGraph::version`] to [`WorkflowGraph::required_version`]:
+    /// what a writer does before it stores the graph.
+    pub fn normalize_version(&mut self) {
+        self.version = self.required_version();
     }
 
     pub fn trigger(&self) -> Option<&Node> {

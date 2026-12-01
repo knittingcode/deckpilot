@@ -65,6 +65,12 @@ pub struct ResolutionContext {
     pub execution: Option<ExecutionId>,
     #[serde(default)]
     pub phase: ResolutionPhase,
+    /// The run's business state (`workflow.state`); only a run sets it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub business_state: Option<String>,
+    /// The workflow revision the run started on (`workflow.revision`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<u32>,
 }
 
 impl ResolutionContext {
@@ -78,6 +84,8 @@ impl ResolutionContext {
             workflow: None,
             execution: None,
             phase: ResolutionPhase::Preview,
+            business_state: None,
+            revision: None,
         }
     }
 

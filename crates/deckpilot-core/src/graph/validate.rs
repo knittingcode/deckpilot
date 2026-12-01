@@ -65,6 +65,22 @@ impl GraphIssue {
         }
     }
 
+    /// An error with a stable code (`GraphIssue::code`).
+    fn coded(node: Option<&NodeId>, code: &str, message: impl Into<String>) -> Self {
+        Self {
+            code: Some(code.to_owned()),
+            ..Self::error(node, message)
+        }
+    }
+
+    /// A warning with a stable code.
+    fn coded_warning(node: Option<&NodeId>, code: &str, message: impl Into<String>) -> Self {
+        Self {
+            code: Some(code.to_owned()),
+            ..Self::warning(node, message)
+        }
+    }
+
     /// A required parameter of `node` has no value.
     fn incomplete(node: &NodeId, parameter: &str, message: impl Into<String>) -> Self {
         Self {
@@ -89,6 +105,8 @@ struct Checker<'a> {
     /// Shared variable definitions, when the caller knows them; otherwise
     /// `shared.` references are checked when they are resolved.
     shared: Option<&'a [VariableDefinition]>,
+    /// The owning workflow's business states, if it declares any.
+    states: Option<&'a super::states::StateMachine>,
 }
 
 /// What a reference is known to hold.
@@ -129,7 +147,14 @@ impl WorkflowGraph {
                 )
             })
             .unwrap_or_default();
-        self.check(owner, (inputs, outputs, variables), profile, registry, None)
+        let states = profile.workflow(owner).and_then(|w| w.states.as_ref());
+        self.check(
+            owner,
+            (inputs, outputs, variables, states),
+            profile,
+            registry,
+            None,
+        )
     }
 
     /// [`WorkflowGraph::validate`] that also checks `shared.` references
@@ -153,9 +178,10 @@ impl WorkflowGraph {
                 )
             })
             .unwrap_or_default();
+        let states = profile.workflow(owner).and_then(|w| w.states.as_ref());
         self.check(
             owner,
-            (inputs, outputs, variables),
+            (inputs, outputs, variables, states),
             profile,
             registry,
             Some(shared),
@@ -172,7 +198,12 @@ impl WorkflowGraph {
     ) -> Vec<GraphIssue> {
         self.check(
             workflow.id,
-            (&workflow.inputs, &workflow.outputs, &workflow.variables),
+            (
+                &workflow.inputs,
+                &workflow.outputs,
+                &workflow.variables,
+                workflow.states.as_ref(),
+            ),
             profile,
             registry,
             None,
@@ -182,7 +213,12 @@ impl WorkflowGraph {
     fn check(
         &self,
         owner: WorkflowId,
-        (inputs, outputs, variables): (&[WorkflowInput], &[WorkflowOutput], &[WorkflowVariable]),
+        (inputs, outputs, variables, states): (
+            &[WorkflowInput],
+            &[WorkflowOutput],
+            &[WorkflowVariable],
+            Option<&super::states::StateMachine>,
+        ),
         profile: &Profile,
         registry: &ActionRegistry,
         shared: Option<&[VariableDefinition]>,
@@ -197,9 +233,11 @@ impl WorkflowGraph {
             outputs,
             variables,
             shared,
+            states,
         };
         checker.declarations();
         checker.variable_declarations();
+        checker.state_declarations(owner);
         // Semantic checks need an acyclic graph whose connections all refer
         // to existing nodes; other structural problems do not hide them.
         if checker.structure() {
@@ -220,12 +258,24 @@ impl<'a> Checker<'a> {
     /// Structural checks; `true` if semantic checks can run.
     fn structure(&mut self) -> bool {
         let graph = self.graph;
-        if graph.version != GRAPH_VERSION {
-            self.issues.push(GraphIssue::error(
+        if graph.version == 0 || graph.version > GRAPH_VERSION {
+            self.issues.push(GraphIssue::coded(
                 None,
+                "graph-version-unsupported",
                 format!("graph format {} is not supported", graph.version),
             ));
             return false;
+        }
+        if graph.version < graph.required_version() {
+            self.issues.push(GraphIssue::coded(
+                None,
+                "graph-version-unsupported",
+                format!(
+                    "the workflow uses steps of graph format {}; it is stored as format {}",
+                    graph.required_version(),
+                    graph.version
+                ),
+            ));
         }
         let mut analysable = true;
         if graph.nodes.len() > MAX_NODES {
@@ -486,7 +536,19 @@ impl<'a> Checker<'a> {
                 // Per-project outputs depend on the profile when asked.
                 Provided::Unknown
             }
-            NodeKind::Question(_) | NodeKind::Checklist(_) => found(
+            // Checklist items read from data have keys known only then.
+            NodeKind::Checklist(checklist)
+                if checklist.items_from.is_some() && !matches!(key, "checked" | "total") =>
+            {
+                Provided::Unknown
+            }
+            NodeKind::Question(_)
+            | NodeKind::Checklist(_)
+            | NodeKind::DynamicChoice(_)
+            | NodeKind::Command(_)
+            | NodeKind::BuildUrl(_)
+            | NodeKind::WaitEvent { .. }
+            | NodeKind::Transition { .. } => found(
                 super::interactive_outputs(&source.kind)
                     .iter()
                     .find(|o| o.key == key)
@@ -688,12 +750,16 @@ impl<'a> Checker<'a> {
                 .iter()
                 .find(|o| o.key == key)
                 .map(|o| o.kind),
-            NodeKind::Question(_) | NodeKind::Checklist(_) => {
-                super::interactive_outputs(&source.kind)
-                    .into_iter()
-                    .find(|o| o.key == key)
-                    .map(|o| o.kind)
-            }
+            NodeKind::Question(_)
+            | NodeKind::Checklist(_)
+            | NodeKind::DynamicChoice(_)
+            | NodeKind::Command(_)
+            | NodeKind::BuildUrl(_)
+            | NodeKind::WaitEvent { .. }
+            | NodeKind::Transition { .. } => super::interactive_outputs(&source.kind)
+                .into_iter()
+                .find(|o| o.key == key)
+                .map(|o| o.kind),
             _ => None,
         }
     }
@@ -1041,14 +1107,37 @@ impl<'a> Checker<'a> {
         for node in &graph.nodes {
             let id = &node.id;
             match &node.kind {
-                NodeKind::Trigger | NodeKind::Parallel | NodeKind::Join | NodeKind::Stop => {}
+                NodeKind::Trigger | NodeKind::Parallel | NodeKind::Join => {}
+                NodeKind::Stop { message, .. } => {
+                    if message.chars().count() > super::interactive::MAX_PROMPT {
+                        self.issues.push(GraphIssue::error(
+                            Some(id),
+                            "the end message is longer than 500 characters",
+                        ));
+                    }
+                }
                 NodeKind::Action {
                     action,
                     overrides,
                     mappings,
                     policy,
-                } => self.action_node(id, *action, overrides, mappings, *policy),
+                    confirm,
+                } => {
+                    self.action_node(id, *action, overrides, mappings, *policy);
+                    if let Some(confirm) = confirm {
+                        self.prompt_text(id, "the confirmation", &confirm.prompt, true);
+                    }
+                }
                 NodeKind::Condition { predicate } => self.predicate(id, predicate),
+                NodeKind::DynamicChoice(choice) => self.dynamic_choice(id, choice),
+                NodeKind::Command(command) => self.command_node(id, command),
+                NodeKind::BuildUrl(build) => self.build_url(id, build),
+                NodeKind::WaitEvent {
+                    source,
+                    timeout_minutes,
+                    ..
+                } => self.wait_event(id, source, *timeout_minutes),
+                NodeKind::Transition { to } => self.transition(id, to),
                 NodeKind::Loop { workflow, times } => {
                     if *times == 0 || *times > MAX_LOOP_ITERATIONS {
                         self.issues.push(GraphIssue::error(
@@ -1073,7 +1162,15 @@ impl<'a> Checker<'a> {
                     workflow,
                     inputs,
                     policy,
-                } => self.call_node(id, owner, *workflow, inputs, *policy),
+                } => {
+                    if policy.on_error == super::OnError::Ask {
+                        self.issues.push(GraphIssue::error(
+                            Some(id),
+                            "a sub-workflow cannot ask after a failure; connect its error output",
+                        ));
+                    }
+                    self.call_node(id, owner, *workflow, inputs, *policy);
+                }
                 NodeKind::Output { values } => self.output_node(id, values),
                 NodeKind::SetVariable { values } => self.set_variable_node(id, values),
                 NodeKind::Question(_) | NodeKind::Checklist(_) | NodeKind::Wait { .. } => {
@@ -1159,6 +1256,26 @@ impl<'a> Checker<'a> {
             NodeKind::Question(question) => {
                 text(self, "the question", &question.prompt, true);
                 text(self, "the description", &question.description, false);
+                if let Some(predicate) = &question.visible_when {
+                    self.predicate(id, predicate);
+                }
+                if let Some(default) = &question.default
+                    && self.check_mapping(id, default)
+                {
+                    self.issues.push(GraphIssue::error(
+                        Some(id),
+                        "the default shows a sensitive value; questions cannot",
+                    ));
+                }
+                if super::interactive::question_may_skip(question)
+                    && super::interactive::skip_port(question, &connected).is_none()
+                {
+                    self.issues.push(GraphIssue::coded_warning(
+                        Some(id),
+                        "branch-unconnected",
+                        "when the question is skipped this branch ends; connect `skipped`",
+                    ));
+                }
                 match &question.answer {
                     AnswerSpec::YesNo => {
                         if connected.is_empty() {
@@ -1253,11 +1370,40 @@ impl<'a> Checker<'a> {
                             }
                         }
                     }
+                    AnswerSpec::DateTime { mode, min, max } => {
+                        for (what, bound) in [("earliest", min), ("latest", max)] {
+                            if let Some(bound) = bound
+                                && !mode.parses(bound)
+                            {
+                                self.issues.push(GraphIssue::error(
+                                    Some(id),
+                                    format!("the {what} value is not of the answer's form"),
+                                ));
+                            }
+                        }
+                        if let (Some(min), Some(max)) = (min, max)
+                            && min > max
+                        {
+                            self.issues.push(GraphIssue::error(
+                                Some(id),
+                                "the earliest value is after the latest",
+                            ));
+                        }
+                    }
                     AnswerSpec::Text {
                         min_length,
                         max_length,
+                        pattern,
                         ..
                     } => {
+                        if let Some(pattern) = pattern
+                            && super::interactive::compile_pattern(pattern).is_none()
+                        {
+                            self.issues.push(GraphIssue::error(
+                                Some(id),
+                                "the required form is not a valid pattern (at most 256 characters)",
+                            ));
+                        }
                         let max = max_length.unwrap_or(u32::try_from(MAX_TEXT_ANSWER).unwrap_or(0));
                         if usize::try_from(max).unwrap_or(usize::MAX) > MAX_TEXT_ANSWER || max == 0
                         {
@@ -1275,7 +1421,13 @@ impl<'a> Checker<'a> {
                             ));
                         }
                     }
-                    AnswerSpec::Number { min, max } => {
+                    AnswerSpec::Number { min, max, step } => {
+                        if step.is_some_and(|step| step <= 0) {
+                            self.issues.push(GraphIssue::error(
+                                Some(id),
+                                "the step of a number is a positive whole number",
+                            ));
+                        }
                         if let (Some(min), Some(max)) = (min, max)
                             && min > max
                         {
@@ -1289,7 +1441,9 @@ impl<'a> Checker<'a> {
             }
             NodeKind::Checklist(checklist) => {
                 text(self, "the title", &checklist.title, false);
-                if checklist.items.is_empty() || checklist.items.len() > MAX_CHECKLIST_ITEMS {
+                if (checklist.items.is_empty() && checklist.items_from.is_none())
+                    || checklist.items.len() > MAX_CHECKLIST_ITEMS
+                {
                     self.issues.push(GraphIssue::error(
                         Some(id),
                         format!("a checklist has 1 to {MAX_CHECKLIST_ITEMS} items"),
@@ -1305,6 +1459,24 @@ impl<'a> Checker<'a> {
                     if let Some(predicate) = &item.condition {
                         self.predicate(id, predicate);
                     }
+                }
+                if let Some(source) = &checklist.items_from
+                    && self.dynamic_source(id, source)
+                {
+                    self.issues.push(GraphIssue::coded(
+                        Some(id),
+                        "choice-sensitive-source",
+                        "checklist items cannot come from a value kept out of history",
+                    ));
+                }
+                if checklist
+                    .deadline_minutes
+                    .is_some_and(|m| m == 0 || m > MAX_WAIT_MINUTES)
+                {
+                    self.issues.push(GraphIssue::error(
+                        Some(id),
+                        "a checklist's deadline is 1 minute to 7 days",
+                    ));
                 }
                 match checklist.completion {
                     Completion::AtLeast { count } => {
@@ -1329,7 +1501,9 @@ impl<'a> Checker<'a> {
                     _ => {}
                 }
             }
-            NodeKind::Wait { minutes } if *minutes == 0 || *minutes > MAX_WAIT_MINUTES => {
+            NodeKind::Wait {
+                minutes: Some(minutes),
+            } if *minutes == 0 || *minutes > MAX_WAIT_MINUTES => {
                 self.issues.push(GraphIssue::error(
                     Some(id),
                     "a wait lasts from 1 minute to 7 days",
@@ -1361,6 +1535,473 @@ impl<'a> Checker<'a> {
                         Some(id),
                         format!("this profile has no project `{key}`"),
                     ));
+                }
+            }
+            Predicate::Compare { left, op, right } => {
+                for operand in [left, right] {
+                    self.operand(id, operand);
+                }
+                if op.is_numeric() {
+                    for operand in [left, right] {
+                        if let super::Operand::Value { value } = operand
+                            && value.trim().parse::<f64>().is_err()
+                        {
+                            self.issues.push(GraphIssue::coded(
+                                Some(id),
+                                "condition-invalid",
+                                format!("`{value}` is not a number, which this comparison needs"),
+                            ));
+                        }
+                    }
+                }
+            }
+            Predicate::IsEmpty { operand } => self.operand(id, operand),
+            Predicate::All { of } | Predicate::Any { of } => {
+                if of.is_empty() {
+                    self.issues.push(GraphIssue::coded(
+                        Some(id),
+                        "condition-invalid",
+                        "a combined condition needs at least one part",
+                    ));
+                }
+                if self.predicate_depth_checked(id, predicate) {
+                    for part in of {
+                        self.predicate_part(id, part);
+                    }
+                }
+            }
+            Predicate::Not { of } => {
+                if self.predicate_depth_checked(id, predicate) {
+                    self.predicate_part(id, of);
+                }
+            }
+        }
+    }
+
+    /// A part of a combined condition (its size is checked once, at the
+    /// top).
+    fn predicate_part(&mut self, id: &NodeId, predicate: &Predicate) {
+        match predicate {
+            Predicate::All { of } | Predicate::Any { of } => {
+                for part in of {
+                    self.predicate_part(id, part);
+                }
+            }
+            Predicate::Not { of } => self.predicate_part(id, of),
+            other => self.predicate(id, other),
+        }
+    }
+
+    /// Whether a combined condition is within the size limits; reports it
+    /// when not.
+    fn predicate_depth_checked(&mut self, id: &NodeId, predicate: &Predicate) -> bool {
+        let (depth, leaves) = predicate.shape();
+        if depth > super::MAX_PREDICATE_DEPTH || leaves > super::MAX_PREDICATE_LEAVES {
+            self.issues.push(GraphIssue::coded(
+                Some(id),
+                "condition-invalid",
+                format!(
+                    "a condition nests at most {} levels and has at most {} parts",
+                    super::MAX_PREDICATE_DEPTH,
+                    super::MAX_PREDICATE_LEAVES
+                ),
+            ));
+            return false;
+        }
+        true
+    }
+
+    /// A side of a comparison: a reference it can read here. A sensitive
+    /// value may be compared (the condition shows only true or false).
+    fn operand(&mut self, id: &NodeId, operand: &super::Operand) {
+        if let super::Operand::Reference { reference } = operand {
+            let found = self.check_variable(id, reference);
+            if let Some(value_type) = found.value_type
+                && !renders_as_text(value_type)
+            {
+                self.issues.push(GraphIssue::coded(
+                    Some(id),
+                    "condition-invalid",
+                    format!(
+                        "{{{{ {reference} }}}} is a {} value and cannot be compared",
+                        value_type.name()
+                    ),
+                ));
+            }
+        }
+    }
+
+    /// A text shown to the user (a prompt, a label): length and
+    /// placeholders, which must not show a sensitive value.
+    fn prompt_text(&mut self, id: &NodeId, what: &str, value: &str, required: bool) {
+        use super::interactive::MAX_PROMPT;
+        if required && value.trim().is_empty() {
+            self.issues
+                .push(GraphIssue::error(Some(id), format!("{what} is empty")));
+        }
+        if value.chars().count() > MAX_PROMPT {
+            self.issues.push(GraphIssue::error(
+                Some(id),
+                format!("{what} is longer than {MAX_PROMPT} characters"),
+            ));
+        }
+        if value.contains("{{") {
+            let mapping = Mapping::Template {
+                template: value.to_owned(),
+            };
+            if self.check_mapping(id, &mapping) {
+                self.issues.push(GraphIssue::error(
+                    Some(id),
+                    format!("{what} shows a sensitive value; it cannot be shown to the user"),
+                ));
+            }
+        }
+    }
+
+    /// A port that ends the run's path when it is taken, reported once.
+    fn unconnected(&mut self, id: &NodeId, port: Port, message: &str) {
+        if !self.graph.outgoing(id).any(|e| e.port == port) {
+            self.issues.push(GraphIssue::coded_warning(
+                Some(id),
+                "branch-unconnected",
+                message,
+            ));
+        }
+    }
+
+    /// A data source of options (Dynamic Choice, a checklist's items):
+    /// its configuration and its reference; `true` if the data is
+    /// sensitive.
+    fn dynamic_source(&mut self, id: &NodeId, source: &super::decision::DynamicSource) -> bool {
+        for problem in super::decision::configuration_problems(source) {
+            self.issues
+                .push(GraphIssue::coded(Some(id), "pointer-invalid", problem));
+        }
+        match &source.source {
+            super::decision::ChoiceSource::Output { reference } => {
+                self.check_reference(id, reference)
+            }
+            super::decision::ChoiceSource::Variable { reference } => {
+                let found = self.check_variable(id, reference);
+                if let Some(value_type) = found.value_type
+                    && !renders_as_text(value_type)
+                {
+                    self.issues.push(GraphIssue::coded(
+                        Some(id),
+                        "reference-undefined",
+                        format!(
+                            "{{{{ {reference} }}}} is a {} value and holds no options",
+                            value_type.name()
+                        ),
+                    ));
+                }
+                found.sensitive
+            }
+        }
+    }
+
+    /// A Dynamic Choice: prompt, source, limits and declassification.
+    fn dynamic_choice(&mut self, id: &NodeId, choice: &super::decision::DynamicChoice) {
+        self.prompt_text(id, "the question", &choice.prompt, true);
+        self.prompt_text(id, "the description", &choice.description, false);
+        let sensitive = self.dynamic_source(id, &choice.options);
+        if sensitive && !choice.shows_sensitive_source {
+            self.issues.push(GraphIssue::coded(
+                Some(id),
+                "choice-sensitive-source",
+                "the options come from a value kept out of history (such as a command's output); allow showing values from it as options",
+            ));
+        }
+        if !choice.multiple && (choice.min.is_some() || choice.max.is_some()) {
+            self.issues.push(GraphIssue::error(
+                Some(id),
+                "limits apply to questions with several answers",
+            ));
+        }
+        if let (Some(min), Some(max)) = (choice.min, choice.max)
+            && min > max
+        {
+            self.issues.push(GraphIssue::error(
+                Some(id),
+                "the least number of choices is above the most",
+            ));
+        }
+        self.unconnected(
+            id,
+            Port::Empty,
+            "when there are no options the run fails; connect `empty` to handle it",
+        );
+        self.unconnected(
+            id,
+            Port::Error,
+            "when the options cannot be read the run fails; connect `error` to handle it",
+        );
+    }
+
+    /// A Run Command node: its mappings, limits, and what can be told
+    /// without this computer: no secret as an argument, no interpolated
+    /// argument to a shell typed into the command.
+    fn command_node(&mut self, id: &NodeId, command: &super::command::CommandNode) {
+        use super::command::{MAX_COMMAND_SECONDS, MAX_OUTPUT_KIB};
+        let lines = ParameterKind::Lines {
+            item_label: None,
+            max_items: Some(super::command::MAX_COMMAND_ITEMS),
+            max_length: Some(super::command::MAX_COMMAND_ITEM_CHARS),
+        };
+        self.check_typed_mapping(id, "command", &command.command, &lines);
+        if let Mapping::Variable { reference, .. } = &command.command
+            && self.peek_type(reference) == Some(VariableType::SecretRef)
+        {
+            self.issues.push(GraphIssue::coded(
+                Some(id),
+                "command-secret",
+                "a secret cannot be part of a command",
+            ));
+        }
+        if let Mapping::Template { template } = &command.command {
+            let mut lines = template.lines();
+            let program = lines.next().unwrap_or_default().trim();
+            let interpolated = lines.any(|line| line.contains("{{"));
+            if !program.contains("{{")
+                && interpolated
+                && matches!(
+                    crate::script_grants::command_class(program),
+                    crate::script_grants::CommandClass::Shell
+                        | crate::script_grants::CommandClass::RunsAnyProgram
+                )
+            {
+                self.issues.push(GraphIssue::coded(
+                    Some(id),
+                    "command-shell-interpolation",
+                    "a shell or a program that runs its arguments cannot take values from variables or earlier nodes",
+                ));
+            }
+            if !program.contains("{{")
+                && matches!(
+                    crate::script_grants::command_class(program),
+                    crate::script_grants::CommandClass::ContainerRuntime
+                        | crate::script_grants::CommandClass::Elevation
+                )
+            {
+                self.issues.push(GraphIssue::coded(
+                    Some(id),
+                    "command-denied-class",
+                    "this program never runs from a workflow (it gains privileges or runs containers)",
+                ));
+            }
+        }
+        if let Some(directory) = &command.working_directory {
+            let text = ParameterKind::Text {
+                multiline: false,
+                max_length: Some(4096),
+            };
+            self.check_typed_mapping(id, "workingDirectory", directory, &text);
+        }
+        if command
+            .timeout_seconds
+            .is_some_and(|s| s == 0 || s > MAX_COMMAND_SECONDS)
+        {
+            self.issues.push(GraphIssue::error(
+                Some(id),
+                format!("a command runs for 1 to {MAX_COMMAND_SECONDS} seconds"),
+            ));
+        }
+        if command
+            .max_output_kib
+            .is_some_and(|k| k == 0 || k > MAX_OUTPUT_KIB)
+        {
+            self.issues.push(GraphIssue::error(
+                Some(id),
+                format!("a command keeps 1 to {MAX_OUTPUT_KIB} KiB of output"),
+            ));
+        }
+        if command.accept_exit_codes.len() > 16 {
+            self.issues.push(GraphIssue::error(
+                Some(id),
+                "at most 16 accepted exit codes",
+            ));
+        }
+        if command.policy.retry.attempts > 0 {
+            self.issues.push(GraphIssue::error(
+                Some(id),
+                "a command is never run again by itself; use `ask` to let the user retry",
+            ));
+        }
+        if command.policy.timeout_ms.is_some() {
+            self.issues.push(GraphIssue::error(
+                Some(id),
+                "set the command's own timeout in seconds",
+            ));
+        }
+        if let Some(confirm) = &command.confirm {
+            self.prompt_text(id, "the confirmation", &confirm.prompt, true);
+        }
+    }
+
+    /// A Build URL node: its parts, and a typed base that is a URL.
+    fn build_url(&mut self, id: &NodeId, build: &super::url::BuildUrl) {
+        use super::url::{MAX_URL_PARTS, valid_query_name};
+        let text = ParameterKind::Text {
+            multiline: false,
+            max_length: Some(super::url::MAX_URL_CHARS),
+        };
+        let mut sensitive = self.check_typed_mapping(id, "base", &build.base, &text);
+        if let Mapping::Template { template } = &build.base
+            && !template.contains("{{")
+            && super::url::build(template, build.allow_http, &[], &[], None).is_err()
+        {
+            self.issues.push(GraphIssue::coded(
+                Some(id),
+                "url-base-invalid",
+                "the base is not an absolute https URL",
+            ));
+        }
+        if build.path.len() > MAX_URL_PARTS || build.query.len() > MAX_URL_PARTS {
+            self.issues.push(GraphIssue::error(
+                Some(id),
+                format!("a URL has at most {MAX_URL_PARTS} path segments and query parameters"),
+            ));
+        }
+        for segment in &build.path {
+            sensitive |= self.check_typed_mapping(id, "path", segment, &text);
+        }
+        for parameter in &build.query {
+            if !valid_query_name(&parameter.name) {
+                self.issues.push(GraphIssue::error(
+                    Some(id),
+                    format!("`{}` is not a valid query parameter name", parameter.name),
+                ));
+            }
+            sensitive |= self.check_typed_mapping(id, "query", &parameter.value, &text);
+        }
+        if let Some(fragment) = &build.fragment {
+            sensitive |= self.check_typed_mapping(id, "fragment", fragment, &text);
+        }
+        if sensitive {
+            self.issues.push(GraphIssue::error(
+                Some(id),
+                "a URL cannot contain a value kept out of history",
+            ));
+        }
+    }
+
+    /// A Wait for Event node.
+    fn wait_event(&mut self, id: &NodeId, source: &str, timeout: Option<u32>) {
+        if !crate::trigger::is_event_source(source) {
+            self.issues.push(GraphIssue::error(
+                Some(id),
+                format!("`{source}` is not an event source"),
+            ));
+        } else if !crate::trigger::EVENT_SOURCES.iter().any(|s| s.id == source) {
+            self.issues.push(GraphIssue::warning(
+                Some(id),
+                format!("this DeckPilot knows no event `{source}`; the run would wait for it"),
+            ));
+        }
+        match timeout {
+            Some(minutes) if minutes == 0 || minutes > super::interactive::MAX_WAIT_MINUTES => {
+                self.issues.push(GraphIssue::error(
+                    Some(id),
+                    "a wait for an event lasts from 1 minute to 7 days",
+                ));
+            }
+            Some(_) => self.unconnected(
+                id,
+                Port::Timeout,
+                "when no event arrives in time the run ends here; connect `timeout`",
+            ),
+            None => {}
+        }
+    }
+
+    /// A State Transition node: a declared target some transition reaches.
+    fn transition(&mut self, id: &NodeId, to: &str) {
+        let Some(states) = self.states else {
+            self.issues.push(GraphIssue::coded(
+                Some(id),
+                "state-unknown",
+                "this workflow declares no states",
+            ));
+            return;
+        };
+        if states.state(to).is_none() {
+            self.issues.push(GraphIssue::coded(
+                Some(id),
+                "state-unknown",
+                format!("the state `{to}` is not declared"),
+            ));
+        } else if !states.transitions.iter().any(|t| t.to == to) {
+            self.issues.push(GraphIssue::coded(
+                Some(id),
+                "transition-invalid",
+                format!("no declared transition leads to `{to}`"),
+            ));
+        }
+        self.unconnected(
+            id,
+            Port::Error,
+            "when the transition is not allowed the run fails; connect `error` to handle it",
+        );
+    }
+
+    /// The workflow's business states, transitions and their actions.
+    fn state_declarations(&mut self, owner: WorkflowId) {
+        let Some(states) = self.states else {
+            return;
+        };
+        for (code, message) in states.problems() {
+            self.issues.push(GraphIssue::coded(None, code, message));
+        }
+        for key in states.unreachable() {
+            self.issues.push(GraphIssue::coded_warning(
+                None,
+                "state-unknown",
+                format!("no transition reaches the state `{key}`"),
+            ));
+        }
+        for transition in &states.transitions {
+            if let Some(when) = &transition.when
+                && when
+                    .references()
+                    .iter()
+                    .any(|r| matches!(r, VariableRef::Step(_)))
+            {
+                self.issues.push(GraphIssue::coded(
+                    None,
+                    "transition-invalid",
+                    format!(
+                        "the condition of the transition to `{}` reads a node's output; use workflow variables",
+                        transition.to
+                    ),
+                ));
+            }
+        }
+        for workflow in states.on_enter.values().chain(states.on_exit.values()) {
+            match self.profile.workflow(*workflow) {
+                None => self.issues.push(GraphIssue::coded(
+                    None,
+                    "transition-invalid",
+                    "a state's entry or exit action names a workflow that no longer exists",
+                )),
+                Some(action) => {
+                    if action
+                        .graph
+                        .as_ref()
+                        .is_some_and(WorkflowGraph::is_interactive)
+                    {
+                        self.issues.push(GraphIssue::coded(
+                            None,
+                            "transition-invalid",
+                            format!(
+                                "{} asks questions or waits; it cannot be a state's entry or exit action",
+                                action.name
+                            ),
+                        ));
+                    }
+                    if let Err(message) = nesting(self.profile, *workflow, &mut vec![owner]) {
+                        self.issues
+                            .push(GraphIssue::coded(None, "transition-invalid", message));
+                    }
                 }
             }
         }

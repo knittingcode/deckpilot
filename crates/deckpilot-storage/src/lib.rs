@@ -63,8 +63,10 @@ pub use variables::{SharedVariables, StoredValue, StoredVariable, VariableOrigin
 /// stored in their own tables. Version 4 uses the generic projects action
 /// parameters (`project_id`, a resource name for `projects.resolve-resource`).
 /// Version 5 marks documents that may contain the shapes of the action
-/// architecture (references and templates in parameters, inline
-/// invocations, graph version 2) and of gestures (`click`, `doubleClick` and
+/// architecture (references and templates in parameters and graph node
+/// mappings, inline invocations; the graph format stayed version 1 then —
+/// no graph was written as version 2 until the decision nodes of
+/// `deckpilot_core::graph::GRAPH_VERSION` 2) and of gestures (`click`, `doubleClick` and
 /// `longPress` triggers, page `gestures` timings, binding `overrides`,
 /// `stateful` targets);
 /// version 4 documents decode unchanged, and a DeckPilot that reads at most

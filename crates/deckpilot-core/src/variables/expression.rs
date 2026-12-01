@@ -11,6 +11,8 @@
 //! | `system`   | `system.project.current.id`          | a read-only system variable     |
 //! |            | `system.work.session.elapsedSeconds` | the active work session (D5)    |
 //! | `workflow` | `workflow.execution.id`              | the running workflow            |
+//! |            | `workflow.vars.<key>`                | a workflow variable: an alias of `steps.vars.output.<key>` (grammar revision 3) |
+//! |            | `workflow.state`, `workflow.revision` | the run's business state and the revision it runs (grammar revision 3, runtime only) |
 //! | a module's namespace | `projects.current.key`     | a variable the module declares (see `docs/variables.md`) |
 //!
 //! `system.project.current.…` and `system.work.session.…` are aliases of
@@ -62,10 +64,14 @@ pub enum SystemVariable {
     WorkSessionElapsedSeconds,
     WorkSessionProjectId,
     WorkSessionCanFinish,
+    /// `workflow.state`: the run's business state key.
+    WorkflowState,
+    /// `workflow.revision`: the workflow revision the run started on.
+    WorkflowRevision,
 }
 
 impl SystemVariable {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 17] = [
         Self::ProjectCurrentId,
         Self::ProjectCurrentKey,
         Self::ProjectCurrentName,
@@ -81,6 +87,8 @@ impl SystemVariable {
         Self::WorkSessionElapsedSeconds,
         Self::WorkSessionProjectId,
         Self::WorkSessionCanFinish,
+        Self::WorkflowState,
+        Self::WorkflowRevision,
     ];
 
     /// The work session variable this is, if it is one.
@@ -108,6 +116,8 @@ impl SystemVariable {
             Self::Platform => "system.platform",
             Self::WorkflowId => "workflow.id",
             Self::WorkflowExecutionId => "workflow.execution.id",
+            Self::WorkflowState => "workflow.state",
+            Self::WorkflowRevision => "workflow.revision",
             Self::WorkSessionId
             | Self::WorkSessionState
             | Self::WorkSessionStartedAt
@@ -123,6 +133,7 @@ impl SystemVariable {
         match self {
             Self::ProjectCurrentId => VariableType::ProjectId,
             Self::ProfileCurrentId => VariableType::ProfileId,
+            Self::WorkflowRevision => VariableType::Integer,
             _ => self
                 .work_session()
                 .map_or(VariableType::String, WorkSessionVariable::value_type),
@@ -140,6 +151,8 @@ impl SystemVariable {
             Self::Platform => "Operating system of this computer",
             Self::WorkflowId => "Id of the running workflow",
             Self::WorkflowExecutionId => "Id of this run of the workflow",
+            Self::WorkflowState => "The business state of this run",
+            Self::WorkflowRevision => "The workflow revision this run started on",
             Self::WorkSessionId
             | Self::WorkSessionState
             | Self::WorkSessionStartedAt
@@ -154,7 +167,10 @@ impl SystemVariable {
     /// The value exists only while something runs: a preview reports it as
     /// unavailable until run time.
     pub fn runtime_only(self) -> bool {
-        matches!(self, Self::WorkflowExecutionId)
+        matches!(
+            self,
+            Self::WorkflowExecutionId | Self::WorkflowState | Self::WorkflowRevision
+        )
     }
 
     /// The value changes with the context (project, device, run) or the
@@ -215,6 +231,16 @@ impl VariableRef {
             "shared" => VariableKey::new(rest)
                 .map(Self::Shared)
                 .map_err(|_| invalid()),
+            // `workflow.vars.<key>` is a workflow variable: the same
+            // reference as `steps.vars.output.<key>` (grammar revision 3),
+            // printed in that spelling.
+            "workflow" if rest.starts_with("vars.") => Reference::parse(&format!(
+                "steps.{}.output.{}",
+                crate::graph::VARIABLES_NODE,
+                &rest[5..]
+            ))
+            .map(Self::Step)
+            .map_err(|_| invalid()),
             "system" | "workflow" => SystemVariable::from_path(trimmed)
                 .map(Self::System)
                 .ok_or_else(invalid),

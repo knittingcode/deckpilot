@@ -87,6 +87,9 @@ pub enum ExecutionTrigger {
     /// An event trigger (`calls.callEnded`, …; see
     /// [`crate::trigger::EventSource`]); older readers see [`Self::Other`].
     Event,
+    /// A test run from the editor (mocked side effects); older readers see
+    /// [`Self::Other`].
+    Test,
     /// A kind this version does not know.
     #[serde(other)]
     Other,
@@ -149,6 +152,17 @@ pub struct ExecutionSummary {
     /// What the finished run did to the active project.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<ProjectOutcome>,
+    /// The workflow revision the run started on (decision 1); `None` in
+    /// records from before revisions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<u32>,
+    /// The label of the run's business state when it was last recorded
+    /// ([`crate::graph::states`]); never sensitive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub business_state: Option<String>,
+    /// A test run: mocked side effects, not counted for triggers or keys.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub test: bool,
 }
 
 /// A run with the report of every resolved node.
@@ -193,6 +207,9 @@ impl ExecutionRecord {
                 initial_project: None,
                 project_scope: None,
                 project: None,
+                revision: None,
+                business_state: None,
+                test: false,
             },
             nodes: Vec::new(),
         }

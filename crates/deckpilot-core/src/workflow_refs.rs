@@ -473,6 +473,13 @@ pub enum WorkflowRefusal {
     /// Too many runs of the profile are paused.
     #[serde(rename = "workflowPausedLimit")]
     PausedLimit,
+    /// The workflow is disabled (decision 1, `Workflow::enabled`); older
+    /// readers do not know the code.
+    #[serde(rename = "workflowDisabled")]
+    Disabled,
+    /// Its published revision uses nodes this DeckPilot cannot run.
+    #[serde(rename = "workflowRevisionIncompatible")]
+    RevisionIncompatible,
 }
 
 impl WorkflowRefusal {
@@ -488,7 +495,9 @@ impl WorkflowRefusal {
             | Self::NotInThisProfile
             | Self::NeedsInputs
             | Self::Invalid
-            | Self::Incomplete => true,
+            | Self::Incomplete
+            | Self::Disabled
+            | Self::RevisionIncompatible => true,
             Self::PluginOff
             | Self::AlreadyRunning
             | Self::Limit
@@ -510,6 +519,8 @@ impl WorkflowRefusal {
             Self::Limit => "workflowLimit",
             Self::Paused => "workflowPaused",
             Self::PausedLimit => "workflowPausedLimit",
+            Self::Disabled => "workflowDisabled",
+            Self::RevisionIncompatible => "workflowRevisionIncompatible",
         }
     }
 
@@ -525,6 +536,8 @@ impl WorkflowRefusal {
             Self::Limit,
             Self::Paused,
             Self::PausedLimit,
+            Self::Disabled,
+            Self::RevisionIncompatible,
         ]
         .into_iter()
         .find(|refusal| refusal.code() == code)
@@ -550,6 +563,10 @@ impl WorkflowRefusal {
             }
             Self::PausedLimit => {
                 "too many workflow runs wait for answers; answer or cancel some in Workflows › Pending tasks"
+            }
+            Self::Disabled => "the workflow is disabled; enable it in Workflows to run it",
+            Self::RevisionIncompatible => {
+                "the workflow uses steps this version of DeckPilot cannot run; update DeckPilot"
             }
         }
     }
