@@ -295,6 +295,40 @@ Record the OS version, package and result of each check in the release's
 validation notes. Check 12 can only run after publication; every other
 check can run on the release-candidate packages before the tag.
 
+## 4c. Checks for 0.18.0 (repository IDEs, the Projects page, Projects 0.3.0)
+
+0.18.0's repository IDE settings, the Projects page's Open, Run and Move
+up/down, plugin API 1.13 and Projects 0.3.0 are verified by automated
+tests and in CI only (IDE launches are recorded, never started). **None of
+the checks below has been performed yet**; in particular the owner's
+acceptance on real hardware (check 1) is **not yet done**. Use the
+packages of the release-candidate commit (the *Packaging* workflow's
+artifacts of that commit on `main`; unsigned on Windows and Linux, like
+the release's) and a fresh test user or a backup of the data folder.
+Allow only programs you would run yourself; nothing here needs
+administrator rights.
+
+| # | Platform | Setup | Steps | Expected |
+| - | -------- | ----- | ----- | -------- |
+| 1 | macOS, physical Stream Deck, PhpStorm and VS Code installed (**owner's acceptance, not yet done**) | 0.18.0, Projects 0.3.0 on with `resources:open` allowed; projects PLG (CMS, SCRIPTS, WWW), FRG (SCRIPTS, WWW) and Shared (CMS) set up on the Projects page, each repository with its own folder (one with a space and Polish letters) and a remote URL typed by hand; PLG/WWW in PhpStorm, FRG/WWW in VS Code, the others the system default; keys *Next project*, *Previous project* and *Open repository* `www` | Press Next and Previous through all three; with PLG active press Open `www`; with FRG active press it; with Shared active press it; quit DeckPilot and the agent and start again | Next cycles PLG → FRG → Shared → PLG, Previous the other way; PLG's `www` folder opens in the real PhpStorm, FRG's in the real VS Code; Shared fails with "WWW is not configured for Shared"; after the restart the same project is active |
+| 2 | macOS, Ubuntu 24.04, Windows 11 | PhpStorm and VS Code installed the usual way (JetBrains Toolbox or the installer; VS Code's installer, snap or `.deb`) | Edit a project, choose PhpStorm, then VS Code for a repository | The page says where each is installed; with one uninstalled it says it was not found and offers **Choose…** |
+| 3 | Any | A repository with *System default* and one with a chosen program (a `.app` on macOS, a Toolbox script on Linux, `phpstorm64.exe` on Windows) and an argument | **Open** each | The first opens in Finder, the file manager or Explorer; the second in that program with the folder, the argument passed as given |
+| 4 | Any | A repository whose folder has a space and non-ASCII letters, with a working folder `public` | **Open** | The IDE opens `…/public` of that folder |
+| 5 | Any | A repository whose folder was moved away; a repository with PhpStorm on a computer without PhpStorm | **Open** each, in English and Polish | The folder is reported missing; PhpStorm is reported not found; nothing starts |
+| 6 | macOS and Ubuntu | A repository with a command `composer` `install` (or any program you allow), not yet allowed | **Run** | The page offers **Allow and start** for the program's file; after it a Terminal session runs in the repository's working folder and Terminals lists it |
+| 7 | Windows 11 | A repository with a command | Look at **Run** | Disabled, with the reason that Terminal sessions are not available on Windows yet |
+| 8 | Any | Three projects | **Move down** / **Move up** with the keyboard only (Tab, Enter); then Next on a key | The order changes and Next follows it; dragging still works |
+| 9 | Any, upgrade | 0.17.0 with Projects 0.2.0 turned on and projects with repositories | Install 0.18.0; open Marketplace › Installed › Projects; press *Next project*, then *Open repository*; allow "open resources"; press it again; take "open resources" back and press both keys | Projects is 0.3.0, still on, "open resources" listed as not granted; Next works; Open repository is refused until "open resources" is allowed, then opens; after taking it back only Open repository is refused, Projects stays on; no other permission changed; `backups/deckpilot-schema17-*.db` next to `deckpilot.db` |
+| 10 | Any, upgrade | 0.17.0 with Projects 0.2.0 turned off | Install 0.18.0; turn Projects on | Projects is 0.3.0 and still off after the update; it turns on with the permissions it had, "open resources" still not allowed |
+| 11 | Any, fresh install | New test user | Marketplace › Discover, search "Projects"; **Install**, turn it on | Projects 0.3.0 is offered; the permission review lists "open resources"; nothing was installed before **Install** |
+| 12 | Any | A project with IDE programs, arguments and commands | Export the profile; import it on another test user | The file has the IDE kinds and working folders, no programs, arguments or commands; the import has none either |
+| 13 | macOS, signed in-app update | 0.17.0 from its release, configured | After 0.18.0 is published: Check for updates, install | No keychain prompt; same configuration; app and agent at 0.18.0 |
+| 14 | Any | — | Look at the project form (IDE, program, arguments, working folder, commands, Open, Run, Move up/down) in English and Polish | Text fits, no clipped buttons |
+
+Record the OS version, package and result of each check in the release's
+validation notes. Check 13 can only run after publication; every other
+check can run on the release-candidate packages before the tag.
+
 ## Results for 0.5.0
 
 | Area | Result | How |
