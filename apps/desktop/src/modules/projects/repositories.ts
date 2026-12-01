@@ -103,12 +103,28 @@ export function ideRow(settings: IdeSettings | undefined, inherit: boolean): Ide
   }
 }
 
-/** Arguments one per line, as the Terminal's New session takes them. */
+/**
+ * Arguments one per line. An empty line is no argument; a line of spaces
+ * is one, kept as it is (the core accepts it, and a program may need it).
+ */
 export function lines(text: string): string[] {
   return text
     .split("\n")
     .map((line) => line.replace(/\r$/, ""))
-    .filter((line) => line.trim() !== "")
+    .filter((line) => line !== "")
+}
+
+/** The remote names a remote typed by hand gets, in order (`TYPED_REMOTE_NAMES`). */
+const TYPED_REMOTE_NAMES = ["origin", "upstream", "manual"]
+
+/** The name the remote typed by hand has, or gets when it is saved. */
+export function typedRemoteName(remotes: Repository["remotes"]): string {
+  const list = remotes ?? []
+  const typed = list.find((r) => !r.connectionId)
+  if (typed) return typed.name
+  return (
+    TYPED_REMOTE_NAMES.find((name) => !list.some((r) => r.name === name)) ?? `manual-${list.length}`
+  )
 }
 
 /** The settings an IDE row saves; `undefined` for the project's default (or the system's). */

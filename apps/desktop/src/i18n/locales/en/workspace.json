@@ -292,7 +292,7 @@
       "folderUnbound": "No folder on this computer",
       "folderInvalid": "Not a folder",
       "remoteUrl": "Remote URL",
-      "remoteUrlHint": "Typed by hand and saved as the remote origin. Links made with Link remote… stay as they are.",
+      "remoteUrlHint": "Typed by hand and saved as the remote {{name}}. Links made with Link remote… stay as they are.",
       "remoteUrlInvalid": "Enter an https://, http://, ssh:// or git:// URL, or user@host:path, without spaces, a password, a query or a fragment.",
       "remoteUrlTooLong": "Use at most 2048 characters."
     },
@@ -355,7 +355,8 @@
       "started": "{{name}} started",
       "startedHint": "It runs in Terminals.",
       "startFailed": "{{name}} was not started",
-      "allowFailed": "The program was not allowed"
+      "allowFailed": "The program was not allowed",
+      "fixWorkingFolder": "Correct the repository's working folder first."
     },
     "open": {
       "button": "Open",

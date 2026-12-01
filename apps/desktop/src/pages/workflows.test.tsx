@@ -148,7 +148,7 @@ describe("Workflows page", () => {
 
   it("starts new workflows in the graph editor", async () => {
     const { titlebarAction } = await renderWorkflows()
-    titlebarAction("workflows.new")
+    await titlebarAction("workflows.new")
     const editor = await screen.findByRole("region", { name: "Graph editor" })
     expect(within(editor).getByText("Unsaved workflow")).toBeInTheDocument()
     expect(within(editor).getByText("Editing New workflow")).toBeInTheDocument()

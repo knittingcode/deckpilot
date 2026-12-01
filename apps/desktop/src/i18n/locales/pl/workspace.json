@@ -302,7 +302,7 @@
       "folderUnbound": "Brak folderu na tym komputerze",
       "folderInvalid": "To nie jest folder",
       "remoteUrl": "Adres repozytorium zdalnego",
-      "remoteUrlHint": "Wpisany ręcznie i zapisany jako repozytorium zdalne origin. Połączenia utworzone przez Połącz ze zdalnym… zostają bez zmian.",
+      "remoteUrlHint": "Wpisany ręcznie i zapisany jako repozytorium zdalne {{name}}. Połączenia utworzone przez Połącz ze zdalnym… zostają bez zmian.",
       "remoteUrlInvalid": "Wpisz adres https://, http://, ssh:// lub git:// albo użytkownik@host:ścieżka, bez spacji, hasła, zapytania i fragmentu.",
       "remoteUrlTooLong": "Użyj najwyżej 2048 znaków."
     },
@@ -365,7 +365,8 @@
       "started": "Uruchomiono {{name}}",
       "startedHint": "Działa w Terminalach.",
       "startFailed": "Nie uruchomiono {{name}}",
-      "allowFailed": "Program nie został dopuszczony"
+      "allowFailed": "Program nie został dopuszczony",
+      "fixWorkingFolder": "Najpierw popraw folder roboczy repozytorium."
     },
     "open": {
       "button": "Otwórz",

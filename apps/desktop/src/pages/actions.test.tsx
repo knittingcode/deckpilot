@@ -82,7 +82,7 @@ describe("Action Library", () => {
     api.createAction.mockResolvedValue(created)
     const { user, titlebarAction, context } = await renderLibrary()
 
-    titlebarAction("actions.new")
+    await titlebarAction("actions.new")
     expect(screen.getByText("Step 1 of 2: choose what the action does")).toBeVisible()
     // Types of enabled modules only, grouped by module; Git is disabled.
     const chooser = screen.getByRole("group", { name: "Action types" })
@@ -132,7 +132,7 @@ describe("Action Library", () => {
 
   it("goes back to the type from the second step", async () => {
     const { user, titlebarAction } = await renderLibrary()
-    titlebarAction("actions.new")
+    await titlebarAction("actions.new")
     const chooser = screen.getByRole("group", { name: "Action types" })
     await user.click(within(chooser).getByRole("button", { name: /Docker status/ }))
     expect(screen.getByText(/Docker › Docker status/)).toBeInTheDocument()
@@ -151,7 +151,7 @@ describe("Action Library", () => {
       modules: withDeprecated,
     })
     await screen.findByRole("textbox", { name: "Search actions" })
-    titlebarAction("actions.new")
+    await titlebarAction("actions.new")
     const chooser = screen.getByRole("group", { name: "Action types" })
     const general = within(chooser).getByRole("region", { name: "General" })
     expect(within(general).getByRole("button", { name: /Log message/ })).toBeInTheDocument()

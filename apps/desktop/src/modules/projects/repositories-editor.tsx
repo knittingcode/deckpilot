@@ -70,6 +70,7 @@ import {
   proposeKey,
   rowProblems,
   shown,
+  typedRemoteName,
 } from "./repositories"
 import { CommandsEditor, IdeFields, OpenInIdeButton } from "./repository-details"
 
@@ -628,7 +629,9 @@ function RepositoryItem({
           }}
         />
         <p id={`${ids}-remote-url-hint`} className="text-caption text-muted-foreground">
-          {t("workspace:projects.repositories.remoteUrlHint")}
+          {t("workspace:projects.repositories.remoteUrlHint", {
+            name: shown(typedRemoteName(remotes)),
+          })}
         </p>
         <FieldError
           id={`${ids}-remote-url-error`}

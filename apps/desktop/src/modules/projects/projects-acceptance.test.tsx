@@ -145,7 +145,7 @@ async function createProject(
   name: string,
   repositories: RepositorySpec[],
 ) {
-  titlebarAction("projects.new")
+  await titlebarAction("projects.new")
   const form = await screen.findByRole("dialog", { name: "New project" })
   await user.type(within(form).getByLabelText("Key"), key)
   if (name) await user.type(within(form).getByLabelText("Name"), name)
@@ -398,6 +398,37 @@ describe("Projects acceptance: PLG, FRG and Shared", { timeout: 30_000 }, () => 
     expect(toast.success).toHaveBeenCalledWith("Tests started", {
       description: "It runs in Terminals.",
     })
+  })
+
+  it("disables Run while the repository's working folder is invalid, and keeps lines of spaces", async () => {
+    fakeBackend()
+    const { user, titlebarAction } = renderWithApp(<ProjectsPage />, { modules: [TERMINAL] })
+    await screen.findByText("No projects in this profile")
+    const form = await createProject(user, titlebarAction, "PLG", "", [
+      { folder: "/src/plg/cms", key: "cms", name: "CMS", remote: "" },
+    ])
+    const cms = row(form, "CMS")
+    await user.type(within(cms).getByRole("textbox", { name: "Working folder" }), "../up")
+    await user.click(within(cms).getByRole("button", { name: "Add command" }))
+    const command = within(cms).getByRole("listitem", { name: "Command Command 1" })
+    await user.type(within(command).getByRole("textbox", { name: "Command name" }), "Echo")
+    await user.type(within(command).getByRole("textbox", { name: "Program" }), "echo")
+    await user.type(
+      within(command).getByRole("textbox", { name: "Arguments (one per line)" }),
+      "a{Enter}{Enter}  {Enter}b",
+    )
+    const run = within(command).getByRole("button", { name: "Run Echo" })
+    expect(run).toBeDisabled()
+    expect(run).toHaveAccessibleDescription("Correct the repository's working folder first.")
+    await user.clear(
+      within(cms).getAllByRole("textbox", { name: "Working folder" })[0] as HTMLElement,
+    )
+    expect(run).toBeEnabled()
+    await user.click(run)
+    // The empty line is no argument; the line of spaces is one.
+    expect(api.terminalStart).toHaveBeenCalledWith(
+      expect.objectContaining({ args: ["a", "  ", "b"], cwd: "/src/plg/cms" }),
+    )
   })
 
   it("disables Run on Windows, where Terminal sessions are not available, and says why", async () => {
@@ -687,7 +718,7 @@ describe("Repository settings in Polish", () => {
     fakeBackend()
     const { user, titlebarAction } = renderWithApp(<ProjectsPage />, { modules: [TERMINAL] })
     await screen.findByText(/^Brak projektów/)
-    titlebarAction("projects.new")
+    await titlebarAction("projects.new")
     const form = await screen.findByRole("dialog")
     dialog.open.mockResolvedValueOnce("/src/www")
     await user.click(within(form).getByRole("button", { name: "Dodaj repozytorium…" }))

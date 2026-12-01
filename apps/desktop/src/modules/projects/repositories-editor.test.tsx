@@ -527,6 +527,36 @@ describe("Repositories in the project form", () => {
     expect(api.updateProject).not.toHaveBeenCalled()
   })
 
+  it("names the remote a typed URL is saved as", async () => {
+    const linkedOrigin: Project = {
+      ...shop,
+      repositories: [
+        {
+          id: MAIN,
+          key: "main",
+          name: "Online Shop",
+          resource: "shop.repository",
+          remotes: [
+            {
+              name: "origin",
+              primary: true,
+              connectionId: CONNECTION,
+              remoteRepositoryId: "gl:4711",
+            },
+          ],
+        },
+        { id: CMS, key: "cms", name: "CMS", resource: "shop.cms" },
+      ],
+    }
+    const { form } = await openEditor([linkedOrigin])
+    expect(
+      within(row(form, "Online Shop")).getByText(
+        "Typed by hand and saved as the remote upstream. Links made with Link remote… stay as they are.",
+      ),
+    ).toBeInTheDocument()
+    expect(within(row(form, "CMS")).getByText(/saved as the remote origin\./)).toBeInTheDocument()
+  })
+
   it("shows stored remote text without invisible format characters", async () => {
     const spoofed: Project = {
       ...shop,
@@ -586,7 +616,7 @@ describe("Repositories in the project form", () => {
       </ConnectionsClientContext>,
     )
     await screen.findByText("Online Shop")
-    titlebarAction("projects.new")
+    await titlebarAction("projects.new")
     const form = await screen.findByRole("dialog", { name: "New project" })
     await user.click(within(form).getByRole("button", { name: "Add repository…" }))
     expect(

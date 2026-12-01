@@ -46,6 +46,7 @@ import {
   ideProblems,
   joined,
   pathProblemText,
+  workingDirectoryProblem,
 } from "./repositories"
 
 /** The select's value for settings of an IDE kind this version does not know. */
@@ -316,9 +317,11 @@ function CommandItem({
     ? t("workspace:projects.commands.unavailable")
     : place.folder === null
       ? t("workspace:projects.commands.needsFolder")
-      : Object.keys(problems).length > 0
-        ? t("workspace:projects.commands.fixFirst")
-        : null
+      : workingDirectoryProblem(place.workingDirectory)
+        ? t("workspace:projects.commands.fixWorkingFolder")
+        : Object.keys(problems).length > 0
+          ? t("workspace:projects.commands.fixFirst")
+          : null
 
   const start = async () => {
     if (place.folder === null) return

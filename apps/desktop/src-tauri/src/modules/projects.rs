@@ -112,13 +112,21 @@ const TYPED_REMOTE_NAMES: [&str; 3] = ["origin", "upstream", "manual"];
 /// connection) set to `url`, or removed when `url` is empty. A new one is
 /// `origin` (or the first of [`TYPED_REMOTE_NAMES`] no remote uses) and
 /// the primary one when no remote is. Remotes linked to a connection are
-/// never changed. The result is checked with the repository.
+/// never changed, except that the first one becomes primary when the
+/// removed remote was. The result is checked with the repository.
 fn with_typed_remote(mut remotes: Vec<RepositoryRemote>, url: &str) -> Vec<RepositoryRemote> {
     let url = url.trim();
     let typed = remotes.iter().position(|r| r.connection_id.is_none());
     match (typed, url.is_empty()) {
         (Some(index), true) => {
-            remotes.remove(index);
+            let removed = remotes.remove(index);
+            // The primary one goes: the first remaining remote (a linked
+            // one) becomes primary, so `remote` still resolves.
+            if removed.primary
+                && let Some(first) = remotes.first_mut()
+            {
+                first.primary = true;
+            }
         }
         (Some(index), false) => {
             let remote = &mut remotes[index];
@@ -613,11 +621,14 @@ fn ide_error(name: &str, error: &IdeError) -> CommandError {
     let message = format!("{name}: {error}");
     let name = || ("name", name.to_owned().into());
     let shown = |path: &std::path::Path| ("path", path.to_string_lossy().into_owned().into());
-    let ide_name = |kind: &IdeKind| match kind {
-        IdeKind::PhpStorm => "PhpStorm",
-        IdeKind::VsCode => "VS Code",
-        // An unknown kind opens like the system's (never looked up).
-        IdeKind::System | IdeKind::Unknown(_) => "the system default",
+    let ide_name = |kind: &IdeKind| -> String {
+        match kind {
+            IdeKind::PhpStorm => "PhpStorm".to_owned(),
+            IdeKind::VsCode => "VS Code".to_owned(),
+            // Never looked up (they open with the system's handler): the
+            // stored name, never English prose in a translated message.
+            other @ (IdeKind::System | IdeKind::Unknown(_)) => other.as_str().to_owned(),
+        }
     };
     match error {
         IdeError::Unbound => CommandError::invalid_with("repositoryUnbound", message, [name()]),
@@ -881,6 +892,21 @@ mod tests {
         assert_eq!(both[1].name, "upstream");
         assert!(!both[1].primary);
         assert_eq!(with_typed_remote(both, ""), vec![linked()]);
+        // A primary remote typed by hand goes: the linked one becomes primary.
+        let mut secondary = linked();
+        secondary.name = "upstream".into();
+        secondary.primary = false;
+        let typed = with_typed_remote(vec![secondary.clone()], "https://example.com/www.git");
+        assert!(typed[1].primary);
+        assert_eq!(typed[1].name, "origin");
+        let promoted = with_typed_remote(typed, "");
+        assert_eq!(
+            promoted,
+            vec![RepositoryRemote {
+                primary: true,
+                ..secondary
+            }]
+        );
     }
 
     fn input(key: &str, value: serde_json::Value) -> RepositoryInput {
