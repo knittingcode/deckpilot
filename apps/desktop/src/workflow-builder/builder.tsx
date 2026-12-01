@@ -103,6 +103,7 @@ import { ProjectScopeSetting } from "./project-scope"
 import { effectiveProjectScope, selectsProjects } from "./project-scope-model"
 import { type FlowNode, type NodeRun, NodeView } from "./node-view"
 import { useInteractiveWorkflows } from "./pending-tasks"
+import { headRevision } from "./decision-model"
 import { useDecisionWorkflows } from "./decision-support"
 import { RevisionsPanel } from "./revisions-panel"
 import { StatesEditor } from "./states-editor"
@@ -161,6 +162,12 @@ export interface BuilderProps {
   opened?: OpenedRevision | null
   onOpenRevision?: (opened: OpenedRevision) => void
   onCloseRevision?: () => void
+  /**
+   * Set by `WorkflowBuilder`: whether the workflow is on now. It belongs to
+   * the workflow, never to a revision, and only the on/off switch changes it.
+   */
+  enabled?: boolean
+  onEnabledChange?: (enabled: boolean) => void
 }
 
 export function WorkflowBuilder(props: BuilderProps) {
@@ -169,6 +176,14 @@ export function WorkflowBuilder(props: BuilderProps) {
   // or closed; the editor starts afresh for it.
   const [opened, setOpened] = useState<OpenedRevision | null>(null)
   const initial = opened?.workflow ?? props.initial
+  // On/off is the workflow's current state (the head as stored, then what
+  // the switch set), never what an opened revision or draft recorded.
+  const [enabled, setEnabled] = useState(props.initial.enabled !== false)
+  const [enabledOf, setEnabledOf] = useState(props.initial)
+  if (enabledOf !== props.initial) {
+    setEnabledOf(props.initial)
+    setEnabled(props.initial.enabled !== false)
+  }
   return (
     <ReactFlowProvider
       key={opened ? `${String(opened.revision)}:${opened.draft ? "draft" : "rev"}` : "head"}
@@ -178,6 +193,8 @@ export function WorkflowBuilder(props: BuilderProps) {
         initial={initial}
         graph={opened?.workflow.graph ?? props.graph}
         opened={opened}
+        enabled={enabled}
+        onEnabledChange={setEnabled}
         onOpenRevision={setOpened}
         onCloseRevision={() => {
           setOpened(null)
@@ -271,6 +288,8 @@ function Builder({
   opened = null,
   onOpenRevision,
   onCloseRevision,
+  enabled: currentEnabled,
+  onEnabledChange,
 }: BuilderProps) {
   const { t } = useTranslation()
   const flow = useReactFlow<FlowNode>()
@@ -283,7 +302,9 @@ function Builder({
   const [triggersPaused, setTriggersPaused] = useState(Boolean(initial.triggersPaused))
   const [icon, setIcon] = useState<string | undefined>(initial.icon)
   const [states, setStates] = useState<StateMachine | undefined>(initial.states)
-  const [enabled, setEnabled] = useState(initial.enabled !== false)
+  const [ownEnabled, setOwnEnabled] = useState(initial.enabled !== false)
+  const enabled = currentEnabled ?? ownEnabled
+  const setEnabled = onEnabledChange ?? setOwnEnabled
   const decisions = useDecisionWorkflows()
   const [state, setState] = useState(() => history(initialGraph))
   const graph = state.present
@@ -404,6 +425,8 @@ function Builder({
   const dirty =
     isNew ||
     notes.length > 0 ||
+    // An opened revision or draft differs from what runs: Save publishes it.
+    opened !== null ||
     JSON.stringify({
       n: workflow.name,
       d: workflow.description ?? "",
@@ -464,13 +487,35 @@ function Builder({
     setState((s) => commit(s, next))
   }, [])
 
+  const editingDraft = opened?.draft === true
   const save = useCallback(() => {
     if (!canSave) return
     setSaving(true)
-    api
-      .saveWorkflow(profileId, workflow)
+    // Saving the draft being edited publishes that draft (which consumes
+    // it): no stale draft is left behind for a later Publish to bring back.
+    const published: Promise<{ id: string; toast: () => void }> = editingDraft
+      ? api
+          .saveWorkflowDraft(profileId, workflow)
+          .then(() => api.publishWorkflowDraft(profileId, workflow.id))
+          .then((revisions) => ({
+            id: workflow.id,
+            toast: () => {
+              toast.success(
+                t("workflows:revisions.published", {
+                  revision: headRevision(revisions)?.revision ?? 0,
+                }),
+              )
+            },
+          }))
+      : api.saveWorkflow(profileId, workflow).then((saved) => ({
+          id: saved.id,
+          toast: () => {
+            toastSaved(t("workflows:builder.toast.saved"), saved.agentReload)
+          },
+        }))
+    published
       .then((saved) => {
-        toastSaved(t("workflows:builder.toast.saved"), saved.agentReload)
+        saved.toast()
         onCloseRevision?.()
         onSaved(saved.id)
       })
@@ -480,7 +525,7 @@ function Builder({
       .finally(() => {
         setSaving(false)
       })
-  }, [canSave, profileId, workflow, onSaved, onCloseRevision, t])
+  }, [canSave, editingDraft, profileId, workflow, onSaved, onCloseRevision, t])
 
   const [revisionsVersion, setRevisionsVersion] = useState(0)
   /** Keeps the editor's state as the workflow's draft (protocol 26): nothing that runs changes. */
@@ -489,9 +534,8 @@ function Builder({
     setSaving(true)
     api
       .saveWorkflowDraft(profileId, workflow)
-      .then((revisions) => {
-        const draft = revisions.find((r) => r.state === "draft")
-        toast.success(t("workflows:revisions.draftSaved", { revision: draft?.revision ?? 0 }))
+      .then(() => {
+        toast.success(t("workflows:revisions.draftSaved"))
         setRevisionsVersion((v) => v + 1)
       })
       .catch((e: unknown) =>
@@ -1199,7 +1243,7 @@ function Builder({
                       >
                         <p className="font-medium">
                           {opened.draft
-                            ? t("workflows:revisions.editingDraft", { revision: opened.revision })
+                            ? t("workflows:revisions.editingDraft")
                             : t("workflows:revisions.viewing", { revision: opened.revision })}
                         </p>
                         <p className="text-muted-foreground">

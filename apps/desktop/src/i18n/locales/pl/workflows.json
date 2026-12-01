@@ -1261,7 +1261,7 @@
         "continue": "Kontynuuj wyjściem Niepowodzenie",
         "ask": "Zapytaj mnie (ponów, kontynuuj lub anuluj)"
       },
-      "permission": "Program uruchamia się tylko, jeśli jest na liście dozwolonych programów tego komputera; inaczej przebieg najpierw pyta. Każde uruchomienie jest zapisywane w dzienniku bez argumentów i wyjścia.",
+      "permission": "Uruchamianie poleceń musi być dozwolone na tym komputerze (Ustawienia › Moduły › System), inaczej krok zostaje odrzucony. Program uruchamia się wtedy tylko, jeśli jest na liście dozwolonych programów tego komputera; inaczej przebieg najpierw pyta. Każde uruchomienie jest zapisywane w dzienniku bez argumentów i wyjścia.",
       "outputs": "Wyjście i wyjście błędów są traktowane jak sekrety: nigdy nie trafiają do historii."
     },
     "confirm": {
@@ -1378,7 +1378,7 @@
     "description": "Każdy zapis publikuje nową wersję; nowe przebiegi startują na niej, a przebiegi zachowują wersję, na której wystartowały. Opublikowane wersje nigdy się nie zmieniają.",
     "list": "Wersje",
     "item": "Wersja {{revision}}",
-    "draftItem": "Szkic (wersja {{revision}})",
+    "draftItem": "Szkic",
     "revision": "Wersja {{revision}}",
     "draft": "Szkic",
     "head": "Bieżąca",
@@ -1393,7 +1393,7 @@
     "savedAt": "Zapisano {{date}}",
     "publishedAt": "Opublikowano {{date}}",
     "saveDraft": "Zapisz jako szkic",
-    "draftSaved": "Zapisano szkic (wersja {{revision}})",
+    "draftSaved": "Zapisano szkic",
     "draftFailed": "Szkic nie został zapisany",
     "editDraft": "Edytuj szkic",
     "publish": "Opublikuj",
@@ -1410,8 +1410,8 @@
     "restored": "Przywrócono wersję {{revision}} jako wersję {{next}}",
     "openFailed": "Wersja nie została otwarta",
     "loadFailed": "Nie udało się odczytać wersji: {{reason}}",
-    "editingDraft": "Edytujesz szkic (wersja {{revision}})",
-    "editingDraftHint": "Zapisz jako szkic zachowuje zmiany osobno; Zapisz je publikuje.",
+    "editingDraft": "Edytujesz szkic",
+    "editingDraftHint": "Zapisz jako szkic zachowuje zmiany osobno; Zapisz publikuje szkic jako kolejną wersję.",
     "viewing": "Oglądasz wersję {{revision}}",
     "viewingHint": "Zapisanie opublikuje ją jako nową wersję.",
     "backToHead": "Wróć do bieżącej wersji"

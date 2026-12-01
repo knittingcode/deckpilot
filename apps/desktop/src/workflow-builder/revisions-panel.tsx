@@ -92,7 +92,7 @@ export function RevisionsPanel({
                 className="grid gap-1 rounded-md border p-2"
                 aria-label={
                   draft
-                    ? t("workflows:revisions.draftItem", { revision: r.revision })
+                    ? t("workflows:revisions.draftItem")
                     : t("workflows:revisions.item", { revision: r.revision })
                 }
               >

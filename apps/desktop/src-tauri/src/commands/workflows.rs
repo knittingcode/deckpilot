@@ -96,6 +96,9 @@ pub async fn save_workflow(
     let mut workflow = workflow;
     super::trim_in_place(&mut workflow.name);
     super::trim_in_place(&mut workflow.description);
+    // Format 1 unless a construct of format 2 is used, whatever the window
+    // sent: an untouched workflow stays readable by older versions.
+    normalize(&mut workflow);
     modify_profile_and_reload(&state, profile_id, |profile| {
         let actions = state.actions();
         let issues = workflow.validate(profile, &actions);
@@ -629,7 +632,9 @@ mod tests {
 
 // --- Revisions and enabling (protocol 26, docs/workflow-graphs.md
 // "Revisions"). The agent keeps the revisions of the active profile's
-// workflows; every request names a workflow of that profile.
+// workflows; every request names a workflow of that profile. The commands
+// are thin: what they send (`RevisionOp::request`) and how an answer reads
+// (`revisions_answer`, `revision_answer`) are plain functions, tested below.
 
 use deckpilot_ipc::workflows::WorkflowRevisionInfo;
 use deckpilot_ipc::{ClientError, Request, Response};
@@ -640,7 +645,11 @@ use crate::agent;
 /// Revisions belong to the active profile, which is what the agent runs.
 fn require_active(state: &AppState, profile_id: ProfileId) -> CommandResult<()> {
     state.require_feature(WORKFLOWS_PLUGIN)?;
-    if state.store()?.active_profile()? == Some(profile_id) {
+    active_matches(state.store()?.active_profile()?, profile_id)
+}
+
+fn active_matches(active: Option<ProfileId>, profile_id: ProfileId) -> CommandResult<()> {
+    if active == Some(profile_id) {
         Ok(())
     } else {
         Err(CommandError::invalid(
@@ -650,38 +659,76 @@ fn require_active(state: &AppState, profile_id: ProfileId) -> CommandResult<()> 
     }
 }
 
-/// Sends a revisions request; the agent answers with the workflow's
-/// revisions as they are afterwards.
-async fn revisions_request(
-    state: &AppState,
-    request: Request,
+/// What a command asks the agent about one workflow.
+#[derive(Debug)]
+enum RevisionOp {
+    List,
+    Get { revision: u32 },
+    SaveDraft { workflow: Box<Workflow> },
+    Publish { note: Option<String> },
+    Discard,
+    Restore { revision: u32 },
+    SetEnabled { enabled: bool },
+}
+
+impl RevisionOp {
+    fn request(self, workflow: WorkflowId) -> Request {
+        match self {
+            Self::List => Request::ListWorkflowRevisions { workflow },
+            Self::Get { revision } => Request::GetWorkflowRevision { workflow, revision },
+            Self::SaveDraft { mut workflow } => {
+                // Its graph is written in the oldest format that holds it.
+                normalize(&mut workflow);
+                Request::SaveWorkflowDraft {
+                    workflow,
+                    note: None,
+                }
+            }
+            Self::Publish { note } => Request::PublishWorkflowDraft { workflow, note },
+            Self::Discard => Request::DiscardWorkflowDraft { workflow },
+            Self::Restore { revision } => Request::RestoreWorkflowRevision { workflow, revision },
+            Self::SetEnabled { enabled } => Request::SetWorkflowEnabled { workflow, enabled },
+        }
+    }
+}
+
+/// Writes the graph in the oldest format that holds it (`required_version`),
+/// whatever version the window sent.
+fn normalize(workflow: &mut Workflow) {
+    if let Some(graph) = workflow.graph.as_mut() {
+        graph.normalize_version();
+    }
+}
+
+fn agent_not_running() -> CommandError {
+    CommandError::invalid(
+        "workflowRevisionsAgentNotRunning",
+        "start the DeckPilot agent to use workflow revisions",
+    )
+}
+
+/// The workflow's revisions as the agent answers them.
+fn revisions_answer(
+    answer: Result<Response, ClientError>,
 ) -> CommandResult<Vec<WorkflowRevisionInfo>> {
-    match agent::request(&state.paths, request).await {
+    match answer {
         Ok(Response::WorkflowRevisions { revisions }) => Ok(revisions),
         Ok(other) => Err(super::agent::unexpected(&other)),
-        Err(ClientError::NotRunning) => Err(CommandError::invalid(
-            "workflowRevisionsAgentNotRunning",
-            "start the DeckPilot agent to use workflow revisions",
-        )),
+        Err(ClientError::NotRunning) => Err(agent_not_running()),
         Err(error) => Err(error.into()),
     }
 }
 
-/// The workflow's revisions, newest first, its draft included.
-#[tauri::command]
-pub async fn list_workflow_revisions(
-    state: State<'_, AppState>,
-    profile_id: ProfileId,
-    workflow_id: WorkflowId,
-) -> CommandResult<Vec<WorkflowRevisionInfo>> {
-    require_active(&state, profile_id)?;
-    revisions_request(
-        &state,
-        Request::ListWorkflowRevisions {
-            workflow: workflow_id,
-        },
-    )
-    .await
+/// The agent's answer to `setWorkflowEnabled`: a plain `ok` (the workflow's
+/// revisions do not change), then read again with `listWorkflowRevisions`
+/// (`None`). A list in its place is taken as it is.
+fn enabled_answer(
+    answer: Result<Response, ClientError>,
+) -> CommandResult<Option<Vec<WorkflowRevisionInfo>>> {
+    match answer {
+        Ok(Response::Ok) => Ok(None),
+        other => revisions_answer(other).map(Some),
+    }
 }
 
 /// One revision (or the draft) with its definition.
@@ -691,6 +738,38 @@ pub struct RevisionWithWorkflow {
     workflow: Workflow,
 }
 
+fn revision_answer(answer: Result<Response, ClientError>) -> CommandResult<RevisionWithWorkflow> {
+    match answer {
+        Ok(Response::WorkflowRevision { info, workflow }) => Ok(RevisionWithWorkflow {
+            info,
+            workflow: *workflow,
+        }),
+        Ok(other) => Err(super::agent::unexpected(&other)),
+        Err(ClientError::NotRunning) => Err(agent_not_running()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+async fn ask(
+    state: &AppState,
+    profile_id: ProfileId,
+    workflow: WorkflowId,
+    op: RevisionOp,
+) -> CommandResult<Result<Response, ClientError>> {
+    require_active(state, profile_id)?;
+    Ok(agent::request(&state.paths, op.request(workflow)).await)
+}
+
+/// The workflow's revisions, newest first, its draft included.
+#[tauri::command]
+pub async fn list_workflow_revisions(
+    state: State<'_, AppState>,
+    profile_id: ProfileId,
+    workflow_id: WorkflowId,
+) -> CommandResult<Vec<WorkflowRevisionInfo>> {
+    revisions_answer(ask(&state, profile_id, workflow_id, RevisionOp::List).await?)
+}
+
 #[tauri::command]
 pub async fn get_workflow_revision(
     state: State<'_, AppState>,
@@ -698,23 +777,15 @@ pub async fn get_workflow_revision(
     workflow_id: WorkflowId,
     revision: u32,
 ) -> CommandResult<RevisionWithWorkflow> {
-    require_active(&state, profile_id)?;
-    match agent::request(
-        &state.paths,
-        Request::GetWorkflowRevision {
-            workflow: workflow_id,
-            revision,
-        },
+    revision_answer(
+        ask(
+            &state,
+            profile_id,
+            workflow_id,
+            RevisionOp::Get { revision },
+        )
+        .await?,
     )
-    .await
-    {
-        Ok(Response::WorkflowRevision { info, workflow }) => Ok(RevisionWithWorkflow {
-            info,
-            workflow: *workflow,
-        }),
-        Ok(other) => Err(super::agent::unexpected(&other)),
-        Err(error) => Err(error.into()),
-    }
 }
 
 /// Keeps `workflow` as its draft; nothing that runs changes.
@@ -724,15 +795,11 @@ pub async fn save_workflow_draft(
     profile_id: ProfileId,
     workflow: Workflow,
 ) -> CommandResult<Vec<WorkflowRevisionInfo>> {
-    require_active(&state, profile_id)?;
-    revisions_request(
-        &state,
-        Request::SaveWorkflowDraft {
-            workflow: Box::new(workflow),
-            note: None,
-        },
-    )
-    .await
+    let id = workflow.id;
+    let op = RevisionOp::SaveDraft {
+        workflow: Box::new(workflow),
+    };
+    revisions_answer(ask(&state, profile_id, id, op).await?)
 }
 
 /// Publishes the draft as the next revision.
@@ -743,15 +810,15 @@ pub async fn publish_workflow_draft(
     workflow_id: WorkflowId,
     note: Option<String>,
 ) -> CommandResult<Vec<WorkflowRevisionInfo>> {
-    require_active(&state, profile_id)?;
-    revisions_request(
-        &state,
-        Request::PublishWorkflowDraft {
-            workflow: workflow_id,
-            note,
-        },
+    revisions_answer(
+        ask(
+            &state,
+            profile_id,
+            workflow_id,
+            RevisionOp::Publish { note },
+        )
+        .await?,
     )
-    .await
 }
 
 #[tauri::command]
@@ -760,14 +827,7 @@ pub async fn discard_workflow_draft(
     profile_id: ProfileId,
     workflow_id: WorkflowId,
 ) -> CommandResult<Vec<WorkflowRevisionInfo>> {
-    require_active(&state, profile_id)?;
-    revisions_request(
-        &state,
-        Request::DiscardWorkflowDraft {
-            workflow: workflow_id,
-        },
-    )
-    .await
+    revisions_answer(ask(&state, profile_id, workflow_id, RevisionOp::Discard).await?)
 }
 
 /// Publishes a copy of `revision` as the next revision.
@@ -778,18 +838,12 @@ pub async fn restore_workflow_revision(
     workflow_id: WorkflowId,
     revision: u32,
 ) -> CommandResult<Vec<WorkflowRevisionInfo>> {
-    require_active(&state, profile_id)?;
-    revisions_request(
-        &state,
-        Request::RestoreWorkflowRevision {
-            workflow: workflow_id,
-            revision,
-        },
-    )
-    .await
+    let op = RevisionOp::Restore { revision };
+    revisions_answer(ask(&state, profile_id, workflow_id, op).await?)
 }
 
-/// Turns a workflow on or off at once (no new revision).
+/// Turns a workflow on or off at once (no new revision). The only writer
+/// of a workflow's on/off state.
 #[tauri::command]
 pub async fn set_workflow_enabled(
     state: State<'_, AppState>,
@@ -797,13 +851,182 @@ pub async fn set_workflow_enabled(
     workflow_id: WorkflowId,
     enabled: bool,
 ) -> CommandResult<Vec<WorkflowRevisionInfo>> {
-    require_active(&state, profile_id)?;
-    revisions_request(
-        &state,
-        Request::SetWorkflowEnabled {
-            workflow: workflow_id,
-            enabled,
-        },
-    )
-    .await
+    let op = RevisionOp::SetEnabled { enabled };
+    match enabled_answer(ask(&state, profile_id, workflow_id, op).await?)? {
+        Some(revisions) => Ok(revisions),
+        None => revisions_answer(ask(&state, profile_id, workflow_id, RevisionOp::List).await?),
+    }
+}
+
+#[cfg(test)]
+mod revision_tests {
+    use deckpilot_core::graph::{GRAPH_VERSION, WorkflowGraph};
+    use deckpilot_ipc::workflows::RevisionState;
+
+    use super::*;
+
+    fn info(revision: u32, state: RevisionState) -> WorkflowRevisionInfo {
+        serde_json::from_value(serde_json::json!({
+            "revision": revision,
+            "state": state,
+            "definitionVersion": "v",
+            "createdAt": 1,
+        }))
+        .unwrap()
+    }
+
+    /// A graph of only its trigger, marked format 2.
+    fn claimed_version_2() -> WorkflowGraph {
+        serde_json::from_value(serde_json::json!({
+            "version": GRAPH_VERSION,
+            "nodes": [{"id": "start", "type": "trigger", "position": {"x": 0.0, "y": 0.0}}],
+            "edges": [],
+        }))
+        .unwrap()
+    }
+
+    fn json(request: Request) -> serde_json::Value {
+        serde_json::to_value(request).unwrap()
+    }
+
+    fn code(error: &CommandError) -> String {
+        serde_json::to_value(error).unwrap()["code"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    #[test]
+    fn each_command_sends_its_protocol_26_request_for_the_workflow() {
+        let id = WorkflowId::new();
+        let w = id.to_string();
+        let cases = [
+            (
+                RevisionOp::List,
+                serde_json::json!({"type": "listWorkflowRevisions", "workflow": w}),
+            ),
+            (
+                RevisionOp::Get { revision: 0 },
+                serde_json::json!({"type": "getWorkflowRevision", "workflow": w, "revision": 0}),
+            ),
+            (
+                RevisionOp::Publish {
+                    note: Some("Planning".into()),
+                },
+                serde_json::json!({"type": "publishWorkflowDraft", "workflow": w, "note": "Planning"}),
+            ),
+            (
+                RevisionOp::Publish { note: None },
+                serde_json::json!({"type": "publishWorkflowDraft", "workflow": w}),
+            ),
+            (
+                RevisionOp::Discard,
+                serde_json::json!({"type": "discardWorkflowDraft", "workflow": w}),
+            ),
+            (
+                RevisionOp::Restore { revision: 1 },
+                serde_json::json!({"type": "restoreWorkflowRevision", "workflow": w, "revision": 1}),
+            ),
+            (
+                RevisionOp::SetEnabled { enabled: false },
+                serde_json::json!({"type": "setWorkflowEnabled", "workflow": w, "enabled": false}),
+            ),
+        ];
+        for (op, expected) in cases {
+            assert_eq!(json(op.request(id)), expected);
+        }
+    }
+
+    #[test]
+    fn a_draft_is_sent_whole_with_its_graph_in_the_oldest_format_that_holds_it() {
+        let mut workflow = Workflow::new("After Meeting");
+        // The window claimed format 2 for a graph with nothing of it.
+        workflow.graph = Some(claimed_version_2());
+        let id = workflow.id;
+        let request = RevisionOp::SaveDraft {
+            workflow: Box::new(workflow),
+        }
+        .request(id);
+        let Request::SaveWorkflowDraft { workflow, note } = request else {
+            panic!("not a draft request: {request:?}");
+        };
+        assert_eq!(workflow.id, id);
+        assert_eq!(note, None);
+        assert_eq!(workflow.graph.unwrap().version, 1);
+    }
+
+    #[test]
+    fn answers_read_as_revisions_or_a_revision() {
+        let list = vec![
+            info(0, RevisionState::Draft),
+            info(2, RevisionState::Published),
+        ];
+        assert_eq!(
+            revisions_answer(Ok(Response::WorkflowRevisions {
+                revisions: list.clone()
+            }))
+            .unwrap(),
+            list
+        );
+        let workflow = Workflow::new("Meeting");
+        let one = revision_answer(Ok(Response::WorkflowRevision {
+            info: info(1, RevisionState::Published),
+            workflow: Box::new(workflow.clone()),
+        }))
+        .unwrap();
+        assert_eq!(one.workflow, workflow);
+        assert_eq!(one.info.revision, 1);
+        // Anything else is an unexpected answer, never taken for a list.
+        assert!(revisions_answer(Ok(Response::Ok)).is_err());
+        assert!(revision_answer(Ok(Response::Ok)).is_err());
+    }
+
+    #[test]
+    fn turning_a_workflow_on_or_off_accepts_the_agents_plain_ok() {
+        // The agent answers `setWorkflowEnabled` with `{"type": "ok"}`: a
+        // change made, not a failure; the revisions are then read again.
+        let ok: Response = serde_json::from_value(serde_json::json!({"type": "ok"})).unwrap();
+        assert!(enabled_answer(Ok(ok)).unwrap().is_none());
+        let list = vec![info(1, RevisionState::Published)];
+        assert_eq!(
+            enabled_answer(Ok(Response::WorkflowRevisions {
+                revisions: list.clone()
+            }))
+            .unwrap(),
+            Some(list)
+        );
+        let refused = enabled_answer(Err(ClientError::NotRunning)).unwrap_err();
+        assert_eq!(code(&refused), "invalid.workflowRevisionsAgentNotRunning");
+        assert!(
+            enabled_answer(Ok(Response::RunTranscript {
+                entries: Vec::new()
+            }))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn without_the_agent_every_command_says_to_start_it() {
+        let list = revisions_answer(Err(ClientError::NotRunning)).unwrap_err();
+        let one = revision_answer(Err(ClientError::NotRunning)).unwrap_err();
+        assert_eq!(code(&list), "invalid.workflowRevisionsAgentNotRunning");
+        assert_eq!(code(&one), "invalid.workflowRevisionsAgentNotRunning");
+    }
+
+    #[test]
+    fn only_the_active_profile_has_revisions() {
+        let active = ProfileId::new();
+        assert!(active_matches(Some(active), active).is_ok());
+        let other = active_matches(Some(ProfileId::new()), active).unwrap_err();
+        assert_eq!(code(&other), "invalid.profileNotActive");
+        assert!(active_matches(None, active).is_err());
+    }
+
+    #[test]
+    fn saving_writes_the_graph_in_the_oldest_format_that_holds_it() {
+        let mut workflow = Workflow::new("Deploy");
+        workflow.graph = Some(claimed_version_2());
+        normalize(&mut workflow);
+        assert_eq!(workflow.graph.as_ref().unwrap().version, 1);
+    }
 }

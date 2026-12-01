@@ -11,7 +11,8 @@ import { useState } from "react"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { i18n } from "@/i18n"
-import type { GraphIssue, GraphNode, StateMachine, WorkflowGraph } from "@/lib/types"
+import { matchesFilter } from "@/lib/variables"
+import type { CatalogEntry, GraphIssue, GraphNode, StateMachine, WorkflowGraph } from "@/lib/types"
 import { api, resetApi } from "@/test/api-mock"
 import { installDomStubs } from "@/test/dom"
 import { agentConnection } from "@/test/fixtures"
@@ -356,8 +357,8 @@ describe("Run command and Build URL", () => {
 })
 
 describe("the variable picker in the new fields", () => {
-  it("offers workflow, step and project variables in a prompt", async () => {
-    api.listVariables.mockResolvedValue([
+  it("offers workflow, step and project variables in a prompt, and no secret", async () => {
+    const catalog: CatalogEntry[] = [
       {
         reference: "projects.current.jira_base_url",
         label: "JIRA base URL",
@@ -372,7 +373,25 @@ describe("the variable picker in the new fields", () => {
         valueType: { type: "string" },
         availability: "runtimeOnly",
       },
-    ])
+      {
+        reference: "steps.list_tasks.stdout",
+        label: "Task list output",
+        group: "stepOutput",
+        valueType: { type: "string" },
+        availability: "runtimeOnly",
+      },
+      {
+        reference: "projects.current.jira_token",
+        label: "JIRA token",
+        group: "project",
+        valueType: { type: "secretRef" },
+        availability: "available",
+      },
+    ]
+    // The agent filters like `CatalogFilter::matches` (mirrored by `matchesFilter`).
+    api.listVariables.mockImplementation((_context, filter) =>
+      Promise.resolve(catalog.filter((entry) => matchesFilter(entry, filter))),
+    )
     const { user } = inspect(
       {
         id: "task",
@@ -395,7 +414,16 @@ describe("the variable picker in the new fields", () => {
       const labels = screen.getAllByRole("option").map((o) => o.textContent)
       expect(labels.some((l) => l.includes("JIRA base URL"))).toBe(true)
       expect(labels.some((l) => l.includes("Business state"))).toBe(true)
+      expect(labels.some((l) => l.includes("Task list output"))).toBe(true)
     })
+    // A secret never becomes text: the picker asks for text, and none is offered.
+    expect(api.listVariables).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({ compatibleWith: { type: "text", multiline: false } }),
+    )
+    expect(screen.getAllByRole("option").some((o) => o.textContent.includes("JIRA token"))).toBe(
+      false,
+    )
   })
 })
 

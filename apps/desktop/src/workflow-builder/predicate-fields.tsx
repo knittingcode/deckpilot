@@ -18,6 +18,7 @@ import {
   MAX_PREDICATE_LEAVES,
   OP_LABEL,
   predicateShape,
+  TEXT_FIELD,
 } from "./decision-model"
 
 const OPS = Object.keys(OP_LABEL) as CompareOp[]
@@ -77,6 +78,7 @@ function OperandField({
         </Select>
         {isReference ? (
           <ReferenceInput
+            kind={TEXT_FIELD}
             id={`${id}-input`}
             value={operand.reference}
             fieldLabel={label}

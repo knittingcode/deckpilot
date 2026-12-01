@@ -33,6 +33,7 @@ import {
   mappingText,
   previewUrl,
   validQueryName,
+  TEXT_FIELD,
 } from "./decision-model"
 import { Field, Section } from "./inspector-fields"
 import { Toggle } from "./inspector-interactive"
@@ -88,6 +89,7 @@ export function ConfirmFields({
       {prompt !== undefined && (
         <Field label={t("workflows:decision.confirm.prompt")} htmlFor={`${id}-confirm-prompt`}>
           <ReferenceInput
+            kind={TEXT_FIELD}
             id={`${id}-confirm-prompt`}
             value={prompt}
             maxLength={500}
@@ -155,6 +157,7 @@ export function CommandEditor({ node, onChange }: InspectorProps) {
           hint={t("workflows:decision.command.argvHint")}
         >
           <ReferenceInput
+            kind={TEXT_FIELD}
             id="command-argv"
             multiline
             value={mappingText(node.command)}
@@ -172,6 +175,7 @@ export function CommandEditor({ node, onChange }: InspectorProps) {
         hint={t("workflows:decision.command.cwdHint")}
       >
         <ReferenceInput
+          kind={TEXT_FIELD}
           id="command-cwd"
           value={mappingText(node.workingDirectory)}
           fieldLabel={t("workflows:decision.command.cwd")}
@@ -322,6 +326,7 @@ export function BuildUrlEditor({ node, onChange }: InspectorProps) {
         })}
       >
         <ReferenceInput
+          kind={TEXT_FIELD}
           id="url-base"
           value={mappingText(node.base)}
           fieldLabel={t("workflows:decision.url.base")}
@@ -341,6 +346,7 @@ export function BuildUrlEditor({ node, onChange }: InspectorProps) {
         {path.map((segment, index) => (
           <div key={index} className="flex gap-1">
             <ReferenceInput
+              kind={TEXT_FIELD}
               value={mappingText(segment)}
               aria-label={t("workflows:decision.url.segment", { number: index + 1 })}
               fieldLabel={t("workflows:decision.url.segment", { number: index + 1 })}
@@ -389,6 +395,7 @@ export function BuildUrlEditor({ node, onChange }: InspectorProps) {
               }}
             />
             <ReferenceInput
+              kind={TEXT_FIELD}
               value={mappingText(parameter.value)}
               aria-label={t("workflows:decision.url.queryValue", { number: index + 1 })}
               fieldLabel={t("workflows:decision.url.queryValue", { number: index + 1 })}
@@ -428,6 +435,7 @@ export function BuildUrlEditor({ node, onChange }: InspectorProps) {
       </div>
       <Field label={t("workflows:decision.url.fragment")} htmlFor="url-fragment">
         <ReferenceInput
+          kind={TEXT_FIELD}
           id="url-fragment"
           value={mappingText(node.fragment)}
           fieldLabel={t("workflows:decision.url.fragment")}

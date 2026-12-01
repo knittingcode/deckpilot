@@ -40,6 +40,7 @@ import { PredicateFields, defaultPredicate } from "./predicate-fields"
 import { ReferenceInput } from "@/components/variable-picker/reference-input"
 import { DynamicSourceFields } from "./inspector-decision"
 import { useDecisionWorkflows } from "./decision-support"
+import { TEXT_FIELD } from "./decision-model"
 
 /** Output keys the node uses itself (`RESERVED_OUTPUTS` and `checked`). */
 const RESERVED = new Set(["answer", "count", "label", "total", "checked"])
@@ -142,6 +143,7 @@ function QuestionEditor(props: InspectorProps) {
         hint={t("workflows:interactive.placeholdersHint")}
       >
         <ReferenceInput
+          kind={TEXT_FIELD}
           id="question-prompt"
           value={node.prompt}
           maxLength={500}
@@ -427,6 +429,7 @@ function QuestionExtensions({ node, onChange, graph, lookup, projects }: Inspect
           hint={t("workflows:decision.question.defaultHint")}
         >
           <ReferenceInput
+            kind={TEXT_FIELD}
             id="question-default"
             value={defaultText}
             fieldLabel={t("workflows:decision.question.default")}

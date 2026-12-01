@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest"
 import type { DynamicSource, GraphNode, WorkflowGraph } from "@/lib/types"
 
 import {
+  encodeFragment,
   encodeSegment,
   previewOptions,
   previewUrl,
@@ -130,6 +131,19 @@ describe("Build URL preview", () => {
     expect(encodeSegment("ż ł")).toBe("%C5%BC%20%C5%82")
     expect(previewUrl(base, false, [], [["jql", "key = BP-1 & x"]], undefined)).toEqual({
       url: "https://jira.example.test/?jql=key+%3D+BP-1+%26+x",
+    })
+  })
+
+  it("writes the fragment as url's set_fragment does", () => {
+    // Kept: `#`, `%`, brackets and the rest; encoded: space " < > ` and
+    // non-ASCII; tabs and line breaks dropped; NUL encoded.
+    expect(encodeFragment("a%20b#c[d]{e}|^")).toBe("a%20b#c[d]{e}|^")
+    expect(encodeFragment(' "<>`ż')).toBe("%20%22%3C%3E%60%C5%BC")
+    expect(encodeFragment("a\tb\nc\rd\u0000\u007f")).toBe("abcd%00%7F")
+    // A lone surrogate cannot reach the engine; the preview does not throw.
+    expect(encodeFragment("x\uD800")).toBe("x%EF%BF%BD")
+    expect(previewUrl(base, false, ["browse"], [], "focus on")).toEqual({
+      url: "https://jira.example.test/browse#focus%20on",
     })
   })
 

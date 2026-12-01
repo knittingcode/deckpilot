@@ -392,7 +392,8 @@ describe("Scenario C: a Planning branch becomes revision 2", { timeout: 60_000 }
 
   it("saves a draft apart, and restores revision 1 as a new revision", async () => {
     const before: WorkflowRevision[] = [
-      { revision: 3, state: "draft", definitionVersion: "c", createdAt: 2 },
+      // The draft is revision 0 (the storage's contract): it has no number yet.
+      { revision: 0, state: "draft", definitionVersion: "c", createdAt: 2 },
       {
         revision: 2,
         state: "published",
@@ -412,10 +413,10 @@ describe("Scenario C: a Planning branch becomes revision 2", { timeout: 60_000 }
     ]
     api.listWorkflowRevisions.mockResolvedValue(before)
     api.saveWorkflowDraft.mockResolvedValue(before)
-    // Restoring publishes a copy of revision 1 as revision 4, the new head.
+    // Restoring publishes a copy of revision 1 as revision 3, the new head.
     api.restoreWorkflowRevision.mockResolvedValue([
       {
-        revision: 4,
+        revision: 3,
         state: "published",
         definitionVersion: "a",
         createdAt: 3,
@@ -429,7 +430,7 @@ describe("Scenario C: a Planning branch becomes revision 2", { timeout: 60_000 }
     expect(
       await within(panel).findByText("2 runs are still on older revisions."),
     ).toBeInTheDocument()
-    expect(within(panel).getByRole("listitem", { name: "Draft (revision 3)" })).toBeInTheDocument()
+    expect(within(panel).getByRole("listitem", { name: "Draft" })).toBeInTheDocument()
     expect(within(panel).getByRole("listitem", { name: "Revision 2" })).toHaveTextContent("Current")
 
     // A change kept as a draft: nothing that runs changes.
@@ -457,7 +458,7 @@ describe("Scenario C: a Planning branch becomes revision 2", { timeout: 60_000 }
     await waitFor(() => {
       expect(api.restoreWorkflowRevision).toHaveBeenCalledWith("profile-1", published.id, 1)
     })
-    expect(toast.success).toHaveBeenCalledWith("Revision 1 restored as revision 4")
+    expect(toast.success).toHaveBeenCalledWith("Revision 1 restored as revision 3")
   })
 })
 
@@ -470,6 +471,131 @@ describe("the workflow panel", { timeout: 60_000 }, () => {
     projectScope: "execution",
     graph: emptyGraph(),
   }
+
+  const revisionOne: WorkflowRevision = {
+    revision: 1,
+    state: "published",
+    definitionVersion: "a",
+    createdAt: 0,
+    publishedAt: 0,
+  }
+  const head: WorkflowRevision = {
+    revision: 2,
+    state: "published",
+    definitionVersion: "b",
+    createdAt: 1,
+    publishedAt: 1,
+    head: true,
+  }
+
+  async function open(user: AppRender["user"], item: string, button: string) {
+    const panel = await screen.findByRole("region", { name: "Revisions" })
+    const entry = await within(panel).findByRole("listitem", { name: item })
+    await user.click(within(entry).getByRole("button", { name: button }))
+  }
+
+  it("publishes the edited draft on Save, so no stale draft is left to publish", async () => {
+    const draft: WorkflowRevision = {
+      revision: 0,
+      state: "draft",
+      definitionVersion: "c",
+      createdAt: 2,
+    }
+    let revisions: WorkflowRevision[] = [draft, head, revisionOne]
+    api.listWorkflowRevisions.mockImplementation(() => Promise.resolve(revisions))
+    api.getWorkflowRevision.mockResolvedValue({
+      info: draft,
+      workflow: { ...workflow, name: "After Meeting (draft)" },
+    })
+    api.saveWorkflowDraft.mockImplementation(() => Promise.resolve(revisions))
+    api.publishWorkflowDraft.mockImplementation(() => {
+      // Publishing consumes the draft.
+      revisions = [
+        { ...draft, revision: 3, state: "published", publishedAt: 3, head: true },
+        { ...head, head: false },
+        revisionOne,
+      ]
+      return Promise.resolve(revisions)
+    })
+    const onSaved = vi.fn()
+    const { user, titlebar } = renderWithApp(
+      <WorkflowBuilder
+        profileId="profile-1"
+        view={profileView({ workflows: [workflow] })}
+        types={[]}
+        modules={builtInModules()}
+        initial={workflow}
+        graph={workflow.graph as WorkflowGraph}
+        isNew={false}
+        notes={[]}
+        canRun={false}
+        running={false}
+        onRun={vi.fn()}
+        onSaved={onSaved}
+        onDeleted={vi.fn()}
+        onActionsChanged={() => Promise.resolve()}
+      />,
+      { agent },
+    )
+    await open(user, "Draft", "Edit draft")
+    expect(await screen.findByText("Editing the draft")).toBeInTheDocument()
+    const name = screen.getByRole("textbox", { name: "Name" })
+    await user.clear(name)
+    await user.type(name, "After Meeting v3")
+    act(() => {
+      titlebar.action("workflows.save")?.onSelect?.()
+    })
+    await waitFor(() => {
+      expect(api.publishWorkflowDraft).toHaveBeenCalledWith("profile-1", workflow.id)
+    })
+    // The edit went into the draft first, then that draft was published.
+    expect(api.saveWorkflowDraft).toHaveBeenCalledWith(
+      "profile-1",
+      expect.objectContaining({ name: "After Meeting v3" }),
+    )
+    expect(api.saveWorkflowDraft.mock.invocationCallOrder[0]).toBeLessThan(
+      api.publishWorkflowDraft.mock.invocationCallOrder[0] ?? 0,
+    )
+    expect(api.saveWorkflow).not.toHaveBeenCalled()
+    expect(onSaved).toHaveBeenCalledWith(workflow.id)
+    expect(toast.success).toHaveBeenCalledWith("Revision 3 published")
+    // No draft is left, so nothing can publish the old content over the edit.
+    const panel = screen.getByRole("region", { name: "Revisions" })
+    await waitFor(() => {
+      expect(within(panel).queryByRole("listitem", { name: "Draft" })).toBeNull()
+    })
+    expect(within(panel).queryByRole("button", { name: "Publish" })).toBeNull()
+  })
+
+  it("keeps a turned-off workflow off when an older revision is saved", async () => {
+    api.listWorkflowRevisions.mockResolvedValue([head, revisionOne])
+    api.setWorkflowEnabled.mockResolvedValue([head, revisionOne])
+    // Revision 1 was recorded while the workflow was on.
+    api.getWorkflowRevision.mockResolvedValue({
+      info: revisionOne,
+      workflow: { ...workflow, name: "After Meeting (old)", enabled: true },
+    })
+    const { user, titlebar } = renderBuilder(workflow, workflow.graph as WorkflowGraph, false)
+    await user.click(await screen.findByRole("switch", { name: "Enabled" }))
+    await waitFor(() => {
+      expect(api.setWorkflowEnabled).toHaveBeenCalledWith("profile-1", workflow.id, false)
+    })
+    await open(user, "Revision 1", "View")
+    expect(await screen.findByRole("textbox", { name: "Name" })).toHaveValue("After Meeting (old)")
+    // The switch shows the workflow's state now, not the revision's.
+    expect(screen.getByRole("switch", { name: "Enabled" })).not.toBeChecked()
+    act(() => {
+      titlebar.action("workflows.save")?.onSelect?.()
+    })
+    await waitFor(() => {
+      expect(api.saveWorkflow).toHaveBeenCalledTimes(1)
+    })
+    expect(api.saveWorkflow.mock.calls[0]?.[1]).toMatchObject({
+      name: "After Meeting (old)",
+      enabled: false,
+    })
+    expect(api.setWorkflowEnabled).toHaveBeenCalledTimes(1)
+  })
 
   it("turns the workflow off at once", async () => {
     api.listWorkflowRevisions.mockResolvedValue([])

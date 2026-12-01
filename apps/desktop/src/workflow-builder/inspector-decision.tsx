@@ -33,6 +33,7 @@ import {
   choiceErrorText,
   previewOptions,
   sourceProblems,
+  TEXT_FIELD,
 } from "./decision-model"
 import { outputOptions } from "./mapping"
 import { OutputSelect } from "./mapping-editor"
@@ -158,6 +159,7 @@ export function DynamicSourceFields({
           hint={t("workflows:decision.source.variableHint")}
         >
           <ReferenceInput
+            kind={TEXT_FIELD}
             id={`${id}-source-variable`}
             value={source.source.reference}
             fieldLabel={t("workflows:decision.source.variableLabel")}
@@ -376,6 +378,7 @@ export function DynamicChoiceEditor(props: InspectorProps) {
         hint={t("workflows:interactive.placeholdersHint")}
       >
         <ReferenceInput
+          kind={TEXT_FIELD}
           id="choice-prompt"
           value={node.prompt}
           maxLength={500}

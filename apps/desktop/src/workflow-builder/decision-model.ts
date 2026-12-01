@@ -7,6 +7,7 @@
 
 import { type TranslationKey, i18n } from "@/i18n"
 import type {
+  ParameterKind,
   ChoiceDelimiter,
   ChoiceFormat,
   ChoiceMap,
@@ -124,7 +125,14 @@ function field(item: Item, pointer: string, columns: string[]): string | undefin
   return index >= 0 ? item.columns[index] : undefined
 }
 
-/** The options `source` would offer for `text` (`read_options`), or why none. */
+/**
+ * The options `source` would offer for `text` (`read_options`), or why none.
+ * A preview of a pasted sample only; the run decides. Known differences
+ * from the engine, all in edge cases: JSON numbers are shown as JavaScript
+ * formats them (`1.0` as `1`, integers past 2^53 rounded), `JSON.parse`
+ * accepts lone surrogates that serde_json refuses, and `trim` also strips
+ * U+FEFF.
+ */
 export function previewOptions(
   source: Pick<DynamicSource, "format" | "map">,
   text: string,
@@ -263,6 +271,23 @@ function formEncode(text: string): string {
   return encoded
 }
 
+/**
+ * The fragment as the core writes it (`Url::set_fragment`, url 2.5): tabs
+ * and line breaks dropped, then UTF-8 bytes percent-encoded when they are
+ * controls (0x00–0x1F, 0x7F), not ASCII, or one of space `"` `<` `>` and
+ * backtick; everything else (`#`, `%`, `[`…) is kept. A lone surrogate,
+ * which a Rust string cannot hold, becomes U+FFFD as in UTF-8 encoding.
+ */
+export function encodeFragment(fragment: string): string {
+  let out = ""
+  for (const byte of new TextEncoder().encode(fragment.replace(/[\t\n\r]/g, ""))) {
+    const keep =
+      byte > 0x20 && byte < 0x7f && byte !== 0x22 && byte !== 0x3c && byte !== 0x3e && byte !== 0x60
+    out += keep ? String.fromCharCode(byte) : `%${byte.toString(16).toUpperCase().padStart(2, "0")}`
+  }
+  return out
+}
+
 /** The URL `build` would make from resolved parts, or why none (`graph/url.rs`). */
 export function previewUrl(
   base: string,
@@ -297,7 +322,7 @@ export function previewUrl(
     const pairs = query.map(([n, v]) => `${formEncode(n)}=${formEncode(v)}`).join("&")
     search = search ? `${search}&${pairs}` : `?${pairs}`
   }
-  const hash = fragment !== undefined ? `#${encodeURI(fragment).replace(/#/g, "%23")}` : parsed.hash
+  const hash = fragment !== undefined ? `#${encodeFragment(fragment)}` : parsed.hash
   const url = `${origin}${path}${search}${hash}`
   let check: URL
   try {
@@ -448,3 +473,9 @@ export const WAIT_EVENT_SOURCE_LABEL = translatedLabels<"calls.meetingEnded">({
 })
 
 export const WAIT_EVENT_SOURCES: string[] = Object.keys(WAIT_EVENT_SOURCE_LABEL)
+
+/**
+ * What the references in a text field must fill: text, so a secret (which
+ * never becomes text) is not offered by the picker there.
+ */
+export const TEXT_FIELD: ParameterKind = { type: "text", multiline: false }

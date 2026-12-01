@@ -1213,7 +1213,7 @@
         "continue": "Continue through Failed",
         "ask": "Ask me (retry, continue or cancel)"
       },
-      "permission": "The program runs only if it is on this computer's allowed executables; otherwise the run asks you first. Every start is logged without its arguments or output.",
+      "permission": "Running commands must be allowed on this computer (Settings › Modules › System), or the step is refused. The program then runs only if it is on this computer's allowed executables; otherwise the run asks you first. Every start is logged without its arguments or output.",
       "outputs": "Its output and error output are treated as secrets: they never appear in the history."
     },
     "confirm": {
@@ -1330,7 +1330,7 @@
     "description": "Every save publishes a new revision; new runs start on it and runs keep the one they started with. Published revisions never change.",
     "list": "Revisions",
     "item": "Revision {{revision}}",
-    "draftItem": "Draft (revision {{revision}})",
+    "draftItem": "Draft",
     "revision": "Revision {{revision}}",
     "draft": "Draft",
     "head": "Current",
@@ -1341,7 +1341,7 @@
     "savedAt": "Saved {{date}}",
     "publishedAt": "Published {{date}}",
     "saveDraft": "Save as draft",
-    "draftSaved": "Draft saved (revision {{revision}})",
+    "draftSaved": "Draft saved",
     "draftFailed": "The draft was not saved",
     "editDraft": "Edit draft",
     "publish": "Publish",
@@ -1358,8 +1358,8 @@
     "restored": "Revision {{revision}} restored as revision {{next}}",
     "openFailed": "The revision was not opened",
     "loadFailed": "The revisions could not be read: {{reason}}",
-    "editingDraft": "Editing the draft (revision {{revision}})",
-    "editingDraftHint": "Save as draft keeps your changes apart; Save publishes them.",
+    "editingDraft": "Editing the draft",
+    "editingDraftHint": "Save as draft keeps your changes apart; Save publishes the draft as the next revision.",
     "viewing": "Viewing revision {{revision}}",
     "viewingHint": "Saving publishes it as a new revision.",
     "backToHead": "Back to the current revision"
