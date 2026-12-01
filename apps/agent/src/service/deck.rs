@@ -114,6 +114,12 @@ impl Agent {
                 self.apply_brightness(set, step, result);
                 return;
             }
+            Some(DeckRequest::MeetingEnded) => {
+                if !self.meeting_ended_by_hand() {
+                    result.message = "already reported: pressed again within 30 s".into();
+                }
+                return;
+            }
             // A Random Action run from the app: its pick runs as if run
             // from the app too. From a key, the key's handling takes the
             // pick first (`take_pick`).

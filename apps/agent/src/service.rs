@@ -43,6 +43,7 @@ mod folders;
 mod gestures;
 mod interactions;
 mod live_preview;
+mod meetings;
 #[cfg(feature = "plugins")]
 pub(crate) mod plugin_calls;
 #[cfg(feature = "plugins")]
@@ -893,6 +894,8 @@ pub struct Agent {
     executions: executions::Executions,
     /// Schedules and lifecycle events that start workflows.
     triggers: triggers::Triggers,
+    /// *Meeting ended (manual)* presses (`meetings.rs`).
+    manual_ends: meetings::ManualEnds,
     /// Live key states from module providers.
     states: states::ButtonStates,
     /// What each connection watches with `watchKeyStates`: a profile and
@@ -1078,6 +1081,7 @@ impl Agent {
             last_unlock_prompt: None,
             executions: executions::Executions::default(),
             triggers: triggers::Triggers::default(),
+            manual_ends: meetings::ManualEnds::default(),
             states: states::ButtonStates::default(),
             key_watches: BTreeMap::new(),
             gestures: gestures::Gestures::default(),

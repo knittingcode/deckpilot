@@ -33,6 +33,7 @@ export const PROPOSED_CONTEXTS: Readonly<Record<string, ActionContext[]>> = {
   "deck.multi-switch": [K, D, G],
   "deck.switch-layout": [K, G],
   "deck.previous-layout": [K, G],
+  "deck.meeting-ended": [K, G],
   "system.open-app": [K, S, W, G],
   "system.open-url": [K, S, W, G],
   "system.open-file": [K, S, W, G],

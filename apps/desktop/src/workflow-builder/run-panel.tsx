@@ -136,7 +136,7 @@ export function RunHistory({
                   <Cpu className="size-3.5 text-muted-foreground" aria-label={triggerText(run)} />
                 ) : run.trigger === "schedule" ? (
                   <Clock className="size-3.5 text-muted-foreground" aria-label={triggerText(run)} />
-                ) : run.trigger === "lifecycle" ? (
+                ) : run.trigger === "lifecycle" || run.trigger === "event" ? (
                   <Zap className="size-3.5 text-muted-foreground" aria-label={triggerText(run)} />
                 ) : (
                   <MousePointerClick

@@ -1092,7 +1092,8 @@ impl Runtime {
                 | crate::DeckRequest::Brightness { .. }
                 | crate::DeckRequest::RunAction { .. }
                 | crate::DeckRequest::RunWorkflow { .. }
-                | crate::DeckRequest::RunSwitch { .. },
+                | crate::DeckRequest::RunSwitch { .. }
+                | crate::DeckRequest::MeetingEnded,
             )
             | None => return,
         };
