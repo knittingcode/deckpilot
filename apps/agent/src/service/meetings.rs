@@ -56,7 +56,13 @@ impl Agent {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
         let (id, new) = self.manual_ends.press(now, epoch_ms);
-        self.host_event(MEETING_ENDED_SOURCE, &id);
+        // Through the persisted dedupe (`workflow_trigger_events`) and to
+        // the paused runs that wait for it (Wait for Event).
+        self.host_event_with(
+            MEETING_ENDED_SOURCE,
+            &id,
+            &std::collections::BTreeMap::new(),
+        );
         new
     }
 }

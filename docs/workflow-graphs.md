@@ -752,13 +752,16 @@ occurrence of a named event:
   ended (manual)* key ([calls.md](calls.md#meeting-ended-manual)). A trigger
   naming an unknown source is kept with a warning and does not fire. The
   editor offers the registered sources in the trigger's event list.
-- **Reporting** (agent): `AgentHandle::host_event(source, id)`, or
-  `Agent::host_event` inside the agent, with an id unique per occurrence
-  (for example the call's id).
+- **Reporting** (agent): `AgentHandle::host_event(source, id)` (or
+  `host_event_with` and the occurrence's fields, which a Wait for Event's
+  `match` compares), or `Agent::host_event_with` inside the agent, with an
+  id unique per occurrence (for example the call's id).
 - **De-duplication.** Each occurrence starts a trigger once: the same id
   reported again within `dedupeMinutes` (1 minute to 1 day, default 10) is
-  ignored. The agent remembers occurrences in memory (at most 1024, for at
-  most a day); one reported again after the agent restarted counts as new.
+  ignored. The agent remembers occurrences in the database
+  (`workflow_trigger_events`, schema 20, for a day), so one reported again
+  after the agent restarted is still ignored; while the database is locked
+  it remembers them in memory.
 - **Rules** as for every trigger: the active profile only, only while the
   configuration is unlocked (nothing reported while locked is replayed),
   skipped while the workflow runs or its triggers are paused. Fields:
