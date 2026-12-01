@@ -1,0 +1,128 @@
+{
+  "testBadge": "Test run",
+  "view": {
+    "title": "Current run",
+    "currentStep": "Current step: {{step}}",
+    "step": "step {{step}}",
+    "progress_one": "{{completed}} of {{count}} step done",
+    "progress_other": "{{completed}} of {{count}} steps done",
+    "businessState": "State: {{state}}",
+    "unsupported": "Some steps of this run need a newer version of DeckPilot. You can still cancel it.",
+    "waitingElsewhere": "This run waits for you. Answer it in Pending tasks.",
+    "runningNow": "Running now",
+    "running": "Running: {{step}}",
+    "result": "Result",
+    "ended": "{{workflow}}: {{state}}"
+  },
+  "revision": {
+    "same": "Revision {{revision}}",
+    "older": "Runs on revision {{revision}}; current is {{current}}",
+    "changed": "Runs on revision {{revision}}; the workflow has changed since"
+  },
+  "transcript": {
+    "title": "Previous answers",
+    "masked": "Hidden: sensitive answer",
+    "problem": "The previous answers could not be read: {{problem}}"
+  },
+  "back": {
+    "label": "Back",
+    "to": "Back to {{step}}",
+    "none": "Back is not available: there is no earlier question.",
+    "blocked": "Back is not available: “{{step}}” opened or changed something since, and going back would repeat it.",
+    "refused": "Back is not available: {{reason}}"
+  },
+  "question": {
+    "skip": "Skip",
+    "pattern": "The answer does not have the expected format.",
+    "step": "The number must be a multiple of {{step}}.",
+    "dateTime": "Enter a complete date or time."
+  },
+  "choice": {
+    "search": "Search the options",
+    "noMatch": "No option matches “{{query}}”.",
+    "empty": "There is nothing to choose from.",
+    "between": "Choose from {{min}} to {{max}} ({{selected}} chosen).",
+    "submit": "Choose"
+  },
+  "consent": {
+    "title": "Allow this program to run?",
+    "program": "Program",
+    "folder": "Folder",
+    "explanation": "The workflow wants to run this program. Allowing adds exactly this file to the programs allowed on this computer (the terminal's allowed programs), so it runs without asking next time. Its arguments are not shown here.",
+    "allow": "Allow and remember",
+    "deny": "Deny"
+  },
+  "confirm": {
+    "default": "Continue with this step?",
+    "approve": "Continue",
+    "decline": "Don't continue"
+  },
+  "failure": {
+    "title": "A step failed",
+    "hint": "Retry runs the step again. Continue goes on as if the step failed. Cancel ends the run.",
+    "retry": "Retry",
+    "continue": "Continue anyway"
+  },
+  "interrupted": {
+    "title": "This step was interrupted",
+    "explanation": "DeckPilot stopped while this step was running. It may have run completely, partly or not at all, so it is not run again by itself.",
+    "effectOpens": "It opens something, for example a page or an application.",
+    "effectModifies": "It changes something, for example by running a program.",
+    "effectReadOnly": "It only reads.",
+    "retry": "Run it again",
+    "markDone": "It finished: continue"
+  },
+  "event": {
+    "meetingEnded": "Meeting ended",
+    "waiting": "Waiting for “{{source}}”",
+    "match": "Only when {{fields}}",
+    "until": "If it does not happen by {{time}}, the run continues without it.",
+    "timeout_one": "If it does not happen within {{count}} minute, the run continues without it.",
+    "timeout_other": "If it does not happen within {{count}} minutes, the run continues without it.",
+    "noTimeout": "The run waits until it happens or you cancel it."
+  },
+  "waitForUser": {
+    "default": "The workflow waits until you continue.",
+    "continue": "Continue"
+  },
+  "test": {
+    "title": "Test run",
+    "setUp": "Set up",
+    "hide": "Hide",
+    "description": "Runs this workflow with mock results instead of running commands and actions that open or change something. Questions are asked as in any run.",
+    "source": "Run",
+    "sourceHead": "The current revision ({{revision}})",
+    "sourceHeadUnknown": "The current revision",
+    "sourceDraft": "The draft",
+    "inputs": "Inputs",
+    "mocks": "Mock results",
+    "noMocks": "This workflow has no commands or actions to mock.",
+    "mockNode": "Use a mock result for {{step}}",
+    "effect": {
+      "command": "runs a program",
+      "readOnly": "only reads",
+      "opens": "opens something",
+      "modifies": "changes something"
+    },
+    "runsForReal": "Only reads: it runs for real.",
+    "skippedWithoutMock": "Without a mock it is skipped, unless real side effects are allowed.",
+    "exitCode": "Exit code",
+    "output": "Output “{{output}}”",
+    "fail": "Fail with code",
+    "failPlaceholder": "Leave empty to succeed",
+    "sideEffects": "Allow real side effects",
+    "sideEffectsHint": "Off: steps that open or change something and have no mock are skipped. On: they run for real, for this test run only.",
+    "sideEffectsOn": "Steps without a mock will open or change things for real.",
+    "start": "Start test run",
+    "startFailed": "The test run could not start: {{problem}}",
+    "path": "Path taken",
+    "noSteps": "No step has run yet.",
+    "status": {
+      "mocked": "mocked",
+      "skipped": "skipped (test)",
+      "ran": "ran",
+      "failed": "failed",
+      "other": "stopped"
+    }
+  }
+}

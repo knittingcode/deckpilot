@@ -9,9 +9,13 @@ import { useAppContext } from "@/lib/app-context"
 import { ExecutionStore, isActive } from "@/lib/executions"
 
 import { type BuilderProps, WorkflowBuilder } from "./builder"
+import { useDecisionWorkflows, usePendingRuns } from "./pending-tasks"
 import { RunDebugger } from "./run-debugger"
 import { nodeRuns, runBlockedReason, runNodeInfo, runSummary } from "./run-model"
 import { RunHistory, StateIcon } from "./run-panel"
+import { useHeadRevision } from "./run-revision"
+import { RunView } from "./run-view"
+import { TestRunPanel } from "./test-run-panel"
 
 const NO_EXECUTIONS = new ExecutionStore()
 const HISTORY = 20
@@ -93,12 +97,27 @@ export function WorkflowRun(props: Props) {
     )
   }, [missing, executions])
 
-  const info = runNodeInfo(props.graph, {
+  const lookup = {
     actions: props.view.profile.actions,
     types: props.types,
     workflows: props.view.profile.workflows,
     projects: props.view.profile.projects,
-  })
+  }
+  const info = runNodeInfo(props.graph, lookup)
+  const title = (node: string) => info(node).title
+  const sensitive = (node: string, key: string) =>
+    info(node).declared?.some((o) => o.key === key && o.sensitive === true) === true
+  // Decision workflows (protocol 26): the paused run answerable here, the
+  // revision a run runs on, and test runs.
+  const decisions = useDecisionWorkflows()
+  const pending = usePendingRuns()
+  const headRevision = useHeadRevision(
+    props.profileId,
+    workflowId,
+    decisions && !props.isNew,
+    latest?.id,
+  )
+  const latestTest = runs.find((r) => r.test === true || r.trigger === "test")
 
   const cancel = (id: string) => {
     api
@@ -163,7 +182,33 @@ export function WorkflowRun(props: Props) {
                   )
               }}
             />
+            {shown && (
+              <RunView
+                run={shown}
+                pending={pending.runs.find((r) => r.execution === shown.id)}
+                title={title}
+                currentRevision={headRevision}
+                reload={pending.reload}
+              />
+            )}
             {shown && <RunDebugger key={shown.id} run={shown} now={now} info={info} />}
+            {decisions && (
+              <TestRunPanel
+                profileId={props.profileId}
+                workflow={props.initial}
+                graph={props.graph}
+                lookup={lookup}
+                headRevision={headRevision}
+                blocked={runBlocked}
+                run={latestTest}
+                title={title}
+                sensitive={sensitive}
+                onStarted={(execution) => {
+                  executions?.apply({ type: "executionStarted", execution })
+                  setChosen(execution.id)
+                }}
+              />
+            )}
           </>
         )
       }

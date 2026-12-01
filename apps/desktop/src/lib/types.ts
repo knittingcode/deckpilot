@@ -1406,8 +1406,9 @@ export interface NodeReport {
  */
 export type ExecutionState =
   "running" | "waiting" | "succeeded" | "failed" | "cancelled" | "interrupted"
+/** `test`: a test run (protocol 26); an older agent reports it as `other`. */
 export type ExecutionTrigger =
-  "app" | "device" | "schedule" | "lifecycle" | "workSession" | "event" | "other"
+  "app" | "device" | "schedule" | "lifecycle" | "workSession" | "event" | "test" | "other"
 
 export interface ExecutionSummary {
   id: string
@@ -1473,9 +1474,44 @@ export interface PendingItem {
   checked?: boolean
 }
 
-/** What a paused run waits for at a node, its texts resolved (protocol 24). */
+/**
+ * A date/time question's answer (graph format 2, protocol 26): local ISO-8601
+ * text, `YYYY-MM-DD`, `HH:MM` or `YYYY-MM-DDTHH:MM`; `min`/`max` the same.
+ */
+export interface DateTimeAnswerSpec {
+  type: "dateTime"
+  mode: "date" | "time" | "dateTime"
+  min?: string
+  max?: string
+}
+
+/** What a question of a paused run asks for: a graph answer, or a date/time. */
+export type QuestionAnswerSpec = AnswerSpec | DateTimeAnswerSpec
+
+/**
+ * One option of a Dynamic Choice, read from data (protocol 26,
+ * `deckpilot_core::graph::decision::DynamicOption`). Plain text, never markup.
+ */
+export interface DynamicOption {
+  value: string
+  label: string
+  description?: string
+  group?: string
+  metadata?: Record<string, string>
+}
+
+/** What a paused run waits for at a node, its texts resolved (protocol 24; kinds of 26). */
 export type Interaction = { node: string; label?: string } & (
-  | { type: "question"; prompt: string; description?: string; answer: AnswerSpec }
+  | {
+      type: "question"
+      prompt: string
+      description?: string
+      answer: QuestionAnswerSpec
+      /** Protocol 26: the question may be skipped (`skip`). */
+      optional?: boolean
+      /** Protocol 26: pre-filled, resolved when asked; never answered for the user. */
+      default?: string
+    }
   | {
       type: "checklist"
       title?: string
@@ -1484,6 +1520,41 @@ export type Interaction = { node: string; label?: string } & (
       autoContinue: boolean
     }
   | { type: "wait"; minutes: number; dueAt?: number }
+  /** Wait for User (protocol 26): continues when the user says so (`continue`). */
+  | { type: "waitForUser"; prompt?: string }
+  /** Options read from data (protocol 26); answered with `choice`, never preselected. */
+  | {
+      type: "dynamicChoice"
+      prompt: string
+      description?: string
+      options: DynamicOption[]
+      multiple?: boolean
+      min?: number
+      max?: number
+    }
+  /**
+   * A Run Command node's program is not allowed on this computer yet
+   * (protocol 26): allowing adds exactly this file to the allow-list.
+   * Never arguments.
+   */
+  | { type: "consent"; executable: string; workingDirectory?: string }
+  /** A node asks before it acts (protocol 26): `target` is a URL or a program, never secrets. */
+  | { type: "confirmAction"; prompt: string; target?: string }
+  /** A node failed and asks what to do (`onError: ask`, protocol 26). */
+  | { type: "failure"; code: string; message: string }
+  /**
+   * A node that acts was running when the run stopped (protocol 26):
+   * whether it finished is unknown, so it never runs again by itself.
+   */
+  | { type: "interrupted"; effect: ActionEffect }
+  /** Wait for Event (protocol 26): an event of `source`, or `timeout` at `dueAt`. */
+  | {
+      type: "event"
+      source: string
+      match?: Record<string, string>
+      timeoutMinutes?: number
+      dueAt?: number
+    }
 )
 
 /** An answer to an {@link Interaction} (`deckpilot_core::graph::Answer`). */
@@ -1495,6 +1566,28 @@ export type InteractionAnswer =
   | { type: "number"; value: number }
   | { type: "checklist"; checked: string[] }
   | { type: "continue" }
+  /** Protocol 26: a date/time question's answer. */
+  | { type: "dateTime"; value: string }
+  /** Protocol 26: an optional question is skipped. */
+  | { type: "skip" }
+  /** Protocol 26: allow (or not) the program of a consent interaction. */
+  | { type: "consent"; allow: boolean }
+  /** Protocol 26: run the failed or interrupted node again (explicit). */
+  | { type: "retry" }
+  /** Protocol 26: go on after a failure (through `error` when connected). */
+  | { type: "continueAfterFailure" }
+  /** Protocol 26: the interrupted node did finish. */
+  | { type: "markDone" }
+
+/**
+ * Whether a paused run can go back to its previous question (protocol 26,
+ * `rewindInteraction`): `to` is that question; `blockedBy` the node that
+ * opened or changed something since, which going back would repeat.
+ */
+export interface PendingBack {
+  to?: string
+  blockedBy?: string
+}
 
 /** A paused run of the active profile (`deckpilot_ipc::interactions::PendingRun`). */
 export interface PendingRun {
@@ -1508,6 +1601,47 @@ export interface PendingRun {
   definitionChanged?: boolean
   workflowDeleted?: boolean
   interactions: Interaction[]
+  /** Protocol 26: the workflow revision the run started on (and keeps). */
+  revision?: number
+  /** Protocol 26: the label of the run's business state. */
+  businessState?: string
+  /** Protocol 26: a test run. */
+  test?: boolean
+  /** Interactions this app cannot show were left out; the run can be cancelled. */
+  unsupported?: boolean
+  /** Where Back leads, when the agent says (see {@link PendingBack}). */
+  back?: PendingBack
+}
+
+/** One step of a run's transcript (`deckpilot_ipc::workflows::TranscriptEntry`, protocol 26). */
+export interface TranscriptEntry {
+  node: string
+  label?: string
+  /** The answer as text; `••••` when sensitive; absent while it waits. */
+  answer?: string
+  sensitive?: boolean
+  answeredAt?: number
+}
+
+/** The result a node gives in a test run instead of running (`graph::test_mode::Mock`). */
+export interface TestMock {
+  outputs?: Record<string, string>
+  /** A Run Command node's exit code (0 when unset). */
+  exitCode?: number
+  /** The node fails with this code instead. */
+  fail?: string
+}
+
+/** A test run as `startWorkflowTest` asks for it (`deckpilot_ipc::workflows::WorkflowTest`). */
+export interface WorkflowTest {
+  workflow: string
+  source: { type: "draft" } | { type: "revision"; revision: number }
+  inputs?: Record<string, string>
+  mode: {
+    mocks?: Record<string, TestMock>
+    /** Nodes without a mock that open or change something run for real. */
+    allowSideEffects?: boolean
+  }
 }
 
 export interface MachineResourceBinding {

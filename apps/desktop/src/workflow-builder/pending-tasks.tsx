@@ -1,5 +1,5 @@
 import { listen } from "@tauri-apps/api/event"
-import { Hourglass, Inbox } from "lucide-react"
+import { FlaskConical, Hourglass, Inbox, Undo2 } from "lucide-react"
 import { useCallback, useContext, useEffect, useState } from "react"
 
 import { Button } from "@/components/ui/button"
@@ -15,11 +15,26 @@ import {
 } from "@/components/ui/sheet"
 import { Textarea } from "@/components/ui/textarea"
 import { useTitlebar } from "@/hooks/use-titlebar"
-import { currentLanguage, useTranslation } from "@/i18n"
+import { currentLanguage, i18n, useTranslation } from "@/i18n"
 import { formatDateTime } from "@/i18n/format"
 import { api, errorMessage } from "@/lib/api"
 import { AppContext, useAppContext } from "@/lib/app-context"
+import { isBackendError } from "@/lib/backend-error"
 import type { Interaction, InteractionAnswer, PendingItem, PendingRun } from "@/lib/types"
+
+import {
+  ConfirmActionPrompt,
+  ConsentPrompt,
+  DateTimeField,
+  DynamicChoiceAnswer,
+  EventWait,
+  FailurePrompt,
+  InterruptedPrompt,
+  WaitForUserPrompt,
+  dateTimeFits,
+} from "./decision-interactions"
+import { backState, currentStep, revisionText } from "./paused-run-model"
+import { RunTranscript, answered, useTranscript } from "./run-transcript"
 
 /** Backend event: the paused workflow runs changed (protocol 24); ids only. */
 export const PENDING_EVENT = "agent-pending-interactions"
@@ -33,6 +48,23 @@ export function useInteractiveWorkflows(): boolean {
   // Without the app around it (the editor rendered on its own), no agent.
   const agent = useContext(AppContext)?.agent
   return agent?.running === true && agent.capabilities?.includes("interactiveWorkflows") === true
+}
+
+/**
+ * Whether the running agent has decision workflows (capability
+ * `decisionWorkflows`, protocol 26): transcripts, Back and test runs.
+ */
+export function useDecisionWorkflows(): boolean {
+  const agent = useContext(AppContext)?.agent
+  return (
+    agent?.running === true &&
+    (agent.capabilities as readonly string[] | undefined)?.includes("decisionWorkflows") === true
+  )
+}
+
+/** Whether `error` is the agent's refusal to go back (`rewindRefused`). */
+function rewindRefused(error: unknown): boolean {
+  return isBackendError(error) && error.params?.reason === "rewindRefused"
 }
 
 /**
@@ -116,7 +148,16 @@ export function PendingTasksSheet({
 }
 
 /** Every paused run with what it waits for, answerable in place. */
-export function PendingTasks({ runs, reload }: { runs: PendingRun[]; reload: () => void }) {
+export function PendingTasks({
+  runs,
+  reload,
+  currentRevision,
+}: {
+  runs: PendingRun[]
+  reload: () => void
+  /** The workflow's current (head) revision, when known. */
+  currentRevision?: (workflow: string) => number | undefined
+}) {
   const { t } = useTranslation()
   if (runs.length === 0) {
     return <p className="text-sm text-muted-foreground">{t("workflows:pending.empty")}</p>
@@ -125,19 +166,43 @@ export function PendingTasks({ runs, reload }: { runs: PendingRun[]; reload: () 
     <ul className="grid gap-4" aria-label={t("workflows:pending.title")}>
       {runs.map((run) => (
         <li key={run.execution}>
-          <PendingRunCard run={run} reload={reload} />
+          <PendingRunCard
+            run={run}
+            reload={reload}
+            currentRevision={currentRevision?.(run.workflow)}
+          />
         </li>
       ))}
     </ul>
   )
 }
 
-function PendingRunCard({ run, reload }: { run: PendingRun; reload: () => void }) {
+/**
+ * One paused run: what it is (workflow, revision, test, business state),
+ * where it waits, its previous answers, what it waits for (answerable in
+ * place), Back where the engine allows it, and Cancel.
+ */
+export function PendingRunCard({
+  run,
+  reload,
+  progress,
+  currentRevision,
+}: {
+  run: PendingRun
+  reload: () => void
+  /** Nodes done of all, when the run's summary is known (the run view). */
+  progress?: { completed: number; total: number }
+  currentRevision?: number
+}) {
   const { t } = useTranslation()
+  const decisions = useDecisionWorkflows()
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // The agent's reason why Back was refused, for this state of the run.
+  const [refused, setRefused] = useState<{ at: number; reason: string } | null>(null)
+  const transcript = useTranscript(run.execution, run.updatedAt, decisions)
   /** Sends a request; the agent's refusal is shown on the card. */
-  const send = (request: () => Promise<unknown>) => {
+  const send = (request: () => Promise<unknown>, onRefused?: (e: unknown) => boolean) => {
     setBusy(true)
     setError(null)
     request()
@@ -146,7 +211,7 @@ function PendingRunCard({ run, reload }: { run: PendingRun; reload: () => void }
           reload()
         },
         (e: unknown) => {
-          setError(errorMessage(e))
+          if (!onRefused?.(e)) setError(errorMessage(e))
           reload()
         },
       )
@@ -154,30 +219,67 @@ function PendingRunCard({ run, reload }: { run: PendingRun; reload: () => void }
         setBusy(false)
       })
   }
+  const back = decisions
+    ? backState(
+        run,
+        transcript.entries,
+        refused && refused.at === run.updatedAt ? refused.reason : null,
+      )
+    : null
+  const revision = revisionText(run.revision, currentRevision, run.definitionChanged === true)
+  const step = currentStep(run)
+  const answeredCount = transcript.entries ? answered(transcript.entries).length : null
   return (
     <article
       className="grid gap-3 rounded-lg border bg-card p-3 text-card-foreground"
       aria-label={run.workflowName}
     >
       <header className="grid gap-0.5">
-        <h3 className="text-sm font-semibold">{run.workflowName}</h3>
+        <h3 className="flex flex-wrap items-center gap-1.5 text-sm font-semibold">
+          {run.workflowName}
+          {run.test === true && (
+            <span className="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[0.6875rem] font-normal text-muted-foreground">
+              <FlaskConical className="size-3" aria-hidden />
+              {t("runs:testBadge")}
+            </span>
+          )}
+        </h3>
         <p className="text-xs text-muted-foreground">
           {t("workflows:pending.started", {
             time: formatDateTime(currentLanguage(), run.startedAt),
           })}
         </p>
+        {step && (
+          <p className="text-xs">
+            {t("runs:view.currentStep", { step })}
+            {progress && progress.total > 0
+              ? ` · ${t("runs:view.progress", { completed: progress.completed, count: progress.total })}`
+              : answeredCount !== null
+                ? ` · ${t("runs:view.step", { step: answeredCount + 1 })}`
+                : ""}
+          </p>
+        )}
+        {run.businessState && (
+          <p className="text-xs">{t("runs:view.businessState", { state: run.businessState })}</p>
+        )}
+        {revision && <p className="text-xs text-muted-foreground">{revision}</p>}
         {run.workflowDeleted ? (
           <p className="text-xs text-amber-700 dark:text-amber-400">
             {t("workflows:pending.workflowDeleted")}
           </p>
         ) : (
-          run.definitionChanged && (
+          run.definitionChanged &&
+          run.revision === undefined && (
             <p className="text-xs text-amber-700 dark:text-amber-400">
               {t("workflows:pending.definitionChanged")}
             </p>
           )
         )}
+        {run.unsupported === true && (
+          <p className="text-xs text-amber-700 dark:text-amber-400">{t("runs:view.unsupported")}</p>
+        )}
       </header>
+      <RunTranscript entries={transcript.entries} problem={transcript.problem} />
       {run.interactions.map((interaction) => (
         <InteractionForm
           key={interaction.node}
@@ -196,7 +298,32 @@ function PendingRunCard({ run, reload }: { run: PendingRun; reload: () => void }
           {error}
         </p>
       )}
-      <div>
+      <div className="flex flex-wrap items-center gap-2">
+        {back && (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={busy || back.type === "unavailable"}
+            title={back.type === "unavailable" ? back.reason : undefined}
+            aria-describedby={back.type === "unavailable" ? `back-${run.execution}` : undefined}
+            onClick={() => {
+              if (back.type !== "available") return
+              send(
+                () => api.rewindInteraction(run.execution, back.to),
+                (e) => {
+                  if (!rewindRefused(e)) return false
+                  setRefused({ at: run.updatedAt, reason: errorMessage(e) })
+                  return true
+                },
+              )
+            }}
+          >
+            <Undo2 className="size-3.5" aria-hidden />
+            {back.type === "available"
+              ? t("runs:back.to", { step: back.label })
+              : t("runs:back.label")}
+          </Button>
+        )}
         <Button
           variant="ghost"
           size="sm"
@@ -208,6 +335,11 @@ function PendingRunCard({ run, reload }: { run: PendingRun; reload: () => void }
           {t("workflows:pending.cancel")}
         </Button>
       </div>
+      {back?.type === "unavailable" && (
+        <p id={`back-${run.execution}`} className="text-xs text-muted-foreground">
+          {back.reason}
+        </p>
+      )}
     </article>
   )
 }
@@ -304,6 +436,28 @@ function InteractionForm({
         </section>
       )
     }
+    case "dynamicChoice":
+      return (
+        <section className="grid gap-2">
+          <p className="text-sm font-medium">{interaction.prompt}</p>
+          {interaction.description && (
+            <p className="text-xs text-muted-foreground">{interaction.description}</p>
+          )}
+          <DynamicChoiceAnswer interaction={interaction} busy={busy} onAnswer={onAnswer} />
+        </section>
+      )
+    case "consent":
+      return <ConsentPrompt interaction={interaction} busy={busy} onAnswer={onAnswer} />
+    case "confirmAction":
+      return <ConfirmActionPrompt interaction={interaction} busy={busy} onAnswer={onAnswer} />
+    case "failure":
+      return <FailurePrompt interaction={interaction} busy={busy} onAnswer={onAnswer} />
+    case "interrupted":
+      return <InterruptedPrompt interaction={interaction} busy={busy} onAnswer={onAnswer} />
+    case "event":
+      return <EventWait interaction={interaction} />
+    case "waitForUser":
+      return <WaitForUserPrompt interaction={interaction} busy={busy} onAnswer={onAnswer} />
     case "wait":
       return (
         <section className="flex items-center gap-2 text-sm">
@@ -318,6 +472,46 @@ function InteractionForm({
   }
 }
 
+/**
+ * A question's pattern (graph format 2) as a whole-answer check in this
+ * window; `null` when there is none or this window cannot read it (the
+ * engine's syntax differs in places): the agent checks every answer anyway.
+ */
+export function answerPattern(pattern: string | undefined): RegExp | null {
+  if (!pattern) return null
+  try {
+    return new RegExp(`^(?:${pattern})$`, "u")
+  } catch {
+    return null
+  }
+}
+
+/** Why a typed answer does not fit, in words; `null` when it fits as far as this window knows. */
+export function answerProblem(
+  spec: Extract<Interaction, { type: "question" }>["answer"],
+  text: string,
+): string | null {
+  switch (spec.type) {
+    case "text": {
+      const pattern = answerPattern((spec as { pattern?: string }).pattern)
+      if (text !== "" && pattern && !pattern.test(text)) return i18n.t("runs:question.pattern")
+      return null
+    }
+    case "number": {
+      const step = (spec as { step?: number }).step
+      if (text.trim() === "") return null
+      if (step && step > 0 && Math.trunc(Number(text)) % step !== 0) {
+        return i18n.t("runs:question.step", { step })
+      }
+      return null
+    }
+    case "dateTime":
+      return text !== "" && !dateTimeFits(spec.mode, text) ? i18n.t("runs:question.dateTime") : null
+    default:
+      return null
+  }
+}
+
 function QuestionAnswer({
   interaction,
   busy,
@@ -329,9 +523,24 @@ function QuestionAnswer({
 }) {
   const { t } = useTranslation()
   const spec = interaction.answer
-  const [text, setText] = useState("")
+  // A default is pre-filled, never answered for the user.
+  const [text, setText] = useState(interaction.default ?? "")
   const [selected, setSelected] = useState<string[]>([])
   const id = `answer-${interaction.node}`
+  const skip = interaction.optional === true && (
+    <Button
+      type="button"
+      size="sm"
+      variant="ghost"
+      className="w-fit"
+      disabled={busy}
+      onClick={() => {
+        onAnswer({ type: "skip" })
+      }}
+    >
+      {t("runs:question.skip")}
+    </Button>
+  )
   switch (spec.type) {
     case "yesNo":
       return (
@@ -355,20 +564,24 @@ function QuestionAnswer({
           >
             {t("workflows:pending.no")}
           </Button>
+          {skip}
         </div>
       )
     case "confirm":
       return (
-        <Button
-          size="sm"
-          className="w-fit"
-          disabled={busy}
-          onClick={() => {
-            onAnswer({ type: "confirm" })
-          }}
-        >
-          {t("workflows:pending.confirm")}
-        </Button>
+        <div className="flex gap-2">
+          <Button
+            size="sm"
+            className="w-fit"
+            disabled={busy}
+            onClick={() => {
+              onAnswer({ type: "confirm" })
+            }}
+          >
+            {t("workflows:pending.confirm")}
+          </Button>
+          {skip}
+        </div>
       )
     case "choice": {
       const options = spec.options ?? []
@@ -388,6 +601,7 @@ function QuestionAnswer({
                 {option.label || option.key}
               </Button>
             ))}
+            {skip}
           </div>
         )
       }
@@ -406,66 +620,100 @@ function QuestionAnswer({
               {option.label || option.key}
             </label>
           ))}
-          <Button
-            size="sm"
-            className="w-fit"
-            disabled={busy}
-            onClick={() => {
-              onAnswer({ type: "choice", selected })
-            }}
-          >
-            {t("workflows:pending.submit")}
-          </Button>
+          <div className="flex gap-2">
+            <Button
+              size="sm"
+              className="w-fit"
+              disabled={busy}
+              onClick={() => {
+                onAnswer({ type: "choice", selected })
+              }}
+            >
+              {t("workflows:pending.submit")}
+            </Button>
+            {skip}
+          </div>
         </div>
       )
     }
     case "text":
     case "number":
+    case "dateTime": {
+      const problem = answerProblem(spec, text)
+      const empty = text.trim() === ""
       return (
         <form
           className="grid gap-2"
           onSubmit={(e) => {
             e.preventDefault()
+            if (problem) return
             if (spec.type === "number")
               onAnswer({ type: "number", value: Math.trunc(Number(text)) })
+            else if (spec.type === "dateTime") onAnswer({ type: "dateTime", value: text })
             else onAnswer({ type: "text", value: text })
           }}
         >
-          <Label htmlFor={id} className="sr-only">
-            {interaction.prompt}
-          </Label>
-          {spec.type === "text" && spec.multiline ? (
-            <Textarea
+          {spec.type === "dateTime" ? (
+            <DateTimeField
               id={id}
+              label={interaction.prompt}
+              mode={spec.mode}
+              min={spec.min}
+              max={spec.max}
               value={text}
-              maxLength={spec.maxLength}
-              onChange={(e) => {
-                setText(e.target.value)
-              }}
+              onChange={setText}
             />
           ) : (
-            <Input
-              id={id}
-              type={spec.type === "number" ? "number" : spec.sensitive ? "password" : "text"}
-              value={text}
-              min={spec.type === "number" ? spec.min : undefined}
-              max={spec.type === "number" ? spec.max : undefined}
-              maxLength={spec.type === "text" ? spec.maxLength : undefined}
-              onChange={(e) => {
-                setText(e.target.value)
-              }}
-            />
+            <>
+              <Label htmlFor={id} className="sr-only">
+                {interaction.prompt}
+              </Label>
+              {spec.type === "text" && spec.multiline ? (
+                <Textarea
+                  id={id}
+                  value={text}
+                  maxLength={spec.maxLength}
+                  aria-invalid={problem !== null}
+                  onChange={(e) => {
+                    setText(e.target.value)
+                  }}
+                />
+              ) : (
+                <Input
+                  id={id}
+                  type={spec.type === "number" ? "number" : spec.sensitive ? "password" : "text"}
+                  value={text}
+                  min={spec.type === "number" ? spec.min : undefined}
+                  max={spec.type === "number" ? spec.max : undefined}
+                  step={spec.type === "number" ? (spec as { step?: number }).step : undefined}
+                  maxLength={spec.type === "text" ? spec.maxLength : undefined}
+                  aria-invalid={problem !== null}
+                  onChange={(e) => {
+                    setText(e.target.value)
+                  }}
+                />
+              )}
+            </>
           )}
-          <Button
-            type="submit"
-            size="sm"
-            className="w-fit"
-            disabled={busy || (spec.type === "number" && text.trim() === "")}
-          >
-            {t("workflows:pending.submit")}
-          </Button>
+          {problem && <p className="text-xs text-destructive">{problem}</p>}
+          <div className="flex gap-2">
+            <Button
+              type="submit"
+              size="sm"
+              className="w-fit"
+              disabled={
+                busy ||
+                problem !== null ||
+                ((spec.type === "number" || spec.type === "dateTime") && empty)
+              }
+            >
+              {t("workflows:pending.submit")}
+            </Button>
+            {skip}
+          </div>
         </form>
       )
+    }
   }
 }
 

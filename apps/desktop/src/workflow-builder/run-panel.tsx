@@ -5,6 +5,7 @@ import {
   CircleSlash,
   Clock,
   Cpu,
+  FlaskConical,
   Loader2,
   MousePointerClick,
   PlugZap,
@@ -132,7 +133,12 @@ export function RunHistory({
               <span className="flex items-center gap-1.5">
                 <StateIcon state={run.state} className="size-3.5" />
                 <span className="flex-1 font-medium">{runSummary(run, now)}</span>
-                {run.trigger === "device" ? (
+                {run.trigger === "test" || run.test === true ? (
+                  <FlaskConical
+                    className="size-3.5 text-muted-foreground"
+                    aria-label={t("runs:testBadge")}
+                  />
+                ) : run.trigger === "device" ? (
                   <Cpu className="size-3.5 text-muted-foreground" aria-label={triggerText(run)} />
                 ) : run.trigger === "schedule" ? (
                   <Clock className="size-3.5 text-muted-foreground" aria-label={triggerText(run)} />

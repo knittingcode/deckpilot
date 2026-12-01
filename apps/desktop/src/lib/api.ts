@@ -100,6 +100,8 @@ import type {
   DeviceId,
   InteractionAnswer,
   PendingRun,
+  TranscriptEntry,
+  WorkflowTest,
 } from "./types"
 
 export interface ActionInput {
@@ -442,6 +444,17 @@ export const api = {
   /** The run as it is now; `null` when the tick completed a checklist that continued. */
   setChecklistItem: (executionId: string, node: string, item: string, checked: boolean) =>
     invoke<PendingRun | null>("set_checklist_item", { executionId, node, item, checked }),
+  // Decision workflows (protocol 26, docs/workflow-graphs.md "Decision
+  // nodes"): going back in a paused run, its transcript and test runs.
+  /** Back to the earlier question `node`; refused (`rewindRefused`) after a side effect. */
+  rewindInteraction: (executionId: string, node: string) =>
+    invoke<null>("rewind_interaction", { executionId, node }),
+  /** What the run asked and the answers given; sensitive answers masked by the agent. */
+  getRunTranscript: (executionId: string) =>
+    invoke<TranscriptEntry[]>("get_run_transcript", { executionId }),
+  /** A test run: mocked side effects; never a normal run (`startWorkflow`). */
+  startWorkflowTest: (profileId: string, test: WorkflowTest) =>
+    invoke<ExecutionSummary>("start_workflow_test", { profileId, test }),
   runWorkflow: (profileId: string, workflowId: string) =>
     invoke<WorkflowReport>("run_workflow", { profileId, workflowId }),
 
