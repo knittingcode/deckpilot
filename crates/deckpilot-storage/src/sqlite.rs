@@ -2787,6 +2787,62 @@ mod tests {
         assert_eq!(stored, None);
     }
 
+    /// An IDE kind this build does not know (a newer DeckPilot's, or
+    /// edited by hand) never makes the profile unreadable: it loads, opens
+    /// like the system default, and is written back as it was.
+    #[test]
+    fn an_unknown_ide_kind_keeps_the_profile_readable() {
+        use deckpilot_core::ide::IdeKind;
+        use deckpilot_core::{Repository, RepositoryKey};
+
+        let store = SqliteStore::open_in_memory().unwrap();
+        let mut profile = sample_profile("Work");
+        profile.projects[0].repositories = vec![Repository::new(
+            RepositoryKey::new("www").unwrap(),
+            "WWW",
+            ResourceKey::new("plg.www").unwrap(),
+        )];
+        store.save_profile(&profile).unwrap();
+        let connection = store.connection_for_tests();
+        let repositories: String = connection
+            .query_row("SELECT repositories FROM projects", [], |row| row.get(0))
+            .unwrap();
+        let mut repositories: serde_json::Value = serde_json::from_str(&repositories).unwrap();
+        repositories[0]["ide"] = serde_json::json!({"kind": "idea", "args": ["x"]});
+        connection
+            .execute(
+                "UPDATE projects SET repositories = ?1, default_ide = ?2",
+                params![repositories.to_string(), r#"{"kind":"fleet"}"#],
+            )
+            .unwrap();
+
+        let loaded = store.load_profile(profile.id).unwrap().unwrap();
+        let project = &loaded.projects[0];
+        assert_eq!(
+            project.default_ide.as_ref().unwrap().kind,
+            IdeKind::Unknown("fleet".into())
+        );
+        let ide = project.effective_ide(&project.repositories[0]);
+        assert_eq!(ide.kind, IdeKind::Unknown("idea".into()));
+        assert!(ide.kind.opens_like_system());
+
+        store.save_profile(&loaded).unwrap();
+        let (repositories, default_ide): (String, String) = store
+            .connection_for_tests()
+            .query_row(
+                "SELECT repositories, default_ide FROM projects",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        let written: serde_json::Value = serde_json::from_str(&repositories).unwrap();
+        assert_eq!(
+            written[0]["ide"],
+            serde_json::json!({"kind": "idea", "args": ["x"]})
+        );
+        assert_eq!(default_ide, r#"{"kind":"fleet"}"#);
+    }
+
     #[test]
     fn projects_cannot_move_between_profiles() {
         let store = SqliteStore::open_in_memory().unwrap();

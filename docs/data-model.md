@@ -239,20 +239,26 @@ for IPC and display, not a product limit):
 | `description` | optional, at most 500 characters |
 | `remotes` | optional, at most 8 `RepositoryRemote` (below) |
 | `ide` | optional `IdeSettings` (below); the project's `defaultIde` when absent |
-| `workingDirectory` | optional; the folder the IDE opens, relative to the repository folder: `/`-separated, no `..`, `.` or empty parts, no `\`, `:` or control characters, at most 1024 characters |
+| `workingDirectory` | optional; the folder the IDE opens, relative to the repository folder: `/`-separated, no `..`, `.` or empty parts, no part ending in `.` or a space (Windows drops those), no `\`, `:` or control characters, at most 1024 characters. The check is on the text: a symbolic link inside the repository folder can still lead outside it |
 | `commands` | optional, at most 16 `RepositoryCommand` (below) |
 
 **IDE** (`crates/deckpilot-core/src/ide.rs`). `IdeSettings` is `{ kind,
-executable?, args? }`: `kind` is `phpstorm`, `vscode` or `system`;
-`executable` an absolute path to the IDE (an `.app` bundle on macOS),
-never a relative path, a control character or a `.bat`/`.cmd` file (run
-through `cmd.exe`), machine-local and **never exported**; `args` at most
-16 arguments of 1–1024 characters without control characters, passed one
-by one before the folder. A project's `defaultIde` has the same shape.
+executable?, args? }`: `kind` is `phpstorm`, `vscode` or `system` (a
+name this build does not know is kept as it was and opens like `system`,
+so it never makes a profile unreadable); `executable` an absolute path to
+the IDE (an `.app` bundle on macOS), never a relative path, a control
+character, a `:` other than the drive's (alternate data streams such as
+`run.bat::$DATA`) or a `.bat`/`.cmd` file (run through `cmd.exe`); `args`
+at most 16 arguments of 1–1024 characters without control characters,
+passed one by one before the folder. A project's `defaultIde` has the
+same shape. **`executable` and `args` are machine-local**: exports leave
+them out and imports drop them, whatever the file holds
+(`Project::make_portable`); `kind` travels.
 The IDE a repository opens in is `repository.ide ?? project.defaultIde ??
 {kind: "system"}` (`Project::effective_ide`). Opening never uses a shell:
 `ide::plan` gives the program and arguments (`open -a <bundle> <folder>
-[--args …]` for a macOS bundle, else the executable with the arguments and
+[--args …]` for a macOS bundle, where macOS passes the arguments only to
+an IDE that is not running yet; else the executable with the arguments and
 the folder last; `system` opens the folder with the system's handler).
 Without an `executable`, `ide::detect` looks in a fixed list of places
 (bounded, never a disk walk).
@@ -261,7 +267,8 @@ Without an `executable`, `ide::detect` looks in a fixed list of places
 characters), program (1–1024 characters), args? (at most 32, each at most
 1024 characters, no control characters), workingDirectory? (as above) }`.
 It is data only: running one goes through the terminal, whose allow-list
-and consent decide.
+and consent decide. **Commands are machine-local**: exports leave them out
+and imports drop them, so an imported file never decides what runs.
 
 **The folder is not part of the project.** A repository names a resource
 key; each computer binds that key to a folder (Settings › Resources,
@@ -324,7 +331,8 @@ project has none).
 **Export and import.** An export leaves out a project's repositories when
 the derived one is all it has (the importer derives it again), and is then
 written as before; otherwise it is payload version 5, with every field but
-`connectionId` and the IDE `executable`s. The repositories' resource keys are listed in `resources`
+`connectionId`, the IDE `executable`s and `args`, and the commands
+(imports drop these too). The repositories' resource keys are listed in `resources`
 with kind `directory`; unbound ones are reported as missing on import. An
 import as a copy (new project id) gives the derived repository the copy's
 derived id and the others `uuid_v5` of the new project id and their old

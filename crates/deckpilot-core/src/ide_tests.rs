@@ -80,14 +80,31 @@ fn lossy(path: &Path) -> String {
 #[test]
 fn kinds_and_settings_serialize_as_the_contract_says() {
     for kind in IdeKind::ALL {
-        assert_eq!(IdeKind::parse(kind.as_str()), Some(kind));
+        assert_eq!(IdeKind::parse(kind.as_str()), Some(kind.clone()));
         assert_eq!(
-            serde_json::to_value(kind).unwrap(),
+            serde_json::to_value(&kind).unwrap(),
             serde_json::json!(kind.as_str())
         );
     }
     assert_eq!(IdeKind::parse("cursor"), None);
-    assert!(serde_json::from_str::<IdeKind>("\"PhpStorm\"").is_err());
+    // A name this build does not know is kept as it was, never refused.
+    for name in ["idea", "PhpStorm", ""] {
+        let kind: IdeKind = serde_json::from_value(serde_json::json!(name)).unwrap();
+        assert_eq!(kind, IdeKind::Unknown(name.to_owned()));
+        assert_eq!(IdeKind::from_name(name), kind);
+        assert!(kind.opens_like_system());
+        assert_eq!(
+            serde_json::to_value(&kind).unwrap(),
+            serde_json::json!(name)
+        );
+    }
+    let unknown: IdeSettings =
+        serde_json::from_value(serde_json::json!({"kind": "idea", "args": ["x"]})).unwrap();
+    assert_eq!(unknown.check(), Ok(()));
+    assert_eq!(
+        serde_json::to_value(&unknown).unwrap(),
+        serde_json::json!({"kind": "idea", "args": ["x"]})
+    );
 
     let system = serde_json::to_value(IdeSettings::system()).unwrap();
     assert_eq!(system, serde_json::json!({"kind": "system"}));
@@ -106,10 +123,11 @@ fn kinds_and_settings_serialize_as_the_contract_says() {
         })
     );
     assert_eq!(serde_json::from_value::<IdeSettings>(json).unwrap(), full);
-    // The executable is machine-local: an export leaves it out.
+    // The executable and the arguments are machine-local: exports and
+    // imports drop them; the kind travels.
     assert_eq!(
         serde_json::to_value(full.portable()).unwrap(),
-        serde_json::json!({"kind": "phpstorm", "args": ["nosplash"]})
+        serde_json::json!({"kind": "phpstorm"})
     );
     assert_eq!(
         serde_json::from_value::<IdeSettings>(serde_json::json!({"kind": "vscode"})).unwrap(),
@@ -135,6 +153,10 @@ fn settings_refuse_bad_executables_and_arguments() {
     for (bad, reason) in [
         ("", RefusedExecutable::Length),
         ("code", RefusedExecutable::Relative),
+        (r"C:\Tools\run.bat::$DATA", RefusedExecutable::Colon),
+        (r"C:\Tools\code.exe:evil.exe", RefusedExecutable::Colon),
+        ("/opt/a:b/code", RefusedExecutable::Colon),
+        (r"\\server\share\a:b.exe", RefusedExecutable::Colon),
         ("bin/code", RefusedExecutable::Relative),
         ("./code", RefusedExecutable::Relative),
         (r"\Tools\Code.exe", RefusedExecutable::Relative),
@@ -184,7 +206,15 @@ fn settings_refuse_bad_executables_and_arguments() {
 
 #[test]
 fn working_directories_are_relative_and_portable() {
-    for good in ["www", "public/www", "Projekty źródła/WWW", "a b/c", "v1.2"] {
+    for good in [
+        "www",
+        "public/www",
+        "Projekty źródła/WWW",
+        "a b/c",
+        "v1.2",
+        ".config",
+        "a/.b",
+    ] {
         assert_eq!(check_working_directory(good), Ok(()), "{good}");
     }
     for (bad, error) in [
@@ -200,6 +230,11 @@ fn working_directories_are_relative_and_portable() {
         ("C:/x", WorkingDirectoryError::Character),
         (" a", WorkingDirectoryError::Character),
         ("a\0", WorkingDirectoryError::Character),
+        (".. /etc", WorkingDirectoryError::TrailingDotOrSpace),
+        ("...", WorkingDirectoryError::TrailingDotOrSpace),
+        ("foo.", WorkingDirectoryError::TrailingDotOrSpace),
+        ("a /b", WorkingDirectoryError::TrailingDotOrSpace),
+        ("public/www.", WorkingDirectoryError::TrailingDotOrSpace),
     ] {
         assert_eq!(check_working_directory(bad), Err(error), "{bad:?}");
     }
@@ -222,31 +257,31 @@ fn macos_detection_finds_bundles_by_name_and_bundle_id() {
     environment.applications = vec![applications.clone()];
     environment.home = Some(home.clone());
 
-    assert_eq!(detect_in(IdeKind::PhpStorm, &environment), None);
-    assert_eq!(detect_in(IdeKind::System, &environment), None);
+    assert_eq!(detect_in(&IdeKind::PhpStorm, &environment), None);
+    assert_eq!(detect_in(&IdeKind::System, &environment), None);
 
     // A bundle of another app under the IDE's name is not the IDE.
     fake_bundle(&applications.join("PhpStorm.app"), "com.example.Other");
-    assert_eq!(detect_in(IdeKind::PhpStorm, &environment), None);
+    assert_eq!(detect_in(&IdeKind::PhpStorm, &environment), None);
 
     // Toolbox installs into ~/Applications, with a versioned name.
     let toolbox = fake_bundle(
         &home.join("Applications").join("PhpStorm 2025.2.app"),
         "com.jetbrains.PhpStorm",
     );
-    assert_eq!(detect_in(IdeKind::PhpStorm, &environment), Some(toolbox));
+    assert_eq!(detect_in(&IdeKind::PhpStorm, &environment), Some(toolbox));
 
     let eap = fake_bundle(
         &applications.join("PhpStorm EAP.app"),
         "com.jetbrains.PhpStorm-EAP",
     );
-    assert_eq!(detect_in(IdeKind::PhpStorm, &environment), Some(eap));
+    assert_eq!(detect_in(&IdeKind::PhpStorm, &environment), Some(eap));
 
     let code = fake_bundle(
         &applications.join("Visual Studio Code.app"),
         "com.microsoft.VSCode",
     );
-    assert_eq!(detect_in(IdeKind::VsCode, &environment), Some(code));
+    assert_eq!(detect_in(&IdeKind::VsCode, &environment), Some(code));
 }
 
 #[test]
@@ -259,7 +294,7 @@ fn linux_detection_follows_path_toolbox_snap_and_opt() {
     environment.opt = Some(root.join("opt"));
     environment.path = vec![root.join("bin 1"), root.join("bin 2")];
 
-    assert_eq!(detect_in(IdeKind::PhpStorm, &environment), None);
+    assert_eq!(detect_in(&IdeKind::PhpStorm, &environment), None);
 
     let opt = fake_executable(
         &root
@@ -269,10 +304,10 @@ fn linux_detection_follows_path_toolbox_snap_and_opt() {
             .join("bin")
             .join("phpstorm.sh"),
     );
-    assert_eq!(detect_in(IdeKind::PhpStorm, &environment), Some(opt));
+    assert_eq!(detect_in(&IdeKind::PhpStorm, &environment), Some(opt));
 
     let snap = fake_executable(&root.join("snap").join("bin").join("phpstorm"));
-    assert_eq!(detect_in(IdeKind::PhpStorm, &environment), Some(snap));
+    assert_eq!(detect_in(&IdeKind::PhpStorm, &environment), Some(snap));
 
     let toolbox = fake_executable(
         &root
@@ -280,13 +315,13 @@ fn linux_detection_follows_path_toolbox_snap_and_opt() {
             .join(".local/share/JetBrains/Toolbox/scripts")
             .join("phpstorm"),
     );
-    assert_eq!(detect_in(IdeKind::PhpStorm, &environment), Some(toolbox));
+    assert_eq!(detect_in(&IdeKind::PhpStorm, &environment), Some(toolbox));
 
     // PATH comes first, in order.
     let second = fake_executable(&root.join("bin 2").join("code"));
-    assert_eq!(detect_in(IdeKind::VsCode, &environment), Some(second));
+    assert_eq!(detect_in(&IdeKind::VsCode, &environment), Some(second));
     let first = fake_executable(&root.join("bin 1").join("code"));
-    assert_eq!(detect_in(IdeKind::VsCode, &environment), Some(first));
+    assert_eq!(detect_in(&IdeKind::VsCode, &environment), Some(first));
 }
 
 #[cfg(unix)]
@@ -298,9 +333,9 @@ fn linux_detection_skips_files_that_cannot_run() {
     environment.path = vec![scratch.path().to_path_buf()];
     let code = fake_executable(&scratch.path().join("code"));
     std::fs::set_permissions(&code, std::fs::Permissions::from_mode(0o644)).unwrap();
-    assert_eq!(detect_in(IdeKind::VsCode, &environment), None);
+    assert_eq!(detect_in(&IdeKind::VsCode, &environment), None);
     std::fs::create_dir_all(scratch.path().join("phpstorm")).unwrap();
-    assert_eq!(detect_in(IdeKind::PhpStorm, &environment), None);
+    assert_eq!(detect_in(&IdeKind::PhpStorm, &environment), None);
 }
 
 #[test]
@@ -311,14 +346,14 @@ fn windows_detection_prefers_the_user_install_and_the_newest_phpstorm() {
     environment.local_app_data = Some(root.join("AppData Łokalne"));
     environment.program_files = vec![root.join("Program Files")];
 
-    assert_eq!(detect_in(IdeKind::VsCode, &environment), None);
+    assert_eq!(detect_in(&IdeKind::VsCode, &environment), None);
     let machine = fake_executable(
         &root
             .join("Program Files")
             .join("Microsoft VS Code")
             .join("Code.exe"),
     );
-    assert_eq!(detect_in(IdeKind::VsCode, &environment), Some(machine));
+    assert_eq!(detect_in(&IdeKind::VsCode, &environment), Some(machine));
     let user = fake_executable(
         &root
             .join("AppData Łokalne")
@@ -326,7 +361,7 @@ fn windows_detection_prefers_the_user_install_and_the_newest_phpstorm() {
             .join("Microsoft VS Code")
             .join("Code.exe"),
     );
-    assert_eq!(detect_in(IdeKind::VsCode, &environment), Some(user));
+    assert_eq!(detect_in(&IdeKind::VsCode, &environment), Some(user));
 
     let jetbrains = root.join("Program Files").join("JetBrains");
     fake_executable(
@@ -347,7 +382,7 @@ fn windows_detection_prefers_the_user_install_and_the_newest_phpstorm() {
             .join("bin")
             .join("phpstorm64.exe"),
     );
-    assert_eq!(detect_in(IdeKind::PhpStorm, &environment), Some(newest));
+    assert_eq!(detect_in(&IdeKind::PhpStorm, &environment), Some(newest));
     let toolbox = fake_executable(
         &root
             .join("AppData Łokalne")
@@ -356,7 +391,7 @@ fn windows_detection_prefers_the_user_install_and_the_newest_phpstorm() {
             .join("bin")
             .join("phpstorm64.exe"),
     );
-    assert_eq!(detect_in(IdeKind::PhpStorm, &environment), Some(toolbox));
+    assert_eq!(detect_in(&IdeKind::PhpStorm, &environment), Some(toolbox));
 }
 
 #[test]
@@ -576,4 +611,10 @@ fn the_system_kind_opens_the_folder_with_the_default_handler() {
         Os::Other => {}
     }
     assert_eq!(launch.args.last().unwrap(), &lossy(&folder));
+    // An unknown kind opens like the system default; nothing is detected.
+    let unknown = IdeSettings::new(IdeKind::Unknown("idea".into()));
+    assert_eq!(
+        plan(&unknown, Some(&folder), None, &IdeEnvironment::empty(os)).unwrap(),
+        launch
+    );
 }

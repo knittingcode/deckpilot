@@ -551,8 +551,11 @@ impl Repository {
         }
     }
 
-    /// The repository without what only this computer understands (the
-    /// remotes' `connectionId`, the IDE's `executable`), for an export.
+    /// The repository without what is machine-local, for an export and an
+    /// import: the remotes' `connectionId`, the IDE's `executable` and
+    /// `args` ([`IdeSettings::portable`]) and the commands. An imported
+    /// file never decides what runs or with which arguments; the IDE's
+    /// `kind` and the working directory travel.
     #[must_use]
     pub fn portable(&self) -> Self {
         Self {
@@ -562,6 +565,7 @@ impl Repository {
                 .map(RepositoryRemote::portable)
                 .collect(),
             ide: self.ide.as_ref().map(IdeSettings::portable),
+            commands: Vec::new(),
             ..self.clone()
         }
     }
@@ -756,6 +760,19 @@ impl Project {
             working_directory: None,
             commands: Vec::new(),
         })
+    }
+
+    /// Drops what is machine-local from every repository
+    /// ([`Repository::portable`]) and from the default IDE
+    /// ([`IdeSettings::portable`]): for an export, and for an import, which
+    /// drops it again whatever the file holds.
+    pub fn make_portable(&mut self) {
+        for repository in &mut self.repositories {
+            *repository = repository.portable();
+        }
+        if let Some(ide) = &mut self.default_ide {
+            *ide = ide.portable();
+        }
     }
 
     /// The IDE `repository` opens in: its own, else the project's
@@ -1664,11 +1681,27 @@ mod tests {
         assert_eq!(serde_json::from_value::<Project>(json).unwrap(), plg);
 
         // An export keeps everything but the executable and connection ids.
+        // Exports and imports keep the IDE kind and the working directory;
+        // the executable, the arguments and the commands are machine-local.
         let portable = www.portable();
-        assert_eq!(portable.ide.as_ref().unwrap().executable, None);
-        assert_eq!(portable.ide.as_ref().unwrap().args, ["--new-window"]);
+        assert_eq!(portable.ide, Some(IdeSettings::new(IdeKind::VsCode)));
         assert_eq!(portable.working_directory, www.working_directory);
-        assert_eq!(portable.commands, www.commands);
+        assert_eq!(portable.commands, []);
+        let mut moved = plg.clone();
+        moved.make_portable();
+        assert_eq!(moved.default_ide, Some(IdeSettings::new(IdeKind::PhpStorm)));
+        assert_eq!(moved.repositories[0], portable);
+
+        // An IDE kind this build does not know keeps the project readable,
+        // round-trips, and opens like the system default.
+        let mut newer = serde_json::to_value(&plg).unwrap();
+        newer["repositories"][0]["ide"] = serde_json::json!({"kind": "idea"});
+        let read: Project = serde_json::from_value(newer.clone()).unwrap();
+        read.validate_repositories().unwrap();
+        let ide = read.effective_ide(&read.repositories[0]);
+        assert_eq!(ide.kind, IdeKind::Unknown("idea".into()));
+        assert!(ide.kind.opens_like_system());
+        assert_eq!(serde_json::to_value(&read).unwrap(), newer);
 
         let invalid = |edit: &dyn Fn(&mut Project)| {
             let mut project = plg.clone();

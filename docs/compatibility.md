@@ -423,13 +423,18 @@ refuse a schema 18 database** with `UnsupportedSchema` and change nothing.
 **Rollback** is the pre-migration backup; it holds no default IDEs, and
 IDE settings, working directories and commands of repositories saved after
 the upgrade are lost with it. Exports keep the payload version: the new
-fields are optional, an IDE's `executable` is never exported (it is
-machine-local), and an older importer ignores what it does not know (it
-loses the IDE settings and commands, nothing else). Tested by
+fields are optional; an IDE's `executable` and `args` and a repository's
+commands are machine-local, never exported and dropped on import (an
+imported file never decides what runs or with which arguments), while the
+IDE `kind` and the working directory travel; an older importer ignores
+what it does not know. An IDE `kind` this build does not know is kept as
+it was and opens like `system`, so a newer kind never makes a profile
+unreadable. Tested by
 `project_ide_settings_are_stored_and_survive_the_upgrade_to_18`
 (`sqlite.rs`), the upgrade tests (every released fixture to 18), and
-`ide_settings_working_directories_and_commands_travel_without_executables`
-(`deckpilot-portability`). The IPC protocol and the plugin API are
+`ide_kinds_and_working_directories_travel_without_machine_local_fields`,
+`an_import_drops_executables_arguments_and_commands_a_file_carries`
+(`deckpilot-portability`) and `an_unknown_ide_kind_keeps_the_profile_readable`. The IPC protocol and the plugin API are
 unchanged.
 
 IPC protocol 22 (0.16.0): tray status (capability `trayStatus`,

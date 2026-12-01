@@ -41,45 +41,81 @@ pub const MAX_WORKING_DIRECTORY_CHARS: usize = 1024;
 const MAX_LISTED_ENTRIES: usize = 512;
 
 /// Which IDE opens a repository.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+///
+/// Stored as its name. A name this build does not know (written by a
+/// newer DeckPilot, or by hand) is kept as [`IdeKind::Unknown`]: it reads
+/// and writes back unchanged and opens like [`IdeKind::System`], so one
+/// unknown name never makes a profile unreadable.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(from = "String", into = "String")]
 pub enum IdeKind {
-    /// `JetBrains` `PhpStorm`.
-    #[serde(rename = "phpstorm")]
+    /// `JetBrains` `PhpStorm` (`phpstorm`).
     PhpStorm,
-    /// Visual Studio Code.
-    #[serde(rename = "vscode")]
+    /// Visual Studio Code (`vscode`).
     VsCode,
     /// The folder is opened the way the system opens folders (Finder,
-    /// the file manager, Explorer).
+    /// the file manager, Explorer) (`system`).
     #[default]
     System,
+    /// A name this build does not know, as it was stored.
+    Unknown(String),
 }
 
 impl IdeKind {
-    /// Every kind, in the order a picker shows them.
+    /// Every known kind, in the order a picker shows them.
     pub const ALL: [Self; 3] = [Self::System, Self::PhpStorm, Self::VsCode];
 
-    /// The kind's name as stored: `phpstorm`, `vscode` or `system`.
-    pub fn as_str(self) -> &'static str {
+    /// The kind's name as stored: `phpstorm`, `vscode`, `system`, or the
+    /// unknown name.
+    pub fn as_str(&self) -> &str {
         match self {
             Self::PhpStorm => "phpstorm",
             Self::VsCode => "vscode",
             Self::System => "system",
+            Self::Unknown(name) => name,
         }
     }
 
-    /// The kind named `value`, if any.
+    /// The known kind named `value`, if any.
     pub fn parse(value: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|kind| kind.as_str() == value)
     }
 
+    /// The kind named `value`, [`IdeKind::Unknown`] when it is not known.
+    pub fn from_name(value: &str) -> Self {
+        Self::parse(value).unwrap_or_else(|| Self::Unknown(value.to_owned()))
+    }
+
+    /// Whether the folder opens with the system's handler: the system
+    /// kind, and an unknown one.
+    pub fn opens_like_system(&self) -> bool {
+        matches!(self, Self::System | Self::Unknown(_))
+    }
+
     /// The macOS bundle identifiers of the IDE, the stable one first.
-    pub fn bundle_ids(self) -> &'static [&'static str] {
+    pub fn bundle_ids(&self) -> &'static [&'static str] {
         match self {
             Self::PhpStorm => &["com.jetbrains.PhpStorm", "com.jetbrains.PhpStorm-EAP"],
             Self::VsCode => &["com.microsoft.VSCode"],
-            Self::System => &[],
+            Self::System | Self::Unknown(_) => &[],
+        }
+    }
+}
+
+impl From<String> for IdeKind {
+    fn from(value: String) -> Self {
+        match Self::parse(&value) {
+            Some(kind) => kind,
+            None => Self::Unknown(value),
+        }
+    }
+}
+
+impl From<IdeKind> for String {
+    fn from(value: IdeKind) -> Self {
+        match value {
+            IdeKind::Unknown(name) => name,
+            known => known.as_str().to_owned(),
         }
     }
 }
@@ -93,9 +129,11 @@ impl fmt::Display for IdeKind {
 /// The IDE of a repository (or a project's default).
 ///
 /// `executable` is where the IDE is on this computer, when detection
-/// should not decide: it is machine-local and left out of exports
-/// ([`IdeSettings::portable`]). `args` are passed as separate arguments
-/// before the folder; nothing splits or interprets them.
+/// should not decide. `args` are passed as separate arguments before the
+/// folder; nothing splits or interprets them. Both are machine-local:
+/// exports leave them out and imports drop them
+/// ([`IdeSettings::portable`]), so an imported file never decides what
+/// runs or with which arguments. `kind` travels.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IdeSettings {
@@ -146,14 +184,11 @@ impl IdeSettings {
         Ok(())
     }
 
-    /// The settings without what only this computer understands
-    /// (`executable`), for an export.
+    /// The settings without what is machine-local (`executable` and
+    /// `args`), for an export and an import.
     #[must_use]
     pub fn portable(&self) -> Self {
-        Self {
-            executable: None,
-            ..self.clone()
-        }
+        Self::new(self.kind.clone())
     }
 }
 
@@ -168,6 +203,9 @@ pub enum RefusedExecutable {
     ControlCharacter,
     /// A `.bat` or `.cmd` file, which Windows runs through `cmd.exe`.
     BatchFile,
+    /// A `:` other than the drive's (such as an alternate data stream,
+    /// `run.bat::$DATA`).
+    Colon,
 }
 
 impl fmt::Display for RefusedExecutable {
@@ -176,6 +214,7 @@ impl fmt::Display for RefusedExecutable {
             Self::Length => "it must be 1 to 4096 characters",
             Self::Relative => "it must be an absolute path",
             Self::ControlCharacter => "it contains a control character",
+            Self::Colon => "it contains `:` outside a drive letter",
             Self::BatchFile => {
                 "batch files (.bat, .cmd) are run through cmd.exe and are not allowed; choose the program itself"
             }
@@ -219,6 +258,16 @@ fn check_executable(executable: &str) -> Result<(), IdeSettingsError> {
     if !is_absolute_anywhere(executable) {
         return refuse(RefusedExecutable::Relative);
     }
+    // `C:` is the only `:` allowed: Windows reads a later one as an
+    // alternate data stream (`run.bat::$DATA` runs `run.bat`).
+    let after_drive = if executable.as_bytes().get(1) == Some(&b':') {
+        &executable[2..]
+    } else {
+        executable
+    };
+    if after_drive.contains(':') {
+        return refuse(RefusedExecutable::Colon);
+    }
     if is_batch_file(executable) {
         return refuse(RefusedExecutable::BatchFile);
     }
@@ -260,6 +309,8 @@ pub enum WorkingDirectoryError {
     Absolute,
     #[error("the working directory must not contain `..`, `.` or empty parts")]
     Traversal,
+    #[error("a folder of the working directory must not end with `.` or a space")]
+    TrailingDotOrSpace,
     #[error(
         "the working directory must use `/` between folders and contain no `\\`, `:` or control characters"
     )]
@@ -267,9 +318,14 @@ pub enum WorkingDirectoryError {
 }
 
 /// Checks a working directory: relative to the repository folder,
-/// `/`-separated, no `..` (or `.`, or empty) parts, no `\`, `:` or control
-/// characters, no surrounding spaces, 1 to [`MAX_WORKING_DIRECTORY_CHARS`]
-/// characters. It is the same on every system, so it is portable.
+/// `/`-separated, no `..` (or `.`, or empty) parts, no part ending in `.`
+/// or a space (Windows drops those, so `.. ` would be `..`), no `\`, `:`
+/// or control characters, no surrounding spaces, 1 to
+/// [`MAX_WORKING_DIRECTORY_CHARS`] characters. It is the same on every
+/// system, so it is portable.
+///
+/// The check is on the text: a symbolic link inside the repository folder
+/// can still lead outside it, as opening the folder itself would.
 pub fn check_working_directory(value: &str) -> Result<(), WorkingDirectoryError> {
     let chars = value.chars().count();
     if chars == 0 || chars > MAX_WORKING_DIRECTORY_CHARS {
@@ -290,6 +346,12 @@ pub fn check_working_directory(value: &str) -> Result<(), WorkingDirectoryError>
         .any(|part| part.is_empty() || part == "." || part == "..")
     {
         return Err(WorkingDirectoryError::Traversal);
+    }
+    if value
+        .split('/')
+        .any(|part| part.ends_with('.') || part.ends_with(' '))
+    {
+        return Err(WorkingDirectoryError::TrailingDotOrSpace);
     }
     Ok(())
 }
@@ -384,13 +446,13 @@ impl IdeEnvironment {
 }
 
 /// Where `kind` is installed on this computer ([`IdeEnvironment::current`]).
-pub fn detect(kind: IdeKind) -> Option<PathBuf> {
+pub fn detect(kind: &IdeKind) -> Option<PathBuf> {
     detect_in(kind, &IdeEnvironment::current())
 }
 
 /// Where `kind` is installed in `environment`: an application bundle on
-/// macOS, an executable elsewhere. `None` for [`IdeKind::System`] and
-/// when nothing is found.
+/// macOS, an executable elsewhere. `None` for [`IdeKind::System`], an
+/// unknown kind, and when nothing is found.
 ///
 /// - macOS: `PhpStorm.app`, `PhpStorm EAP.app` or `Visual Studio
 ///   Code.app` in `/Applications`, `~/Applications` or
@@ -406,8 +468,8 @@ pub fn detect(kind: IdeKind) -> Option<PathBuf> {
 ///   or `%ProgramFiles%\Microsoft VS Code`; `phpstorm64.exe` in
 ///   `%LOCALAPPDATA%\Programs\PhpStorm\bin` (Toolbox) or the newest
 ///   `%ProgramFiles%\JetBrains\PhpStorm*\bin`.
-pub fn detect_in(kind: IdeKind, environment: &IdeEnvironment) -> Option<PathBuf> {
-    if kind == IdeKind::System {
+pub fn detect_in(kind: &IdeKind, environment: &IdeEnvironment) -> Option<PathBuf> {
+    if kind.opens_like_system() {
         return None;
     }
     match environment.os {
@@ -431,7 +493,7 @@ fn list(dir: &Path) -> Vec<String> {
     names
 }
 
-fn detect_macos(kind: IdeKind, environment: &IdeEnvironment) -> Option<PathBuf> {
+fn detect_macos(kind: &IdeKind, environment: &IdeEnvironment) -> Option<PathBuf> {
     let mut folders = environment.applications.clone();
     if let Some(home) = &environment.home {
         folders.push(home.join("Applications"));
@@ -440,7 +502,7 @@ fn detect_macos(kind: IdeKind, environment: &IdeEnvironment) -> Option<PathBuf> 
     let (names, prefix): (&[&str], &str) = match kind {
         IdeKind::PhpStorm => (&["PhpStorm.app", "PhpStorm EAP.app"], "PhpStorm"),
         IdeKind::VsCode => (&["Visual Studio Code.app"], "Visual Studio Code"),
-        IdeKind::System => return None,
+        IdeKind::System | IdeKind::Unknown(_) => return None,
     };
     let is_bundle = |path: &Path| path.is_dir() && bundle_matches(path, kind.bundle_ids());
     for folder in &folders {
@@ -499,11 +561,11 @@ fn is_executable(path: &Path) -> bool {
     }
 }
 
-fn detect_linux(kind: IdeKind, environment: &IdeEnvironment) -> Option<PathBuf> {
+fn detect_linux(kind: &IdeKind, environment: &IdeEnvironment) -> Option<PathBuf> {
     let names: &[&str] = match kind {
         IdeKind::PhpStorm => &["phpstorm", "phpstorm.sh"],
         IdeKind::VsCode => &["code"],
-        IdeKind::System => return None,
+        IdeKind::System | IdeKind::Unknown(_) => return None,
     };
     let mut folders: Vec<PathBuf> = environment.path.clone();
     if let Some(home) = &environment.home {
@@ -520,7 +582,7 @@ fn detect_linux(kind: IdeKind, environment: &IdeEnvironment) -> Option<PathBuf> 
     }
     // `/opt/<dir>/bin/phpstorm.sh` or `/opt/<dir>/<dir>/bin/phpstorm.sh`,
     // two levels and at most MAX_LISTED_ENTRIES names per level.
-    if kind == IdeKind::PhpStorm
+    if *kind == IdeKind::PhpStorm
         && let Some(opt) = &environment.opt
     {
         for first in list(opt).iter().rev() {
@@ -540,7 +602,7 @@ fn detect_linux(kind: IdeKind, environment: &IdeEnvironment) -> Option<PathBuf> 
     None
 }
 
-fn detect_windows(kind: IdeKind, environment: &IdeEnvironment) -> Option<PathBuf> {
+fn detect_windows(kind: &IdeKind, environment: &IdeEnvironment) -> Option<PathBuf> {
     let local = environment
         .local_app_data
         .as_ref()
@@ -565,7 +627,7 @@ fn detect_windows(kind: IdeKind, environment: &IdeEnvironment) -> Option<PathBuf
                 }
             }
         }
-        IdeKind::System => return None,
+        IdeKind::System | IdeKind::Unknown(_) => return None,
     }
     candidates.into_iter().find(|c| c.is_file())
 }
@@ -588,7 +650,7 @@ pub enum IdeError {
     InvalidWorkingDirectory(#[from] WorkingDirectoryError),
     /// The IDE is not installed where DeckPilot looks, or the executable
     /// that was set does not exist.
-    #[error("{} was not found on this computer{}", ide_name(*kind), executable.as_ref().map(|p| format!(" ({})", p.display())).unwrap_or_default())]
+    #[error("{} was not found on this computer{}", ide_name(kind), executable.as_ref().map(|p| format!(" ({})", p.display())).unwrap_or_default())]
     IdeNotFound {
         kind: IdeKind,
         executable: Option<PathBuf>,
@@ -601,11 +663,12 @@ pub enum IdeError {
     Launch(#[from] LaunchError),
 }
 
-fn ide_name(kind: IdeKind) -> &'static str {
+fn ide_name(kind: &IdeKind) -> &str {
     match kind {
         IdeKind::PhpStorm => "PhpStorm",
         IdeKind::VsCode => "Visual Studio Code",
         IdeKind::System => "The system's file manager",
+        IdeKind::Unknown(name) => name,
     }
 }
 
@@ -640,12 +703,14 @@ impl IdeError {
 /// repository is unbound on this computer), or `working_directory` in it,
 /// opens in the IDE `settings` name, on `environment.os`.
 ///
-/// - [`IdeKind::System`]: the folder opens with the system's default
-///   handler ([`launch::plan`]: `open`, `xdg-open`, `explorer.exe`).
+/// - [`IdeKind::System`] (and an unknown kind): the folder opens with the
+///   system's default handler ([`launch::plan`]: `open`, `xdg-open`, `explorer.exe`).
 /// - `PhpStorm` or VS Code: the executable that was set, else the one
 ///   [`detect_in`] finds, is started with the arguments and then the
 ///   folder as the last argument. A macOS application bundle is started
-///   with `open -a <bundle> <folder>`, the arguments after `--args`.
+///   with `open -a <bundle> <folder>`, the arguments after `--args`;
+///   macOS passes those only to an IDE that is not running yet (one that
+///   runs gets the folder alone).
 ///
 /// The settings are checked first ([`IdeSettings::check`]); the folder and
 /// the executable must exist. Nothing is started.
@@ -683,7 +748,7 @@ pub fn plan(
         None => folder.to_path_buf(),
     };
     let os = environment.os;
-    if settings.kind == IdeKind::System {
+    if settings.kind.opens_like_system() {
         return Ok(launch::plan(os, &OpenTarget::Path(target))?);
     }
     let executable = match &settings.executable {
@@ -701,14 +766,14 @@ pub fn plan(
             };
             if !exists {
                 return Err(IdeError::IdeNotFound {
-                    kind: settings.kind,
+                    kind: settings.kind.clone(),
                     executable: Some(path),
                 });
             }
             path
         }
-        None => detect_in(settings.kind, environment).ok_or(IdeError::IdeNotFound {
-            kind: settings.kind,
+        None => detect_in(&settings.kind, environment).ok_or_else(|| IdeError::IdeNotFound {
+            kind: settings.kind.clone(),
             executable: None,
         })?,
     };

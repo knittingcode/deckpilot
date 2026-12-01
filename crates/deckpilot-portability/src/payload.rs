@@ -279,10 +279,12 @@ fn export_variables(
 /// The projects of `profile` as an export carries them: a project whose
 /// only repository is the one its `repository` role stands for (and is its
 /// default) leaves it out, since the importer derives the same one again;
-/// remotes leave out `connectionId` and IDE settings their `executable`,
-/// which only mean something on this computer. Paths are never in a
-/// project (they are machine bindings); a working directory is relative
-/// to one, so it travels.
+/// remotes leave out `connectionId`, IDE settings their `executable` and
+/// `args`, and repositories their commands, which are machine-local
+/// ([`deckpilot_core::Project::make_portable`]; an import drops them
+/// too). Paths are never in a project (they are machine bindings); a
+/// working directory is relative to one, so it travels, as does an IDE's
+/// kind.
 pub fn portable_projects(profile: &mut Profile) {
     for project in &mut profile.projects {
         let derived = project.derived_repository();
@@ -293,12 +295,7 @@ pub fn portable_projects(profile: &mut Profile) {
             project.repositories.clear();
             project.default_repository = None;
         }
-        for repository in &mut project.repositories {
-            *repository = repository.portable();
-        }
-        if let Some(ide) = &mut project.default_ide {
-            *ide = ide.portable();
-        }
+        project.make_portable();
     }
 }
 
