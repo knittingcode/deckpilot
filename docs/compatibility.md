@@ -380,12 +380,15 @@ user allows it, which grants exactly that permission; until then
 `open-repository` is refused `not-permitted` by the broker. The plugin
 store applies a bundled update without consent only when it declares
 what the active version declares or, besides, only widens a permission
-the user granted (a sub-grant such as `resources:open` of a granted
-`resources`; `apply_bundled_update_unchanged`), for bundled copies
+the user granted (an explicitly listed sub-grant, today only
+`resources:open` of a granted `resources`; never a key split on `:`;
+`apply_bundled_update_unchanged`), for bundled copies
 following the app only, never a downgrade, a marketplace or a sideloaded
 copy, with the signature and file checks unchanged; the widened scope gets
-a not-granted row (`bundled-update:widening-pending`) that lets the copy
-run without it. A new kind of permission, a new required permission, a
+a not-granted row (`bundled-update:widening-pending`, reported as not
+granted) that lets the copy run without it. Revoking such a sub-grant
+later works the same way: the plugin keeps running with the narrower
+grant, and only what needs the revoked scope is refused. A new kind of permission, a new required permission, a
 changed scope or a widening of a permission the user did not grant stays
 staged for the user's approval. `apps/agent/tests/projects_acceptance.rs` runs the
 owner's PLG/FRG/Shared scenario through the real agent and host, with the

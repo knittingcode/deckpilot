@@ -842,6 +842,15 @@ async fn an_update_from_0_2_0_keeps_projects_working() {
         .map(|p| p.key.as_str())
         .collect();
     assert_eq!(pending, ["resources:open"], "nothing new granted");
+    assert!(
+        details
+            .permissions
+            .iter()
+            .filter(|p| p.key == "resources:open")
+            .all(|p| p.status == deckpilot_ipc::plugins::PermissionStatus::NotGranted),
+        "pending, not revoked: {:?}",
+        details.permissions
+    );
 
     // Once its project context is up again (the plugin's own variable
     // resolves), switching works; opening waits for the user.

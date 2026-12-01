@@ -433,10 +433,10 @@ async fn a_catalog_install_follows_the_app_to_the_next_bundled_version() {
         .iter()
         .find(|p| p.key == "resources:open")
         .unwrap_or_else(|| panic!("{:?}", after.permissions));
-    assert_ne!(
+    assert_eq!(
         open.status,
-        PermissionStatus::Granted,
-        "never granted by an update"
+        PermissionStatus::NotGranted,
+        "never granted by an update, and not reported as revoked"
     );
     let entry = bundled(&agent).await;
     assert_eq!(entry.status, BundledStatus::Enabled, "{entry:?}");

@@ -1134,7 +1134,8 @@ impl PluginManager {
     /// application's bundle** when the staged version declares exactly the
     /// permissions of the active one (keys, scopes and optional ones,
     /// declared against declared, not against what is granted), or the
-    /// same but for **widened scopes** ([`widenings`]): sub-grants of a
+    /// same but for **widened scopes** ([`crate::grants::widenings`]):
+    /// sub-grants of a
     /// declared permission the user granted (`resources` gaining `open`).
     /// Nothing is granted: the stored grants carry over, intersected with
     /// what the new version declares, a permission still waiting for the
@@ -1158,7 +1159,9 @@ impl PluginManager {
         let (Some(active), Some(staged)) = (plugin.active(), plugin.staged()) else {
             return Ok(None);
         };
-        if widenings(&active.grants(), &staged.grants(), &self.store.grants(id)?).is_none() {
+        if crate::grants::widenings(&active.grants(), &staged.grants(), &self.store.grants(id)?)
+            .is_none()
+        {
             return Ok(None);
         }
         let staged = staged.clone();
@@ -1181,7 +1184,7 @@ impl PluginManager {
                 (Some(active), Some(s))
                     if plugin.source == InstallSource::Bundled && s.version == staged.version =>
                 {
-                    widenings(&active.grants(), &staged.grants(), &stored)
+                    crate::grants::widenings(&active.grants(), &staged.grants(), &stored)
                 }
                 _ => None,
             };
@@ -2232,56 +2235,8 @@ fn activate(
     switch_versions(tx, ctx, id, prior, version)
 }
 
-/// [`activate`] for a bundled update that declares exactly what the
-/// active version declares ([`PluginManager::apply_bundled_update_unchanged`]):
-/// no consent, so nothing is granted; covered, narrowed and removed keys
-/// are written as for any update, and a permission that is not granted
-/// stays so (the plugin keeps waiting for the user's consent).
-/// The widened scopes of a bundled update, when they are its only change:
-/// every permission the staged version declares is declared by the active
-/// one with the same scope, or is a sub-grant ([`widened_from`]) of a
-/// permission the active version declares **and the user granted**, not
-/// declared before and with no stored row of its own; the active version's
-/// permissions are all still declared, and the optional ones are the same.
-/// `None` for any other change (a new kind, a new required permission, a
-/// changed scope, a removal): that update stays staged for the user.
-///
-/// [`widened_from`]: crate::grants::widened_from
-fn widenings(
-    active: &GrantSet,
-    staged: &GrantSet,
-    stored: &[StoredGrant],
-) -> Option<Vec<GrantKey>> {
-    let granted = |key: &GrantKey| {
-        stored
-            .iter()
-            .any(|row| row.key == *key && row.status == GrantStatus::Granted)
-    };
-    if active.keys().any(|key| !staged.contains(key))
-        || active.optional().collect::<BTreeSet<_>>() != staged.optional().collect::<BTreeSet<_>>()
-    {
-        return None;
-    }
-    let mut widened = Vec::new();
-    for (key, scope) in staged.iter() {
-        if active.get(key) == Some(scope) {
-            continue;
-        }
-        let parent = crate::grants::widened_from(key)?;
-        if active.contains(key)
-            || !active.contains(&parent)
-            || !granted(&parent)
-            || stored.iter().any(|row| row.key == *key)
-        {
-            return None;
-        }
-        widened.push(key.clone());
-    }
-    Some(widened)
-}
-
 /// A not-granted row for each widened scope of a bundled update
-/// ([`widenings`]), marked [`crate::grants::WIDENING_PENDING`], and its audit
+/// ([`crate::grants::widenings`]), marked [`crate::grants::WIDENING_PENDING`], and its audit
 /// record: nothing is granted.
 fn record_pending_widenings(
     tx: &Connection,
@@ -2324,6 +2279,12 @@ fn record_pending_widenings(
     Ok(())
 }
 
+/// [`activate`] for a bundled update that declares exactly what the
+/// active version declares, or only widens a granted permission
+/// ([`PluginManager::apply_bundled_update_unchanged`]): no consent, so
+/// nothing is granted; covered, narrowed and removed keys are written as
+/// for any update, and a permission that is not granted stays so (the
+/// plugin keeps waiting for the user's consent).
 fn activate_without_consent(
     tx: &Connection,
     ctx: Ctx,

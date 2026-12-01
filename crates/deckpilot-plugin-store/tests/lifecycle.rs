@@ -1623,6 +1623,59 @@ fn a_bundled_update_widening_a_granted_permission_applies_without_granting_it() 
     assert_eq!(manager.check_consistency().unwrap(), vec![]);
 }
 
+/// After a widening follows the app, a later bundled update declaring the
+/// same permissions applies as before and keeps the pending row (still
+/// not granted). Granted and then revoked by the user, the widened scope
+/// does not stop the plugin either: it enables and runs without it.
+#[test]
+fn a_pending_widening_survives_a_later_update_and_a_revoke_does_not_block() {
+    let env = Env::new();
+    let mut manager = env.open();
+    let plugin = PluginId::parse("deckpilot.github-prs").unwrap();
+    enabled_with_resources(&mut manager, &plugin);
+    let open: GrantKey = "resources:open".parse().unwrap();
+    let widened = with_resources(&plugin, "1.1.0", true, false);
+    manager.update(&widened, &InstallSource::Bundled).unwrap();
+    manager
+        .apply_bundled_update_unchanged(&plugin)
+        .unwrap()
+        .unwrap();
+    let pending = grant_rows(&manager, &plugin);
+
+    let later = with_resources(&plugin, "1.2.0", true, false);
+    let outcome = manager.update(&later, &InstallSource::Bundled).unwrap();
+    if matches!(outcome, UpdateOutcome::AwaitingConsent { .. }) {
+        assert_eq!(
+            manager
+                .apply_bundled_update_unchanged(&plugin)
+                .unwrap()
+                .map(|v| v.to_string())
+                .as_deref(),
+            Some("1.2.0")
+        );
+    }
+    let record = manager.store().plugin(&plugin).unwrap().unwrap();
+    assert_eq!(record.active().unwrap().version.to_string(), "1.2.0");
+    assert_eq!(record.state, PluginState::Enabled);
+    assert_eq!(grant_rows(&manager, &plugin), pending, "still pending");
+
+    // Granted, then revoked by the user: it still enables.
+    manager
+        .grant(&plugin, &Consent::of([open.clone()], "user:test"))
+        .unwrap();
+    manager.revoke(&plugin, &open, "user:test").unwrap();
+    manager.disable(&plugin).unwrap();
+    manager.enable(&plugin).unwrap();
+    assert!(
+        manager
+            .store()
+            .grants(&plugin)
+            .unwrap()
+            .iter()
+            .any(|g| g.key == open && g.status == GrantStatus::Revoked)
+    );
+}
+
 /// Anything but a pure widening of a granted permission stays staged: a
 /// new kind of permission, and a widening of a permission the user did not
 /// grant.
