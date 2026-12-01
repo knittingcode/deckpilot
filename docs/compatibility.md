@@ -514,7 +514,8 @@ and the nearest older reasons
 (`Response::for_protocol`); no request changes, so an app of 18 works with
 an agent of 17 as before (without repository variables).
 
-Plugin API 1.13 (unreleased; neither 0.16.0 nor 0.17.0 provides it, [scripts-bridge.md](scripts-bridge.md)), the
+Plugin API 1.14 (unreleased; no release provides it, [scripts-bridge.md](scripts-bridge.md);
+defined at 1.13 until 1.13 became `repository.open`, below), the
 Scripts host bridge, part 1 of 4: the ABI and the host engine. The
 operations `script.*`, `project.repositories`, `fs.*`, `process.run`,
 `shell.run` and `shell.available` are compatible additions within ABI 1:
@@ -545,12 +546,12 @@ Part 3 adds the agent's executor for processes (`process.run`,
 the runner gains stdin and a stream cap per call, which `tool.run` does
 not use. No IPC protocol, schema, document or export change.
 
-Part 4, the manifest at plugin API 1.13: the validator knows the
+Part 4, the manifest at plugin API 1.14: the validator knows the
 `scripts` permission (`fs`, `process`, `shell`; high tier), the `script`
 parameter kind, the `javascript` language of a `code` parameter, the
 `scripts` view (a host view, with `hostViews`), and the runtime
 constructs `runtime.limits.continuousMs` (250 to 10,000 ms) and
-`runtime.hostCalls` (1 to 4,096). Each needs `^1.13`; all but the
+`runtime.hostCalls` (1 to 4,096). Each needs `^1.14`; all but the
 language are privileged (first-party bundled plugins only), and the
 permission and the runtime constructs are for `deckpilot.scripts` only,
 which cannot also declare `network`, `credentials` or `openUrl`. The
@@ -558,14 +559,14 @@ plugin store records the `scripts` grant and the agent passes it to the
 broker; the supervisor gives `deckpilot.scripts` its deadline and call
 budget (with the poll budget always beside it) and no other plugin a
 budget. Both schema copies change alike. The agent's `PLUGIN_API` stays
-1.11 (P8 moves it to 1.13), so a `^1.13` plugin is `incompatible` until
+1.11 (P8 moves it to 1.14), so a `^1.14` plugin is `incompatible` until
 then. A `script` parameter had no core kind at first; P7 part 4b added
 one (`ParameterKind::Script`, a script id stored as text,
 [scripts-bridge.md](scripts-bridge.md)), so the Scripts plugin's `run`
 action now converts to an action type (`javascript` code is the core's
 text `code` kind). No IPC protocol, database, document or
-export change. What raising `PLUGIN_API` to 1.13 still needs is listed in
-[scripts-bridge.md](scripts-bridge.md#raising-the-host-to-plugin-api-113-what-remains).
+export change. What raising `PLUGIN_API` to 1.14 still needs is listed in
+[scripts-bridge.md](scripts-bridge.md#raising-the-host-to-plugin-api-114-what-remains).
 
 The plugin store goes from schema 5 to 6 with the extraction's cut-over
 (`docs/marketplace/module-migration.md` §7 X13): an additive

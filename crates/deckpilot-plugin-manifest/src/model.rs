@@ -130,19 +130,19 @@ pub struct Runtime {
     /// The plugin ABI version the module implements (`deckpilot_v1`
     /// imports, `dp_*` exports). Only [`WASM_ABI_VERSION`] exists.
     pub abi: u64,
-    /// Plugin API 1.13, `deckpilot.scripts` only (a privileged construct):
+    /// Plugin API 1.14, `deckpilot.scripts` only (a privileged construct):
     /// the continuous-CPU deadline between two host calls that wait on
     /// the agent, in place of the default 250 ms.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limits: Option<RuntimeLimits>,
-    /// Plugin API 1.13, `deckpilot.scripts` only (a privileged construct):
+    /// Plugin API 1.14, `deckpilot.scripts` only (a privileged construct):
     /// host calls per invocation (`script.poll` counted apart), in place of
     /// the default 256.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_calls: Option<u32>,
 }
 
-/// `runtime.limits` (plugin API 1.13).
+/// `runtime.limits` (plugin API 1.14).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RuntimeLimits {
@@ -156,8 +156,8 @@ pub const MIN_CONTINUOUS_MS: u64 = 250;
 pub const MAX_CONTINUOUS_MS: u64 = 10_000;
 pub const MAX_RUNTIME_HOST_CALLS: u32 = 4_096;
 
-/// Plugin API 1.13: the Scripts plugin's kinds (`docs/scripts-bridge.md`).
-pub const SCRIPTS_API: ApiLevel = ApiLevel::new(1, 13);
+/// Plugin API 1.14: the Scripts plugin's kinds (`docs/scripts-bridge.md`).
+pub const SCRIPTS_API: ApiLevel = ApiLevel::new(1, 14);
 /// The only plugin that may declare the `scripts` permission, the
 /// `runtime.limits` and `runtime.hostCalls` constructs.
 pub const SCRIPTS_PLUGIN: &str = "deckpilot.scripts";
@@ -243,7 +243,7 @@ pub enum ProfileScope {
 /// execution or inspection, clipboard, raw device access, workflow
 /// triggering and custom UI are never grantable, so they have no variant:
 /// a manifest that names them does not parse. The one exception is the
-/// `scripts` ceiling of plugin API 1.13, for `deckpilot.scripts` only,
+/// `scripts` ceiling of plugin API 1.14, for `deckpilot.scripts` only,
 /// whose file and process operations each script's own grant decides.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
@@ -374,7 +374,7 @@ pub enum Permission {
     /// `contributes.statusItems` and `contributes.dashboardCards` the app
     /// draws from core data. Placement only, no data. Low tier.
     HostViews { justification: String },
-    /// Plugin API 1.13, `deckpilot.scripts` only: the Scripts host
+    /// Plugin API 1.14, `deckpilot.scripts` only: the Scripts host
     /// bridge's ceiling (`docs/scripts-bridge.md`). `fs` the file system
     /// operations, `process` `process.run`, `shell` `shell.run`; what one
     /// script may do is that script's own machine-local grant. High tier.
@@ -1039,7 +1039,7 @@ pub enum CodeLanguage {
     Text,
     Yaml,
     Markdown,
-    /// Plugin API 1.13: a script's source (the Scripts plugin's `check`).
+    /// Plugin API 1.14: a script's source (the Scripts plugin's `check`).
     Javascript,
 }
 
@@ -1101,7 +1101,7 @@ pub enum ParameterKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         no_secrets: Option<bool>,
     },
-    /// Plugin API 1.13, `deckpilot.scripts` only: a script of the active
+    /// Plugin API 1.14, `deckpilot.scripts` only: a script of the active
     /// profile, by id; the editor offers the profile's scripts.
     Script {},
     #[serde(rename_all = "camelCase")]
@@ -1635,7 +1635,7 @@ pub enum ViewKind {
     Workflows,
     /// The app's Projects screen (plugin API 1.9, `hostViews`, X8).
     Projects,
-    /// The app's Scripts page (plugin API 1.13, `hostViews`,
+    /// The app's Scripts page (plugin API 1.14, `hostViews`,
     /// `deckpilot.scripts` only).
     Scripts,
 }
@@ -1768,6 +1768,14 @@ impl VariableValueType {
 /// repository host sources (`host:project.repositories`,
 /// `host:project.repository`).
 pub const REPOSITORY_VARIABLES_API: ApiLevel = ApiLevel::new(1, 12);
+
+/// The plugin API level that introduced the capability operation
+/// `repository.open`, which opens a repository of a project in its IDE
+/// (`docs/marketplace/sdk/capabilities.md`). The manifest declares nothing
+/// new for it: it rides on the `resources` permission with `open`, and
+/// the agent passes it to the broker only for a manifest of `^1.13` or
+/// later, so an older manifest's `resources:open` never reaches it.
+pub const REPOSITORY_OPEN_API: ApiLevel = ApiLevel::new(1, 13);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

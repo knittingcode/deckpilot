@@ -1,4 +1,4 @@
-//! The capability operations of the Scripts host bridge (plugin API 1.13,
+//! The capability operations of the Scripts host bridge (plugin API 1.14,
 //! `docs/scripts-bridge.md`): the requests the `deckpilot.scripts` guest
 //! sends for a script it runs, and the values the agent answers with.
 //!

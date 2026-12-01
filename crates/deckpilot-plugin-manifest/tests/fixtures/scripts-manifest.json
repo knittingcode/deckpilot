@@ -18,7 +18,7 @@
   "license": "Apache-2.0 AND MIT",
   "keywords": ["scripts", "javascript", "automation"],
   "categories": ["productivity"],
-  "engines": { "deckpilot": ">=0.16.0 <1.0.0", "pluginApi": "^1.13", "sdk": "0.1.0" },
+  "engines": { "deckpilot": ">=0.16.0 <1.0.0", "pluginApi": "^1.14", "sdk": "0.1.0" },
   "runtime": { "kind": "wasm", "abi": 1, "limits": { "continuousMs": 2000 }, "hostCalls": 4096 },
   "entry": "src/lib.rs",
   "icons": { "128": "assets/icon-128.png" },

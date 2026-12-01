@@ -4,7 +4,7 @@
 //! [`CapabilityRequest`] does not parse. There is deliberately no general
 //! file system, process, clipboard or device-frame operation (design
 //! §5.2): the only file system and process operations are the Scripts
-//! bridge's ([`crate::scripts`], plugin API 1.13), which the broker answers
+//! bridge's ([`crate::scripts`], plugin API 1.14), which the broker answers
 //! for `deckpilot.scripts` alone, within a script's own grants.
 //! No request carries a plugin id; a `plugin` field anywhere is an unknown
 //! field and the request is rejected.
@@ -162,8 +162,17 @@ pub enum CapabilityRequest {
     /// X9). Every publisher.
     #[serde(rename = "profile.read")]
     ProfileRead(NoArgs),
+    /// Opens a repository of a project in its IDE
+    /// ([`RepositoryOpen`](crate::privileged::RepositoryOpen),
+    /// [`RepositoryOpened`](crate::privileged::RepositoryOpened); plugin
+    /// API 1.13). Needs `resources:open`, a manifest of `^1.13` or later
+    /// and a run the user started. First-party bundled plugins only.
+    /// Added compatibly within ABI 1: an older host or agent refuses the
+    /// unknown op.
+    #[serde(rename = "repository.open")]
+    RepositoryOpen(crate::privileged::RepositoryOpen),
 
-    // --- The Scripts host bridge (plugin API 1.13, `crate::scripts`):
+    // --- The Scripts host bridge (plugin API 1.14, `crate::scripts`):
     // `deckpilot.scripts` only, decided by the broker against its
     // `scripts` permission and by the agent against the script's own
     // grants at every call. ---
@@ -845,6 +854,7 @@ impl CapabilityRequest {
             Self::ProjectSelect(_) => "project.select",
             Self::ProjectCycle(_) => "project.cycle",
             Self::ProfileRead(_) => "profile.read",
+            Self::RepositoryOpen(_) => "repository.open",
             Self::ScriptLoad(_) => "script.load",
             Self::ScriptPoll(_) => "script.poll",
             Self::ScriptLog(_) => "script.log",
@@ -958,6 +968,7 @@ impl CapabilityRequest {
             | Self::CallControl(_) => {}
             Self::ResourceResolve(r) => r.validate()?,
             Self::ResourceOpen(o) => o.validate()?,
+            Self::RepositoryOpen(o) => o.validate()?,
             Self::ToolRun(t) => t.validate()?,
             Self::OpenUrlParam(o) => o.validate()?,
             Self::ProjectSelect(p) => p.validate()?,
@@ -1074,7 +1085,7 @@ pub struct CallError {
     pub kind: Option<NetworkErrorKind>,
     /// The script-level detail of a refused or failed Scripts bridge
     /// operation ([`ScriptFault`](crate::scripts::ScriptFault), plugin API
-    /// 1.13; compatible addition within ABI 1). Only replies to the
+    /// 1.14; compatible addition within ABI 1). Only replies to the
     /// bridge's own operations carry it
     /// ([`carries_script_detail`](crate::scripts::carries_script_detail)):
     /// the host removes it from every other reply ([`CallResult::for_op`]),

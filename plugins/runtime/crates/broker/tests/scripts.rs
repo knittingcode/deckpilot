@@ -1,4 +1,4 @@
-//! The Scripts bridge (plugin API 1.13): only `deckpilot.scripts`, only
+//! The Scripts bridge (plugin API 1.14): only `deckpilot.scripts`, only
 //! with the `scripts` permission, only within its `fs`, `process` and
 //! `shell` sub-ceilings, revoked at once, on a rate of its own.
 

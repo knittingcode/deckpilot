@@ -989,6 +989,29 @@ pub fn approved_with(
     (ApprovedPermissions(out), skipped)
 }
 
+/// Plugin API 1.13: `repository.open` rides on `resources:open`, and only
+/// for a plugin whose active manifest needs `^1.13` or later
+/// ([`deckpilot_plugin_manifest::REPOSITORY_OPEN_API`]): a plugin of an
+/// older manifest that holds `resources:open` keeps exactly what it was
+/// granted. No new grant and nothing implicit: without `resources:open`
+/// nothing changes.
+pub fn admit_repository_open(
+    approved: &mut ApprovedPermissions,
+    required: deckpilot_plugin_manifest::ApiLevel,
+) {
+    if required < deckpilot_plugin_manifest::REPOSITORY_OPEN_API {
+        return;
+    }
+    for permission in &mut approved.0 {
+        if let ApprovedPermission::Resources {
+            open, repositories, ..
+        } = permission
+        {
+            *repositories = *open;
+        }
+    }
+}
+
 /// The broker records of plugin API 1.9's kinds (first-party bundled
 /// plugins only, which the manifest rules and the store guarantee) and of
 /// the `profile` read: one per tool with its sub-grants, one for the
@@ -1014,12 +1037,15 @@ fn privileged(effective: &[(GrantKey, GrantScope)]) -> Vec<ApprovedPermission> {
         out.push(ApprovedPermission::Resources {
             paths: has(&GrantScope::ResourcePaths),
             open: has(&GrantScope::ResourceOpen),
+            // Plugin API 1.13: set by `admit_repository_open` for a
+            // manifest that needs it.
+            repositories: false,
         });
     }
     if has(&GrantScope::OpenUrlFromParams) {
         out.push(ApprovedPermission::OpenUrlFromParams {});
     }
-    // Plugin API 1.13: the Scripts bridge's ceiling.
+    // Plugin API 1.14: the Scripts bridge's ceiling.
     for (_, scope) in effective {
         if let GrantScope::Scripts { fs, process, shell } = scope {
             out.push(ApprovedPermission::Scripts {
@@ -1484,6 +1510,7 @@ mod tests {
                 ApprovedPermission::Resources {
                     paths: false,
                     open: true,
+                    repositories: false,
                 },
                 ApprovedPermission::OpenUrlFromParams {},
                 ApprovedPermission::ProjectContext { select: false },

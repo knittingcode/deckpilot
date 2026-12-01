@@ -298,7 +298,7 @@ same rules as for the app apply, plus those of `system.run-command`:
   executable allow-list in the manifest on top of the user's, consent on
   first use and the same audit log, and Scripts that need interactive
   input would run in a session. It needs a plugin API level of its own and
-  is not part of plugin API 1.13.
+  is not part of the Scripts bridge (plugin API 1.14).
 - An update waits for running workflows but not yet for running terminal
   sessions: an update or a restart of the agent ends them.
 - On Windows `portable-pty` first loads a side-loaded `conpty.dll` by

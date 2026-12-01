@@ -1,7 +1,7 @@
-//! Plugin API 1.13: the Scripts plugin's kinds (`docs/scripts-bridge.md`).
+//! Plugin API 1.14: the Scripts plugin's kinds (`docs/scripts-bridge.md`).
 //! The `scripts` permission, the `script` parameter kind, the `javascript`
 //! language, the `scripts` view, and the runtime constructs
-//! `runtime.limits` and `runtime.hostCalls`: each at `^1.13`; all but the
+//! `runtime.limits` and `runtime.hostCalls`: each at `^1.14`; all but the
 //! language privileged; the permission and the runtime constructs for
 //! `deckpilot.scripts` only.
 
@@ -39,7 +39,7 @@ fn parse(value: &Value) -> Manifest {
 
 #[test]
 fn the_scripts_plugin_s_manifest_validates_as_bundled() {
-    assert_eq!(SCRIPTS_API.to_string(), "1.13");
+    assert_eq!(SCRIPTS_API.to_string(), "1.14");
     let value = scripts();
     assert!(schema_ok(&value));
     let manifest = parse(&value);
@@ -77,9 +77,10 @@ fn the_scripts_plugin_s_manifest_validates_as_bundled() {
 }
 
 #[test]
-fn every_kind_needs_plugin_api_1_13() {
+fn every_kind_needs_plugin_api_1_14() {
     let mut value = scripts();
-    value["engines"]["pluginApi"] = json!("^1.12");
+    // Plugin API 1.13 is repository.open (Projects); Scripts stays at 1.14.
+    value["engines"]["pluginApi"] = json!("^1.13");
     let errors = parse(&value).validate_bundled().unwrap_err();
     for path in [
         "permissions[0]",
@@ -91,7 +92,7 @@ fn every_kind_needs_plugin_api_1_13() {
     ] {
         assert!(errors.has(path, IssueCode::Conflict), "{path}: {errors}");
     }
-    assert!(errors.to_string().contains("^1.13"), "{errors}");
+    assert!(errors.to_string().contains("^1.14"), "{errors}");
 }
 
 #[test]
@@ -195,7 +196,7 @@ fn a_manifest_without_them_validates_as_before() {
 }
 
 #[test]
-fn a_javascript_setting_needs_plugin_api_1_13() {
+fn a_javascript_setting_needs_plugin_api_1_14() {
     let mut example: Value =
         serde_json::from_str(include_str!("fixtures/example-manifest.json")).unwrap();
     example["contributes"]["settings"]["fields"]
@@ -207,5 +208,5 @@ fn a_javascript_setting_needs_plugin_api_1_13() {
                      "portability": "portable"}),
         );
     let errors = parse(&example).validate().unwrap_err();
-    assert!(errors.to_string().contains("^1.13"), "{errors}");
+    assert!(errors.to_string().contains("^1.14"), "{errors}");
 }

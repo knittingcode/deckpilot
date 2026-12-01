@@ -261,7 +261,7 @@ pub(crate) enum Command {
         /// Whether the lane still waits, and until when.
         pending: plugin_calls::Pending,
     },
-    /// A script run's question to the script store (plugin API 1.13),
+    /// A script run's question to the script store (plugin API 1.14),
     /// from its lane thread.
     #[cfg(feature = "plugins")]
     PluginScript {

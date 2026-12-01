@@ -1160,7 +1160,7 @@ pub(crate) fn execute(
 }
 
 /// [`execute`] with `stdin` written to the program and standard error kept
-/// up to `max_stderr` bytes (the Scripts bridge, plugin API 1.13).
+/// up to `max_stderr` bytes (the Scripts bridge, plugin API 1.14).
 pub(crate) fn execute_with(
     plan: &Plan,
     deadline: Option<Instant>,

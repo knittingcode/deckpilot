@@ -127,6 +127,13 @@ pub enum ApprovedPermission {
         paths: bool,
         #[serde(default)]
         open: bool,
+        /// Plugin API 1.13: with `open`, `repository.open` too. The agent
+        /// sets it only for a plugin whose active manifest needs `^1.13`
+        /// or later, so the `resources:open` grant of an older manifest
+        /// never reaches it. Not a grant of its own: nothing is consented
+        /// to beyond `resources:open`.
+        #[serde(default)]
+        repositories: bool,
     },
     /// Plugin API 1.9 (X5): `url.openParam`.
     OpenUrlFromParams {},
@@ -166,7 +173,7 @@ pub enum ApprovedPermission {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         header_name: Option<String>,
     },
-    /// Plugin API 1.13: the Scripts host bridge (`deckpilot.scripts`
+    /// Plugin API 1.14: the Scripts host bridge (`deckpilot.scripts`
     /// only, `docs/scripts-bridge.md`). It is the **ceiling**: `fs`,
     /// `process` and `shell` say which of the bridge's operations the
     /// plugin may relay at all; what one script may do is the agent's to
@@ -193,7 +200,7 @@ pub enum ApprovedPermission {
     },
 }
 
-/// The `scripts` ceiling (plugin API 1.13).
+/// The `scripts` ceiling (plugin API 1.14).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ScriptsGrant {
     /// The `fs.*` operations.
@@ -230,6 +237,9 @@ pub struct ResourceGrant {
     pub paths: bool,
     /// `resources:open`.
     pub open: bool,
+    /// `repository.open` (plugin API 1.13): `resources:open` of a
+    /// manifest of `^1.13` or later.
+    pub repositories: bool,
 }
 
 /// Storage every plugin has without a `storage` grant (design §5.2).
@@ -308,7 +318,7 @@ pub struct Grants {
     pub(crate) project_context: Option<bool>,
     /// `profile.read` scopes.
     pub(crate) profile: BTreeSet<ProfileScope>,
-    /// Plugin API 1.13: the Scripts bridge's ceiling.
+    /// Plugin API 1.14: the Scripts bridge's ceiling.
     pub(crate) scripts: Option<ScriptsGrant>,
     /// Plugin API 1.16: `call.state`; `Some(true)` with `call.control`.
     pub(crate) calls: Option<bool>,
@@ -524,10 +534,16 @@ impl Grants {
                         return Err(GrantError::Duplicate);
                     }
                 }
-                ApprovedPermission::Resources { paths, open } => {
+                ApprovedPermission::Resources {
+                    paths,
+                    open,
+                    repositories,
+                } => {
                     let grant = ResourceGrant {
                         paths: *paths,
                         open: *open,
+                        // Never without `open`.
+                        repositories: *open && *repositories,
                     };
                     if g.resources.replace(grant).is_some() {
                         return Err(GrantError::Duplicate);
