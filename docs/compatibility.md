@@ -435,6 +435,23 @@ versions do not read. No
 schema, document or export change: sessions live in the agent's memory
 only.
 
+IPC protocol 26: decision workflows (capability `decisionWorkflows`,
+`crates/deckpilot-ipc/src/workflows.rs`): `listWorkflowRevisions`,
+`getWorkflowRevision`, `saveWorkflowDraft`, `publishWorkflowDraft`,
+`discardWorkflowDraft`, `restoreWorkflowRevision`, `setWorkflowEnabled`,
+`startWorkflowTest`, `rewindInteraction` and `getRunTranscript` (desktop
+clients only), the interactions of decision nodes (dynamic choices,
+consent to run a program, failures, interrupted steps, events to wait for,
+date and time answers), the trigger `test`, and a run summary's
+`revision`, `businessState` and `test`. A client of protocol 25 or older
+never sends the requests (refused locally, and by the agent from such a
+connection), receives a paused run without the interactions it cannot
+show, flagged `unsupported` so that it can still cancel it, sees the
+trigger `test` as `other`, and gets no revision, business state or test
+flag (`Response::for_protocol`). An app of 26 with an agent of 25 offers
+none of these. Tested by `protocol_25_client_sees_v24_v25_interactions_only`
+and `the_requests_and_the_capability_are_protocol_26`.
+
 IPC protocol 25: project variables (`docs/variables.md` §2.9). Catalogs
 list `projects.current.<key>`; a value or type may be `argv`; a reference
 may be missing with `requiredWithoutValue` or `invalidValue`. A client of

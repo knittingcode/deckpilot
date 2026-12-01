@@ -304,6 +304,10 @@ impl Agent {
                 .is_some_and(|w| definition_version(w) != run.definition_version),
             workflow_deleted: current.is_none(),
             interactions,
+            revision: record.and_then(|r| r.summary.revision),
+            business_state: record.and_then(|r| r.summary.business_state.clone()),
+            test: record.is_some_and(|r| r.summary.test),
+            unsupported: false,
         }
     }
 

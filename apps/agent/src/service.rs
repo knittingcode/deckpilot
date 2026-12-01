@@ -1809,6 +1809,19 @@ impl Agent {
                     .set_checklist_item(execution, &node, &item, checked)?
                     .map(Box::new),
             }),
+            Request::ListWorkflowRevisions { .. }
+            | Request::GetWorkflowRevision { .. }
+            | Request::SaveWorkflowDraft { .. }
+            | Request::PublishWorkflowDraft { .. }
+            | Request::DiscardWorkflowDraft { .. }
+            | Request::RestoreWorkflowRevision { .. }
+            | Request::SetWorkflowEnabled { .. }
+            | Request::StartWorkflowTest { .. }
+            | Request::RewindInteraction { .. }
+            | Request::GetRunTranscript { .. } => Err(IpcError::new(
+                ErrorCode::Unsupported,
+                "decision workflows are not available in this agent yet",
+            )),
             Request::RefreshDevices => {
                 self.refresh_devices();
                 Ok(Response::Ok)

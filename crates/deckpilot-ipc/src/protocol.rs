@@ -259,7 +259,19 @@ use crate::{connections, plugins};
 /// no longer fits (`invalidValue`). A client of protocol 24 or older
 /// receives `argv` as `json` (a value as its JSON array) and both reasons
 /// as `noValue` ([`Response::for_protocol`]); no request changes.
-pub const PROTOCOL_VERSION: u32 = deckpilot_core::variables::PROJECT_VARIABLES_PROTOCOL;
+///
+/// Version 26: decision workflows (capability `decisionWorkflows`,
+/// [`crate::workflows`]): workflow revisions and drafts, enabling a
+/// workflow, test runs, going back in a paused run and its transcript
+/// (desktop clients only), the interactions of decision nodes (dynamic
+/// choices, consent to run a program, failures, interrupted steps, events
+/// to wait for, date and time answers) and the trigger `test`. A client of
+/// protocol 25 or older never sends the requests (refused locally, and by
+/// the agent from such a connection), receives a paused run without the
+/// interactions it cannot show (`unsupported`, still cancellable), sees
+/// the trigger `test` as `other`, and gets no revision, business state or
+/// test flag in run summaries ([`Response::for_protocol`]).
+pub const PROTOCOL_VERSION: u32 = crate::workflows::WORKFLOW_DECISIONS_PROTOCOL;
 
 /// The protocol of Calls ([`Capability::Calls`]).
 pub const CALLS_PROTOCOL: u32 = 19;
@@ -492,10 +504,11 @@ pub enum Capability {
     /// tasks. Protocol
     /// [`crate::interactions::INTERACTIVE_WORKFLOWS_PROTOCOL`].
     InteractiveWorkflows,
+    DecisionWorkflows,
 }
 
 impl Capability {
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 26] = [
         Self::Workflows,
         Self::PrepareForUpdate,
         Self::ModuleNamespaces,
@@ -521,6 +534,7 @@ impl Capability {
         Self::TrayStatus,
         Self::Terminal,
         Self::InteractiveWorkflows,
+        Self::DecisionWorkflows,
     ];
 
     /// The protocol that introduced the capability.
@@ -549,6 +563,7 @@ impl Capability {
             Self::TrayStatus => TRAY_STATUS_PROTOCOL,
             Self::Terminal => TERMINAL_PROTOCOL,
             Self::InteractiveWorkflows => crate::interactions::INTERACTIVE_WORKFLOWS_PROTOCOL,
+            Self::DecisionWorkflows => crate::workflows::WORKFLOW_DECISIONS_PROTOCOL,
         }
     }
 
@@ -661,6 +676,62 @@ pub enum Request {
         node: deckpilot_core::graph::NodeId,
         item: String,
         checked: bool,
+    },
+    /// The revisions of a workflow of the active profile, newest first,
+    /// its draft included. Since protocol 26.
+    ListWorkflowRevisions {
+        workflow: WorkflowId,
+    },
+    /// One revision (or the draft) with its definition. Since protocol 26.
+    GetWorkflowRevision {
+        workflow: WorkflowId,
+        revision: u32,
+    },
+    /// Keeps `workflow` as the workflow's draft (replacing an earlier
+    /// draft); nothing runs it but a test run. Since protocol 26.
+    SaveWorkflowDraft {
+        workflow: Box<deckpilot_core::Workflow>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
+    /// Publishes the workflow's draft as its next revision. Since protocol
+    /// 26.
+    PublishWorkflowDraft {
+        workflow: WorkflowId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
+    /// Drops the workflow's draft. Since protocol 26.
+    DiscardWorkflowDraft {
+        workflow: WorkflowId,
+    },
+    /// Publishes a copy of revision `revision` as the next revision (the
+    /// history is never rewritten). Since protocol 26.
+    RestoreWorkflowRevision {
+        workflow: WorkflowId,
+        revision: u32,
+    },
+    /// Enables or disables a workflow: a disabled one keeps its keys and
+    /// triggers, and nothing starts it. Since protocol 26.
+    SetWorkflowEnabled {
+        workflow: WorkflowId,
+        enabled: bool,
+    },
+    /// Starts a test run (mocked side effects); answered like
+    /// `startWorkflow`. Since protocol 26.
+    StartWorkflowTest {
+        test: Box<crate::workflows::WorkflowTest>,
+    },
+    /// Takes a paused run back to an earlier question at `to_node`, when
+    /// nothing after it opened or changed anything. Since protocol 26.
+    RewindInteraction {
+        execution: ExecutionId,
+        to_node: deckpilot_core::graph::NodeId,
+    },
+    /// What a run asked and the answers given (sensitive ones masked).
+    /// Since protocol 26.
+    GetRunTranscript {
+        execution: ExecutionId,
     },
     /// Deletes the recorded (finished) executions of the active profile, or
     /// of one of its workflows. Since protocol 5.
@@ -1727,6 +1798,20 @@ pub enum Response {
     PendingRun {
         run: Option<Box<crate::interactions::PendingRun>>,
     },
+    /// Answer to `listWorkflowRevisions` and to the requests that change
+    /// revisions. Since protocol 26.
+    WorkflowRevisions {
+        revisions: Vec<crate::workflows::WorkflowRevisionInfo>,
+    },
+    /// Answer to `getWorkflowRevision`. Since protocol 26.
+    WorkflowRevision {
+        info: crate::workflows::WorkflowRevisionInfo,
+        workflow: Box<deckpilot_core::Workflow>,
+    },
+    /// Answer to `getRunTranscript`. Since protocol 26.
+    RunTranscript {
+        entries: Vec<crate::workflows::TranscriptEntry>,
+    },
     /// Answer to `getDatabaseKey`. Since protocol 4.
     DatabaseKey {
         key: KeyMaterial,
@@ -1979,6 +2064,9 @@ impl Response {
     /// variable registry (before protocol 9).
     #[must_use]
     pub fn for_protocol(mut self, protocol: u32) -> Self {
+        if protocol < crate::workflows::WORKFLOW_DECISIONS_PROTOCOL {
+            self = self.without_decisions();
+        }
         if protocol < crate::interactions::INTERACTIVE_WORKFLOWS_PROTOCOL {
             match &mut self {
                 Self::ExecutionStarted { execution } => {
@@ -2040,6 +2128,34 @@ impl Response {
                 .steps
                 .iter_mut()
                 .for_each(|step| strip(&mut step.result)),
+            _ => {}
+        }
+        self
+    }
+
+    /// The response as a client before protocol 26 knows it: paused runs
+    /// without the interactions it cannot show (`unsupported`), the
+    /// trigger `test` as `other`, and no revision, business state or test
+    /// flag in run summaries.
+    fn without_decisions(mut self) -> Self {
+        fn summary(summary: &mut ExecutionSummary) {
+            summary.revision = None;
+            summary.business_state = None;
+            summary.test = false;
+            if summary.trigger == deckpilot_core::ExecutionTrigger::Test {
+                summary.trigger = deckpilot_core::ExecutionTrigger::Other;
+            }
+        }
+        match &mut self {
+            Self::PendingInteractions { runs } => {
+                for run in runs {
+                    run.without_decisions();
+                }
+            }
+            Self::PendingRun { run: Some(run) } => run.without_decisions(),
+            Self::ExecutionStarted { execution } => summary(execution),
+            Self::Executions { executions } => executions.iter_mut().for_each(summary),
+            Self::Execution { execution } => summary(&mut execution.summary),
             _ => {}
         }
         self
@@ -2422,6 +2538,16 @@ impl Request {
             Self::ListPendingInteractions
             | Self::AnswerInteraction { .. }
             | Self::SetChecklistItem { .. } => crate::interactions::INTERACTIVE_WORKFLOWS_PROTOCOL,
+            Self::ListWorkflowRevisions { .. }
+            | Self::GetWorkflowRevision { .. }
+            | Self::SaveWorkflowDraft { .. }
+            | Self::PublishWorkflowDraft { .. }
+            | Self::DiscardWorkflowDraft { .. }
+            | Self::RestoreWorkflowRevision { .. }
+            | Self::SetWorkflowEnabled { .. }
+            | Self::StartWorkflowTest { .. }
+            | Self::RewindInteraction { .. }
+            | Self::GetRunTranscript { .. } => crate::workflows::WORKFLOW_DECISIONS_PROTOCOL,
             Self::RunWorkflow { .. } | Self::PrepareForUpdate => 2,
             Self::GetStatus
             | Self::ListDevices
@@ -3734,7 +3860,7 @@ mod tests {
             serde_json::to_value(Capability::VariableRegistry).unwrap(),
             "variableRegistry"
         );
-        assert_eq!(PROTOCOL_VERSION, 25);
+        assert_eq!(PROTOCOL_VERSION, 26);
         let projects = deckpilot_core::ModuleId::new("projects").unwrap();
         let legacy = CatalogEntry {
             reference: VariableRef::System(SystemVariable::ProjectCurrentKey),
