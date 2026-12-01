@@ -86,6 +86,45 @@ pub fn program(value: &str) -> Result<PathBuf, Failure> {
     })
 }
 
+/// A command line as a list (`argv`, one item per line): item 0 is the
+/// program, by the rule of [`program`], the rest its arguments, each passed
+/// as it is. At most [`MAX_ARGUMENTS`] items, each as [`arguments`] checks
+/// it; empty lines are skipped. Nothing goes through a shell.
+pub fn command(text: Option<&str>) -> Result<(String, PathBuf, Vec<String>), Failure> {
+    let mut items = arguments(text)?;
+    if items.is_empty() {
+        return Err(fail(
+            codes::INVALID_ARGUMENTS,
+            "the command is empty: its first item is the program",
+        ));
+    }
+    let named = items.remove(0);
+    let path = program(&named)?;
+    Ok((named.trim().to_owned(), path, items))
+}
+
+/// Whether the program `named` (as written) and found at `path` is a shell
+/// or a program that runs any other program it is given (an interpreter,
+/// `env`, `xargs`…; `deckpilot_core::script_grants::command_class`), by the
+/// name written, the path found or the file it is: values put into its
+/// arguments can make it run anything.
+pub fn runs_what_it_is_given(named: &str, path: &Path) -> bool {
+    use deckpilot_core::script_grants::{CommandClass, command_class};
+    let file = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    [
+        named.to_owned(),
+        path.to_string_lossy().into_owned(),
+        file.to_string_lossy().into_owned(),
+    ]
+    .iter()
+    .any(|name| {
+        matches!(
+            command_class(name),
+            CommandClass::Shell | CommandClass::RunsAnyProgram
+        )
+    })
+}
+
 fn find_on_path(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     let extensions: Vec<String> = if cfg!(windows) && Path::new(name).extension().is_none() {
@@ -140,5 +179,45 @@ mod tests {
         assert!(program("ls -la").is_err());
         let found = if cfg!(windows) { "cmd" } else { "sh" };
         assert!(program(found).unwrap().is_absolute());
+    }
+
+    #[test]
+    fn a_command_is_its_program_then_its_arguments() {
+        let found = if cfg!(windows) { "cmd" } else { "sh" };
+        let (named, path, args) =
+            command(Some(&format!("{found}\n--flag\n\nvalue with spaces"))).unwrap();
+        assert_eq!(named, found);
+        assert!(path.is_absolute());
+        assert_eq!(args, ["--flag", "value with spaces"]);
+        for bad in [None, Some(""), Some("\n\n")] {
+            assert_eq!(
+                command(bad).unwrap_err().code.as_deref(),
+                Some(codes::INVALID_ARGUMENTS),
+                "{bad:?}"
+            );
+        }
+        assert_eq!(
+            command(Some("bin/tool\nx")).unwrap_err().code.as_deref(),
+            Some(codes::INVALID_PATH)
+        );
+        let many = format!("{found}\n{}", "a\n".repeat(MAX_ARGUMENTS));
+        assert!(command(Some(&many)).is_err());
+    }
+
+    #[test]
+    fn shells_and_programs_that_run_others_are_told_apart() {
+        let path = |p: &str| std::path::PathBuf::from(p);
+        assert!(runs_what_it_is_given("sh", &path("/bin/sh")));
+        assert!(runs_what_it_is_given("bash", &path("/usr/local/bin/bash")));
+        assert!(runs_what_it_is_given("python3", &path("/usr/bin/python3")));
+        assert!(runs_what_it_is_given("env", &path("/usr/bin/env")));
+        assert!(runs_what_it_is_given(
+            "x",
+            &path(r"C:\\Windows\\System32\\cmd.exe")
+        ));
+        assert!(!runs_what_it_is_given(
+            "bonprix",
+            &path("/opt/bonprix/bin/bonprix")
+        ));
     }
 }

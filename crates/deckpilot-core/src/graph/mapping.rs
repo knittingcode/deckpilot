@@ -260,6 +260,40 @@ pub(crate) fn variable_line_break(mapping: &Mapping, sources: &Sources<'_>) -> O
     })
 }
 
+/// The first node output `mapping` puts into a value, whole or inside a
+/// template, that contains a line break or NUL: such a value must not
+/// become several items of a one-per-line parameter of an action that
+/// starts a program (`terminal.run`'s `command` and `arguments`, the
+/// system's command arguments), where each item is an argument. Values the
+/// user wrote into the template keep their lines.
+pub(crate) fn output_line_break(mapping: &Mapping, sources: &Sources<'_>) -> Option<String> {
+    let broken = |reference: &Reference| {
+        lookup(sources.outputs, reference)
+            .is_some_and(|text| crate::resolution::has_line_break(text))
+    };
+    match mapping {
+        Mapping::Output { reference, .. }
+        | Mapping::Variable {
+            reference: VariableRef::Step(reference),
+            ..
+        } => broken(reference).then(|| reference.to_string()),
+        Mapping::Template { template } => {
+            parse_expression(template)
+                .ok()?
+                .into_iter()
+                .find_map(|part| match part {
+                    ExpressionPart::Reference(VariableRef::Step(reference))
+                        if broken(&reference) =>
+                    {
+                        Some(reference.to_string())
+                    }
+                    _ => None,
+                })
+        }
+        Mapping::Variable { .. } => None,
+    }
+}
+
 fn variable(reference: &VariableRef, sources: &Sources<'_>) -> Resolution {
     match sources.variables {
         Some(resolver) => resolver.resolve(reference, sources.context),

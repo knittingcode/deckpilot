@@ -69,8 +69,8 @@ use super::interactive::{
     SNAPSHOT_VERSION,
 };
 use super::mapping::{
-    MappingError, Outputs, Resolved, Sources, convert, lookup, resolve_text, resolve_value,
-    variable_line_break,
+    MappingError, Outputs, Resolved, Sources, convert, lookup, output_line_break, resolve_text,
+    resolve_value, variable_line_break,
 };
 use super::{Mapping, NodeId, NodeKind, OnError, Port, Predicate, WorkflowGraph};
 use crate::resolution::Redactor;
@@ -1741,6 +1741,16 @@ impl Executor<'_> {
                 })
             };
             if one_per_line && let Some(reference) = variable_line_break(mapping, sources) {
+                return Err(line_break(reference));
+            }
+            // Where each item is an argument of a program the action starts,
+            // a node output's line break would add arguments nobody wrote
+            // (a plugin's, a web request's or a program's output): refused
+            // too.
+            if one_per_line
+                && self.registry.starts_programs(&instance.action_type)
+                && let Some(reference) = output_line_break(mapping, sources)
+            {
                 return Err(line_break(reference));
             }
             let text = match resolved.0 {

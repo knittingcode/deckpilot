@@ -1371,6 +1371,7 @@ version = "0.18.0"
 dependencies = [
  "deckpilot-core",
  "deckpilot-module-system",
+ "tempfile",
 ]
 
 [[package]]
