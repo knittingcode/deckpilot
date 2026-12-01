@@ -55,6 +55,7 @@ import { failureDetail, failureMessage, toastFailure } from "@/lib/failure"
 import { useTitlebar } from "@/hooks/use-titlebar"
 import { useAppContext } from "@/lib/app-context"
 import type {
+  DetectedIdes,
   Project,
   ProfileView,
   RepositoryRemote,
@@ -67,8 +68,18 @@ import { StatusIcon } from "@/components/resource-status-icon"
 import { STATUS } from "@/lib/resource-status"
 
 import { ProjectSwitcher } from "./project-switcher"
-import { type RepositoryRow, repositoryRows, rowsValid } from "./repositories"
+import {
+  type IdeRow,
+  type RepositoryRow,
+  ideProblems,
+  ideRow,
+  ideSettings,
+  repositoryInput,
+  repositoryRows,
+  rowsValid,
+} from "./repositories"
 import { RepositoriesEditor } from "./repositories-editor"
+import { IdeFields } from "./repository-details"
 
 export function ProjectsPage() {
   const { t } = useTranslation()
@@ -576,9 +587,16 @@ function ProjectForm({
   const [key, setKey] = useState(project?.key ?? "")
   const [name, setName] = useState(project?.name ?? "")
   const [rows, setRows] = useState<ResourceRow[]>(initialRows)
+  const [initialIde] = useState<IdeRow>(() => ideRow(project?.defaultIde, false))
+  const [defaultIde, setDefaultIde] = useState<IdeRow>(initialIde)
+  // Where PhpStorm and VS Code are, asked once per form; without an answer
+  // the form says nothing about it.
+  const detection = useAsync<DetectedIdes | undefined>(() => api.detectIdes(), "ides")
+  const detected = detection.state.status === "ready" ? detection.state.data : undefined
   const dirty =
     key !== (project?.key ?? "") ||
     name !== (project?.name ?? "") ||
+    JSON.stringify(defaultIde) !== JSON.stringify(initialIde) ||
     JSON.stringify(rows) !== JSON.stringify(initialRows) ||
     JSON.stringify(repositories) !== JSON.stringify(initialRepositories) ||
     defaultRepository !== initialDefault
@@ -605,27 +623,24 @@ function ProjectForm({
     // Left out, a project whose only repository is the one its role stands
     // for keeps deriving it (from its name and role as saved now), and a
     // folder chosen for an existing repository is bound below without it.
+    const saved = (row: RepositoryRow) => initialRepositories.find((r) => r.id === row.id)
+    const inputs = repositories.map((r) => repositoryInput(r, saved(r)))
     const comparable = (list: RepositoryRow[]) =>
-      JSON.stringify(list.map((r) => [r.id, r.key, r.name, r.description, r.resource]))
+      JSON.stringify(list.map((r) => repositoryInput(r, r)))
     const withRepositories =
       comparable(repositories) !== comparable(initialRepositories) ||
+      inputs.some((r) => r.remoteUrl !== undefined) ||
       defaultRepository !== initialDefault
-    const input: ProjectInput = withRepositories
-      ? {
-          key,
-          name,
-          resources,
-          repositories: repositories.map((r) => ({
-            id: r.id,
-            key: r.key.trim(),
-            name: r.name.trim(),
-            ...(r.resource ? { resource: r.resource } : {}),
-            ...(r.description.trim() ? { description: r.description.trim() } : {}),
-          })),
-          defaultRepository,
-        }
-      : { key, name, resources }
-    const saved = project
+    const ide = ideSettings(defaultIde)
+    const input: ProjectInput = {
+      key,
+      name,
+      resources,
+      ...(withRepositories ? { repositories: inputs, defaultRepository } : {}),
+      // The system default is what no setting means.
+      ...(ide && ide.kind !== "system" ? { defaultIde: ide } : {}),
+    }
+    const stored = project
       ? await api.updateProject(profileId, project.id, input)
       : await api.createProject(profileId, input)
     // Folders chosen here are bound on this computer now, under the
@@ -634,7 +649,7 @@ function ProjectForm({
     for (const row of repositories) {
       if (!row.pendingPath) continue
       const resource =
-        saved.repositories?.find((r) => r.id === row.id)?.resource ?? row.resource ?? null
+        stored.repositories?.find((r) => r.id === row.id)?.resource ?? row.resource ?? null
       if (!resource) continue
       try {
         await api.setResourceBinding(resource, "directory", row.pendingPath)
@@ -667,7 +682,12 @@ function ProjectForm({
         />
       }
       submitLabel={t("workspace:projects.form.save")}
-      canSubmit={Boolean(key.trim()) && rowsValid(repositories)}
+      size="large"
+      canSubmit={
+        Boolean(key.trim()) &&
+        rowsValid(repositories) &&
+        Object.keys(ideProblems(defaultIde)).length === 0
+      }
       dirty={dirty}
       // A link was written already: the list shows it once the form closes.
       onClose={() => {
@@ -706,8 +726,31 @@ function ProjectForm({
           />
         </div>
       </div>
+      <section className="grid gap-1" aria-labelledby="project-ide-title">
+        <Label id="project-ide-title" asChild>
+          <h3>{t("workspace:projects.ide.projectTitle")}</h3>
+        </Label>
+        <p className="text-xs text-muted-foreground">
+          {t("workspace:projects.ide.projectDescription")}
+        </p>
+        <IdeFields
+          id="project-ide"
+          value={defaultIde}
+          onChange={setDefaultIde}
+          detected={detected}
+          inherit={null}
+        />
+      </section>
       <RepositoriesEditor
         rows={repositories}
+        detected={detected}
+        place={{
+          profileId,
+          projectId: project?.id ?? null,
+          projectKey: key,
+          projectIde: defaultIde.kind === "project" ? "system" : defaultIde.kind,
+          savedProjectIde: project?.defaultIde?.kind ?? "system",
+        }}
         onChange={setRepositories}
         defaultId={defaultRepository}
         onDefault={setDefaultRepository}

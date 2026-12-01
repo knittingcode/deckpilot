@@ -628,8 +628,22 @@ describe("repository helpers", () => {
   })
 
   it("checks keys, names and descriptions like the backend", () => {
+    const more = {
+      remoteUrl: "",
+      ide: { kind: "project" as const, executable: "", args: "" },
+      workingDirectory: "",
+      commands: [],
+    }
     const rows: RepositoryRow[] = [
-      { id: "a", key: "main", name: "A", description: "", resource: null, pendingPath: null },
+      {
+        id: "a",
+        key: "main",
+        name: "A",
+        description: "",
+        resource: null,
+        pendingPath: null,
+        ...more,
+      },
       {
         id: "b",
         key: "main",
@@ -637,6 +651,7 @@ describe("repository helpers", () => {
         description: "",
         resource: null,
         pendingPath: null,
+        ...more,
       },
       {
         id: "c",
@@ -645,6 +660,7 @@ describe("repository helpers", () => {
         description: "d".repeat(501),
         resource: null,
         pendingPath: null,
+        ...more,
       },
     ]
     expect(rowProblems(rows, 0)).toEqual({ key: "duplicate" })
