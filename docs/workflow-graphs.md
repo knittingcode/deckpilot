@@ -477,8 +477,9 @@ Workflows → a workflow opens in the graph editor (`apps/desktop/src/workflow-b
   while dragging, and dropping one says why. Existing connections can be
   dragged to another node (reconnect) under the same rules. Nodes move by
   dragging or with the arrow keys (selected nodes); each move is one undo
-  step. Undo and redo (⌘Z, ⇧⌘Z), copy and paste (⌘C, ⌘V, with new node
-  ids), delete (⌫), save (⌘S).
+  step. Undo and redo (⌘Z, ⇧⌘Z), copy, cut and paste (⌘C, ⌘X, ⌘V, with
+  new node ids), duplicate (⌘D), delete (⌫), save (⌘S); each is one undo
+  step, and in a text field these keys stay the field's.
 - **Arrange** lays the graph out in columns by distance from the start and
   orders each column to keep branches together and connections from
   crossing (Yes above No). It only runs when asked for and is undoable;

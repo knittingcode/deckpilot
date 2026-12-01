@@ -9,8 +9,12 @@
 // Off unless the build sets both VITE_DECKPILOT_PLUGINS=1 and
 // VITE_DECKPILOT_CONNECTIONS=1 (development and tests of the connections
 // UI); release builds set only the first. Read at call time, so tests can
-// stub it. Once an agent with plugin API 1.14 and Git Providers ship, this
-// becomes the plugins flag alone.
+// stub it.
+//
+// Removing the flag: once a released agent provides plugin API 1.14 and
+// bundles Git Providers, drop VITE_DECKPILOT_CONNECTIONS (here and in
+// src/vite-env.d.ts), make this the plugins flag alone, and update the
+// tests that stub it (availability.test.ts, repositories-editor.test.tsx).
 
 /** The connections UI is built into this app. */
 export function connectionsAvailable(): boolean {

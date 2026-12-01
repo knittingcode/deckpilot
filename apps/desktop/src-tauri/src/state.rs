@@ -372,7 +372,7 @@ impl AppState {
         };
         Err(CommandError::invalid_with(
             "pluginFeatureOff",
-            format!("the {name} plugin is off: turn it on in Settings › Plugins"),
+            format!("the {name} plugin is off: turn it on in Marketplace › Installed"),
             [("feature", name.to_owned().into())],
         ))
     }

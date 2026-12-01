@@ -248,6 +248,7 @@ impl Env {
             dir: Some(dir),
             pins,
             trust: Ok(()),
+            plugin_api: None,
         }
     }
 
@@ -1936,6 +1937,7 @@ fn bundle_of(env: &Env, plugin: &str, version: &str, files: &Files) -> Bundle {
         dir: Some(dir),
         pins,
         trust: Ok(()),
+        plugin_api: None,
     }
 }
 

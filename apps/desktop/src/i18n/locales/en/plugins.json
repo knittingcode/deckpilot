@@ -493,6 +493,14 @@
       "resultWithToken": "The connection has the old plugin's token. Test it to check that it works.",
       "resultWithoutToken": "The connection has no token yet: use Replace token to add one, then test it.",
       "resultTimeLimit": "Its actions moved from the old plugin keep the time limit of {{seconds}} s."
+    },
+    "picker": {
+      "choose": "Choose a connection",
+      "noneChosen": "None",
+      "loading": "Loading connections…",
+      "none": "No connection of this kind yet. Add one in Settings › Connections.",
+      "gone": "A removed connection: choose another",
+      "failed": "The connections could not be listed."
     }
   }
 }

@@ -671,5 +671,72 @@
       "envOf": "{{command}} may set environment variables",
       "unrestrictedOf": "{{command}} with any arguments"
     }
+  },
+  "terminal": {
+    "page": {
+      "title": "Terminals",
+      "description": "Programs DeckPilot runs in a terminal. They keep running when you leave this page or close the window."
+    },
+    "list": "Sessions",
+    "new": "New session",
+    "newTitle": "Start a terminal session",
+    "newDescription": "Runs a program with its arguments, without a shell. Choose a shell such as /bin/sh as the program only when you need one.",
+    "program": "Program",
+    "programHint": "An absolute path, or a program name on the agent's PATH.",
+    "args": "Arguments",
+    "argsHint": "One argument per line; nothing is split on spaces.",
+    "cwd": "Working folder",
+    "cwdHint": "An absolute folder; your home folder when empty.",
+    "sessionTitle": "Title",
+    "sessionTitleHint": "Shown in this list; the program's name when empty.",
+    "start": "Start",
+    "cancel": "Cancel",
+    "empty": "No terminal sessions",
+    "emptyBody": "Start one here, or press a key with “Run in terminal”.",
+    "choose": "Choose a session to see it.",
+    "state": {
+      "running": "Running",
+      "exited": "Exited with code {{code}}",
+      "signal": "Ended by {{signal}}",
+      "terminated": "Stopped",
+      "ended": "Ended"
+    },
+    "origin": {
+      "app": "Started here",
+      "action": "Started by a key",
+      "other": "Started elsewhere"
+    },
+    "interrupt": "Interrupt (Ctrl+C)",
+    "terminate": "Stop",
+    "close": "Remove",
+    "terminateTitle": "Stop {{title}}?",
+    "terminateDescription": "The program and everything it started are ended. Its output stays here until you remove the session.",
+    "secure": {
+      "label": "Hidden input",
+      "placeholder": "Password or other secret",
+      "send": "Send",
+      "hint": "Sent to the program followed by Enter. It is never shown, logged or kept.",
+      "prompt": "The program is waiting for hidden input, such as a password: type it below.",
+      "echoOn": "The program shows what is typed right now, so the secret would appear on screen. Wait for its password prompt.",
+      "echoUnknown": "This system cannot tell whether the program would show the secret, so hidden input is not available here. Type into the terminal instead."
+    },
+    "outputDropped": "[earlier output was dropped]",
+    "keepsRunning": "Leaving this page only hides the session: the program keeps running.",
+    "started": "{{title}} runs in a terminal",
+    "open": "Open",
+    "loadFailed": "Terminal sessions could not be loaded",
+    "startFailed": "The session was not started",
+    "inputFailed": "The input was not sent",
+    "interruptFailed": "Ctrl+C was not sent",
+    "terminateFailed": "The session was not stopped",
+    "closeFailed": "The session was not removed",
+    "tooOld": "The running agent does not support terminal sessions. Restart it to use them.",
+    "checkAgent": "Check that the DeckPilot agent runs",
+    "notAllowed": "{{path}} is not an allowed executable.",
+    "allowExplain": "Terminal sessions run only the executables you allow on this computer (Settings › Modules › Terminal). Allowing it lets this app and keys with “Run in terminal” start it.",
+    "allowAndStart": "Allow and start",
+    "allowFailed": "The executable was not allowed",
+    "denied": "{{path}} never runs in a terminal session: programs that act as another user and container runtimes are not allowed, even when listed.",
+    "unavailable": "Terminal sessions are not available on Windows yet."
   }
 }

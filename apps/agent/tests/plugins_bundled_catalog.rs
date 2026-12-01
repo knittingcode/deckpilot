@@ -14,6 +14,11 @@
 //!   data later uses projects (a profile with projects and a stored
 //!   `projects.current` key); the migration finds the user's copy, installs
 //!   nothing twice, keeps the user's grants and cuts over;
+//! * `a_migration_that_becomes_eligible_asks_for_the_consent_still_pending`:
+//!   installed manually and never enabled (its `projectContext:select`
+//!   still waits for consent); the migration that becomes eligible later
+//!   keeps the copy, asks for exactly that consent, and cuts over once the
+//!   user gives it;
 //! * `the_users_disable_holds_off_a_later_migration`: the user turned the
 //!   manually installed copy off; the migration that becomes eligible
 //!   later respects it, and the catalog shows the plugin as held.
@@ -291,5 +296,102 @@ async fn the_users_disable_holds_off_a_later_migration() {
     assert_eq!(agent.details().await.summary.state, PluginState::Disabled);
     let entry = bundled(&agent).await;
     assert_eq!(entry.status, BundledStatus::Held, "{entry:?}");
+    agent.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_migration_that_becomes_eligible_asks_for_the_consent_still_pending() {
+    let env = fresh("plugins-bundled-catalog-pending");
+    let agent = env.start().await;
+    let details = install(&agent).await;
+    assert_eq!(details.summary.state, PluginState::Disabled);
+    agent.stop().await;
+    let id = PluginId::parse(PROJECTS.id).unwrap();
+    let installed_at = env
+        .plugin_store()
+        .plugin(&id)
+        .unwrap()
+        .unwrap()
+        .installed_at;
+
+    let (key, _) = use_projects(&env);
+    let agent = env.start().await;
+    migration_phase(&agent, |p| p == MigrationPhase::AwaitingConsent).await;
+    let Response::ModuleMigrations { migrations } = agent.ok(Request::ListModuleMigrations).await
+    else {
+        panic!("migrations expected");
+    };
+    let info = migrations
+        .into_iter()
+        .find(|m| m.module == "projects")
+        .unwrap();
+    let pending: Vec<String> = info
+        .consent
+        .iter()
+        .filter(|item| item.decision == deckpilot_ipc::plugins::ConsentDecision::Pending)
+        .map(|item| item.key.clone())
+        .collect();
+    assert!(
+        pending.iter().any(|k| k == "projectContext:select"),
+        "{pending:?}"
+    );
+    assert_eq!(agent.details().await.summary.state, PluginState::Disabled);
+    agent
+        .ok(Request::DecideModuleMigration {
+            module: "projects".into(),
+            approve: pending,
+            decline: Vec::new(),
+        })
+        .await;
+    migration_phase(&agent, |p| p == MigrationPhase::CutOver).await;
+    let deadline = Instant::now() + SETTLE;
+    loop {
+        let outcome = agent.run_action(key).await;
+        if outcome.ok {
+            assert_eq!(outcome.message, "SHOP (Shop)");
+            break;
+        }
+        assert!(Instant::now() < deadline, "{outcome:?}\n{}", agent.log());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    agent.stop().await;
+    assert_eq!(
+        env.plugin_store()
+            .plugin(&id)
+            .unwrap()
+            .unwrap()
+            .installed_at,
+        installed_at,
+        "not installed twice"
+    );
+}
+
+/// An agent whose plugin API is below the bundled copy's (here 1.8 for
+/// Projects' `^1.9`, set with the test-only `DECKPILOT_TEST_PLUGIN_API`):
+/// the catalog lists it `incompatible` and not installable, and a direct
+/// `installBundledPlugin` is refused with the reason `incompatible` (not a
+/// verification failure); nothing is installed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_install_needing_a_higher_plugin_api_is_refused_as_incompatible() {
+    let mut env = fresh("plugins-bundled-catalog-api");
+    env.extra_env
+        .push(("DECKPILOT_TEST_PLUGIN_API".into(), "1.8".into()));
+    let agent = env.start().await;
+    let entry = bundled(&agent).await;
+    assert_eq!(entry.status, BundledStatus::Incompatible, "{entry:?}");
+    assert!(!entry.installable);
+    match agent
+        .request(Request::InstallBundledPlugin {
+            plugin: PROJECTS.id.into(),
+        })
+        .await
+    {
+        Err(ClientError::Agent(e)) => {
+            assert_eq!(e.reason.as_deref(), Some(reason::INCOMPATIBLE), "{e:?}");
+            assert!(e.message.contains("needs plugin API ^1.9"), "{e:?}");
+        }
+        other => panic!("the install must be refused: {other:?}"),
+    }
+    assert!(!installed(&agent).await.iter().any(|id| id == PROJECTS.id));
     agent.stop().await;
 }

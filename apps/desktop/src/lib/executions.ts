@@ -71,7 +71,7 @@ export class ExecutionStore extends Store<LiveExecution> {
   forget(matches: (record: LiveExecution) => boolean) {
     let changed = false
     for (const [id, record] of this.values) {
-      if (record.state !== "running" && matches(record)) {
+      if (!isActive(record.state) && matches(record)) {
         this.values.delete(id)
         changed = true
       }
@@ -85,12 +85,18 @@ export class ExecutionStore extends Store<LiveExecution> {
    */
   apply(message: AgentExecutionEvent): boolean {
     switch (message.type) {
-      case "executionStarted":
+      case "executionStarted": {
         // Progress may arrive before the answer that started the run.
-        if (!this.get(message.execution.id)) {
+        const current = this.get(message.execution.id)
+        if (!current) {
           this.put(message.execution.id, { ...message.execution, nodes: [] })
+        } else if (current.state === "waiting") {
+          // A paused run continues (it was answered): the same run, with
+          // the nodes it already ran.
+          this.put(current.id, { ...current, ...message.execution, nodes: current.nodes })
         }
         return true
+      }
       case "executionFinished": {
         const current = this.get(message.execution.id)
         this.put(message.execution.id, {
@@ -157,9 +163,15 @@ export class ExecutionStore extends Store<LiveExecution> {
   }
 }
 
+/** Whether a run is not over: running, or paused until it is answered. */
+export function isActive(state: ExecutionState) {
+  return state === "running" || state === "waiting"
+}
+
 /** Keys of `workflows.json`, resolved with `t` where they are shown. */
 export const EXECUTION_STATE_LABEL: Record<ExecutionState, TranslationKey> = {
   running: "workflows:run.state.running",
+  waiting: "workflows:run.state.waiting",
   succeeded: "workflows:run.state.succeeded",
   failed: "workflows:run.state.failed",
   cancelled: "workflows:run.state.cancelled",
@@ -168,7 +180,7 @@ export const EXECUTION_STATE_LABEL: Record<ExecutionState, TranslationKey> = {
 
 /** Percent of resolved nodes; real progress, not an estimate of time. */
 export function executionProgress(summary: ExecutionSummary) {
-  if (summary.totalNodes === 0) return summary.state === "running" ? 0 : 100
+  if (summary.totalNodes === 0) return isActive(summary.state) ? 0 : 100
   return Math.round((summary.completedNodes / summary.totalNodes) * 100)
 }
 

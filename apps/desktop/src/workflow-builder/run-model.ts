@@ -1,11 +1,10 @@
 import { type TranslationKey, i18n } from "@/i18n"
-import { type LiveExecution, executionDuration } from "@/lib/executions"
+import { executionDuration } from "@/lib/executions"
 import type { ExecutionState, ExecutionSummary, ProjectOutcome } from "@/lib/types"
 
 import type { WorkflowGraph } from "@/lib/types"
 
 import { type Lookup, actionOf, describeNode, formatMs } from "./describe"
-import type { NodeRun } from "./node-view"
 import type { DeclaredOutput } from "./run-debug"
 
 /**
@@ -32,23 +31,11 @@ export function runNodeInfo(graph: WorkflowGraph, lookup: Lookup) {
 
 export { triggerText } from "./trigger-model"
 
-/** The run state of every node of `run`, for the canvas. */
-export function nodeRuns(run: LiveExecution | undefined): Record<string, NodeRun> | undefined {
-  if (!run) return undefined
-  const result: Record<string, NodeRun> = {}
-  for (const report of run.nodes) result[report.node] = { state: "done", report }
-  for (const node of run.runningNodes ?? []) {
-    result[node] = {
-      state: "running",
-      attempt: run.attempts?.[node],
-      progress: run.progress?.[node],
-    }
-  }
-  return result
-}
+export { nodeRuns } from "./run-overlay"
 
 const STATE_LABEL: Record<ExecutionState, TranslationKey> = {
   running: "workflows:run.state.running",
+  waiting: "workflows:run.state.waiting",
   succeeded: "workflows:run.state.succeeded",
   failed: "workflows:run.state.failed",
   cancelled: "workflows:run.state.cancelled",

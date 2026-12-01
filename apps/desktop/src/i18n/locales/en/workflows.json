@@ -369,6 +369,7 @@
     "run": {
       "attempt": "Attempt {{attempt}}",
       "running": "Running",
+      "paused": "Waiting for you",
       "succeeded": "Succeeded",
       "failed": "Failed",
       "skipped": "Skipped",
@@ -522,6 +523,7 @@
     "attempts_other": "{{count}} attempts",
     "state": {
       "running": "Running",
+      "waiting": "Paused",
       "succeeded": "Succeeded",
       "failed": "Failed",
       "cancelled": "Cancelled",
@@ -909,5 +911,17 @@
     "clearWorkSession_other": "Also clear these {{count}} Work Session settings",
     "workSessionHint": "Required to delete it: a Work Session start or verification workflow is never removed without your say. Cleared, sessions start or finish without it.",
     "workSessionRequired": "The Work Session settings use this workflow. Tick “Also clear” for them to delete it."
+  },
+  "problems": {
+    "count_one": "{{count}} problem",
+    "count_other": "{{count}} problems",
+    "list": "Problems in this workflow",
+    "edge": {
+      "missingNode": "This connection leads to a node that no longer exists",
+      "intoStart": "Nothing can connect into the start node",
+      "oneTarget": "This output already connects to another node; branch with a Parallel or Condition node",
+      "oneIncoming": "This node already has an incoming connection; only a Join node can have several",
+      "cycle": "This connection makes a cycle; use a Loop node to repeat"
+    }
   }
 }

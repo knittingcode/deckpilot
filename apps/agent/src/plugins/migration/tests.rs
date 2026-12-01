@@ -146,6 +146,7 @@ impl Env {
             dir: Some(self.bundled()),
             pins,
             trust: Ok(()),
+            plugin_api: None,
         }
     }
 
@@ -1951,6 +1952,7 @@ mod extraction {
                 dir: Some(bundled.clone()),
                 pins: Pins::compute(&bundled, &pinned).unwrap(),
                 trust: Ok(()),
+                plugin_api: None,
             }
         }
 

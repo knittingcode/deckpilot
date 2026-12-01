@@ -107,6 +107,7 @@ impl Env {
             dir: Some(self.bundled()),
             pins,
             trust: Ok(()),
+            plugin_api: None,
         }
     }
 
@@ -734,6 +735,7 @@ fn a_restore_is_refused_without_changing_anything() {
     // An untrusted bundle (the code seal) is refused the same way.
     let untrusted = Bundle {
         trust: Err("the code seal does not verify".into()),
+        plugin_api: None,
         ..env.default_bundle()
     };
     assert!(matches!(
@@ -879,4 +881,45 @@ fn the_bundled_status_follows_the_users_decisions_and_problems() {
     assert!(installable);
     install_by_user(&mut manager, &bundle, &id()).unwrap();
     assert!(manager.store().tombstone(&id()).unwrap().is_none());
+}
+
+/// A bundled copy that needs a plugin API this agent lacks is never
+/// seeded (nor updated to, restored or installed: every path verifies it
+/// with [`verified`]); at that API it is.
+#[test]
+fn a_copy_needing_a_higher_plugin_api_is_not_seeded() {
+    let env = Env::new();
+    let mut bundle = env.bundle_with("0.1.0", &notifications(), BundleClass::Default, |m| {
+        m["engines"]["pluginApi"] = "^1.12".into();
+    });
+    bundle.plugin_api = Some(deckpilot_plugin_manifest::ApiLevel::new(1, 11));
+    let mut manager = env.open();
+    let outcome = only(seed(&mut manager, &bundle));
+    assert!(
+        matches!(&outcome, Seeded::Failed(why) if why.contains("needs plugin API ^1.12")),
+        "{outcome:?}"
+    );
+    assert!(record(&manager).is_none());
+    bundle.plugin_api = Some(deckpilot_plugin_manifest::ApiLevel::new(1, 12));
+    assert_eq!(only(seed(&mut manager, &bundle)), Seeded::Enabled);
+}
+
+#[test]
+fn a_bundled_install_needs_the_plugin_api_of_the_copy() {
+    let env = Env::new();
+    let mut bundle = env.bundle_with("0.1.0", &notifications(), BundleClass::Migration, |m| {
+        m["engines"]["pluginApi"] = "^1.12".into();
+    });
+    bundle.plugin_api = Some(deckpilot_plugin_manifest::ApiLevel::new(1, 11));
+    let mut manager = env.open();
+    // The user's install and a restore alike: `incompatible`, not a
+    // verification failure, and nothing changes.
+    let refused = install_by_user(&mut manager, &bundle, &id());
+    assert!(
+        matches!(&refused, Err(RestoreRefusal::Incompatible(why)) if why.contains("^1.12")),
+        "{refused:?}"
+    );
+    assert!(record(&manager).is_none());
+    bundle.plugin_api = Some(deckpilot_plugin_manifest::ApiLevel::new(1, 12));
+    assert!(install_by_user(&mut manager, &bundle, &id()).is_ok());
 }

@@ -86,6 +86,14 @@ import {
   updateNode,
 } from "./graph"
 import { IssueList, NodeInspector } from "./inspector"
+import {
+  type CanvasProblem,
+  canvasProblems,
+  edgeId,
+  edgeProblemText,
+  edgeProblems,
+} from "./problems"
+import { ProblemsPanel } from "./problems-panel"
 import { ProjectScopeSetting } from "./project-scope"
 import { effectiveProjectScope, selectsProjects } from "./project-scope-model"
 import { type FlowNode, type NodeRun, NodeView } from "./node-view"
@@ -96,14 +104,15 @@ import { newActionIcon } from "@/lib/system-actions"
 
 const NODE_TYPES = { workflow: NodeView }
 
+/** A node's size before the canvas measured it (`w-56`, about two lines). */
+const NODE_SIZE = { width: 224, height: 72 }
+
 const EDGE_COLOR: Record<GraphPort, string> = {
   out: "var(--color-muted-foreground)",
   error: "var(--color-destructive)",
   true: "#059669",
   false: "#f59e0b",
 }
-
-const edgeId = (e: GraphEdge) => `${e.from}:${e.port}:${e.to}`
 
 export interface BuilderProps {
   profileId: string
@@ -377,6 +386,12 @@ function Builder({
 
   const errors = blockingIssues(issues)
   const graphIssues = issues.filter((i) => !i.node)
+  // Connections that break the graph's rules, and every problem in one list.
+  const brokenEdges = useMemo(() => edgeProblems(graph), [graph])
+  const problems = useMemo(
+    () => canvasProblems(graph, issues, brokenEdges),
+    [graph, issues, brokenEdges],
+  )
   const canSave = dirty && errors.length === 0 && workflow.name.length > 0 && !saving
 
   const change = useCallback((next: WorkflowGraph) => {
@@ -403,6 +418,39 @@ function Builder({
   const selectOnly = (ids: string[]) => {
     setSelected(ids)
     setSelectedEdges([])
+  }
+
+  /** Where a problem is, as the list names it: its node, or its connection's ends. */
+  const problemPlace = (problem: CanvasProblem) => {
+    const title = (id: string) => {
+      const node = graph.nodes.find((n) => n.id === id)
+      return node ? describeNode(node, lookup, t).title : id
+    }
+    if (problem.node) return title(problem.node)
+    const edge = graph.edges.find((e) => edgeId(e) === problem.edge)
+    return edge ? `${title(edge.from)} → ${title(edge.to)}` : null
+  }
+
+  /** Selects the node or connection of a problem and brings it into view. */
+  const showProblem = (problem: CanvasProblem) => {
+    const middle = (id: string) => {
+      const node = graph.nodes.find((n) => n.id === id)
+      if (!node) return null
+      const size = sizes[id] ?? NODE_SIZE
+      return { x: node.position.x + size.width / 2, y: node.position.y + size.height / 2 }
+    }
+    let at: { x: number; y: number } | null = null
+    if (problem.node) {
+      selectOnly([problem.node])
+      at = middle(problem.node)
+    } else if (problem.edge) {
+      const edge = graph.edges.find((e) => edgeId(e) === problem.edge)
+      setSelected([])
+      setSelectedEdges([problem.edge])
+      const [a, b] = edge ? [middle(edge.from), middle(edge.to)] : [null, null]
+      at = a && b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } : (a ?? b)
+    }
+    if (at) void flow.setCenter(at.x, at.y, { zoom: flow.getZoom(), duration: 200 })
   }
 
   /** Adds a catalog entry; after the selected node when one is selected. */
@@ -477,6 +525,27 @@ function Builder({
     change(pasted.graph)
     selectOnly(pasted.ids)
   }
+  // Cut: copied, then removed in one undo step (never the start node).
+  const doCut = () => {
+    const copied = copy(graph, selected)
+    if (!copied) return
+    clipboard.current = copied
+    change(
+      removeNodes(
+        graph,
+        copied.nodes.map((n) => n.id),
+      ),
+    )
+    selectOnly([])
+  }
+  // Duplicate: a copy next to the selection, without touching the clipboard.
+  const doDuplicate = () => {
+    const copied = copy(graph, selected)
+    if (!copied) return
+    const pasted = paste(graph, copied)
+    change(pasted.graph)
+    selectOnly(pasted.ids)
+  }
   const doLayout = () => {
     change(autoLayout(graph))
     window.requestAnimationFrame(() => {
@@ -485,7 +554,15 @@ function Builder({
   }
 
   // Keyboard shortcuts of the editor (deleting is handled by the canvas).
-  useEditorShortcuts({ undo: doUndo, redo: doRedo, copy: doCopy, paste: doPaste, save })
+  useEditorShortcuts({
+    undo: doUndo,
+    redo: doRedo,
+    copy: doCopy,
+    cut: doCut,
+    paste: doPaste,
+    duplicate: doDuplicate,
+    save,
+  })
 
   useTitlebar({
     actions: [
@@ -571,6 +648,7 @@ function Builder({
     () =>
       graph.edges.map((edge) => {
         const id = edgeId(edge)
+        const broken = brokenEdges.get(id)
         const taken =
           run?.[edge.from]?.state === "done" &&
           (run[edge.to]?.state === "running" ||
@@ -585,14 +663,42 @@ function Builder({
           selected: selectedEdges.includes(id),
           label: edge.port === "out" ? undefined : t(PORT_LABEL[edge.port]),
           animated: run?.[edge.to]?.state === "running",
-          style: { stroke: EDGE_COLOR[edge.port], strokeWidth: taken ? 2.5 : 1.5 },
-          markerEnd: { type: MarkerType.ArrowClosed, color: EDGE_COLOR[edge.port] },
+          style: broken
+            ? { stroke: EDGE_COLOR.error, strokeWidth: 2, strokeDasharray: "5 4" }
+            : { stroke: EDGE_COLOR[edge.port], strokeWidth: taken ? 2.5 : 1.5 },
+          markerEnd: {
+            type: MarkerType.ArrowClosed,
+            color: broken ? EDGE_COLOR.error : EDGE_COLOR[edge.port],
+          },
+          ...(broken
+            ? {
+                className: "invalid",
+                ariaLabel: edgeProblemText(broken),
+                data: { problem: broken },
+              }
+            : {}),
           labelBgPadding: [4, 2] as [number, number],
           labelStyle: { fontSize: 11 },
         }
       }),
-    [graph.edges, selectedEdges, run, t],
+    [graph.edges, selectedEdges, run, brokenEdges, t],
   )
+
+  // A deletion on the canvas reaches the builder as removed nodes and removed
+  // connections, in separate calls of the same moment (deleting a node
+  // removes its connections too). Each applies to the graph as it is by
+  // then, and together they are one undo step: undo brings the node back
+  // with its connections.
+  const removal = useRef<string | null>(null)
+  const removalStep = () => {
+    if (removal.current === null) {
+      removal.current = `remove:${String(Date.now())}:${String(Math.random())}`
+      queueMicrotask(() => {
+        removal.current = null
+      })
+    }
+    return removal.current
+  }
 
   const onNodesChange = (changes: NodeChange<FlowNode>[]) => {
     let next = graph
@@ -619,7 +725,8 @@ function Builder({
     if (Object.keys(measuredNow).length > 0) setSizes((current) => ({ ...current, ...measuredNow }))
     const removed = changes.filter((c) => c.type === "remove").map((c) => c.id)
     if (removed.length > 0) {
-      change(removeNodes(next, removed))
+      const step = removalStep()
+      setState((s) => commit(s, removeNodes(s.present, removed), step))
       setSelected([])
       return
     }
@@ -640,10 +747,15 @@ function Builder({
   const onEdgesChange = (changes: EdgeChange[]) => {
     const removed = changes.filter((c) => c.type === "remove").map((c) => c.id)
     if (removed.length > 0) {
-      change(
-        removeEdges(
-          graph,
-          graph.edges.filter((e) => removed.includes(edgeId(e))),
+      const step = removalStep()
+      setState((s) =>
+        commit(
+          s,
+          removeEdges(
+            s.present,
+            s.present.edges.filter((e) => removed.includes(edgeId(e))),
+          ),
+          step,
         ),
       )
     }
@@ -811,6 +923,7 @@ function Builder({
           >
             <Background gap={20} size={1} />
             <Controls showInteractive={false} position="bottom-left" />
+            <ProblemsPanel problems={problems} where={problemPlace} onShow={showProblem} />
             <MiniMap
               pannable
               zoomable

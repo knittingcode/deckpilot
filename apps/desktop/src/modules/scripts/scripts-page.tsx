@@ -25,6 +25,7 @@ import { api } from "@/lib/api"
 import { failureMessage, toastFailure } from "@/lib/failure"
 import type { Script, ScriptReview, ScriptSettings, ScriptUsage, StoredScript } from "@/lib/types"
 
+import { matchesWords } from "@/lib/search"
 import { CodeEditor } from "./code-editor"
 import { PermissionsTab } from "./permissions-tab"
 import { hasHiddenChars } from "./completions"
@@ -60,9 +61,7 @@ function Scripts() {
   if (list.state.status === "loading") return <Loading />
   if (list.state.status === "error") return <ErrorNotice error={list.state.error} />
   const scripts = list.state.data
-  const shown = scripts.filter((s) =>
-    s.script.name.toLowerCase().includes(search.trim().toLowerCase()),
-  )
+  const shown = scripts.filter((s) => matchesWords(search, s.script.name))
   const current = scripts.find((s) => s.script.id === selected) ?? null
   const reload = () => {
     setGeneration((g) => g + 1)

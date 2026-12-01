@@ -1,6 +1,7 @@
 import {
   CircleAlert,
   CircleCheck,
+  CirclePause,
   CircleSlash,
   Clock,
   Cpu,
@@ -16,7 +17,7 @@ import { ConfirmDialog } from "@/components/confirm-dialog"
 import { Button } from "@/components/ui/button"
 import { useTranslation } from "@/i18n"
 import { formatTimestamp } from "@/lib/format"
-import { type LiveExecution, executionProgress } from "@/lib/executions"
+import { type LiveExecution, executionProgress, isActive } from "@/lib/executions"
 import type { ExecutionState } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
@@ -28,6 +29,7 @@ import { projectOutcomeText, runSummary, triggerText } from "./run-model"
 export function StateIcon({ state, className }: { state: ExecutionState; className?: string }) {
   const icon = {
     running: <Loader2 className={cn("animate-spin text-primary", className)} />,
+    waiting: <CirclePause className={cn("text-amber-600 dark:text-amber-400", className)} />,
     succeeded: <CircleCheck className={cn("text-emerald-600 dark:text-emerald-400", className)} />,
     failed: <CircleAlert className={cn("text-destructive", className)} />,
     cancelled: <CircleSlash className={cn("text-muted-foreground", className)} />,
@@ -83,7 +85,7 @@ export function RunHistory({
             {t("workflows:run.history.hide")}
           </Button>
         )}
-        {runs.some((r) => r.state !== "running") && (
+        {runs.some((r) => !isActive(r.state)) && (
           <ConfirmDialog
             trigger={
               <Button
@@ -155,7 +157,8 @@ export function RunHistory({
                 <span className="line-clamp-2 text-muted-foreground">{run.message}</span>
               )}
             </button>
-            {run.state === "running" && (
+            {/* A paused run can be cancelled too (it then ends). */}
+            {isActive(run.state) && (
               <div className="flex items-center gap-2 px-2.5 pb-2">
                 <span
                   className="h-1 flex-1 overflow-hidden rounded-full bg-muted"
@@ -193,6 +196,22 @@ export function RunHistory({
 /** What a node did in the shown run: state, timing, message, error, outputs. */
 export function NodeRunReport({ run }: { run: NodeRun }) {
   const { t } = useTranslation()
+  if (run.state === "paused") {
+    return (
+      <section
+        className="grid gap-2 border-t px-4 py-3"
+        aria-label={t("workflows:run.report.title")}
+      >
+        <h3 className="text-xs font-medium text-muted-foreground uppercase">
+          {t("workflows:run.report.title")}
+        </h3>
+        <p className="flex items-center gap-1.5 text-xs">
+          <CirclePause className="size-3.5 text-amber-600 dark:text-amber-400" />
+          {t("workflows:node.run.paused")}
+        </p>
+      </section>
+    )
+  }
   if (run.state === "running") {
     return (
       <section
