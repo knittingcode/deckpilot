@@ -317,3 +317,165 @@ async fn a_wait_continues_when_its_time_has_come() {
     assert_eq!(pending(&agent).await, Vec::new());
     agent.shutdown().await;
 }
+
+/// Waits until the agent logged, in this test, a line with all of `parts`.
+async fn wait_logged(parts: &[&str]) {
+    let deadline = tokio::time::Instant::now() + support::TIMEOUT;
+    loop {
+        let log = support::agent_log::test_log();
+        if log
+            .lines()
+            .any(|line| parts.iter().all(|p| line.contains(p)))
+        {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "nothing logged with {parts:?}:\n{log}"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_schedule_does_not_pile_up_paused_runs_and_unanswered_runs_expire() {
+    use deckpilot_core::trigger::{Schedule, WorkflowTrigger};
+    let mut profile = Profile::new("Work");
+    let mut asking = graph_workflow(
+        "Every minute",
+        graph(
+            &json!([
+                {"id": "start", "type": "trigger"},
+                {"id": "ok", "type": "question", "prompt": "Still there?",
+                 "answer": {"type": "confirm"}},
+            ]),
+            &json!([{"from": "start", "to": "ok"}]),
+        ),
+    );
+    asking.triggers = vec![WorkflowTrigger::schedule(Schedule::Interval { minutes: 1 })];
+    profile.workflows.push(asking.clone());
+    let dir = TempDir::new("deckpilot-interactive-bounded");
+    let (paths, key) = support::data_dir(&dir, &profile, &[]);
+    let offset = Arc::new(AtomicU64::new(0));
+    let clock: Clock = {
+        let offset = offset.clone();
+        Arc::new(move || SystemTime::now() + Duration::from_secs(offset.load(Ordering::SeqCst)))
+    };
+    let agent = TestAgent::start_unlocked(&paths, &key, &MockBackend::new(), Some(clock)).await;
+
+    // The schedule starts one run, which pauses. An interval counts from
+    // when the scheduler first saw it, so the clock moves a minute at a
+    // time until the run is there.
+    let deadline = tokio::time::Instant::now() + support::TIMEOUT;
+    let paused = loop {
+        let runs = agent.runs(asking.id).await;
+        if let Some(run) = runs.first() {
+            break run.id;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the schedule did not fire"
+        );
+        offset.fetch_add(61, Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+    assert_eq!(
+        agent.wait_finished(paused).await.summary.state,
+        ExecutionState::Waiting
+    );
+
+    // The next firings are refused while it waits: no second paused run.
+    offset.fetch_add(61, Ordering::SeqCst);
+    wait_logged(&["Every minute", "waits for an answer"]).await;
+    offset.fetch_add(61, Ordering::SeqCst);
+    assert_eq!(agent.runs(asking.id).await.len(), 1);
+    // A manual start too, with its stable reason.
+    let refused = agent.start_workflow(asking.id).await.unwrap_err();
+    assert!(
+        format!("{refused:?}").contains("workflowPaused"),
+        "{refused:?}"
+    );
+
+    // Nobody answers for 31 days: the run is cancelled as expired.
+    offset.fetch_add(31 * 24 * 3600, Ordering::SeqCst);
+    let deadline = tokio::time::Instant::now() + support::TIMEOUT;
+    loop {
+        let record = agent.execution(paused).await;
+        if record.summary.state == ExecutionState::Cancelled {
+            assert!(record.summary.message.contains("expired"), "{record:#?}");
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "{record:#?}");
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(
+        pending(&agent)
+            .await
+            .iter()
+            .all(|run| run.execution != paused)
+    );
+    agent.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_more_than_64_runs_of_a_profile_wait() {
+    use deckpilot_storage::waiting_runs::{WaitingMeta, WaitingRun};
+    let (profile, scrum) = profile();
+    let other = graph_workflow(
+        "Plain",
+        graph(
+            &json!([{"id": "start", "type": "trigger"}, {"id": "done", "type": "stop"}]),
+            &json!([{"from": "start", "to": "done"}]),
+        ),
+    );
+    let mut profile = profile;
+    profile.workflows.push(other.clone());
+    let dir = TempDir::new("deckpilot-interactive-cap");
+    let (paths, key) = support::data_dir(&dir, &profile, &[]);
+    {
+        // 64 runs of other (deleted) workflows already wait.
+        let store = support::open_store(&paths, &key);
+        let snapshot: deckpilot_core::graph::RunSnapshot = serde_json::from_value(json!({
+            "version": 1, "elapsedMs": 0,
+            "initial": { "profileId": profile.id.to_string(), "projectId": null },
+            "taken": {}, "contexts": {}, "variables": {}, "initialVariables": {},
+            "outputs": {}, "reports": [], "waiting": {}
+        }))
+        .unwrap();
+        let now = u64::try_from(
+            SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_millis(),
+        )
+        .unwrap();
+        for _ in 0..64 {
+            store
+                .save_waiting_run(&WaitingRun {
+                    execution: ExecutionId::new(),
+                    profile: profile.id,
+                    definition: Workflow::new("Gone"),
+                    definition_version: "v".into(),
+                    snapshot: snapshot.clone(),
+                    meta: WaitingMeta::default(),
+                    due_at: None,
+                    created_at: now,
+                    updated_at: now,
+                })
+                .unwrap();
+        }
+    }
+    let agent = TestAgent::start_unlocked(&paths, &key, &MockBackend::new(), None).await;
+    // A workflow that can pause does not start; one that cannot still does.
+    let refused = agent.start_workflow(scrum.id).await.unwrap_err();
+    assert!(
+        format!("{refused:?}").contains("workflowPausedLimit"),
+        "{refused:?}"
+    );
+    let plain = agent.start_workflow(other.id).await.unwrap();
+    assert_eq!(
+        agent.wait_finished(plain.id).await.summary.state,
+        ExecutionState::Succeeded
+    );
+    agent.shutdown().await;
+}

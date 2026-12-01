@@ -807,6 +807,8 @@ pub struct Agent {
     _lock: Arc<InstanceLock>,
     /// Open while unlocked.
     store: Option<SqliteStore>,
+    /// When expired paused workflow runs were last looked for (ms).
+    interactions_checked_at: u64,
     /// Key of the open database, handed to the configuration app on request.
     key: Option<DatabaseKey>,
     security: SecurityState,
@@ -1021,6 +1023,7 @@ impl Agent {
             options,
             _lock: lock,
             store: None,
+            interactions_checked_at: 0,
             key: None,
             lock_reason: (security == SecurityState::Locked).then_some(LockReason::Startup),
             protection,

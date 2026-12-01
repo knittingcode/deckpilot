@@ -276,6 +276,16 @@ active profile; a wait that passed while the agent was not running
 continues at its next start. Cancelling a paused run (`cancelExecution`)
 ends it.
 
+**Bounded.** A workflow has at most one paused run. While it has one,
+every start of it — a key, the app, a schedule, an event — is refused
+with `workflowPaused` (logged for triggers, shown for keys) until that run
+is answered or cancelled; a new start never joins or replaces it, so a
+schedule cannot pile up unanswered runs. A profile has at most 64 paused
+runs: an interactive workflow does not start beyond that
+(`workflowPausedLimit`). A paused run nobody answered, ticked or continued
+for 30 days is cancelled as expired (checked when the database opens and
+hourly while the agent runs).
+
 **Restarts.** Paused runs survive closing the app, restarting the agent
 and rebooting. A run that was continuing from a pause when the agent
 stopped goes back to waiting where it paused; the nodes it had run since
