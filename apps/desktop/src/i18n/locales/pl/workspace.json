@@ -319,7 +319,7 @@
       "pickFailed": "Nie udało się wybrać programu",
       "executableRelative": "Wpisz pełną ścieżkę programu.",
       "executableScript": "Plików wsadowych (.bat, .cmd) nie można użyć: wybierz sam program.",
-      "executableInvalid": "Użyj najwyżej 1024 znaków, bez znaków sterujących.",
+      "executableInvalid": "Użyj najwyżej 4096 znaków, bez znaków sterujących.",
       "args": "Argumenty (jeden w wierszu, przed folderem)",
       "argsTooMany": "Użyj najwyżej {{max}} argumentów.",
       "projectTitle": "Domyślne IDE",
@@ -333,7 +333,7 @@
       "hint": "Względem folderu repozytorium, z / między folderami. Tam startują jego IDE i polecenia.",
       "absolute": "Wpisz ścieżkę wewnątrz folderu repozytorium, nie pełną ścieżkę.",
       "parent": "Folder roboczy nie może wychodzić poza folder repozytorium (..).",
-      "invalid": "Używaj / między folderami, bez znaków sterujących.",
+      "invalid": "Używaj nazw folderów z jednym / między nimi, bez \\, :, części . i znaków sterujących.",
       "tooLong": "Użyj najwyżej 1024 znaków."
     },
     "commands": {

@@ -7,7 +7,15 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import type { Project, RepositoryRemote, ResourceCheck } from "@/lib/types"
 import { ProjectsPage } from "@/modules/projects/projects-page"
 import { type ConnectionsClient, ConnectionsClientContext } from "@/plugins/connections/api"
-import { proposeKey, rowProblems, type RepositoryRow } from "@/modules/projects/repositories"
+import {
+  executableProblem,
+  joined,
+  proposeKey,
+  remoteUrlProblem,
+  rowProblems,
+  type RepositoryRow,
+  workingDirectoryProblem,
+} from "@/modules/projects/repositories"
 import { api, resetApi } from "@/test/api-mock"
 import { installDomStubs } from "@/test/dom"
 import { profileView, project } from "@/test/fixtures"
@@ -666,5 +674,42 @@ describe("repository helpers", () => {
     expect(rowProblems(rows, 0)).toEqual({ key: "duplicate" })
     expect(rowProblems(rows, 1)).toEqual({ key: "duplicate", name: "tooLong" })
     expect(rowProblems(rows, 2)).toEqual({ key: "invalid", description: "tooLong" })
+  })
+
+  it("checks remote URLs, working folders and IDE programs like deckpilot-core", () => {
+    for (const ok of [
+      "https://gitlab.example.com/plg/www.git",
+      "http://git.example.com/plg/www.git",
+      "ssh://git@gitlab.example.com:2222/plg/www.git",
+      "git://git.example.com/plg/www.git",
+      "git@gitlab.example.com:plg/www.git",
+    ]) {
+      expect(remoteUrlProblem(ok)).toBeNull()
+    }
+    for (const bad of [
+      "gitlab.example.com/plg/www",
+      "https://owner@gitlab.example.com/plg/www.git",
+      "https://gitlab.example.com/plg/www.git#main",
+      "git@gitlab.example.com:/abs",
+      "https://gitlab.example.com/plg/my repo.git",
+    ]) {
+      expect(remoteUrlProblem(bad)).toBe("invalid")
+    }
+    expect(remoteUrlProblem(`https://example.com/${"x".repeat(2048)}`)).toBe("tooLong")
+    expect(workingDirectoryProblem("src/Modules")).toBeNull()
+    expect(workingDirectoryProblem("/src")).toBe("absolute")
+    expect(workingDirectoryProblem("C:\\src")).toBe("absolute")
+    expect(workingDirectoryProblem("src/../..")).toBe("parent")
+    for (const bad of ["./src", "src/", "src//app", "src\\app", "src/a:b"]) {
+      expect(workingDirectoryProblem(bad)).toBe("invalid")
+    }
+    expect(executableProblem("/Applications/PhpStorm.app")).toBeNull()
+    expect(executableProblem("C:\\Program Files\\JetBrains\\phpstorm64.exe")).toBeNull()
+    expect(executableProblem("phpstorm")).toBe("relative")
+    expect(executableProblem("C:\\tools\\code.CMD. ")).toBe("script")
+    expect(joined("/src/Projekty źródła/PLG", "app", "tests/unit")).toBe(
+      "/src/Projekty źródła/PLG/app/tests/unit",
+    )
+    expect(joined("/src/plg/", "", "")).toBe("/src/plg/")
   })
 })

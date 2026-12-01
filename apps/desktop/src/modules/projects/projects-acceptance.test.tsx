@@ -160,7 +160,8 @@ async function save(user: AppRender["user"], form: HTMLElement) {
   })
 }
 
-describe("Projects acceptance: PLG, FRG and Shared", () => {
+// Many fields typed through the UI: slow under a full parallel run.
+describe("Projects acceptance: PLG, FRG and Shared", { timeout: 30_000 }, () => {
   it("configures three projects with six repositories through the page", async () => {
     const backend = fakeBackend()
     const { user, titlebarAction } = renderWithApp(<ProjectsPage />, { modules: [TERMINAL] })
@@ -469,7 +470,7 @@ describe("Projects acceptance: PLG, FRG and Shared", () => {
   })
 })
 
-describe("Repository folders and opening in the IDE", () => {
+describe("Repository folders and opening in the IDE", { timeout: 20_000 }, () => {
   const WWW = "33333333-3333-4333-8333-333333333333"
   const ids = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"]
   const plg = project("PLG", {

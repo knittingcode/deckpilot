@@ -157,6 +157,8 @@ pub fn handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + 
         machine::get_gesture_defaults,
         machine::set_gesture_defaults,
         projects::check_resources,
+        projects::detect_ides,
+        projects::open_repository,
         layouts::create_layout,
         layouts::save_layout,
         layouts::duplicate_layout,

@@ -52,6 +52,7 @@ const MAX_IDE_ARGS = 16
 const MAX_COMMAND_ARGS = 32
 const MAX_ARG = 1024
 const MAX_PATH = 1024
+const MAX_EXECUTABLE = 4096
 const MAX_REMOTE_URL = 2048
 const MAX_COMMAND_NAME = 64
 
@@ -228,13 +229,20 @@ export function isAbsolutePath(path: string): boolean {
 
 export type PathProblem = "absolute" | "parent" | "invalid" | "tooLong"
 
-/** Why `value` is not a working directory (relative, `/`-separated, never `..`), or `null`. */
+/**
+ * Why `value` is not a working directory, or `null`: relative to the
+ * repository folder, `/` between folders, no `..`, `.` or empty parts, no
+ * `\`, `:` or control characters (`ide::check_working_directory`).
+ */
 export function workingDirectoryProblem(value: string): PathProblem | null {
   if (value === "") return null
   if (Array.from(value).length > MAX_PATH) return "tooLong"
   if (isAbsolutePath(value) || /^[A-Za-z]:/.test(value)) return "absolute"
-  if (value.includes("\\") || CONTROL.test(value)) return "invalid"
-  if (value.split("/").includes("..")) return "parent"
+  const parts = value.split("/")
+  if (parts.includes("..")) return "parent"
+  if (/[\\:]/.test(value) || CONTROL.test(value) || parts.some((p) => p === "" || p === ".")) {
+    return "invalid"
+  }
   return null
 }
 
@@ -249,10 +257,11 @@ export function argsProblem(text: string, max: number): "tooMany" | "invalid" | 
 /** Why `value` is not an executable override, or `null`. */
 export function executableProblem(value: string): "relative" | "script" | "invalid" | null {
   if (value === "") return null
-  if (Array.from(value).length > MAX_PATH || CONTROL.test(value)) return "invalid"
+  if (Array.from(value).length > MAX_EXECUTABLE || CONTROL.test(value)) return "invalid"
   if (!isAbsolutePath(value)) return "relative"
   // cmd.exe would parse a batch file's arguments again (the core refuses it).
-  if (/\.(bat|cmd)$/i.test(value)) return "script"
+  // (Windows drops trailing dots and spaces from a file name.)
+  if (/\.(bat|cmd)[. ]*$/i.test(value)) return "script"
   return null
 }
 

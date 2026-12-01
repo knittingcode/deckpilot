@@ -811,6 +811,17 @@ mod tests {
             })
         );
         assert_eq!(
+            payload(
+                &CatalogError::Repository(deckpilot_core::RepositoryError::InvalidCommand {
+                    repository: "www".into(),
+                    index: 1,
+                    field: deckpilot_core::project::CommandField::Program,
+                })
+                .into()
+            )["params"],
+            json!({ "key": "www", "number": 2, "field": "program" })
+        );
+        assert_eq!(
             payload(&ProfileIssue::NotFound("layout").into()),
             json!({
                 "code": "profile.notFound.layout",

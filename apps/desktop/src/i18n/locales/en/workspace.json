@@ -309,7 +309,7 @@
       "pickFailed": "The program could not be chosen",
       "executableRelative": "Enter the program's full path.",
       "executableScript": "Batch files (.bat, .cmd) cannot be used: choose the program itself.",
-      "executableInvalid": "Use at most 1024 characters, without control characters.",
+      "executableInvalid": "Use at most 4096 characters, without control characters.",
       "args": "Arguments (one per line, before the folder)",
       "argsTooMany": "Use at most {{max}} arguments.",
       "projectTitle": "Default IDE",
@@ -323,7 +323,7 @@
       "hint": "Relative to the repository's folder, with / between folders. Its IDE and commands start there.",
       "absolute": "Enter a path inside the repository's folder, not a full path.",
       "parent": "The working folder cannot leave the repository's folder (..).",
-      "invalid": "Use / between folders, without control characters.",
+      "invalid": "Use folder names with one / between them, without \\, :, . parts or control characters.",
       "tooLong": "Use at most 1024 characters."
     },
     "commands": {
