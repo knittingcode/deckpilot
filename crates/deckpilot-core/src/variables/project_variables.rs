@@ -417,12 +417,40 @@ fn check_string(text: &str) -> Result<(), ValueIssue> {
     Ok(())
 }
 
+/// Most compiled patterns kept ([`compile`]): as many as there can be
+/// definitions, so a set of definitions never recompiles; the cache is
+/// emptied when a new pattern would not fit.
+const PATTERN_CACHE: usize = MAX_PROJECT_VARIABLES;
+
+/// `pattern`, compiled once and kept ([`PATTERN_CACHE`]): checking many
+/// values (an import, a resolution per run) never recompiles it. `None`
+/// for a pattern that does not compile within the limits.
 fn compile(pattern: &str) -> Option<regex::Regex> {
-    regex::RegexBuilder::new(pattern)
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock, PoisonError};
+    static CACHE: OnceLock<Mutex<HashMap<String, Option<regex::Regex>>>> = OnceLock::new();
+    if pattern.chars().count() > MAX_PATTERN_CHARS {
+        return None;
+    }
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(compiled) = cache
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(pattern)
+    {
+        return compiled.clone();
+    }
+    let compiled = regex::RegexBuilder::new(pattern)
         .size_limit(PATTERN_SIZE_LIMIT)
         .dfa_size_limit(PATTERN_SIZE_LIMIT)
         .build()
-        .ok()
+        .ok();
+    let mut cache = cache.lock().unwrap_or_else(PoisonError::into_inner);
+    if cache.len() >= PATTERN_CACHE {
+        cache.clear();
+    }
+    cache.insert(pattern.to_owned(), compiled.clone());
+    compiled
 }
 
 /// What is wrong with a value, or with a validation rule.

@@ -2004,6 +2004,14 @@ impl Response {
             self = self.without_device_states();
         }
         if protocol < deckpilot_core::variables::PROJECT_VARIABLES_PROTOCOL {
+            // A project's own values of project variables (`argv` among
+            // them) are not part of what an older client knows.
+            if let Self::ActiveProject {
+                project: Some(project),
+            } = &mut self
+            {
+                project.variables.clear();
+            }
             // Every step down from here is protocol-aware: `argv` and the
             // project variable reasons (25), structured values (18).
             self = self.without_structured(protocol);
@@ -5034,5 +5042,116 @@ mod tests {
             .validate()
             .is_err()
         );
+    }
+
+    /// Every answer that can carry a variable's value or type, with an
+    /// `argv` in each place it can be: below protocol 25 none of them
+    /// carries `argv` any more (a client of 24 does not know the tag), and
+    /// the new reasons are `noValue`. The answers are found by the types
+    /// they hold (`CatalogEntry`, `ReferenceStatus`, `DisplayText`, a
+    /// `Project` with its own values); no other answer or event holds a
+    /// `VariableValue` or a `VariableType`.
+    #[test]
+    fn no_answer_carries_argv_to_a_client_before_protocol_25() {
+        use deckpilot_core::variables::project_variables::ProjectVariableKey;
+        use deckpilot_core::variables::{
+            CatalogEntry, DisplayText, MissingReason, ReferenceAvailability, ReferencePreview,
+            ReferenceStatus, UnresolvedReason, UnresolvedReference, ValueSource, VariableGroup,
+            VariableRef, VariableType, VariableValue,
+        };
+        let argv = VariableValue::Argv(vec!["bonprix".into(), "status".into()]);
+        let mut project =
+            deckpilot_core::Project::new(deckpilot_core::ProjectKey::new("FRG").unwrap(), "FRG");
+        project
+            .variables
+            .insert(ProjectVariableKey::new("command").unwrap(), argv.clone());
+        let preview = |status| ReferencePreview {
+            reference: "projects.current.command".into(),
+            status,
+        };
+        let responses = [
+            Response::Variables {
+                entries: vec![CatalogEntry {
+                    reference: VariableRef::parse("projects.current.command").unwrap(),
+                    label: "Command".into(),
+                    description: String::new(),
+                    group: VariableGroup::Project,
+                    value_type: VariableType::Argv,
+                    scope: None,
+                    module: None,
+                    sensitive: false,
+                    dynamic: true,
+                    availability: ReferenceAvailability::Available,
+                    owner: None,
+                    read_only: true,
+                    deprecated: None,
+                    declared_scope: None,
+                    members: Vec::new(),
+                    map_keys: Vec::new(),
+                    members_only: false,
+                    member_of: None,
+                }],
+            },
+            Response::ReferencePreviews {
+                previews: vec![
+                    preview(ReferenceStatus::Resolved {
+                        value: argv.clone(),
+                        source: ValueSource::Default,
+                    }),
+                    preview(ReferenceStatus::Redacted {
+                        value_type: VariableType::Argv,
+                        source: ValueSource::Default,
+                    }),
+                    preview(ReferenceStatus::TypeMismatch {
+                        found: VariableType::Argv,
+                    }),
+                    preview(ReferenceStatus::Missing {
+                        reason: MissingReason::RequiredWithoutValue,
+                    }),
+                    preview(ReferenceStatus::Missing {
+                        reason: MissingReason::InvalidValue,
+                    }),
+                ],
+            },
+            Response::DisplayTemplates {
+                texts: vec![crate::display_templates::ResolvedDisplayTemplate {
+                    template: "{{ projects.current.command }}".into(),
+                    display: DisplayText {
+                        text: "-".into(),
+                        unresolved: vec![
+                            UnresolvedReference {
+                                reference: "projects.current.command".into(),
+                                reason: UnresolvedReason::NotText {
+                                    found: VariableType::Argv,
+                                },
+                            },
+                            UnresolvedReference {
+                                reference: "projects.current.token".into(),
+                                reason: UnresolvedReason::Missing {
+                                    missing: MissingReason::RequiredWithoutValue,
+                                },
+                            },
+                        ],
+                        ..DisplayText::default()
+                    },
+                }],
+            },
+            Response::ActiveProject {
+                project: Some(project),
+            },
+        ];
+        for response in responses {
+            let current = serde_json::to_string(&response.clone().for_protocol(25)).unwrap();
+            assert!(
+                current.contains("argv") || current.contains("requiredWithoutValue"),
+                "{current}"
+            );
+            let old = serde_json::to_string(&response.for_protocol(24)).unwrap();
+            for new in ["\"argv\"", "requiredWithoutValue", "invalidValue"] {
+                assert!(!old.contains(new), "{new} reaches protocol 24: {old}");
+            }
+            // An older client reads it.
+            let _: Response = serde_json::from_str(&old).unwrap();
+        }
     }
 }

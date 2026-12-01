@@ -18,6 +18,9 @@
 //! * 9 `a_paused_run_keeps_its_values_across_an_agent_restart`;
 //! * 10 `unknown_and_invalid_references_fail_safely`.
 //!
+//! A run paused by an older version (snapshot 1) still continues:
+//! `a_version_1_snapshot_resumes_with_today_s_values`.
+//!
 //! Criterion 12 (existing Projects data survives the migration) is
 //! `existing_projects_data_survives_the_upgrade_to_19` in
 //! `deckpilot-storage`; 11 (the terminal) is lane V2's.
@@ -612,5 +615,69 @@ async fn unknown_and_invalid_references_fail_safely() {
             owner: "deckpilot.projects".into()
         }
     );
+    agent.stop().await;
+}
+
+/// A run paused by an older version (snapshot version 1, no capture) still
+/// continues after the upgrade, with the project variables as they are
+/// when it continues.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_version_1_snapshot_resumes_with_today_s_values() {
+    let mut profile = scenario();
+    let workflow = logging_workflow(
+        &mut profile,
+        "Ask first",
+        Some((
+            json!({
+                "id": "first", "type": "question", "label": "Go?",
+                "prompt": "Go on?", "answer": {"type": "yesNo"},
+            }),
+            "true",
+        )),
+    );
+    let f = fixture("project-variables-v1", profile);
+    let agent = started(&f).await;
+    let execution = start(&agent, workflow).await;
+    assert_eq!(
+        agent.finished(execution).await.summary.state,
+        ExecutionState::Waiting
+    );
+    agent.stop().await;
+
+    // As an older version stored it: version 1, nothing captured.
+    let store = support::open_store(&f.env.paths, &f.env.key);
+    let mut waiting = store.waiting_run(execution).unwrap().unwrap();
+    let mut json = serde_json::to_value(&waiting.snapshot).unwrap();
+    json["version"] = json!(1);
+    json.as_object_mut().unwrap().remove("captured");
+    waiting.snapshot = serde_json::from_value(json).unwrap();
+    assert_eq!(waiting.snapshot.captured, None);
+    store.save_waiting_run(&waiting).unwrap();
+    // Today's FRG differs from when it paused.
+    let mut today = store.load_profile(f.profile.id).unwrap().unwrap();
+    today.projects[1]
+        .variables
+        .insert(key("environment"), text("frg-today"));
+    store.save_profile(&today).unwrap();
+    drop(store);
+
+    let agent = f.env.start().await;
+    agent
+        .wait_state(deckpilot_ipc::plugins::PluginState::Enabled)
+        .await;
+    agent.client().await;
+    let mut app =
+        deckpilot_ipc::AgentClient::connect(&f.env.paths, deckpilot_ipc::ClientKind::Desktop)
+            .await
+            .unwrap();
+    app.request(Request::AnswerInteraction {
+        execution,
+        node: n("first"),
+        answer: Answer::YesNo { value: true },
+    })
+    .await
+    .unwrap();
+    let run = agent.finished(execution).await;
+    assert_eq!(message(&run, "log").1, "frg-today|", "{run:#?}");
     agent.stop().await;
 }

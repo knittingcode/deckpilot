@@ -717,20 +717,51 @@ impl CapturedContext {
     /// and for each captured project that still exists its own values,
     /// repositories and folders. A project deleted since stays deleted.
     /// Nothing changes for a capture of a newer format.
+    ///
+    /// The stored row is checked again, never trusted: a definition that
+    /// is not valid (or repeats a key) is left out, so its references are
+    /// missing (`unknownVariable`); a value is checked when it resolves
+    /// (`invalidValue`), as any stored value is; repositories that are not
+    /// valid keep today's; and only folder bindings (`directory`) of the
+    /// captured repositories' own resources are put back, so a capture
+    /// never re-binds any other resource (a program, say).
     pub fn apply(&self, profile: &mut crate::Profile, machine: &mut crate::MachineConfig) {
         if self.format > CAPTURE_FORMAT {
             return;
         }
-        profile.project_variables.clone_from(&self.definitions);
+        let mut keys = BTreeSet::new();
+        profile.project_variables = self
+            .definitions
+            .iter()
+            .filter(|d| d.check().is_ok() && keys.insert(d.key.clone()))
+            .take(crate::variables::project_variables::MAX_PROJECT_VARIABLES)
+            .cloned()
+            .collect();
         for project in &mut profile.projects {
             let Some(captured) = self.projects.get(&project.id) else {
                 continue;
             };
-            project.variables.clone_from(&captured.variables);
-            project.repositories.clone_from(&captured.repositories);
-            project.default_repository = captured.default_repository;
+            project.variables = captured
+                .variables
+                .iter()
+                .filter(|(key, _)| keys.contains(*key))
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect();
+            let mut candidate = project.clone();
+            candidate.repositories.clone_from(&captured.repositories);
+            candidate.default_repository = captured.default_repository;
+            if candidate.validate_repositories().is_err() {
+                continue;
+            }
+            *project = candidate;
             for binding in &captured.folders {
-                machine.set_binding(binding.clone());
+                let own = project
+                    .repositories
+                    .iter()
+                    .any(|r| r.resource == binding.key);
+                if own && binding.kind == crate::ResourceKind::Directory {
+                    machine.set_binding(binding.clone());
+                }
             }
         }
     }

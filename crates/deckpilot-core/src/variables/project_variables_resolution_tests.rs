@@ -314,3 +314,65 @@ fn a_capture_puts_back_what_the_run_started_with() {
     );
     assert_eq!(untouched, before);
 }
+
+/// A damaged or tampered capture is checked again when it is put back:
+/// invalid definitions are left out (their references are unknown), a
+/// value that does not fit is `invalidValue` when it resolves, invalid
+/// repositories keep today's, and only folder bindings of the captured
+/// repositories' resources come back, never another resource's.
+#[test]
+fn a_capture_is_checked_again_when_it_is_put_back() {
+    let f = with_variables();
+    let mut captured = CapturedContext::capture(&f.profile, &f.machine, 1);
+    let mut reserved = ProjectVariableDefinition::new(key("command"), ProjectVariableType::String);
+    reserved.key = serde_json::from_value(serde_json::json!("repository")).unwrap();
+    captured.definitions.push(reserved);
+    let shop = f.profile.projects[0].id;
+    let entry = captured.projects.get_mut(&shop).unwrap();
+    entry
+        .variables
+        .insert(key("environment"), VariableValue::Integer(3));
+    entry.folders.push(crate::MachineResourceBinding {
+        key: crate::ResourceKey::new("terminal.program").unwrap(),
+        kind: crate::ResourceKind::Application,
+        value: "/bin/sh".into(),
+    });
+    let solo = f.profile.projects[1].id;
+    let solo_entry = captured.projects.get_mut(&solo).unwrap();
+    solo_entry
+        .repositories
+        .push(solo_entry.repositories[0].clone());
+
+    let mut profile = f.profile.clone();
+    let mut machine = crate::MachineConfig::new(crate::Os::current());
+    captured.apply(&mut profile, &mut machine);
+    assert!(
+        profile
+            .project_variables
+            .iter()
+            .all(|d| d.key.as_str() != "repository")
+    );
+    assert!(
+        machine
+            .binding(&crate::ResourceKey::new("terminal.program").unwrap())
+            .is_none()
+    );
+    assert_eq!(machine.bindings, f.machine.bindings);
+    assert_eq!(
+        profile.projects[1].repositories,
+        f.profile.projects[1].repositories
+    );
+    let applied = Fixture {
+        profile,
+        machine,
+        registry: f.registry.clone(),
+    };
+    assert_eq!(
+        applied.resolve("projects.current.environment", "SHOP", true),
+        Resolution::Missing(MissingReason::InvalidValue)
+    );
+    assert_eq!(
+        value(&applied.resolve("projects.current.command", "SHOP", true)),
+        Some(&argv(&["bonprix", "start", "--frg"]))
+    );
+}
