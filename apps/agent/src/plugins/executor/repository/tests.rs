@@ -51,6 +51,7 @@ struct Fixture {
     agent: Arc<FakeAgent>,
     launcher: Arc<RecordingLauncher>,
     audit: Arc<Mutex<Vec<PrivilegedEntry>>>,
+    #[cfg_attr(not(unix), allow(dead_code))] // used by the Unix-only launch tests
     dir: tempfile::TempDir,
 }
 
@@ -82,6 +83,7 @@ impl Fixture {
         }
     }
 
+    #[cfg_attr(not(unix), allow(dead_code))] // used by the Unix-only launch tests
     /// A folder under the fixture's, created.
     fn folder(&self, relative: &str) -> PathBuf {
         let path = self.dir.path().join(relative);
@@ -89,6 +91,7 @@ impl Fixture {
         path
     }
 
+    #[cfg_attr(not(unix), allow(dead_code))] // used by the Unix-only launch tests
     /// A fake IDE executable (it is never run).
     fn executable(&self, relative: &str) -> PathBuf {
         let path = self.dir.path().join(relative);
@@ -102,6 +105,7 @@ impl Fixture {
         path
     }
 
+    #[cfg_attr(not(unix), allow(dead_code))] // used by the Unix-only launch tests
     fn answer(&self, answer: Result<RepositoryTarget, ProjectRefusal>) {
         *self.agent.answer.lock().unwrap() = answer;
     }
@@ -167,6 +171,7 @@ fn key() -> RunContext {
     RunContext::direct(RunTrigger::Key)
 }
 
+#[cfg_attr(not(unix), allow(dead_code))] // used by the Unix-only launch tests
 fn target(folder: Option<&Path>, ide: IdeSettings) -> RepositoryTarget {
     RepositoryTarget {
         project: ProjectEntry {
@@ -183,6 +188,7 @@ fn target(folder: Option<&Path>, ide: IdeSettings) -> RepositoryTarget {
     }
 }
 
+#[cfg_attr(not(unix), allow(dead_code))] // used by the Unix-only launch tests
 fn phpstorm(executable: &Path, args: &[&str]) -> IdeSettings {
     IdeSettings {
         kind: CoreIde::PhpStorm,
@@ -457,6 +463,7 @@ fn a_workflow_run_asks_for_the_runs_project_unless_one_is_named() {
     );
 }
 
+#[cfg_attr(not(unix), allow(dead_code))] // used by the Unix-only launch tests
 /// A launcher whose every start fails as `kind`, naming the program.
 #[derive(Debug)]
 struct FailingLauncher(std::io::ErrorKind);
