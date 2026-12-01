@@ -280,6 +280,8 @@ fn builtin_variables_have_explicit_owners() {
             module("workSession.state", "work-session"),
             core("workflow.execution.id"),
             core("workflow.id"),
+            core("workflow.revision"),
+            core("workflow.state"),
         ]
     );
     for alias in ALIASES {
