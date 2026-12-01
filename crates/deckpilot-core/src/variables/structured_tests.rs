@@ -123,6 +123,9 @@ fn repository(key: &str, name: &str, resource: &str) -> Repository {
         resource: ResourceKey::new(resource).unwrap(),
         description: None,
         remotes: Vec::new(),
+        ide: None,
+        working_directory: None,
+        commands: Vec::new(),
     }
 }
 

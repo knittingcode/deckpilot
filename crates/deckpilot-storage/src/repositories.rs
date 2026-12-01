@@ -28,6 +28,16 @@ pub(crate) const SCHEMA: &str = r"
     ALTER TABLE projects ADD COLUMN default_repository TEXT;
 ";
 
+/// Schema migration 18: the IDE a project's repositories open in unless
+/// they name their own (`Project::default_ide`), as JSON
+/// (`{"kind":"phpstorm",…}`), NULL when it has none. Additive: a nullable
+/// column, no row rewritten. The repositories' own IDE, working directory
+/// and commands need no migration: they are fields of the `repositories`
+/// JSON, which older builds read without them.
+pub(crate) const DEFAULT_IDE_SCHEMA: &str = r"
+    ALTER TABLE projects ADD COLUMN default_ide TEXT;
+";
+
 /// The project a stored row describes, as far as the derivation needs it;
 /// `None` when the row does not parse.
 fn project_of(id: &str, key: &str, name: &str, resources: &str) -> Option<Project> {

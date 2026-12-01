@@ -52,6 +52,9 @@ fn fixture(name: &str, api: Option<&str>) -> Fixture {
         resource: ResourceKey::new(format!("shop.{key}")).unwrap(),
         description: None,
         remotes: Vec::new(),
+        ide: None,
+        working_directory: None,
+        commands: Vec::new(),
     };
     shop.repositories = vec![repository("cms", "Content"), repository("api", "API")];
     shop.default_repository = Some(shop.repositories[0].id);

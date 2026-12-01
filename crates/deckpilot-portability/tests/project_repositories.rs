@@ -48,6 +48,9 @@ fn repository(repo_key: &str, resource: &str) -> Repository {
         resource: key(resource),
         description: Some(format!("The {repo_key} repository")),
         remotes: Vec::new(),
+        ide: None,
+        working_directory: None,
+        commands: Vec::new(),
     }
 }
 
@@ -299,4 +302,81 @@ fn an_older_export_gets_the_derived_repository() {
     let derived = project.derived_repository().unwrap();
     assert_eq!(derived.id, RepositoryId::derived(profile.projects[0].id));
     assert_eq!(project.default_repository().unwrap(), derived);
+}
+
+/// The owner's scenario (fixture only): PLG with CMS and WWW, each with an
+/// IDE, a working directory and commands, and a default IDE. An export
+/// keeps all of it but the machine-local executables; an import (with the
+/// executables absent) stores it as it was otherwise.
+#[test]
+fn ide_settings_working_directories_and_commands_travel_without_executables() {
+    use deckpilot_core::RepositoryCommand;
+    use deckpilot_core::ide::{IdeKind, IdeSettings};
+
+    const EXECUTABLE: &str = "/home/someone/Projekty źródła/bin/phpstorm.sh";
+    let mut plg = Project::new(ProjectKey::new("PLG").unwrap(), "PLG");
+    plg.default_ide = Some(IdeSettings {
+        kind: IdeKind::PhpStorm,
+        executable: Some(EXECUTABLE.into()),
+        args: vec!["nosplash".into()],
+    });
+    let mut www = repository("www", "plg.www");
+    www.ide = Some(IdeSettings {
+        kind: IdeKind::VsCode,
+        executable: Some("/usr/local/bin/code".into()),
+        args: vec!["--new-window".into()],
+    });
+    www.working_directory = Some("public/www".into());
+    www.remotes = vec![RepositoryRemote::manual(
+        "origin",
+        "https://git.example.com/plg/www.git",
+        true,
+    )];
+    let mut install = RepositoryCommand::new("Install", "composer", vec!["install".into()]);
+    install.working_directory = Some("app".into());
+    www.commands = vec![install];
+    plg.repositories = vec![repository("cms", "plg.cms"), www];
+    let (store, original) = store_with(plg);
+    let original = original.projects[0].clone();
+    // Stored locally as it is, executables included.
+    assert_eq!(
+        original.default_ide.as_ref().unwrap().executable.as_deref(),
+        Some(EXECUTABLE)
+    );
+
+    let (payload, json) = exported(&store);
+    let text = json.to_string();
+    assert!(!text.contains("executable"), "an executable was exported");
+    assert!(!text.contains(EXECUTABLE) && !text.contains("/usr/local/bin/code"));
+    let project = &json["profiles"][0]["projects"][0];
+    assert_eq!(
+        project["defaultIde"],
+        serde_json::json!({"kind": "phpstorm", "args": ["nosplash"]})
+    );
+    let exported_www = &project["repositories"][1];
+    assert_eq!(
+        exported_www["ide"],
+        serde_json::json!({"kind": "vscode", "args": ["--new-window"]})
+    );
+    assert_eq!(exported_www["workingDirectory"], "public/www");
+    assert_eq!(exported_www["commands"][0]["program"], "composer");
+    assert_eq!(
+        exported_www["remotes"][0]["remoteUrl"],
+        "https://git.example.com/plg/www.git"
+    );
+
+    let target = SqliteStore::open_in_memory().unwrap();
+    import_into(&target, &payload, None);
+    let profile = target
+        .load_profile(target.list_profiles().unwrap()[0].id)
+        .unwrap()
+        .unwrap();
+    let imported = &profile.projects[0];
+    let mut expected = original.clone();
+    for repository in &mut expected.repositories {
+        *repository = repository.portable();
+    }
+    expected.default_ide = expected.default_ide.map(|ide| ide.portable());
+    assert_eq!(imported.repositories, expected.repositories);
+    assert_eq!(imported.default_ide, expected.default_ide);
 }

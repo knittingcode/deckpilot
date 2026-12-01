@@ -110,6 +110,9 @@ const MIGRATIONS: &[&str] = &[
     // Schema 17: workflow runs paused at a question, checklist or wait
     // (`waiting_runs.rs`). Additive: a new, empty table.
     crate::waiting_runs::SCHEMA,
+    // Schema 18: a project's default IDE (`repositories::DEFAULT_IDE_SCHEMA`),
+    // one new nullable column. Additive: no row is rewritten.
+    crate::repositories::DEFAULT_IDE_SCHEMA,
 ];
 
 /// A release build does not compile while a migration place is held
@@ -1572,13 +1575,21 @@ const SHARED_LAYOUTS_DOCUMENT_VERSION: u32 = 6;
 pub(crate) fn projects_of(connection: &Connection, profile: ProfileId) -> Result<Vec<Project>> {
     // Migrations before 14 (shared layouts, 10) read projects before the
     // repository columns exist.
-    let mut statement = connection.prepare(if has_repository_columns(connection)? {
-        "SELECT id, key, name, resources, repositories, default_repository FROM projects
-         WHERE profile_id = ?1 ORDER BY position, id"
+    // ... and migration 18's default IDE.
+    let repositories = if has_repository_columns(connection)? {
+        "repositories, default_repository"
     } else {
-        "SELECT id, key, name, resources, '[]', NULL FROM projects
+        "'[]', NULL"
+    };
+    let default_ide = if has_default_ide_column(connection)? {
+        "default_ide"
+    } else {
+        "NULL"
+    };
+    let mut statement = connection.prepare(&format!(
+        "SELECT id, key, name, resources, {repositories}, {default_ide} FROM projects
          WHERE profile_id = ?1 ORDER BY position, id"
-    })?;
+    ))?;
     let rows = statement.query_map([profile.to_string()], |row| {
         Ok((
             row.get::<_, String>(0)?,
@@ -1587,11 +1598,12 @@ pub(crate) fn projects_of(connection: &Connection, profile: ProfileId) -> Result
             row.get::<_, String>(3)?,
             row.get::<_, String>(4)?,
             row.get::<_, Option<String>>(5)?,
+            row.get::<_, Option<String>>(6)?,
         ))
     })?;
     let mut projects = Vec::new();
     for row in rows {
-        let (id, key, name, resources, repositories, default_repository) = row?;
+        let (id, key, name, resources, repositories, default_repository, default_ide) = row?;
         projects.push(Project {
             id: parse_id(&id)?,
             key: ProjectKey::new(key).map_err(|error| {
@@ -1601,6 +1613,10 @@ pub(crate) fn projects_of(connection: &Connection, profile: ProfileId) -> Result
             resources: serde_json::from_str(&resources)?,
             repositories: serde_json::from_str(&repositories)?,
             default_repository: default_repository.as_deref().map(parse_id).transpose()?,
+            default_ide: default_ide
+                .as_deref()
+                .map(serde_json::from_str)
+                .transpose()?,
         });
     }
     Ok(projects)
@@ -1611,6 +1627,15 @@ pub(crate) fn projects_of(connection: &Connection, profile: ProfileId) -> Result
 fn has_repository_columns(connection: &Connection) -> Result<bool> {
     Ok(connection.query_row(
         "SELECT EXISTS (SELECT 1 FROM pragma_table_info('projects') WHERE name = 'repositories')",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
+/// Whether `projects` has the column of migration 18.
+fn has_default_ide_column(connection: &Connection) -> Result<bool> {
+    Ok(connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM pragma_table_info('projects') WHERE name = 'default_ide')",
         [],
         |row| row.get(0),
     )?)
@@ -1830,6 +1855,7 @@ impl SqliteStore {
             [&profile_id],
         )?;
         let repository_columns = has_repository_columns(tx)?;
+        let default_ide_column = has_default_ide_column(tx)?;
         for (position, project) in profile.projects.iter().enumerate() {
             let position = i64::try_from(position).unwrap_or(i64::MAX);
             let written = if repository_columns {
@@ -1886,6 +1912,16 @@ impl SqliteStore {
             })?;
             if changed == 0 {
                 return Err(StorageError::ProjectOfAnotherProfile(project.id));
+            }
+            if default_ide_column {
+                // Schema 18 on: NULL when the project has none.
+                tx.execute(
+                    "UPDATE projects SET default_ide = ?1 WHERE id = ?2",
+                    params![
+                        project.default_ide.as_ref().map(encode).transpose()?,
+                        project.id.to_string()
+                    ],
+                )?;
             }
         }
         tx.execute(
@@ -2683,6 +2719,74 @@ mod tests {
         assert_eq!(store.load_profile(profile.id).unwrap(), Some(profile));
     }
 
+    /// Schema 18: a project's default IDE has a column of its own; the
+    /// repositories' IDE, working directory and commands travel in the
+    /// `repositories` JSON. A schema 17 database (no column) upgrades
+    /// without rewriting a row, and a save before the upgrade still works.
+    #[test]
+    fn project_ide_settings_are_stored_and_survive_the_upgrade_to_18() {
+        use deckpilot_core::ide::{IdeKind, IdeSettings};
+        use deckpilot_core::{Repository, RepositoryCommand, RepositoryKey};
+
+        let store = SqliteStore::open_in_memory().unwrap();
+        let connection = store.connection_for_tests();
+        // Back to schema 17: the column of migration 18 is not there.
+        connection
+            .execute_batch(
+                "ALTER TABLE projects DROP COLUMN default_ide; PRAGMA user_version = 17;",
+            )
+            .unwrap();
+
+        let mut profile = sample_profile("Work");
+        let mut www = Repository::new(
+            RepositoryKey::new("www").unwrap(),
+            "WWW",
+            ResourceKey::new("plg.www").unwrap(),
+        );
+        www.ide = Some(IdeSettings {
+            kind: IdeKind::VsCode,
+            executable: Some("/home/u/Projekty źródła/bin/code".into()),
+            args: vec!["--new-window".into()],
+        });
+        www.working_directory = Some("public".into());
+        www.commands = vec![RepositoryCommand::new(
+            "Install",
+            "composer",
+            vec!["install".into()],
+        )];
+        profile.projects[0].repositories = vec![www];
+        profile.projects[0].default_ide = Some(IdeSettings::new(IdeKind::PhpStorm));
+        // Written by a schema 17 build: the default IDE has nowhere to go.
+        store.save_profile(&profile).unwrap();
+        let loaded = store.load_profile(profile.id).unwrap().unwrap();
+        assert_eq!(loaded.projects[0].default_ide, None);
+        assert_eq!(
+            loaded.projects[0].repositories,
+            profile.projects[0].repositories
+        );
+
+        store.migrate().unwrap();
+        assert_eq!(store.schema_version().unwrap(), 18);
+        let upgraded = store.load_profile(profile.id).unwrap().unwrap();
+        assert_eq!(upgraded.projects, loaded.projects);
+
+        store.save_profile(&profile).unwrap();
+        let loaded = store.load_profile(profile.id).unwrap().unwrap();
+        assert_eq!(loaded.projects, profile.projects);
+        let stored: Option<String> = store
+            .connection_for_tests()
+            .query_row("SELECT default_ide FROM projects", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(stored.as_deref(), Some(r#"{"kind":"phpstorm"}"#));
+        profile.projects[0].default_ide = None;
+        store.save_profile(&profile).unwrap();
+        let stored: Option<String> = store
+            .connection_for_tests()
+            .query_row("SELECT default_ide FROM projects", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(stored, None);
+    }
+
     #[test]
     fn projects_cannot_move_between_profiles() {
         let store = SqliteStore::open_in_memory().unwrap();
@@ -3173,7 +3277,7 @@ mod tests {
                      DROP TABLE work_session_intervals; DROP TABLE work_sessions;
                      DROP TABLE work_session_settings;
                      DROP TABLE script_trust; DROP TABLE scripts;
-                     ALTER TABLE projects DROP COLUMN default_repository;
+                     ALTER TABLE projects DROP COLUMN default_ide; ALTER TABLE projects DROP COLUMN default_repository;
                      ALTER TABLE projects DROP COLUMN repositories;
                      DROP TABLE managed_layouts; DROP TABLE workflow_waiting_runs;
                      PRAGMA user_version = 4;",

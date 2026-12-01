@@ -178,18 +178,21 @@ fn apply_repositories(
             .description
             .map(|d| d.trim().to_owned())
             .filter(|d| !d.is_empty());
-        let remotes = shown
+        // Remotes, the IDE, the working directory and the commands are
+        // not part of this input: they are kept by repository id.
+        let kept = shown
             .as_ref()
-            .and_then(|p| p.repositories.iter().find(|r| r.id == id))
-            .map(|r| r.remotes.clone())
-            .unwrap_or_default();
+            .and_then(|p| p.repositories.iter().find(|r| r.id == id));
         built.push(Repository {
             id,
             key,
             name,
             resource,
             description,
-            remotes,
+            remotes: kept.map(|r| r.remotes.clone()).unwrap_or_default(),
+            ide: kept.and_then(|r| r.ide.clone()),
+            working_directory: kept.and_then(|r| r.working_directory.clone()),
+            commands: kept.map(|r| r.commands.clone()).unwrap_or_default(),
         });
     }
     project.repositories = built;
@@ -276,6 +279,8 @@ pub fn update_project(
     modify_projects(&state, profile_id, |profile| {
         let mut project = project;
         let stored = profile.project(project_id).cloned();
+        // Not part of this input yet: kept as stored.
+        project.default_ide = stored.as_ref().and_then(|p| p.default_ide.clone());
         apply_repositories(&mut project, stored.as_ref(), repositories, default, &taken)?;
         profile.update_project(project.clone())?;
         Ok(project)

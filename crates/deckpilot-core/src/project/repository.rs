@@ -25,6 +25,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use uuid::Uuid;
 
 use super::Project;
+use crate::ide::{IdeSettings, IdeSettingsError, WorkingDirectoryError, check_working_directory};
 use crate::{ProjectId, ResourceKey};
 
 /// The project role the default repository follows.
@@ -182,8 +183,10 @@ pub struct RepositoryRemote {
     /// `group/project` are refused; they can change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_repository_id: Option<String>,
-    /// An `https://`, `ssh://` or `user@host:path` URL, without a password,
-    /// query or fragment (and without a user name for `https`).
+    /// An `https://`, `http://`, `ssh://`, `git://` or `user@host:path`
+    /// URL, without a password, query or fragment (and without a user name
+    /// for `https` and `http`). A remote typed by hand has only `name`,
+    /// `remoteUrl` and perhaps `primary` ([`RepositoryRemote::manual`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_url: Option<String>,
     /// A branch name in Git's ref name grammar.
@@ -192,6 +195,17 @@ pub struct RepositoryRemote {
 }
 
 impl RepositoryRemote {
+    /// A remote typed by hand: a name and a URL, no Git Providers
+    /// connection. Check it with [`RepositoryRemote::check`].
+    pub fn manual(name: impl Into<String>, remote_url: impl Into<String>, primary: bool) -> Self {
+        Self {
+            name: name.into(),
+            primary,
+            remote_url: Some(remote_url.into()),
+            ..Self::default()
+        }
+    }
+
     /// Checks every field ([`RepositoryError::InvalidRemote`]).
     pub fn check(&self) -> Result<(), RepositoryError> {
         let invalid = |reason| Err(RepositoryError::InvalidRemote(reason));
@@ -267,14 +281,21 @@ fn valid_remote_repository_id(id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '{' | '}' | '_' | '-'))
 }
 
-/// `https://host/path`, `ssh://[user@]host[:port]/path` or the scp-like
-/// `user@host:path`. Never a password, a query or a fragment; a user name
-/// only for SSH (`git@`), where it is not a secret.
+/// The URL schemes a remote may use.
+const REMOTE_URL_SCHEMES: [&str; 4] = ["https://", "http://", "ssh://", "git://"];
+
+/// `https://host/path`, `http://host/path`, `ssh://[user@]host[:port]/path`,
+/// `git://host[:port]/path` or the scp-like `user@host:path`. Never a
+/// password, a query or a fragment; a user name only for SSH (`git@`),
+/// where it is not a secret.
 fn valid_remote_url(value: &str) -> bool {
     if value.chars().any(char::is_whitespace) || value.contains(['?', '#']) {
         return false;
     }
-    if value.starts_with("https://") || value.starts_with("ssh://") {
+    if REMOTE_URL_SCHEMES
+        .iter()
+        .any(|scheme| value.starts_with(scheme))
+    {
         let Ok(url) = url::Url::parse(value) else {
             return false;
         };
@@ -322,6 +343,164 @@ fn valid_branch(name: &str) -> bool {
         .all(|part| !part.starts_with('.') && part.strip_suffix(".lock").is_none())
 }
 
+/// Most commands per repository.
+pub const MAX_COMMANDS_PER_REPOSITORY: usize = 16;
+
+/// Longest command name, in characters.
+pub const MAX_COMMAND_NAME_CHARS: usize = 64;
+
+/// Longest command program, in characters.
+pub const MAX_COMMAND_PROGRAM_CHARS: usize = 1024;
+
+/// Most arguments of a command.
+pub const MAX_COMMAND_ARGS: usize = 32;
+
+/// Longest command argument, in characters.
+pub const MAX_COMMAND_ARG_CHARS: usize = 1024;
+
+/// Stable identifier of a repository command; never reused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct RepositoryCommandId(Uuid);
+
+impl RepositoryCommandId {
+    /// A new random identifier.
+    pub fn new() -> Self {
+        Self(Uuid::new_v4())
+    }
+
+    pub fn as_uuid(&self) -> Uuid {
+        self.0
+    }
+}
+
+impl Default for RepositoryCommandId {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl fmt::Display for RepositoryCommandId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl FromStr for RepositoryCommandId {
+    type Err = uuid::Error;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Uuid::parse_str(s).map(Self)
+    }
+}
+
+/// A command the user runs in a repository, such as `composer install`:
+/// a program and its arguments, each passed as it is (never through a
+/// shell), started in the repository folder or `working_directory` in it.
+/// Which programs may run, and whether the user agreed, is the terminal's
+/// decision when it runs, not part of the data.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepositoryCommand {
+    pub id: RepositoryCommandId,
+    /// 1 to 64 characters, trimmed.
+    pub name: String,
+    /// A program name or path, 1 to 1024 characters, trimmed.
+    pub program: String,
+    /// At most [`MAX_COMMAND_ARGS`], each up to
+    /// [`MAX_COMMAND_ARG_CHARS`] characters without control characters.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<String>,
+    /// Relative to the repository folder
+    /// ([`check_working_directory`](crate::ide::check_working_directory)).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub working_directory: Option<String>,
+}
+
+impl RepositoryCommand {
+    /// A command with a new id.
+    pub fn new(name: impl Into<String>, program: impl Into<String>, args: Vec<String>) -> Self {
+        Self {
+            id: RepositoryCommandId::new(),
+            name: name.into(),
+            program: program.into(),
+            args,
+            working_directory: None,
+        }
+    }
+
+    /// Checks every field ([`CommandField`] names the first that is not
+    /// valid).
+    pub fn check(&self) -> Result<(), CommandField> {
+        let text = |value: &str, max: usize| {
+            let chars = value.chars().count();
+            chars > 0
+                && chars <= max
+                && value.trim() == value
+                && !value.chars().any(char::is_control)
+        };
+        if !text(&self.name, MAX_COMMAND_NAME_CHARS) {
+            return Err(CommandField::Name);
+        }
+        if !text(&self.program, MAX_COMMAND_PROGRAM_CHARS) {
+            return Err(CommandField::Program);
+        }
+        if self.args.len() > MAX_COMMAND_ARGS {
+            return Err(CommandField::Args);
+        }
+        if self.args.iter().any(|arg| {
+            arg.chars().count() > MAX_COMMAND_ARG_CHARS || arg.chars().any(char::is_control)
+        }) {
+            return Err(CommandField::Args);
+        }
+        if let Some(dir) = &self.working_directory {
+            check_working_directory(dir).map_err(CommandField::WorkingDirectory)?;
+        }
+        Ok(())
+    }
+}
+
+/// The field of a [`RepositoryCommand`] that is not valid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandField {
+    Name,
+    Program,
+    Args,
+    WorkingDirectory(WorkingDirectoryError),
+}
+
+impl CommandField {
+    /// The field's name in the JSON contract.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Name => "name",
+            Self::Program => "program",
+            Self::Args => "args",
+            Self::WorkingDirectory(_) => "workingDirectory",
+        }
+    }
+}
+
+impl fmt::Display for CommandField {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Name => write!(
+                f,
+                "the name must be 1 to {MAX_COMMAND_NAME_CHARS} characters"
+            ),
+            Self::Program => write!(
+                f,
+                "the program must be 1 to {MAX_COMMAND_PROGRAM_CHARS} characters"
+            ),
+            Self::Args => write!(
+                f,
+                "at most {MAX_COMMAND_ARGS} arguments of up to {MAX_COMMAND_ARG_CHARS} characters, without control characters"
+            ),
+            Self::WorkingDirectory(error) => error.fmt(f),
+        }
+    }
+}
+
 /// One repository of a project.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -339,10 +518,56 @@ pub struct Repository {
     /// [`RepositoryRemote`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub remotes: Vec<RepositoryRemote>,
+    /// The IDE it opens in; the project's
+    /// [`default_ide`](Project::default_ide) when not set
+    /// ([`Project::effective_ide`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ide: Option<IdeSettings>,
+    /// The folder the IDE opens, relative to the repository folder
+    /// ([`check_working_directory`](crate::ide::check_working_directory));
+    /// the repository folder itself when not set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub working_directory: Option<String>,
+    /// Commands run in the repository, at most
+    /// [`MAX_COMMANDS_PER_REPOSITORY`], in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<RepositoryCommand>,
 }
 
 impl Repository {
-    /// Checks the name, the description and the remote link.
+    /// A repository with a new id and nothing but its key, name and
+    /// folder binding.
+    pub fn new(key: RepositoryKey, name: impl Into<String>, resource: ResourceKey) -> Self {
+        Self {
+            id: RepositoryId::new(),
+            key,
+            name: name.into(),
+            resource,
+            description: None,
+            remotes: Vec::new(),
+            ide: None,
+            working_directory: None,
+            commands: Vec::new(),
+        }
+    }
+
+    /// The repository without what only this computer understands (the
+    /// remotes' `connectionId`, the IDE's `executable`), for an export.
+    #[must_use]
+    pub fn portable(&self) -> Self {
+        Self {
+            remotes: self
+                .remotes
+                .iter()
+                .map(RepositoryRemote::portable)
+                .collect(),
+            ide: self.ide.as_ref().map(IdeSettings::portable),
+            ..self.clone()
+        }
+    }
+
+    /// Checks the name, the description, the remote links, the IDE, the
+    /// working directory and the commands.
     pub fn check(&self) -> Result<(), RepositoryError> {
         let name = self.name.chars().count();
         if name == 0
@@ -359,7 +584,33 @@ impl Repository {
         {
             return Err(RepositoryError::DescriptionTooLong(self.key.to_string()));
         }
-        self.check_remotes()
+        self.check_remotes()?;
+        let key = || self.key.to_string();
+        if let Some(ide) = &self.ide {
+            ide.check()
+                .map_err(|error| RepositoryError::InvalidIde(key(), error))?;
+        }
+        if let Some(dir) = &self.working_directory {
+            check_working_directory(dir)
+                .map_err(|error| RepositoryError::InvalidWorkingDirectory(key(), error))?;
+        }
+        if self.commands.len() > MAX_COMMANDS_PER_REPOSITORY {
+            return Err(RepositoryError::TooManyCommands(key()));
+        }
+        let mut ids = std::collections::HashSet::new();
+        for (index, command) in self.commands.iter().enumerate() {
+            if !ids.insert(command.id) {
+                return Err(RepositoryError::DuplicateCommand(key()));
+            }
+            command
+                .check()
+                .map_err(|field| RepositoryError::InvalidCommand {
+                    repository: key(),
+                    index,
+                    field,
+                })?;
+        }
+        Ok(())
     }
 
     /// At most [`MAX_REMOTES_PER_REPOSITORY`] remotes with unique names, at
@@ -414,6 +665,22 @@ pub enum RepositoryError {
     DuplicateRemote(String),
     #[error("only one remote of a repository can be the primary one")]
     SeveralPrimaryRemotes,
+    #[error("the IDE of repository `{0}` is not valid: {1}")]
+    InvalidIde(String, IdeSettingsError),
+    #[error("the project's default IDE is not valid: {0}")]
+    InvalidDefaultIde(IdeSettingsError),
+    #[error("the working directory of repository `{0}` is not valid: {1}")]
+    InvalidWorkingDirectory(String, WorkingDirectoryError),
+    #[error("repository `{0}` can have at most {max} commands", max = MAX_COMMANDS_PER_REPOSITORY)]
+    TooManyCommands(String),
+    #[error("a command id is used more than once in repository `{0}`")]
+    DuplicateCommand(String),
+    #[error("command {} of repository `{repository}` is not valid: {field}", index + 1)]
+    InvalidCommand {
+        repository: String,
+        index: usize,
+        field: CommandField,
+    },
     #[error("the repository does not exist in this project")]
     NotFound,
     /// The last repository of a project with the `repository` role: the
@@ -439,6 +706,12 @@ impl RepositoryError {
             Self::TooManyRemotes => "tooManyRemotes",
             Self::DuplicateRemote(_) => "duplicateRemote",
             Self::SeveralPrimaryRemotes => "severalPrimaryRemotes",
+            Self::InvalidIde(..) => "invalidIde",
+            Self::InvalidDefaultIde(_) => "invalidDefaultIde",
+            Self::InvalidWorkingDirectory(..) => "invalidWorkingDirectory",
+            Self::TooManyCommands(_) => "tooManyCommands",
+            Self::DuplicateCommand(_) => "duplicateCommand",
+            Self::InvalidCommand { .. } => "invalidCommand",
             Self::NotFound => "notFound",
             Self::LastWithRole => "lastWithRole",
         }
@@ -479,7 +752,20 @@ impl Project {
             resource: resource.clone(),
             description: None,
             remotes: Vec::new(),
+            ide: None,
+            working_directory: None,
+            commands: Vec::new(),
         })
+    }
+
+    /// The IDE `repository` opens in: its own, else the project's
+    /// default, else the system default ([`IdeKind::System`](crate::ide::IdeKind::System)).
+    pub fn effective_ide(&self, repository: &Repository) -> IdeSettings {
+        repository
+            .ide
+            .clone()
+            .or_else(|| self.default_ide.clone())
+            .unwrap_or_default()
     }
 
     /// The repositories as they are used: the stored ones, or the derived
@@ -555,10 +841,14 @@ impl Project {
     }
 
     /// Unique ids and keys, a default that is one of them, at most
-    /// [`MAX_REPOSITORIES_PER_PROJECT`], and each repository's own checks.
+    /// [`MAX_REPOSITORIES_PER_PROJECT`], each repository's own checks, and
+    /// the project's default IDE.
     pub fn validate_repositories(&self) -> Result<(), RepositoryError> {
         if self.repositories.len() > MAX_REPOSITORIES_PER_PROJECT {
             return Err(RepositoryError::TooMany);
+        }
+        if let Some(ide) = &self.default_ide {
+            ide.check().map_err(RepositoryError::InvalidDefaultIde)?;
         }
         let mut ids = std::collections::HashSet::new();
         let mut keys = std::collections::HashSet::new();
@@ -750,6 +1040,9 @@ mod tests {
             resource: ResourceKey::new(resource).unwrap(),
             description: None,
             remotes: Vec::new(),
+            ide: None,
+            working_directory: None,
+            commands: Vec::new(),
         }
     }
 
@@ -1061,6 +1354,9 @@ mod tests {
             "ssh://git@github.com/org/repo.git",
             "ssh://git@host:2222/org/repo",
             "git@github.com:org/repo.git",
+            "http://git.intranet.example/org/repo.git",
+            "git://git.example.org/repo.git",
+            "git://git.example.org:9418/repo.git",
         ] {
             let entry = RepositoryRemote {
                 remote_url: Some(url.into()),
@@ -1074,7 +1370,9 @@ mod tests {
             "ssh://git:secret@github.com/org/repo.git",
             "https://github.com/org/repo.git?private_token=x",
             "https://github.com/org/repo.git#frag",
-            "http://github.com/org/repo.git",
+            "http://token@github.com/org/repo.git",
+            "git://user:secret@host/repo.git",
+            "ftp://github.com/org/repo.git",
             "file:///etc/passwd",
             "/local/path",
             "github.com:org/repo",
@@ -1262,5 +1560,250 @@ mod tests {
         copy.validate_repositories().unwrap();
         // The same copy made again agrees with itself.
         assert_eq!(shop.copy_with_id(new_id), copy);
+    }
+
+    /// A project as 0.17.0 wrote it (no IDE, working directory, commands
+    /// or default IDE): it reads unchanged and writes back the same JSON.
+    #[test]
+    fn data_of_0_17_0_reads_and_writes_unchanged() {
+        let written = serde_json::json!({
+            "id": "6f7c3a2e-1d4b-4f5a-9e8d-7c6b5a493827",
+            "key": "PLG",
+            "name": "PLG",
+            "resources": {"repository": "plg.www"},
+            "repositories": [{
+                "id": "0b8a0f5e-8c1f-4b0e-9a55-3f2b1d0c9e71",
+                "key": "www",
+                "name": "WWW",
+                "resource": "plg.www",
+                "remotes": [{
+                    "name": "origin",
+                    "primary": true,
+                    "connectionId": "conn-1",
+                    "remoteUrl": "git@git.example.com:plg/www.git"
+                }]
+            }],
+            "defaultRepository": "0b8a0f5e-8c1f-4b0e-9a55-3f2b1d0c9e71"
+        });
+        let project: Project = serde_json::from_value(written.clone()).unwrap();
+        project.validate_repositories().unwrap();
+        let www = &project.repositories[0];
+        assert_eq!((&www.ide, &www.working_directory), (&None, &None));
+        assert_eq!(www.commands, []);
+        assert_eq!(project.default_ide, None);
+        assert_eq!(project.effective_ide(www), IdeSettings::system());
+        assert_eq!(serde_json::to_value(&project).unwrap(), written);
+
+        // Fields of a newer DeckPilot are ignored, not refused.
+        let mut newer = written;
+        newer["futureField"] = serde_json::json!(1);
+        newer["repositories"][0]["futureField"] = serde_json::json!({"x": 1});
+        assert_eq!(serde_json::from_value::<Project>(newer).unwrap(), project);
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)] // One contract, field by field.
+    fn ide_working_directory_and_commands_round_trip_and_validate() {
+        use crate::ide::{IdeKind, IdeSettingsError, RefusedExecutable, WorkingDirectoryError};
+
+        let mut plg = project(&[]);
+        plg.default_ide = Some(IdeSettings::new(IdeKind::PhpStorm));
+        let mut www = repository("www", "plg.www");
+        www.ide = Some(IdeSettings {
+            kind: IdeKind::VsCode,
+            executable: Some("/usr/bin/code".into()),
+            args: vec!["--new-window".into()],
+        });
+        www.working_directory = Some("public/www".into());
+        let mut install = RepositoryCommand::new(
+            "Install",
+            "composer",
+            vec!["install".into(), "--no-interaction".into()],
+        );
+        install.working_directory = Some("app".into());
+        www.commands = vec![install.clone()];
+        let cms = repository("cms", "plg.cms");
+        plg.repositories = vec![www.clone(), cms.clone()];
+        plg.validate_repositories().unwrap();
+
+        // Repository IDE, else the project's default, else the system.
+        assert_eq!(plg.effective_ide(&www), www.ide.clone().unwrap());
+        assert_eq!(
+            super::super::effective_ide(&plg, &cms),
+            IdeSettings::new(IdeKind::PhpStorm)
+        );
+        let mut bare = plg.clone();
+        bare.default_ide = None;
+        assert_eq!(bare.effective_ide(&cms), IdeSettings::system());
+
+        let json = serde_json::to_value(&plg).unwrap();
+        assert_eq!(json["defaultIde"], serde_json::json!({"kind": "phpstorm"}));
+        assert_eq!(
+            json["repositories"][0]["ide"],
+            serde_json::json!({
+                "kind": "vscode",
+                "executable": "/usr/bin/code",
+                "args": ["--new-window"],
+            })
+        );
+        assert_eq!(json["repositories"][0]["workingDirectory"], "public/www");
+        assert_eq!(
+            json["repositories"][0]["commands"],
+            serde_json::json!([{
+                "id": install.id.to_string(),
+                "name": "Install",
+                "program": "composer",
+                "args": ["install", "--no-interaction"],
+                "workingDirectory": "app",
+            }])
+        );
+        // Empty fields are left out.
+        for field in ["ide", "workingDirectory", "commands"] {
+            assert!(json["repositories"][1].get(field).is_none(), "{field}");
+        }
+        assert_eq!(serde_json::from_value::<Project>(json).unwrap(), plg);
+
+        // An export keeps everything but the executable and connection ids.
+        let portable = www.portable();
+        assert_eq!(portable.ide.as_ref().unwrap().executable, None);
+        assert_eq!(portable.ide.as_ref().unwrap().args, ["--new-window"]);
+        assert_eq!(portable.working_directory, www.working_directory);
+        assert_eq!(portable.commands, www.commands);
+
+        let invalid = |edit: &dyn Fn(&mut Project)| {
+            let mut project = plg.clone();
+            edit(&mut project);
+            project.validate_repositories().unwrap_err()
+        };
+        assert_eq!(
+            invalid(&|p| p.repositories[0].ide.as_mut().unwrap().executable =
+                Some(r"C:\x\code.cmd".into())),
+            RepositoryError::InvalidIde(
+                "www".into(),
+                IdeSettingsError::RefusedExecutable(RefusedExecutable::BatchFile)
+            )
+        );
+        assert_eq!(
+            invalid(&|p| p.default_ide = Some(IdeSettings {
+                args: vec![String::new()],
+                ..IdeSettings::system()
+            })),
+            RepositoryError::InvalidDefaultIde(IdeSettingsError::InvalidArgument { index: 0 })
+        );
+        assert_eq!(
+            invalid(&|p| p.repositories[0].working_directory = Some("../cms".into())),
+            RepositoryError::InvalidWorkingDirectory(
+                "www".into(),
+                WorkingDirectoryError::Traversal
+            )
+        );
+        let error = invalid(&|p| p.repositories[0].commands[0].name = " ".into());
+        assert_eq!(
+            error,
+            RepositoryError::InvalidCommand {
+                repository: "www".into(),
+                index: 0,
+                field: CommandField::Name
+            }
+        );
+        assert_eq!(error.code(), "invalidCommand");
+        for (edit, field) in [
+            (
+                Box::new(|c: &mut RepositoryCommand| c.program = String::new())
+                    as Box<dyn Fn(&mut RepositoryCommand)>,
+                CommandField::Program,
+            ),
+            (
+                Box::new(|c: &mut RepositoryCommand| c.program = "a\nb".into()),
+                CommandField::Program,
+            ),
+            (
+                Box::new(|c: &mut RepositoryCommand| c.name = "n".repeat(65)),
+                CommandField::Name,
+            ),
+            (
+                Box::new(|c: &mut RepositoryCommand| c.args = vec!["a".into(); 33]),
+                CommandField::Args,
+            ),
+            (
+                Box::new(|c: &mut RepositoryCommand| c.args = vec!["a\0".into()]),
+                CommandField::Args,
+            ),
+            (
+                Box::new(|c: &mut RepositoryCommand| {
+                    c.working_directory = Some("/abs".into());
+                }),
+                CommandField::WorkingDirectory(WorkingDirectoryError::Absolute),
+            ),
+        ] {
+            let mut command = install.clone();
+            edit(&mut command);
+            assert_eq!(command.check(), Err(field));
+        }
+        let mut ok = install.clone();
+        ok.args = vec![String::new(); MAX_COMMAND_ARGS];
+        assert_eq!(ok.check(), Ok(()));
+
+        assert_eq!(
+            invalid(&|p| {
+                let twin = p.repositories[0].commands[0].clone();
+                p.repositories[0].commands.push(twin);
+            }),
+            RepositoryError::DuplicateCommand("www".into())
+        );
+        assert_eq!(
+            invalid(&|p| {
+                p.repositories[0].commands = (0..=MAX_COMMANDS_PER_REPOSITORY)
+                    .map(|i| RepositoryCommand::new(format!("c{i}"), "make", Vec::new()))
+                    .collect();
+            }),
+            RepositoryError::TooManyCommands("www".into())
+        );
+        // A command id read back is the one written.
+        let id: RepositoryCommandId = install.id.to_string().parse().unwrap();
+        assert_eq!(id, install.id);
+    }
+
+    #[test]
+    fn remotes_typed_by_hand_need_no_connection() {
+        for url in [
+            "https://git.example.com/plg/www.git",
+            "http://git.local/plg/www.git",
+            "ssh://git@git.example.com:2222/plg/www.git",
+            "git://git.example.com/plg/www.git",
+            "git@git.example.com:plg/www.git",
+        ] {
+            let remote = RepositoryRemote::manual("origin", url, true);
+            assert_eq!(remote.connection_id, None);
+            assert_eq!(remote.check(), Ok(()), "{url}");
+            let mut www = repository("www", "plg.www");
+            www.remotes = vec![remote.clone()];
+            www.check().unwrap();
+            let json = serde_json::to_value(&remote).unwrap();
+            assert_eq!(
+                json,
+                serde_json::json!({"name": "origin", "primary": true, "remoteUrl": url})
+            );
+        }
+        for url in [
+            "https://git.example.com/a b.git",
+            "https://git.example.com/a\tb.git",
+            "https://git.example.com/a\u{7}.git",
+            "ftp://git.example.com/a.git",
+            "www.example.com/a.git",
+            "http://user:pw@git.example.com/a.git",
+        ] {
+            assert_eq!(
+                RepositoryRemote::manual("origin", url, false).check(),
+                Err(RepositoryError::InvalidRemote("remoteUrl")),
+                "{url:?}"
+            );
+        }
+        let long = format!("https://git.example.com/{}", "a".repeat(2048));
+        assert!(
+            RepositoryRemote::manual("origin", long, false)
+                .check()
+                .is_err()
+        );
     }
 }

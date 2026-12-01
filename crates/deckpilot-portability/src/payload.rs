@@ -279,8 +279,10 @@ fn export_variables(
 /// The projects of `profile` as an export carries them: a project whose
 /// only repository is the one its `repository` role stands for (and is its
 /// default) leaves it out, since the importer derives the same one again;
-/// remotes leave out `connectionId`, which only means something on this
-/// computer. Paths are never in a project (they are machine bindings).
+/// remotes leave out `connectionId` and IDE settings their `executable`,
+/// which only mean something on this computer. Paths are never in a
+/// project (they are machine bindings); a working directory is relative
+/// to one, so it travels.
 pub fn portable_projects(profile: &mut Profile) {
     for project in &mut profile.projects {
         let derived = project.derived_repository();
@@ -292,9 +294,10 @@ pub fn portable_projects(profile: &mut Profile) {
             project.default_repository = None;
         }
         for repository in &mut project.repositories {
-            for remote in &mut repository.remotes {
-                *remote = remote.portable();
-            }
+            *repository = repository.portable();
+        }
+        if let Some(ide) = &mut project.default_ide {
+            *ide = ide.portable();
         }
     }
 }

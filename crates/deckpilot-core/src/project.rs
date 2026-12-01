@@ -6,15 +6,26 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::ide::IdeSettings;
 use crate::{IdentifierError, Profile, ProfileId, ProjectId, ResourceKey};
 
 mod repository;
 
 pub use repository::{
-    DERIVED_REPOSITORY_KEY, MAX_REMOTES_PER_REPOSITORY, MAX_REPOSITORIES_PER_PROJECT,
-    MAX_REPOSITORY_DESCRIPTION_CHARS, MAX_REPOSITORY_KEY_CHARS, MAX_REPOSITORY_NAME_CHARS,
-    REPOSITORY_ROLE, Repository, RepositoryError, RepositoryId, RepositoryKey, RepositoryRemote,
+    CommandField, DERIVED_REPOSITORY_KEY, MAX_COMMAND_ARG_CHARS, MAX_COMMAND_ARGS,
+    MAX_COMMAND_NAME_CHARS, MAX_COMMAND_PROGRAM_CHARS, MAX_COMMANDS_PER_REPOSITORY,
+    MAX_REMOTES_PER_REPOSITORY, MAX_REPOSITORIES_PER_PROJECT, MAX_REPOSITORY_DESCRIPTION_CHARS,
+    MAX_REPOSITORY_KEY_CHARS, MAX_REPOSITORY_NAME_CHARS, REPOSITORY_ROLE, Repository,
+    RepositoryCommand, RepositoryCommandId, RepositoryError, RepositoryId, RepositoryKey,
+    RepositoryRemote,
 };
+
+/// The IDE `repository` of `project` opens in: the repository's own,
+/// else the project's default, else the system default. Same as
+/// [`Project::effective_ide`].
+pub fn effective_ide(project: &Project, repository: &Repository) -> IdeSettings {
+    project.effective_ide(repository)
+}
 
 /// Short, human-facing project code such as `SHOP`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -80,7 +91,8 @@ impl fmt::Display for ProjectKey {
 /// `repositories` lists the project's repositories in order, and
 /// `default_repository` names one of them ([`repository`] module). Both are
 /// left out of the JSON when empty, so a project without repositories reads
-/// and writes exactly as before.
+/// and writes exactly as before. So is `default_ide`, the IDE its
+/// repositories open in unless they name their own.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Project {
@@ -95,6 +107,9 @@ pub struct Project {
     /// Must name one of `repositories`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_repository: Option<RepositoryId>,
+    /// The IDE of repositories without one of their own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_ide: Option<IdeSettings>,
 }
 
 impl Project {
@@ -106,6 +121,7 @@ impl Project {
             resources: BTreeMap::new(),
             repositories: Vec::new(),
             default_repository: None,
+            default_ide: None,
         }
     }
 }
