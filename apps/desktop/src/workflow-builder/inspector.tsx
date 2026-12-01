@@ -236,6 +236,7 @@ function KindEditor(props: InspectorProps) {
     case "dynamicChoice":
       return <DynamicChoiceEditor {...props} />
     case "command":
+    case "terminal":
       return <CommandEditor {...props} />
     case "buildUrl":
       return <BuildUrlEditor {...props} />

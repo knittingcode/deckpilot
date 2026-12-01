@@ -12,7 +12,14 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 
 import { i18n } from "@/i18n"
 import { matchesFilter } from "@/lib/variables"
-import type { CatalogEntry, GraphIssue, GraphNode, StateMachine, WorkflowGraph } from "@/lib/types"
+import type {
+  CatalogEntry,
+  ChoiceSource,
+  GraphIssue,
+  GraphNode,
+  StateMachine,
+  WorkflowGraph,
+} from "@/lib/types"
 import { api, resetApi } from "@/test/api-mock"
 import { installDomStubs } from "@/test/dom"
 import { agentConnection } from "@/test/fixtures"
@@ -283,6 +290,50 @@ describe("conditions of graph format 2", () => {
   })
 })
 
+describe("checklist deadline", () => {
+  it("sets a deadline, which adds the Overdue port and output", async () => {
+    const { user, onNode } = inspect({
+      id: "prep",
+      type: "checklist",
+      items: [{ key: "agenda", label: "Agenda sent" }],
+      completion: { type: "allRequired" },
+      position: at,
+    })
+    await user.type(screen.getByRole("spinbutton", { name: "Deadline (minutes)" }), "30")
+    const node = onNode.mock.lastCall?.[0] as GraphNode
+    expect(node).toMatchObject({ deadlineMinutes: 30 })
+    expect(outputPorts(node)).toEqual(["out", "overdue"])
+    expect(screen.getByText(/ends through Overdue with the items ticked so far/)).toBeVisible()
+  })
+})
+
+describe("showing private data in a Choice", () => {
+  const choice = (source: ChoiceSource): GraphNode => ({
+    id: "task",
+    type: "dynamicChoice",
+    prompt: "Which task?",
+    source,
+    format: { type: "json", items: "/tasks" },
+    map: { value: "/key", label: "/summary" },
+    position: at,
+  })
+
+  it("is offered for a command's output, never for a secret variable", async () => {
+    const { user, onNode } = inspect(
+      choice({ type: "output", reference: { node: "list_tasks", output: "stdout" } }),
+    )
+    await user.click(
+      screen.getByRole("switch", { name: "Show values from this output as options" }),
+    )
+    expect(onNode).toHaveBeenLastCalledWith(expect.objectContaining({ showsSensitiveSource: true }))
+    cleanup()
+    inspect(choice({ type: "variable", reference: "projects.current.jira_token" }))
+    expect(
+      screen.queryByRole("switch", { name: "Show values from this output as options" }),
+    ).toBeNull()
+  })
+})
+
 describe("question extensions", () => {
   it("asks for a date, may be skipped, and is asked only when a condition holds", async () => {
     const { user, onNode } = inspect({
@@ -332,7 +383,67 @@ describe("Run command and Build URL", () => {
       policy: { onError: "ask" },
       confirm: { prompt: "Run this command?" },
     })
-    expect(screen.getByText(/treated as secrets: they never appear in the history/)).toBeVisible()
+    expect(screen.getByText(/private data: they never appear in the history/)).toBeVisible()
+  })
+
+  it("an Interactive Terminal takes Run Command's fields without its limits", async () => {
+    const { user, onNode } = inspect({
+      id: "shell",
+      type: "terminal",
+      command: { type: "template", template: "" },
+      policy: DEFAULT_POLICY,
+      position: at,
+    })
+    expect(screen.getAllByRole("heading", { name: "Interactive terminal" }).length).toBeGreaterThan(
+      0,
+    )
+    // No time limit or output limit: the user ends the session.
+    expect(screen.queryByRole("spinbutton", { name: "Time limit (seconds)" })).toBeNull()
+    expect(screen.queryByRole("spinbutton", { name: "Output kept (KiB)" })).toBeNull()
+    await user.type(
+      screen.getByRole("textbox", { name: "Program and arguments" }),
+      "bonprix{Enter}shell",
+    )
+    await user.type(
+      screen.getByRole("textbox", { name: "Exit codes that count as success" }),
+      "0, 130",
+    )
+    await user.click(screen.getByRole("switch", { name: "Ask before running" }))
+    const node = onNode.mock.lastCall?.[0] as GraphNode
+    expect(node).toMatchObject({
+      type: "terminal",
+      command: { type: "template", template: "bonprix\nshell" },
+      acceptExitCodes: [0, 130],
+      confirm: { prompt: "Run this command?" },
+    })
+    expect(node).not.toHaveProperty("timeoutSeconds")
+    expect(node).not.toHaveProperty("maxOutputKib")
+    expect(outputPorts(node)).toEqual(["out", "error"])
+    // Both gates are named: running commands, and terminal sessions.
+    expect(screen.getByText(/Settings › Modules › System/)).toBeVisible()
+    expect(screen.getByText(/Terminal sessions must also be allowed/)).toBeVisible()
+    expect(screen.getByText(/There is no time limit: you end the session/)).toBeVisible()
+    expect(screen.queryByRole("alert")).toBeNull()
+  })
+
+  it("says on Windows that an Interactive Terminal cannot run there", () => {
+    const agent = vi
+      .spyOn(navigator, "userAgent", "get")
+      .mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
+    try {
+      inspect({
+        id: "shell",
+        type: "terminal",
+        command: { type: "template", template: "bonprix\nshell" },
+        policy: DEFAULT_POLICY,
+        position: at,
+      })
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Terminal sessions are not supported on Windows",
+      )
+    } finally {
+      agent.mockRestore()
+    }
   })
 
   it("previews the encoded URL and refuses one that leaves the base's origin", async () => {

@@ -77,6 +77,7 @@ export function outputPorts(node: GraphNodeKind | NodeType): GraphPort[] {
     case "action":
     case "call":
     case "command":
+    case "terminal":
     case "buildUrl":
     case "transition":
       return ["out", "error"]
@@ -123,6 +124,7 @@ export function nodeIsVersion2(node: GraphNodeKind): boolean {
   switch (node.type) {
     case "dynamicChoice":
     case "command":
+    case "terminal":
     case "buildUrl":
     case "waitEvent":
     case "transition":

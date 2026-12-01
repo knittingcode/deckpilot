@@ -441,6 +441,12 @@ export type GraphNodeKind =
   | { type: "stop"; outcome?: "succeeded" | "failed"; message?: string }
   | ({ type: "dynamicChoice" } & DynamicChoice)
   | ({ type: "command" } & CommandNode)
+  /**
+   * Interactive Terminal (graph format 2): the program in a terminal session
+   * the user works in; the run waits until it ends or the user continues.
+   * The same fields as Run Command, without a time limit or output limit.
+   */
+  | ({ type: "terminal" } & TerminalNode)
   | ({ type: "buildUrl" } & BuildUrl)
   | {
       type: "waitEvent"
@@ -512,6 +518,9 @@ export interface CommandNode {
   confirm?: ConfirmSpec
   policy: ErrorPolicy
 }
+
+/** Interactive Terminal: Run Command's fields minus the limits (the user ends it). */
+export type TerminalNode = Omit<CommandNode, "timeoutSeconds" | "maxOutputKib">
 
 export interface QueryParameter {
   name: string

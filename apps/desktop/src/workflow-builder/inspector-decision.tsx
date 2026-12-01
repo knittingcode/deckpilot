@@ -76,6 +76,12 @@ export function DynamicSourceFields({
             o.reference.output === source.source.reference.output,
         )
       : undefined
+  // Only private data a program returned (a Run Command's output) may be
+  // shown; a secret never is, whatever the switch says (`private_data_output`).
+  const privateData =
+    chosen?.sensitive === true &&
+    source.source.type === "output" &&
+    graph.nodes.find((n) => n.id === chosen.reference.node)?.type === "command"
   const format = source.format
   const setFormat = (next: ChoiceFormat) => {
     onChange({ ...source, format: next })
@@ -172,7 +178,7 @@ export function DynamicSourceFields({
           />
         </Field>
       )}
-      {sensitiveFlag && (chosen?.sensitive || sensitiveFlag.checked) && (
+      {sensitiveFlag && (privateData || sensitiveFlag.checked) && (
         <Toggle
           id={`${id}-sensitive`}
           label={t("workflows:decision.source.showsSensitive")}

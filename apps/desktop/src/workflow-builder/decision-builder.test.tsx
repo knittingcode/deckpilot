@@ -610,3 +610,67 @@ describe("the workflow panel", { timeout: 60_000 }, () => {
     ).toBeInTheDocument()
   })
 })
+
+describe("Interactive Terminal and checklist deadlines on the canvas", { timeout: 60_000 }, () => {
+  it("shows the terminal's and the overdue checklist's ports, and saves format 2", async () => {
+    const workflow: Workflow = {
+      id: "w-terminal",
+      name: "Debug session",
+      description: "",
+      steps: [],
+      projectScope: "execution",
+      graph: {
+        version: 1,
+        nodes: [
+          { id: "start", type: "trigger", position: { x: 0, y: 0 } },
+          {
+            id: "prep",
+            type: "checklist",
+            items: [{ key: "agenda", label: "Agenda sent" }],
+            completion: { type: "allRequired" },
+            deadlineMinutes: 30,
+            position: { x: 280, y: 0 },
+          },
+        ],
+        edges: [{ from: "start", port: "out", to: "prep" }],
+      },
+    }
+    api.listWorkflowRevisions.mockResolvedValue([])
+    const { user, titlebar } = renderBuilder(workflow, workflow.graph as WorkflowGraph, false)
+    await waitFor(() => {
+      expect(canvasNode("prep")?.querySelector('[aria-label="Overdue"]')).not.toBeNull()
+    })
+    await select("prep")
+    await add(user, /^Interactive terminal/)
+    const terminal = await waitFor(() => {
+      const id = latest().graph?.nodes.find((n) => n.type === "terminal")?.id
+      if (!id) throw new Error("no terminal yet")
+      return id
+    })
+    const node = canvasNode(terminal)
+    expect(node?.querySelector('[aria-label="Next"]')).not.toBeNull()
+    expect(node?.querySelector('[aria-label="On error"]')).not.toBeNull()
+    await user.type(
+      within(inspector()).getByRole("textbox", { name: "Program and arguments" }),
+      "bonprix{Enter}shell",
+    )
+    act(() => {
+      titlebar.action("workflows.save")?.onSelect?.()
+    })
+    await waitFor(() => {
+      expect(api.saveWorkflow).toHaveBeenCalledTimes(1)
+    })
+    const saved = api.saveWorkflow.mock.calls[0]?.[1]
+    // A terminal needs graph format 2; it has no time or output limit.
+    expect(saved?.graph?.version).toBe(2)
+    const written = saved?.graph?.nodes.find((n) => n.id === terminal)
+    expect(written).toMatchObject({
+      type: "terminal",
+      command: { type: "template", template: "bonprix\nshell" },
+    })
+    expect(written).not.toHaveProperty("timeoutSeconds")
+    expect(saved?.graph?.edges).toContainEqual(
+      expect.objectContaining({ from: "prep", port: "out", to: terminal }),
+    )
+  })
+})

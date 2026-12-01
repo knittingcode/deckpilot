@@ -343,7 +343,8 @@
       "buildUrl": "Build URL",
       "waitEvent": "Wait for event",
       "transition": "State transition",
-      "waitUser": "Wait for user"
+      "waitUser": "Wait for user",
+      "terminal": "Interactive terminal"
     },
     "description": {
       "trigger": "Where the workflow starts.",
@@ -365,7 +366,8 @@
       "buildUrl": "Builds a URL from a configured base and encoded parts.",
       "waitEvent": "Pauses until an event happens (or a time limit passes).",
       "transition": "Moves the run to another of the workflow's business states.",
-      "waitUser": "Pauses until you continue the run."
+      "waitUser": "Pauses until you continue the run.",
+      "terminal": "Opens the program in a terminal session you work in, and waits until it ends."
     },
     "port": {
       "out": "Next",
@@ -994,7 +996,8 @@
       "label": "Answer label",
       "checked": "Items ticked",
       "total": "Items shown",
-      "skipped": "Skipped"
+      "skipped": "Skipped",
+      "overdue": "Overdue"
     },
     "placeholdersHint": "May contain {{ … }} placeholders, filled in when the run gets here.",
     "moveUp": "Move up",
@@ -1127,7 +1130,9 @@
       "durationMs": "Duration (ms)",
       "url": "URL",
       "eventId": "Event id",
-      "source": "Event"
+      "source": "Event",
+      "ended": "Session ended",
+      "errorCode": "Error code"
     },
     "source": {
       "from": "Options from",
@@ -1171,7 +1176,7 @@
       "count_one": "{{count}} option",
       "count_other": "{{count}} options",
       "options": "Options in the preview",
-      "takesError": "The run takes Failed.",
+      "takesError": "The run takes On error.",
       "takesEmpty": "The run takes No options.",
       "error": {
         "tooLarge": "The source is larger than 256 KiB.",
@@ -1187,7 +1192,7 @@
     "choice": {
       "fromOutput": "from {{node}}.{{output}}",
       "fromVariable": "from {{reference}}",
-      "ports": "No options takes No options; an unreadable source takes Failed (with its errorCode).",
+      "ports": "No options takes No options; an unreadable source takes On error (with its errorCode).",
       "neverAuto": "The run always waits for a choice, even with one option."
     },
     "command": {
@@ -1214,7 +1219,7 @@
         "ask": "Ask me (retry, continue or cancel)"
       },
       "permission": "Running commands must be allowed on this computer (Settings › Modules › System), or the step is refused. The program then runs only if it is on this computer's allowed executables; otherwise the run asks you first. Every start is logged without its arguments or output.",
-      "outputs": "Its output and error output are treated as secrets: they never appear in the history."
+      "outputs": "Its output and error output are private data: they never appear in the history. A Choice can show values read from them only when you allow it."
     },
     "confirm": {
       "label": "Ask before running",
@@ -1246,7 +1251,7 @@
       "fromData": "Items from data",
       "fromDataHint": "Adds up to 32 items from an earlier output or a variable, after the fixed ones.",
       "deadline": "Deadline (minutes)",
-      "deadlineHint": "After it, Overdue fires once (if connected); the checklist keeps waiting. At most {{max}}."
+      "deadlineHint": "After it, the checklist ends through Overdue with the items ticked so far; when Overdue is not connected, that branch ends. At most {{max}}."
     },
     "event": {
       "source": "Event",
@@ -1313,6 +1318,11 @@
     "waitUser": {
       "detail": "Until you continue",
       "hint": "The run waits until you continue it in Pending tasks."
+    },
+    "terminal": {
+      "windows": "Terminal sessions are not supported on Windows, so this step cannot run here.",
+      "permission": "Terminal sessions must also be allowed on this computer (Settings › Modules › Terminal); where they are not supported (Windows), the step takes On error.",
+      "waits": "The run waits until the session ends: an accepted exit code continues through Next, another takes On error. You can also continue while it runs. There is no time limit: you end the session."
     }
   },
   "file": {
@@ -1396,7 +1406,7 @@
     "unknownState": "{{state}} (not a state of this workflow)",
     "reachedFrom": "Allowed from: {{states}}",
     "noTransition": "No transition leads to this state: the run would take Failed.",
-    "ports": "An allowed transition continues through Next; any other takes Failed."
+    "ports": "An allowed transition continues through Next; any other takes On error."
   },
   "problemCode": {
     "action-unsupported": "The action's plugin is missing, turned off or needs a newer DeckPilot.",

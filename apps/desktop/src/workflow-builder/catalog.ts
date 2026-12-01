@@ -8,7 +8,8 @@ import { type TranslationKey, i18n } from "@/i18n"
 import { missingParameters } from "@/lib/action-completeness"
 import { creatableTypes } from "@/lib/modules"
 import { pluginTypeUnavailable } from "@/lib/plugin-actions"
-import type { ActionInstance, ActionType, GraphNodeKind, ModuleInfo } from "@/lib/types"
+import type { ActionInstance, ActionType, GraphNodeKind, ModuleInfo, Platform } from "@/lib/types"
+import { currentPlatform } from "@/lib/verification"
 
 import { DEFAULT_POLICY, type NodeType } from "./graph"
 import { supportsContext } from "@/lib/action-context"
@@ -55,6 +56,7 @@ export const FLOW_TITLE: Record<NodeType, TranslationKey> = {
   stop: "workflows:node.title.stop",
   dynamicChoice: "workflows:node.title.dynamicChoice",
   command: "workflows:node.title.command",
+  terminal: "workflows:node.title.terminal",
   buildUrl: "workflows:node.title.buildUrl",
   waitEvent: "workflows:node.title.waitEvent",
   transition: "workflows:node.title.transition",
@@ -78,6 +80,7 @@ export const FLOW_DESCRIPTION: Record<NodeType, TranslationKey> = {
   stop: "workflows:node.description.stop",
   dynamicChoice: "workflows:node.description.dynamicChoice",
   command: "workflows:node.description.command",
+  terminal: "workflows:node.description.terminal",
   buildUrl: "workflows:node.description.buildUrl",
   waitEvent: "workflows:node.description.waitEvent",
   transition: "workflows:node.description.transition",
@@ -104,6 +107,7 @@ const FLOW_NAME: Record<NodeType, string> = {
   stop: "Stop",
   dynamicChoice: "Choice",
   command: "Command",
+  terminal: "Terminal",
   buildUrl: "URL",
   waitEvent: "Wait for event",
   transition: "Transition",
@@ -123,6 +127,8 @@ export function flowEntries(
    * Transition). An older agent could not run them, so they are not offered.
    */
   decisions = false,
+  /** Where the app runs: an Interactive Terminal cannot be placed on Windows. */
+  platform: Platform = currentPlatform(),
 ): CatalogEntry[] {
   const kinds: GraphNodeKind[] = [
     { type: "condition", predicate: { type: "succeeded", node: "start" } },
@@ -156,6 +162,10 @@ export function flowEntries(
       icon: kind.type,
       name: user ? "Wait for user" : FLOW_NAME[kind.type],
       kind,
+      // Terminal sessions are not supported on Windows: listed, with why.
+      ...(kind.type === "terminal" && platform === "windows"
+        ? { unavailable: i18n.t("workflows:decision.terminal.windows") }
+        : {}),
     }
   })
 }
@@ -173,6 +183,11 @@ function decisionKinds(decisions: boolean): GraphNodeKind[] {
     },
     {
       type: "command",
+      command: { type: "template", template: "" },
+      policy: DEFAULT_POLICY,
+    },
+    {
+      type: "terminal",
       command: { type: "template", template: "" },
       policy: DEFAULT_POLICY,
     },

@@ -22,6 +22,7 @@ import {
 import { type TranslationKey, useTranslation } from "@/i18n"
 import type { ErrorPolicy, GraphMapping, GraphNode } from "@/lib/types"
 import { templateReferences } from "@/lib/variables"
+import { currentPlatform } from "@/lib/verification"
 
 import {
   DEFAULT_COMMAND_SECONDS,
@@ -104,15 +105,37 @@ export function ConfirmFields({
   )
 }
 
+/**
+ * Run Command and Interactive Terminal: the same program, folder, exit
+ * codes, failure handling and confirmation; a terminal session has no time
+ * or output limit (the user ends it).
+ */
 export function CommandEditor({ node, onChange }: InspectorProps) {
   const { t } = useTranslation()
-  if (node.type !== "command") return null
+  if (node.type !== "command" && node.type !== "terminal") return null
+  const kind = node.type
+  const terminal = kind === "terminal"
   const set = (change: Partial<GraphNode & { type: "command" }>) => {
-    onChange((n) => (n.type === "command" ? { ...n, ...change } : n))
+    onChange((n) => {
+      if (n.type !== kind) return n
+      const next = { ...n, ...change }
+      if (next.type === "terminal") {
+        // Never written for a terminal (the core refuses them there).
+        delete (next as { timeoutSeconds?: number }).timeoutSeconds
+        delete (next as { maxOutputKib?: number }).maxOutputKib
+      }
+      return next
+    })
   }
   const fromVariable = node.command.type === "variable"
+  const windows = terminal && currentPlatform() === "windows"
   return (
-    <Section title={t("workflows:node.title.command")}>
+    <Section title={t(terminal ? "workflows:node.title.terminal" : "workflows:node.title.command")}>
+      {windows && (
+        <p className="text-xs text-amber-700 dark:text-amber-400" role="alert">
+          {t("workflows:decision.terminal.windows")}
+        </p>
+      )}
       <Field label={t("workflows:decision.command.mode")} htmlFor="command-mode">
         <Select
           value={fromVariable ? "variable" : "lines"}
@@ -186,58 +209,54 @@ export function CommandEditor({ node, onChange }: InspectorProps) {
           }}
         />
       </Field>
-      <div className="grid grid-cols-2 gap-2">
-        <Field
-          label={t("workflows:decision.command.timeout")}
-          htmlFor="command-timeout"
-          hint={t("workflows:decision.command.timeoutHint", { max: MAX_COMMAND_SECONDS })}
-        >
-          <Input
-            id="command-timeout"
-            type="number"
-            min={1}
-            max={MAX_COMMAND_SECONDS}
-            value={node.timeoutSeconds ?? ""}
-            placeholder={String(DEFAULT_COMMAND_SECONDS)}
-            onChange={(e) => {
-              set({ timeoutSeconds: clamp(e.target.value, 1, MAX_COMMAND_SECONDS) })
-            }}
-          />
-        </Field>
-        <Field
-          label={t("workflows:decision.command.output")}
-          htmlFor="command-output"
-          hint={t("workflows:decision.command.outputHint", { max: MAX_OUTPUT_KIB })}
-        >
-          <Input
-            id="command-output"
-            type="number"
-            min={1}
-            max={MAX_OUTPUT_KIB}
-            value={node.maxOutputKib ?? ""}
-            placeholder={String(DEFAULT_OUTPUT_KIB)}
-            onChange={(e) => {
-              set({ maxOutputKib: clamp(e.target.value, 1, MAX_OUTPUT_KIB) })
-            }}
-          />
-        </Field>
-      </div>
+      {node.type === "command" && (
+        <div className="grid grid-cols-2 gap-2">
+          <Field
+            label={t("workflows:decision.command.timeout")}
+            htmlFor="command-timeout"
+            hint={t("workflows:decision.command.timeoutHint", { max: MAX_COMMAND_SECONDS })}
+          >
+            <Input
+              id="command-timeout"
+              type="number"
+              min={1}
+              max={MAX_COMMAND_SECONDS}
+              value={node.timeoutSeconds ?? ""}
+              placeholder={String(DEFAULT_COMMAND_SECONDS)}
+              onChange={(e) => {
+                set({ timeoutSeconds: clamp(e.target.value, 1, MAX_COMMAND_SECONDS) })
+              }}
+            />
+          </Field>
+          <Field
+            label={t("workflows:decision.command.output")}
+            htmlFor="command-output"
+            hint={t("workflows:decision.command.outputHint", { max: MAX_OUTPUT_KIB })}
+          >
+            <Input
+              id="command-output"
+              type="number"
+              min={1}
+              max={MAX_OUTPUT_KIB}
+              value={node.maxOutputKib ?? ""}
+              placeholder={String(DEFAULT_OUTPUT_KIB)}
+              onChange={(e) => {
+                set({ maxOutputKib: clamp(e.target.value, 1, MAX_OUTPUT_KIB) })
+              }}
+            />
+          </Field>
+        </div>
+      )}
       <Field
         label={t("workflows:decision.command.exitCodes")}
         htmlFor="command-exit"
         hint={t("workflows:decision.command.exitCodesHint")}
       >
-        <Input
+        <ExitCodesInput
           id="command-exit"
-          value={(node.acceptExitCodes ?? []).join(", ")}
-          placeholder="0"
-          onChange={(e) => {
-            const codes = e.target.value
-              .split(",")
-              .map((c) => c.trim())
-              .filter((c) => /^-?\d+$/.test(c))
-              .map(Number)
-            set({ acceptExitCodes: codes.length > 0 ? codes : undefined })
+          codes={node.acceptExitCodes}
+          onChange={(acceptExitCodes) => {
+            set({ acceptExitCodes })
           }}
         />
       </Field>
@@ -269,8 +288,61 @@ export function CommandEditor({ node, onChange }: InspectorProps) {
         }}
       />
       <p className="text-xs text-muted-foreground">{t("workflows:decision.command.permission")}</p>
-      <p className="text-xs text-muted-foreground">{t("workflows:decision.command.outputs")}</p>
+      {terminal ? (
+        <>
+          <p className="text-xs text-muted-foreground">
+            {t("workflows:decision.terminal.permission")}
+          </p>
+          <p className="text-xs text-muted-foreground">{t("workflows:decision.terminal.waits")}</p>
+        </>
+      ) : (
+        <p className="text-xs text-muted-foreground">{t("workflows:decision.command.outputs")}</p>
+      )}
     </Section>
+  )
+}
+
+/** The codes in `text` ("0, 130"), or none. */
+function parseExitCodes(text: string): number[] | undefined {
+  const codes = text
+    .split(/[,\s]+/)
+    .filter((c) => /^-?\d+$/.test(c))
+    .map(Number)
+  return codes.length > 0 ? codes : undefined
+}
+
+/**
+ * Exit codes as typed ("0, 1"): the text stays as typed while it is edited
+ * (a comma is not lost before the next code), and is tidied on leaving.
+ */
+function ExitCodesInput({
+  id,
+  codes,
+  onChange,
+}: {
+  id: string
+  codes: number[] | undefined
+  onChange: (codes: number[] | undefined) => void
+}) {
+  const shown = (codes ?? []).join(", ")
+  const [text, setText] = useState(shown)
+  if ((parseExitCodes(text) ?? []).join(", ") !== shown) {
+    // Changed from outside (another node, undo): show the new codes.
+    setText(shown)
+  }
+  return (
+    <Input
+      id={id}
+      value={text}
+      placeholder="0"
+      onChange={(e) => {
+        setText(e.target.value)
+        onChange(parseExitCodes(e.target.value))
+      }}
+      onBlur={() => {
+        setText(shown)
+      }}
+    />
   )
 }
 

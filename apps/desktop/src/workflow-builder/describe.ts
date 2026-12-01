@@ -80,6 +80,7 @@ export function nodeOutputs(node: GraphNode, lookup: Lookup): NodeOutput[] {
       return interactiveOutputs(node)
     case "dynamicChoice":
     case "command":
+    case "terminal":
     case "buildUrl":
     case "waitEvent":
       return decisionOutputs(node)
@@ -102,6 +103,8 @@ const DECISION_OUTPUT = {
   truncated: "workflows:decision.outputs.truncated",
   timedOut: "workflows:decision.outputs.timedOut",
   durationMs: "workflows:decision.outputs.durationMs",
+  ended: "workflows:decision.outputs.ended",
+  errorCode: "workflows:decision.outputs.errorCode",
   url: "workflows:decision.outputs.url",
   eventId: "workflows:decision.outputs.eventId",
   source: "workflows:decision.outputs.source",
@@ -139,6 +142,9 @@ export function decisionOutputs(node: GraphNode): NodeOutput[] {
               kind: "text" as const,
             })),
           ]
+    case "terminal":
+      // `terminal_outputs`: the exit code when the session ended.
+      return [out("exitCode", "integer"), out("ended", "boolean"), out("errorCode")]
     case "command":
       return [
         out("exitCode", "integer"),
@@ -173,6 +179,16 @@ export function interactiveOutputs(node: GraphNode): NodeOutput[] {
         label: item.label || item.key,
         kind: "boolean" as const,
       })),
+      // With a deadline: `true` when it ended through Overdue.
+      ...(node.deadlineMinutes !== undefined
+        ? [
+            {
+              key: "overdue",
+              label: t("workflows:interactive.outputs.overdue"),
+              kind: "boolean" as const,
+            },
+          ]
+        : []),
     ]
   }
   if (node.type !== "question") return []
@@ -374,6 +390,11 @@ export function describeNode(
     case "command":
       return {
         title: label || t(FLOW_TITLE.command),
+        detail: commandProgram(node.command) || t("workflows:decision.command.noProgram"),
+      }
+    case "terminal":
+      return {
+        title: label || t(FLOW_TITLE.terminal),
         detail: commandProgram(node.command) || t("workflows:decision.command.noProgram"),
       }
     case "buildUrl":

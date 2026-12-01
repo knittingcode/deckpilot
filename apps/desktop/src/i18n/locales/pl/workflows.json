@@ -357,7 +357,8 @@
       "buildUrl": "Zbuduj URL",
       "waitEvent": "Czekaj na zdarzenie",
       "transition": "Zmiana stanu",
-      "waitUser": "Czekaj na użytkownika"
+      "waitUser": "Czekaj na użytkownika",
+      "terminal": "Terminal interaktywny"
     },
     "description": {
       "trigger": "Miejsce, w którym zaczyna się przepływ pracy.",
@@ -379,7 +380,8 @@
       "buildUrl": "Buduje URL ze skonfigurowanej bazy i zakodowanych części.",
       "waitEvent": "Wstrzymuje do zdarzenia (lub upływu limitu czasu).",
       "transition": "Przenosi przebieg do innego stanu biznesowego przepływu.",
-      "waitUser": "Wstrzymuje, dopóki nie kontynuujesz przebiegu."
+      "waitUser": "Wstrzymuje, dopóki nie kontynuujesz przebiegu.",
+      "terminal": "Otwiera program w sesji terminala, w której pracujesz, i czeka, aż się zakończy."
     },
     "port": {
       "out": "Dalej",
@@ -1038,7 +1040,8 @@
       "label": "Etykieta odpowiedzi",
       "checked": "Odhaczone punkty",
       "total": "Pokazane punkty",
-      "skipped": "Pominięte"
+      "skipped": "Pominięte",
+      "overdue": "Po terminie"
     },
     "placeholdersHint": "Może zawierać symbole {{ … }}, wypełniane, gdy przebieg tu dotrze.",
     "moveUp": "Przesuń w górę",
@@ -1173,7 +1176,9 @@
       "durationMs": "Czas trwania (ms)",
       "url": "URL",
       "eventId": "Id zdarzenia",
-      "source": "Zdarzenie"
+      "source": "Zdarzenie",
+      "ended": "Sesja zakończona",
+      "errorCode": "Kod błędu"
     },
     "source": {
       "from": "Opcje z",
@@ -1262,7 +1267,7 @@
         "ask": "Zapytaj mnie (ponów, kontynuuj lub anuluj)"
       },
       "permission": "Uruchamianie poleceń musi być dozwolone na tym komputerze (Ustawienia › Moduły › System), inaczej krok zostaje odrzucony. Program uruchamia się wtedy tylko, jeśli jest na liście dozwolonych programów tego komputera; inaczej przebieg najpierw pyta. Każde uruchomienie jest zapisywane w dzienniku bez argumentów i wyjścia.",
-      "outputs": "Wyjście i wyjście błędów są traktowane jak sekrety: nigdy nie trafiają do historii."
+      "outputs": "Wyjście i wyjście błędów to dane prywatne: nigdy nie trafiają do historii. Wybór może pokazać odczytane z nich wartości tylko wtedy, gdy na to pozwolisz."
     },
     "confirm": {
       "label": "Zapytaj przed uruchomieniem",
@@ -1294,7 +1299,7 @@
       "fromData": "Elementy z danych",
       "fromDataHint": "Dodaje do 32 elementów z wcześniejszego wyjścia lub zmiennej, po stałych.",
       "deadline": "Termin (minuty)",
-      "deadlineHint": "Po nim raz uruchamia się Po terminie (jeśli podłączone); lista nadal czeka. Najwyżej {{max}}."
+      "deadlineHint": "Po nim lista kończy się przez Po terminie z zaznaczonymi dotąd pozycjami; gdy Po terminie nie jest połączone, ta gałąź się kończy. Najwyżej {{max}}."
     },
     "event": {
       "source": "Zdarzenie",
@@ -1361,6 +1366,11 @@
     "waitUser": {
       "detail": "Dopóki nie kontynuujesz",
       "hint": "Przebieg czeka, aż kontynuujesz go w Zadaniach oczekujących."
+    },
+    "terminal": {
+      "windows": "Sesje terminala nie są obsługiwane w systemie Windows, więc ten krok nie może się tu wykonać.",
+      "permission": "Sesje terminala muszą też być dozwolone na tym komputerze (Ustawienia › Moduły › Terminal); tam, gdzie nie są obsługiwane (Windows), krok przechodzi do Przy błędzie.",
+      "waits": "Przebieg czeka, aż sesja się zakończy: akceptowany kod wyjścia prowadzi do Dalej, inny do Przy błędzie. Możesz też kontynuować w trakcie jej trwania. Nie ma limitu czasu: to Ty kończysz sesję."
     }
   },
   "file": {
