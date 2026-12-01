@@ -15,7 +15,9 @@ import {
 } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
 import {
+  ArrowDown,
   ArrowLeftRight,
+  ArrowUp,
   ChevronDown,
   ChevronRight,
   Copy,
@@ -166,12 +168,15 @@ function ProjectCycle({
     onChange()
     refresh()
   }
+  const move = (projectId: string, to: number) => {
+    api.moveProject(profileId, projectId, to).then(changed, (e: unknown) => {
+      toastFailure(t("workspace:projects.cycle.moveFailed"), e)
+    })
+  }
   const onDragEnd = (event: DragEndEvent) => {
     const to = projects.findIndex((p) => p.id === event.over?.id)
     if (to < 0 || event.active.id === event.over?.id) return
-    api.moveProject(profileId, String(event.active.id), to).then(changed, (e: unknown) => {
-      toastFailure(t("workspace:projects.cycle.moveFailed"), e)
-    })
+    move(String(event.active.id), to)
   }
   const statusOf = (key: string) => checks.find((c) => c.key === key)?.status ?? "unbound"
   const isActiveProfile = profiles.activeProfileId === profileId
@@ -306,6 +311,10 @@ function ProjectCycle({
                     key={project.id}
                     project={project}
                     index={index}
+                    count={projects.length}
+                    onMove={(to) => {
+                      move(project.id, to)
+                    }}
                     active={project.id === view.activeProjectId}
                     isDefault={project.id === view.profile.defaultProject}
                     statusOf={statusOf}
@@ -367,6 +376,8 @@ function ProjectCycle({
 function SortableProject({
   project,
   index,
+  count,
+  onMove,
   active,
   isDefault,
   statusOf,
@@ -376,6 +387,9 @@ function SortableProject({
 }: {
   project: Project
   index: number
+  count: number
+  /** Moves it to another place in the cycle (`move_project`), without dragging. */
+  onMove: (to: number) => void
   active: boolean
   isDefault: boolean
   statusOf: (key: string) => ResourceStatus
@@ -451,6 +465,28 @@ function SortableProject({
           </ul>
         )}
       </div>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        disabled={index === 0}
+        aria-label={t("workspace:projects.item.moveUp", { key: project.key })}
+        onClick={() => {
+          onMove(index - 1)
+        }}
+      >
+        <ArrowUp />
+      </Button>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        disabled={index === count - 1}
+        aria-label={t("workspace:projects.item.moveDown", { key: project.key })}
+        onClick={() => {
+          onMove(index + 1)
+        }}
+      >
+        <ArrowDown />
+      </Button>
       <Button
         variant="ghost"
         size="icon-sm"

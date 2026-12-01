@@ -189,7 +189,9 @@
       "delete": "Usuń {{key}}",
       "deleteTitle": "Usunąć {{key}}?",
       "deleteDescription": "Akcje, które odwołują się do jego zasobów przez aktywny projekt, przestaną je odnajdywać, dopóki żaden projekt ich nie zapewni.",
-      "deleteFailed": "Projekt {{key}} nie został usunięty"
+      "deleteFailed": "Projekt {{key}} nie został usunięty",
+      "moveUp": "Przenieś {{key}} wyżej",
+      "moveDown": "Przenieś {{key}} niżej"
     },
     "copy": {
       "title": "Kopiuj {{key}} do innego profilu",

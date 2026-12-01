@@ -290,6 +290,34 @@ describe("Projects acceptance: PLG, FRG and Shared", { timeout: 30_000 }, () => 
 
     // The list shows them in the cycle order; FRG becomes the active one.
     expect(await screen.findByText("Repositories: www, cms, scripts")).toBeInTheDocument()
+
+    // The cycle order without dragging: Move up / Move down (`move_project`).
+    const order = () =>
+      screen
+        .getAllByRole("button", { name: /^Edit / })
+        .map((button) => button.getAttribute("aria-label")?.replace("Edit ", ""))
+    expect(order()).toEqual(["PLG", "FRG", "Shared"])
+    expect(screen.getByRole("button", { name: "Move PLG up" })).toBeDisabled()
+    expect(screen.getByRole("button", { name: "Move Shared down" })).toBeDisabled()
+    await user.click(screen.getByRole("button", { name: "Move FRG down" }))
+    expect(api.moveProject).toHaveBeenLastCalledWith("profile-1", "p-frg", 2)
+    await waitFor(() => {
+      expect(order()).toEqual(["PLG", "Shared", "FRG"])
+    })
+    await user.click(screen.getByRole("button", { name: "Move Shared up" }))
+    expect(api.moveProject).toHaveBeenLastCalledWith("profile-1", "p-shared", 0)
+    await waitFor(() => {
+      expect(order()).toEqual(["Shared", "PLG", "FRG"])
+    })
+    await user.click(screen.getByRole("button", { name: "Move Shared down" }))
+    expect(api.moveProject).toHaveBeenLastCalledWith("profile-1", "p-shared", 1)
+    await user.click(await screen.findByRole("button", { name: "Move FRG up" }))
+    expect(api.moveProject).toHaveBeenLastCalledWith("profile-1", "p-frg", 1)
+    // Back to PLG → FRG → Shared, the order Next cycles through.
+    await waitFor(() => {
+      expect(order()).toEqual(["PLG", "FRG", "Shared"])
+    })
+    expect(api.moveProject).toHaveBeenCalledTimes(4)
     await user.click(await screen.findByRole("radio", { name: "FRG" }))
     expect(api.selectProject).toHaveBeenCalledWith("profile-1", "p-frg")
 

@@ -183,7 +183,9 @@
       "delete": "Delete {{key}}",
       "deleteTitle": "Delete {{key}}?",
       "deleteDescription": "Actions that refer to its resources through the active project will no longer resolve while no project provides them.",
-      "deleteFailed": "{{key}} was not deleted"
+      "deleteFailed": "{{key}} was not deleted",
+      "moveUp": "Move {{key}} up",
+      "moveDown": "Move {{key}} down"
     },
     "copy": {
       "title": "Copy {{key}} to another profile",
