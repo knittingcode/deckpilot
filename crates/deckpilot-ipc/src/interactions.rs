@@ -1,0 +1,49 @@
+//! Interactive workflows of protocol 24 (capability
+//! `interactiveWorkflows`): runs paused at a question, checklist or wait
+//! (`deckpilot_core::graph::interactive`, `docs/workflow-graphs.md`).
+//!
+//! The app lists the paused runs of the active profile
+//! (`listPendingInteractions`), answers a question or completes a
+//! checklist (`answerInteraction`), and ticks checklist items one by one
+//! (`setChecklistItem`); every change is announced with
+//! `pendingInteractionsChanged` (desktop clients only, never with an
+//! answer). Answers are checked by the agent; a refused answer leaves the
+//! run waiting and the error says what is wrong.
+//!
+//! A client of protocol 23 or older never sends these requests (refused
+//! locally, and by the agent from such a connection), receives no
+//! `pendingInteractionsChanged` event, and sees a paused run's state as
+//! `running` ([`crate::protocol::Response::for_protocol`]).
+
+use serde::{Deserialize, Serialize};
+
+use deckpilot_core::graph::Interaction;
+use deckpilot_core::{ExecutionId, ExecutionTrigger, WorkflowId};
+
+/// The protocol of interactive workflows.
+pub const INTERACTIVE_WORKFLOWS_PROTOCOL: u32 = 24;
+
+/// A run of the active profile that waits for the user (or for a Wait).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingRun {
+    pub execution: ExecutionId,
+    pub workflow: WorkflowId,
+    /// The workflow's name when the run started.
+    pub workflow_name: String,
+    pub trigger: ExecutionTrigger,
+    /// Milliseconds since the Unix epoch.
+    pub started_at: u64,
+    /// When the run paused or its progress last changed.
+    pub updated_at: u64,
+    /// The workflow was edited since the run started: the run continues
+    /// with the version it started with.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub definition_changed: bool,
+    /// The workflow was deleted since; the run can still be answered or
+    /// cancelled.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub workflow_deleted: bool,
+    /// What it waits for, in the order of the graph.
+    pub interactions: Vec<Interaction>,
+}

@@ -54,7 +54,7 @@ const DEFAULT_LIST: usize = 50;
 const MAX_UNSAVED: usize = 100;
 const INTERRUPTED: &str = "the agent stopped before the workflow finished";
 
-type Waiter = oneshot::Sender<Result<Response, IpcError>>;
+pub(super) type Waiter = oneshot::Sender<Result<Response, IpcError>>;
 
 /// Sent from a run's thread to the agent task.
 #[derive(Debug)]
@@ -71,31 +71,33 @@ pub(crate) enum ExecutionUpdate {
     },
 }
 
-struct Running {
-    record: ExecutionRecord,
-    cancel: CancellationToken,
+pub(super) struct Running {
+    pub(super) record: ExecutionRecord,
+    pub(super) cancel: CancellationToken,
     /// `runWorkflow` requests, answered when the run ends.
-    waiters: Vec<Waiter>,
+    pub(super) waiters: Vec<Waiter>,
     /// What the run executes with, to make its reports safe.
-    profile: Arc<Profile>,
-    engine: Arc<Engine>,
+    pub(super) profile: Arc<Profile>,
+    pub(super) engine: Arc<Engine>,
     /// The project selection when the run started.
-    start_project: Option<ProjectId>,
+    pub(super) start_project: Option<ProjectId>,
     /// Whether the run may change the active project.
-    scope: ProjectScope,
+    pub(super) scope: ProjectScope,
     /// When cancellation was requested.
-    cancel_requested: Option<std::time::Instant>,
+    pub(super) cancel_requested: Option<std::time::Instant>,
     /// What a work session started the run for; its end is handed to the
     /// work session service.
-    purpose: Option<RunPurpose>,
+    pub(super) purpose: Option<RunPurpose>,
+    /// What started the run, kept when it pauses.
+    pub(super) origin: deckpilot_core::RunOrigin,
 }
 
 #[derive(Default)]
 pub(crate) struct Executions {
-    running: Vec<(ExecutionId, Running)>,
+    pub(super) running: Vec<(ExecutionId, Running)>,
     /// Records not written yet because the database was locked.
-    unsaved: Vec<ExecutionRecord>,
-    retention: Retention,
+    pub(super) unsaved: Vec<ExecutionRecord>,
+    pub(super) retention: Retention,
 }
 
 impl Executions {
@@ -115,18 +117,18 @@ impl std::fmt::Debug for Executions {
 }
 
 impl Executions {
-    fn get(&self, id: ExecutionId) -> Option<&Running> {
+    pub(super) fn get(&self, id: ExecutionId) -> Option<&Running> {
         self.running.iter().find(|(i, _)| *i == id).map(|(_, r)| r)
     }
 
-    fn get_mut(&mut self, id: ExecutionId) -> Option<&mut Running> {
+    pub(super) fn get_mut(&mut self, id: ExecutionId) -> Option<&mut Running> {
         self.running
             .iter_mut()
             .find(|(i, _)| *i == id)
             .map(|(_, r)| r)
     }
 
-    fn take(&mut self, id: ExecutionId) -> Option<Running> {
+    pub(super) fn take(&mut self, id: ExecutionId) -> Option<Running> {
         let index = self.running.iter().position(|(i, _)| *i == id)?;
         Some(self.running.remove(index).1)
     }
@@ -173,7 +175,7 @@ impl Executions {
 }
 
 impl Agent {
-    fn now_ms(&self) -> u64 {
+    pub(super) fn now_ms(&self) -> u64 {
         (self.options.clock)()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
@@ -243,7 +245,7 @@ impl Agent {
             profile.clone(),
             self.runtime.machine().clone(),
             context,
-            launch.inputs,
+            RunStart::New(launch.inputs),
             origin,
             cancel.clone(),
             self.handle.commands.clone(),
@@ -265,6 +267,7 @@ impl Agent {
                 scope,
                 cancel_requested: None,
                 purpose,
+                origin,
             },
         ));
         // Started from a key of a folder: the folder waits for the whole
@@ -408,6 +411,15 @@ impl Agent {
         let Some(mut run) = self.executions.take(execution) else {
             return;
         };
+        let outcome = match outcome {
+            Ok(report) if report.status == deckpilot_core::graph::RunStatus::Waiting => {
+                self.pause_execution(execution, run, report, context);
+                return;
+            }
+            other => other,
+        };
+        // The run is over: a paused state it had is gone.
+        self.forget_waiting_run(execution);
         let now = self.now_ms();
         // A work session reads the declared outputs before the report is
         // made safe for history.
@@ -523,10 +535,11 @@ impl Agent {
                     .get_or_insert_with(std::time::Instant::now);
                 Ok(())
             }
-            _ => Err(IpcError::new(
+            Some(_) => Err(IpcError::new(
                 ErrorCode::NotFound,
                 "no such running workflow",
             )),
+            None => self.cancel_waiting_run(id),
         }
     }
 
@@ -584,6 +597,7 @@ impl Agent {
                 now,
             );
             warn!(execution = %id, "a cancelled workflow did not stop in time");
+            self.forget_waiting_run(id);
             for waiter in run.waiters.drain(..) {
                 let _ = waiter.send(Err(failed("the workflow was cancelled".into())));
             }
@@ -603,13 +617,21 @@ impl Agent {
         self.after_change();
     }
 
-    /// The agent stops: runs still going are recorded as interrupted.
+    /// The agent stops: runs still going are recorded as interrupted. A
+    /// run that was continuing from a pause goes back to waiting: its
+    /// paused state is kept, and it continues from there after the restart
+    /// (nodes that ran after the pause run again).
     pub(super) fn interrupt_executions(&mut self) {
         let now = self.now_ms();
-        for (_, mut run) in std::mem::take(&mut self.executions.running) {
+        for (id, mut run) in std::mem::take(&mut self.executions.running) {
             run.cancel.cancel();
-            run.record
-                .end(ExecutionState::Interrupted, INTERRUPTED, now);
+            if self.has_waiting_run(id) {
+                let nodes = std::mem::take(&mut run.record.nodes);
+                run.record.pause(nodes);
+            } else {
+                run.record
+                    .end(ExecutionState::Interrupted, INTERRUPTED, now);
+            }
             for waiter in run.waiters.drain(..) {
                 let _ = waiter.send(Err(failed("agent is shutting down".into())));
             }
@@ -618,7 +640,7 @@ impl Agent {
     }
 
     /// Writes `record`, or keeps it until the database is open.
-    fn persist_execution(&mut self, record: &ExecutionRecord) {
+    pub(super) fn persist_execution(&mut self, record: &ExecutionRecord) {
         let Some(store) = self.store.as_ref() else {
             self.executions.keep_unsaved(record);
             return;
@@ -649,6 +671,13 @@ impl Agent {
         let Some(store) = self.store.as_ref() else {
             return;
         };
+        // Runs that were continuing from a pause when the agent stopped
+        // wait again (their paused state was kept).
+        match store.restore_waiting_executions(&self.executions.pending_ids()) {
+            Ok(0) => {}
+            Ok(count) => info!(count, "paused workflow runs wait again"),
+            Err(error) => warn!(%error, "cannot check for paused workflow runs"),
+        }
         match store.interrupt_stale_executions(&self.executions.pending_ids(), self.now_ms()) {
             Ok(0) => {}
             Ok(count) => info!(count, "marked interrupted workflow runs"),
@@ -745,16 +774,29 @@ impl Agent {
     }
 }
 
+/// How a run starts: new with its inputs, or continuing from a pause with
+/// the answers that arrived.
+pub(super) enum RunStart {
+    New(std::collections::BTreeMap<String, String>),
+    Resume {
+        snapshot: Box<deckpilot_core::graph::RunSnapshot>,
+        answers: std::collections::BTreeMap<
+            deckpilot_core::graph::NodeId,
+            deckpilot_core::graph::Answer,
+        >,
+    },
+}
+
 /// Runs a workflow on its own thread and reports back through `commands`.
 #[allow(clippy::too_many_arguments)]
-fn spawn_run(
+pub(super) fn spawn_run(
     id: ExecutionId,
     workflow: WorkflowId,
     engine: Arc<Engine>,
     profile: Arc<Profile>,
     machine: deckpilot_core::MachineConfig,
     mut context: ActiveProjectContext,
-    inputs: std::collections::BTreeMap<String, String>,
+    start: RunStart,
     origin: deckpilot_core::RunOrigin,
     cancel: CancellationToken,
     commands: tokio::sync::mpsc::UnboundedSender<Command>,
@@ -776,16 +818,29 @@ fn spawn_run(
                 let invocation = deckpilot_core::resolution::Invocation::default()
                     .with_execution(Some(id))
                     .with_origin(origin);
-                engine.execute_workflow_as(
-                    &profile,
-                    &machine,
-                    &mut context,
-                    workflow,
-                    &inputs,
-                    &invocation,
-                    &cancel,
-                    &on_event,
-                )
+                match &start {
+                    RunStart::New(inputs) => engine.execute_workflow_as(
+                        &profile,
+                        &machine,
+                        &mut context,
+                        workflow,
+                        inputs,
+                        &invocation,
+                        &cancel,
+                        &on_event,
+                    ),
+                    RunStart::Resume { snapshot, answers } => engine.resume_workflow_as(
+                        &profile,
+                        &machine,
+                        &mut context,
+                        workflow,
+                        snapshot,
+                        answers,
+                        &invocation,
+                        &cancel,
+                        &on_event,
+                    ),
+                }
             }));
             let outcome = match outcome {
                 Ok(Ok(report)) => Ok(report),

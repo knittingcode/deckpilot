@@ -1,0 +1,327 @@
+//! Schema migration 17: workflow runs paused at a question, checklist or
+//! wait (`deckpilot_core::graph::interactive`).
+//!
+//! Additive: one new, empty table. A row is runtime state of the agent,
+//! like the execution history: it is never exported, never synced and
+//! deleted with its profile. It holds what the run needs to continue after
+//! the agent or the computer restarted:
+//!
+//! - `definition`: the workflow as it was when the run started (its JSON)
+//!   and `definition_version`, a SHA-256 of that JSON. A paused run keeps
+//!   this version even when the workflow is edited or deleted meanwhile.
+//! - `snapshot`: what the run resolved so far — node outputs, contexts,
+//!   variables, reports — and the interactions it waits at, with the
+//!   checklist ticks made so far. Answers live here, in the encrypted
+//!   database, and nowhere else: history and events never carry them.
+//! - `meta`: what started the run (its origin), for the actions after it.
+//! - `due_at`: the earliest time a Wait it waits at is over.
+//!
+//! The row is written when the run pauses and on every tick, and deleted
+//! when the run ends (finished, failed, cancelled) or its profile is
+//! deleted.
+//!
+//! **Rollback.** An older DeckPilot (schema 16) refuses a database of
+//! schema 17 (`UnsupportedSchema`), as for every migration; restoring the
+//! backup taken before the upgrade drops paused runs. Execution records in
+//! the `waiting` state are only written by this version; an older reader
+//! skips records it cannot read.
+
+use rusqlite::{OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+
+use deckpilot_core::graph::RunSnapshot;
+use deckpilot_core::{ExecutionId, ExecutionRecord, ExecutionState, ProfileId, Workflow};
+
+use crate::Result;
+use crate::sqlite::SqliteStore;
+
+pub(crate) const SCHEMA: &str = r"
+    CREATE TABLE workflow_waiting_runs (
+        execution_id       TEXT PRIMARY KEY NOT NULL,
+        profile_id         TEXT NOT NULL REFERENCES profiles (id) ON DELETE CASCADE,
+        workflow_id        TEXT NOT NULL,
+        definition_version TEXT NOT NULL,
+        definition         TEXT NOT NULL,
+        snapshot           TEXT NOT NULL,
+        meta               TEXT NOT NULL,
+        due_at             INTEGER,
+        created_at         INTEGER NOT NULL,
+        updated_at         INTEGER NOT NULL
+    );
+    CREATE INDEX workflow_waiting_runs_profile ON workflow_waiting_runs (profile_id, created_at);
+";
+
+/// What started a paused run, kept for the nodes after it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WaitingMeta {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<deckpilot_core::RunOrigin>,
+}
+
+/// A run paused at interactive nodes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WaitingRun {
+    pub execution: ExecutionId,
+    pub profile: ProfileId,
+    /// The workflow as the run started it.
+    pub definition: Workflow,
+    /// [`deckpilot_core::graph::interactive::definition_version`] of
+    /// `definition`.
+    pub definition_version: String,
+    pub snapshot: RunSnapshot,
+    pub meta: WaitingMeta,
+    /// When the first Wait it waits at is over (ms since the Unix epoch).
+    pub due_at: Option<u64>,
+    pub created_at: u64,
+    pub updated_at: u64,
+}
+
+fn to_sql(value: u64) -> i64 {
+    i64::try_from(value).unwrap_or(i64::MAX)
+}
+
+fn from_sql(value: i64) -> u64 {
+    u64::try_from(value).unwrap_or(0)
+}
+
+type Row = (
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    Option<i64>,
+    i64,
+    i64,
+);
+
+fn read(row: Row) -> Option<WaitingRun> {
+    let (execution, profile, version, definition, snapshot, meta, due_at, created, updated) = row;
+    Some(WaitingRun {
+        execution: execution.parse().ok()?,
+        profile: profile.parse().ok()?,
+        definition: serde_json::from_str(&definition).ok()?,
+        definition_version: version,
+        // A snapshot this version cannot read (a newer one) is skipped,
+        // never deleted: the newer version may still continue it.
+        snapshot: serde_json::from_str(&snapshot).ok()?,
+        meta: serde_json::from_str(&meta).unwrap_or_default(),
+        due_at: due_at.map(from_sql),
+        created_at: from_sql(created),
+        updated_at: from_sql(updated),
+    })
+}
+
+const COLUMNS: &str = "execution_id, profile_id, definition_version, definition, snapshot, meta, \
+                       due_at, created_at, updated_at";
+
+fn row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
+    Ok((
+        row.get(0)?,
+        row.get(1)?,
+        row.get(2)?,
+        row.get(3)?,
+        row.get(4)?,
+        row.get(5)?,
+        row.get(6)?,
+        row.get(7)?,
+        row.get(8)?,
+    ))
+}
+
+impl SqliteStore {
+    /// Writes a paused run (when it pauses, and when its progress changes).
+    pub fn save_waiting_run(&self, run: &WaitingRun) -> Result<()> {
+        self.connection().execute(
+            "INSERT INTO workflow_waiting_runs
+                 (execution_id, profile_id, workflow_id, definition_version, definition,
+                  snapshot, meta, due_at, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             ON CONFLICT (execution_id) DO UPDATE SET
+                 snapshot = excluded.snapshot, meta = excluded.meta,
+                 due_at = excluded.due_at, updated_at = excluded.updated_at",
+            params![
+                run.execution.to_string(),
+                run.profile.to_string(),
+                run.definition.id.to_string(),
+                run.definition_version,
+                serde_json::to_string(&run.definition)?,
+                serde_json::to_string(&run.snapshot)?,
+                serde_json::to_string(&run.meta)?,
+                run.due_at.map(to_sql),
+                to_sql(run.created_at),
+                to_sql(run.updated_at),
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn waiting_run(&self, execution: ExecutionId) -> Result<Option<WaitingRun>> {
+        let found = self
+            .connection()
+            .query_row(
+                &format!("SELECT {COLUMNS} FROM workflow_waiting_runs WHERE execution_id = ?1"),
+                [execution.to_string()],
+                row,
+            )
+            .optional()?;
+        Ok(found.and_then(read))
+    }
+
+    /// The paused runs of `profile`, oldest first.
+    pub fn waiting_runs(&self, profile: ProfileId) -> Result<Vec<WaitingRun>> {
+        let mut statement = self.connection().prepare(&format!(
+            "SELECT {COLUMNS} FROM workflow_waiting_runs WHERE profile_id = ?1
+             ORDER BY created_at, execution_id"
+        ))?;
+        let rows = statement.query_map([profile.to_string()], row)?;
+        let mut runs = Vec::new();
+        for found in rows {
+            if let Some(run) = read(found?) {
+                runs.push(run);
+            }
+        }
+        Ok(runs)
+    }
+
+    /// Paused runs of any profile whose Wait is over at `now_ms`.
+    pub fn due_waiting_runs(&self, now_ms: u64) -> Result<Vec<WaitingRun>> {
+        let mut statement = self.connection().prepare(&format!(
+            "SELECT {COLUMNS} FROM workflow_waiting_runs
+             WHERE due_at IS NOT NULL AND due_at <= ?1 ORDER BY due_at, execution_id"
+        ))?;
+        let rows = statement.query_map([to_sql(now_ms)], row)?;
+        let mut runs = Vec::new();
+        for found in rows {
+            if let Some(run) = read(found?) {
+                runs.push(run);
+            }
+        }
+        Ok(runs)
+    }
+
+    /// The run ended: its paused state is gone.
+    pub fn delete_waiting_run(&self, execution: ExecutionId) -> Result<bool> {
+        Ok(self.connection().execute(
+            "DELETE FROM workflow_waiting_runs WHERE execution_id = ?1",
+            [execution.to_string()],
+        )? > 0)
+    }
+
+    /// After a restart: records of runs that were continuing from a pause
+    /// when the agent stopped go back to waiting (their paused state was
+    /// kept), other than `except`. Returns how many.
+    pub fn restore_waiting_executions(&self, except: &[ExecutionId]) -> Result<usize> {
+        let mut statement = self.connection().prepare(
+            "SELECT e.id, e.document FROM workflow_executions e
+             JOIN workflow_waiting_runs w ON w.execution_id = e.id
+             WHERE e.state = ?1",
+        )?;
+        let found: Vec<(String, String)> = statement
+            .query_map([ExecutionState::Running.as_str()], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut count = 0;
+        for (id, document) in found {
+            if except.iter().any(|e| e.to_string() == id) {
+                continue;
+            }
+            let Ok(mut record) = serde_json::from_str::<ExecutionRecord>(&document) else {
+                continue;
+            };
+            let nodes = record.nodes.clone();
+            record.pause(nodes);
+            self.save_execution(&record)?;
+            count += 1;
+        }
+        Ok(count)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use deckpilot_core::{ExecutionTrigger, Profile};
+
+    use super::*;
+    use crate::ConfigStore;
+
+    fn snapshot() -> RunSnapshot {
+        serde_json::from_value(serde_json::json!({
+            "version": 1,
+            "elapsedMs": 12,
+            "initial": { "profileId": ProfileId::new().to_string(), "projectId": null },
+            "taken": {},
+            "contexts": {},
+            "variables": {},
+            "initialVariables": {},
+            "outputs": {},
+            "reports": [],
+            "waiting": {}
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn paused_runs_are_kept_listed_due_and_deleted_with_their_profile() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let profile = Profile::new("Work");
+        store.save_profile(&profile).unwrap();
+        let workflow = Workflow::new("Daily Scrum");
+        let run = |execution, due_at| WaitingRun {
+            execution,
+            profile: profile.id,
+            definition: workflow.clone(),
+            definition_version: "v1".into(),
+            snapshot: snapshot(),
+            meta: WaitingMeta::default(),
+            due_at,
+            created_at: 1_000,
+            updated_at: 1_000,
+        };
+        let first = run(ExecutionId::new(), None);
+        let second = run(ExecutionId::new(), Some(5_000));
+        store.save_waiting_run(&first).unwrap();
+        store.save_waiting_run(&second).unwrap();
+        assert_eq!(store.waiting_runs(profile.id).unwrap().len(), 2);
+        assert_eq!(
+            store.waiting_run(first.execution).unwrap().as_ref(),
+            Some(&first)
+        );
+        assert_eq!(store.due_waiting_runs(4_999).unwrap(), Vec::new());
+        assert_eq!(store.due_waiting_runs(5_000).unwrap().len(), 1);
+
+        // A run that was continuing when the agent stopped goes back to
+        // waiting, with its record.
+        let mut record = ExecutionRecord::start(
+            first.execution,
+            &workflow,
+            &profile,
+            ExecutionTrigger::App,
+            1_000,
+        );
+        store.save_execution(&record).unwrap();
+        assert_eq!(store.restore_waiting_executions(&[]).unwrap(), 1);
+        assert_eq!(
+            store
+                .execution(first.execution)
+                .unwrap()
+                .unwrap()
+                .summary
+                .state,
+            ExecutionState::Waiting
+        );
+        // Waiting records are neither interrupted, pruned nor cleared.
+        assert_eq!(store.interrupt_stale_executions(&[], 2_000).unwrap(), 0);
+        store.clear_executions(profile.id, None).unwrap();
+        assert!(store.execution(first.execution).unwrap().is_some());
+        record.resume();
+
+        assert!(store.delete_waiting_run(first.execution).unwrap());
+        assert!(!store.delete_waiting_run(first.execution).unwrap());
+        store.delete_profile(profile.id).unwrap();
+        assert_eq!(store.waiting_runs(profile.id).unwrap(), Vec::new());
+    }
+}

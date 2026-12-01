@@ -600,6 +600,7 @@ impl Engine {
                 on_event,
                 (0, services),
                 &invocation,
+                None,
             )
         } else {
             self.run_steps(
@@ -612,6 +613,62 @@ impl Engine {
                 &invocation,
             )
         }
+    }
+
+    /// Continues a run of `workflow` that paused at interactive nodes
+    /// ([`crate::graph::interactive`]) from its `snapshot`, with the
+    /// `answers` that arrived for the nodes it waits at. `profile` must hold
+    /// the workflow definition the run started with (the caller stores it
+    /// with the snapshot), so a run keeps its version of the workflow even
+    /// when the workflow was edited meanwhile. The graph is validated again
+    /// against today's profile (its actions, modules and projects); a run
+    /// that no longer validates does not continue. Answers that do not fit
+    /// leave their node waiting; the caller checks them first
+    /// ([`crate::graph::Interaction::accept`]).
+    #[allow(clippy::too_many_arguments)]
+    pub fn resume_workflow_as(
+        &self,
+        profile: &Profile,
+        machine: &MachineConfig,
+        context: &mut ActiveProjectContext,
+        workflow: WorkflowId,
+        snapshot: &crate::graph::RunSnapshot,
+        answers: &std::collections::BTreeMap<crate::graph::NodeId, crate::graph::Answer>,
+        invocation: &Invocation,
+        cancel: &CancellationToken,
+        on_event: &(dyn Fn(ExecutionEvent) + Sync),
+    ) -> Result<GraphReport, EngineError> {
+        let definition = profile
+            .workflow(workflow)
+            .ok_or(EngineError::UnknownWorkflow(workflow))?;
+        if definition.graph.is_none() {
+            return Err(EngineError::InvalidWorkflow(
+                "the workflow has no graph".into(),
+            ));
+        }
+        let invocation = invocation.clone().with_workflow(workflow);
+        let resolver = self.resolver(profile, machine, None);
+        let without_paths = resolver.with_private_paths(false);
+        let services = RunServices {
+            variables: Some(&resolver),
+            variables_without_paths: Some(&without_paths),
+            device: invocation.device.as_ref(),
+            execution: invocation.execution,
+        };
+        // The start node's outputs (the run's inputs) are in the snapshot.
+        let inputs = std::collections::BTreeMap::new();
+        self.run_graph_nested(
+            profile,
+            machine,
+            context,
+            workflow,
+            &inputs,
+            cancel,
+            on_event,
+            (0, services),
+            &invocation,
+            Some(crate::graph::executor::Resume { snapshot, answers }),
+        )
     }
 
     /// The sequential engine of [`Engine::run_workflow`] with events and
@@ -732,6 +789,7 @@ impl Engine {
             duration_ms: elapsed(start),
             nodes,
             context_conflict: None,
+            suspended: None,
         })
     }
 
@@ -767,6 +825,7 @@ impl Engine {
             on_event,
             (0, services),
             &Invocation::default().with_workflow(workflow),
+            None,
         )
     }
 
@@ -806,6 +865,7 @@ impl Engine {
                 origin: None,
                 context: None,
             },
+            None,
         )
     }
 
@@ -821,6 +881,7 @@ impl Engine {
         on_event: &(dyn Fn(ExecutionEvent) + Sync),
         (depth, services): (usize, RunServices<'_>),
         invocation: &Invocation,
+        resume: Option<crate::graph::executor::Resume<'_>>,
     ) -> Result<GraphReport, EngineError> {
         let definition = profile
             .workflow(workflow)
@@ -877,7 +938,20 @@ impl Engine {
                     &|_| {},
                     (depth + 1, services),
                     &invocation.clone().with_workflow(nested),
+                    None,
                 )?;
+                if report.status == RunStatus::Waiting {
+                    // Validation keeps interactive workflows out of Loop and
+                    // Call nodes; one that still pauses there fails them.
+                    return Ok(NestedRun {
+                        status: RunStatus::Failed,
+                        outputs: std::collections::BTreeMap::new(),
+                        failure: Some(format!(
+                            "{}: a workflow that asks questions cannot run inside another",
+                            inner.name
+                        )),
+                    });
+                }
                 let outputs = if report.status == RunStatus::Succeeded {
                     workflow_outputs(inner_graph, &report)
                 } else {
@@ -929,6 +1003,7 @@ impl Engine {
                 ..crate::RunSummary::default()
             }),
             started: std::time::Instant::now(),
+            resume,
         }
         .run(context)
     }
@@ -1249,7 +1324,9 @@ impl GraphReport {
     /// interface (device bindings, the agent's last-run summary).
     pub fn into_steps(self) -> WorkflowReport {
         let status = match self.status {
-            RunStatus::Succeeded => ActionStatus::Succeeded,
+            // A paused run did not fail: what ran so far succeeded or was
+            // handled, and it continues when the user answers.
+            RunStatus::Succeeded | RunStatus::Waiting => ActionStatus::Succeeded,
             RunStatus::Failed | RunStatus::Cancelled => ActionStatus::Failed,
         };
         let steps = self
@@ -1720,6 +1797,7 @@ mod tests {
             duration_ms: 0,
             nodes: Vec::new(),
             context_conflict: None,
+            suspended: None,
         };
         assert!(declared_outputs(&steps, &report).is_empty());
     }

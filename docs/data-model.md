@@ -1190,6 +1190,9 @@ unchanged.
   layout's `recovered` list; layout documents are rewritten in place (item
   document version 1, the field is additive), `updated_at` is kept, and
   every such key gets a migration note.
+- **Migration 17** adds `workflow_waiting_runs`: workflow runs paused at a
+  question, checklist or wait ([workflow-graphs.md](workflow-graphs.md#interactive-nodes)).
+  Additive: a new, empty table. Execution records may be `waiting`.
 
 Since version 0.4 the database is encrypted with SQLCipher; see
 [security.md](security.md). Every upgrade of an existing database is
@@ -1231,6 +1234,7 @@ again. Restoring the named backup returns to the previous state.
 | `library_actions`, `profile_actions`, `layout_actions` | Action instances, what each profile shows (and has of its own), what each layout uses |
 | `library_icons`, `profile_icons`, `layout_icons` | Key icons, the same way |
 | `device_layouts` | The layout a device switched to, per profile (runtime state of this computer) |
+| `workflow_waiting_runs` | Paused workflow runs (runtime state): the definition they started with and its version, their snapshot with answers and checklist ticks, origin, when a Wait is due; deleted with the profile and when the run ends; never exported |
 
 Constraints keep projects inside their profile:
 

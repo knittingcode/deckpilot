@@ -64,6 +64,10 @@ use serde::{Deserialize, Serialize};
 
 use deckpilot_device::DeviceId;
 
+use super::interactive::{
+    Answer, AnswerSpec, ChoiceOption, Interaction, InteractionKind, PendingItem, RunSnapshot,
+    SNAPSHOT_VERSION,
+};
 use super::mapping::{
     MappingError, Outputs, Resolved, Sources, convert, lookup, resolve_text, resolve_value,
 };
@@ -196,6 +200,9 @@ pub enum RunStatus {
     Succeeded,
     Failed,
     Cancelled,
+    /// Paused at interactive nodes ([`super::interactive`]): the report's
+    /// [`GraphReport::suspended`] holds what is needed to continue.
+    Waiting,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -210,6 +217,11 @@ pub struct GraphReport {
     /// projects; the run's context then stays at its initial project.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_conflict: Option<String>,
+    /// A run that is [`RunStatus::Waiting`]: everything it resolved, to
+    /// resume it. Never serialized with the report: it holds answers and
+    /// outputs that reports leave out; the caller stores it separately.
+    #[serde(skip)]
+    pub suspended: Option<Box<RunSnapshot>>,
 }
 
 impl GraphReport {
@@ -294,6 +306,16 @@ pub(crate) struct Executor<'a> {
     /// How the run is going, for actions that report on it.
     pub summary: std::sync::Mutex<crate::RunSummary>,
     pub started: Instant,
+    /// Continue a paused run from its snapshot, with the answers that
+    /// arrived since. `None`: a new run.
+    pub resume: Option<Resume<'a>>,
+}
+
+/// What a paused run continues with.
+#[derive(Clone, Copy)]
+pub(crate) struct Resume<'a> {
+    pub snapshot: &'a RunSnapshot,
+    pub answers: &'a BTreeMap<NodeId, Answer>,
 }
 
 /// What a run has resolved so far.
@@ -312,15 +334,17 @@ struct RunState {
     reports: Vec<NodeReport>,
     failed: bool,
     stopped: bool,
+    /// Interactive nodes the run waits at.
+    waiting: BTreeMap<NodeId, Interaction>,
 }
 
 /// A context passed along a connection, with the nodes that changed it
 /// (`None`: the run's initial context).
-type Carried = (Option<ActiveProjectContext>, Vec<NodeId>);
+pub(crate) type Carried = (Option<ActiveProjectContext>, Vec<NodeId>);
 
 /// The variables passed along a connection: per key the value (if any) and
 /// the nodes that set it, in order.
-type Variables = BTreeMap<String, (Option<String>, Vec<NodeId>)>;
+pub(crate) type Variables = BTreeMap<String, (Option<String>, Vec<NodeId>)>;
 
 /// What a node did: its report and the output ports it took.
 struct Outcome {
@@ -336,8 +360,8 @@ struct Outcome {
 }
 
 impl Executor<'_> {
+    #[allow(clippy::too_many_lines)] // One arm per kind of node or answer.
     pub fn run(&self, context: &mut ActiveProjectContext) -> Result<GraphReport, EngineError> {
-        let start = Instant::now();
         let order: Vec<NodeId> = self
             .graph
             .topological_order()
@@ -345,19 +369,49 @@ impl Executor<'_> {
             .into_iter()
             .cloned()
             .collect();
-        let mut state = RunState {
-            start,
-            initial: context.clone(),
-            taken: BTreeMap::new(),
-            contexts: BTreeMap::new(),
-            variables: BTreeMap::new(),
-            initial_variables: self.initial_variables(),
-            outputs: Outputs::new(),
-            reports: Vec::new(),
-            failed: false,
-            stopped: false,
+        let mut state = match self.resume {
+            None => RunState {
+                start: Instant::now(),
+                initial: context.clone(),
+                taken: BTreeMap::new(),
+                contexts: BTreeMap::new(),
+                variables: BTreeMap::new(),
+                initial_variables: self.initial_variables(),
+                outputs: Outputs::new(),
+                reports: Vec::new(),
+                failed: false,
+                stopped: false,
+                waiting: BTreeMap::new(),
+            },
+            Some(resume) => Self::restore(resume.snapshot)?,
         };
+        let start = state.start;
         self.schedule(&order, &mut state);
+
+        if !state.waiting.is_empty() {
+            // Paused: nothing failed, stopped or was cancelled (those skip
+            // the waiting nodes), and nothing else can run.
+            let snapshot = RunSnapshot {
+                version: SNAPSHOT_VERSION,
+                elapsed_ms: ms(start),
+                initial: state.initial.clone(),
+                taken: state.taken,
+                contexts: state.contexts,
+                variables: state.variables,
+                initial_variables: state.initial_variables,
+                outputs: state.outputs,
+                reports: state.reports.clone(),
+                waiting: state.waiting,
+            };
+            return Ok(GraphReport {
+                workflow: self.workflow,
+                status: RunStatus::Waiting,
+                duration_ms: ms(start),
+                nodes: state.reports,
+                context_conflict: None,
+                suspended: Some(Box::new(snapshot)),
+            });
+        }
 
         let status = if self.cancel.is_cancelled()
             && state
@@ -385,13 +439,47 @@ impl Executor<'_> {
             duration_ms: ms(start),
             nodes: state.reports,
             context_conflict,
+            suspended: None,
         })
+    }
+
+    /// The state of a paused run. Its clock continues from the time it was
+    /// active before it paused; the pause itself does not count.
+    fn restore(snapshot: &RunSnapshot) -> Result<RunState, EngineError> {
+        if snapshot.version > SNAPSHOT_VERSION {
+            return Err(EngineError::InvalidWorkflow(
+                "the paused run was stored by a newer DeckPilot".into(),
+            ));
+        }
+        let now = Instant::now();
+        let start = now
+            .checked_sub(Duration::from_millis(snapshot.elapsed_ms))
+            .unwrap_or(now);
+        Ok(RunState {
+            start,
+            initial: snapshot.initial.clone(),
+            taken: snapshot.taken.clone(),
+            contexts: snapshot.contexts.clone(),
+            variables: snapshot.variables.clone(),
+            initial_variables: snapshot.initial_variables.clone(),
+            outputs: snapshot.outputs.clone(),
+            reports: snapshot.reports.clone(),
+            failed: false,
+            stopped: false,
+            waiting: snapshot.waiting.clone(),
+        })
+    }
+
+    /// The answer that arrived for a node the run waits at.
+    fn answer(&self, id: &NodeId) -> Option<&Answer> {
+        self.resume.and_then(|resume| resume.answers.get(id))
     }
 
     /// Runs the graph: starts every node as soon as its incoming connections
     /// are resolved — on its own thread when other nodes run or may run
     /// alongside it, at most `max_parallel` at a time — and records each node
     /// when it finishes.
+    #[allow(clippy::too_many_lines)] // One arm per kind of node or answer.
     fn schedule(&self, order: &[NodeId], state: &mut RunState) {
         std::thread::scope(|scope| {
             let (done, results) = std::sync::mpsc::channel::<Outcome>();
@@ -401,6 +489,14 @@ impl Executor<'_> {
                 let ready: Vec<NodeId> = order
                     .iter()
                     .filter(|id| !state.taken.contains_key(*id) && !running.contains_key(*id))
+                    // A node the run waits at is ready again once an
+                    // answer that fits arrived.
+                    .filter(|id| {
+                        state.waiting.get(*id).is_none_or(|interaction| {
+                            self.answer(id)
+                                .is_some_and(|answer| interaction.accept(answer).is_ok())
+                        })
+                    })
                     .filter(|id| {
                         self.graph
                             .incoming(id)
@@ -415,6 +511,19 @@ impl Executor<'_> {
                         continue;
                     };
                     let (input, outputs, carried, variables) = prepared;
+                    if self
+                        .graph
+                        .node(id)
+                        .is_some_and(|node| node.kind.is_interactive())
+                    {
+                        // Interactive nodes never take a thread: they ask,
+                        // or apply the answer that arrived.
+                        if let Some(outcome) = self.interactive(id, &input, &outputs, state) {
+                            self.record(outcome, Some(carried), Some(variables), state);
+                        }
+                        progressed = true;
+                        continue;
+                    }
                     if running.is_empty() && ready.len() == 1 {
                         // Nothing can run alongside it: no thread needed.
                         let outcome = self.node(id, &input, &outputs, state.start);
@@ -450,6 +559,15 @@ impl Executor<'_> {
                     continue;
                 }
                 if running.is_empty() {
+                    if !state.waiting.is_empty()
+                        && (state.failed || state.stopped || self.cancel.is_cancelled())
+                    {
+                        // The run ends without the answers: what it waited
+                        // for is not asked anymore, and what follows is
+                        // skipped like any branch not taken.
+                        self.abandon_waiting(state);
+                        continue;
+                    }
                     break;
                 }
                 let Ok(outcome) = results.recv() else {
@@ -461,6 +579,184 @@ impl Executor<'_> {
                 self.record(outcome, carried, variables, state);
             }
         });
+    }
+
+    /// An interactive node whose incoming connections are resolved: with an
+    /// answer, the outcome it gives; otherwise the node is recorded as
+    /// waiting (`None`), with its texts resolved now.
+    fn interactive(
+        &self,
+        id: &NodeId,
+        context: &ActiveProjectContext,
+        outputs: &Outputs,
+        state: &mut RunState,
+    ) -> Option<Outcome> {
+        let started_ms = ms(state.start);
+        if let (Some(answer), Some(interaction)) = (self.answer(id), state.waiting.get(id)) {
+            let outcome = match interaction.accept(answer) {
+                Ok(accepted) => {
+                    let mut report = done(id, started_ms, &accepted.message);
+                    report.output = accepted.outputs;
+                    finished(report, vec![accepted.port])
+                }
+                // The caller checks answers before it resumes; one that
+                // still does not fit keeps the node waiting.
+                Err(_) => return None,
+            };
+            state.waiting.remove(id);
+            (self.on_event)(ExecutionEvent::NodeStarted { node: id.clone() });
+            return Some(outcome);
+        }
+        if state.waiting.contains_key(id) {
+            return None;
+        }
+        let node = self.graph.node(id)?;
+        let resolution = self.resolution_context(context);
+        let sources = self.sources(outputs, &resolution);
+        match self.ask(node, context, outputs, &sources) {
+            Ok(interaction) => {
+                state.waiting.insert(id.clone(), interaction);
+                None
+            }
+            Err(error) => {
+                (self.on_event)(ExecutionEvent::NodeStarted { node: id.clone() });
+                let mut report = idle(id, NodeStatus::Failed, started_ms);
+                report.error = Some(StepError::new(error.code(), error.message(), false));
+                let mut outcome = finished(report, vec![]);
+                outcome.fails_workflow = true;
+                Some(outcome)
+            }
+        }
+    }
+
+    /// What an interactive node asks, with its texts resolved in the node's
+    /// context: placeholders filled, conditional items decided, project
+    /// options read from the profile.
+    #[allow(clippy::too_many_lines)] // One arm per kind of node or answer.
+    fn ask(
+        &self,
+        node: &super::Node,
+        context: &ActiveProjectContext,
+        outputs: &Outputs,
+        sources: &Sources<'_>,
+    ) -> Result<Interaction, MappingError> {
+        let text = |template: &str| -> Result<String, MappingError> {
+            if !template.contains("{{") {
+                return Ok(template.to_owned());
+            }
+            let mapping = Mapping::Template {
+                template: template.to_owned(),
+            };
+            let (text, sensitive) = resolve_text(&mapping, sources)?;
+            if sensitive {
+                // Shown to the user and kept while the run waits.
+                return Err(MappingError::Text(
+                    "a sensitive value cannot be shown in a question or checklist".into(),
+                ));
+            }
+            Ok(text)
+        };
+        let kind = match &node.kind {
+            NodeKind::Question(question) => {
+                let answer = match &question.answer {
+                    AnswerSpec::Choice {
+                        options,
+                        from_projects,
+                        multiple,
+                        min,
+                        max,
+                        branch,
+                    } => {
+                        let options = if *from_projects && !self.profile.projects.is_empty() {
+                            self.profile
+                                .projects
+                                .iter()
+                                .take(super::interactive::MAX_OPTIONS)
+                                .map(|p| ChoiceOption {
+                                    key: p.key.to_string(),
+                                    label: p.name.clone(),
+                                })
+                                .collect()
+                        } else {
+                            options
+                                .iter()
+                                .map(|o| {
+                                    Ok(ChoiceOption {
+                                        key: o.key.clone(),
+                                        label: text(&o.label)?,
+                                    })
+                                })
+                                .collect::<Result<Vec<_>, MappingError>>()?
+                        };
+                        AnswerSpec::Choice {
+                            options,
+                            from_projects: *from_projects,
+                            multiple: *multiple,
+                            min: *min,
+                            max: *max,
+                            branch: *branch,
+                        }
+                    }
+                    other => other.clone(),
+                };
+                InteractionKind::Question {
+                    prompt: text(&question.prompt)?,
+                    description: text(&question.description)?,
+                    answer,
+                }
+            }
+            NodeKind::Checklist(checklist) => {
+                let mut items = Vec::new();
+                for item in &checklist.items {
+                    let shown = item
+                        .condition
+                        .as_ref()
+                        .is_none_or(|predicate| self.evaluate(predicate, context, outputs));
+                    if shown {
+                        items.push(PendingItem {
+                            key: item.key.clone(),
+                            label: text(&item.label)?,
+                            required: !item.optional,
+                            checked: false,
+                        });
+                    }
+                }
+                InteractionKind::Checklist {
+                    title: text(&checklist.title)?,
+                    items,
+                    completion: checklist.completion,
+                    auto_continue: checklist.auto_continue,
+                }
+            }
+            NodeKind::Wait { minutes } => InteractionKind::Wait {
+                minutes: *minutes,
+                due_at: None,
+            },
+            _ => return Err(MappingError::Text("this node does not wait".into())),
+        };
+        Ok(Interaction {
+            node: node.id.clone(),
+            label: node.label.clone(),
+            kind,
+        })
+    }
+
+    /// The run failed, stopped or was cancelled while it waited: the nodes
+    /// it waited at are skipped (cancelled after a cancellation).
+    fn abandon_waiting(&self, state: &mut RunState) {
+        let status = if self.cancel.is_cancelled() {
+            NodeStatus::Cancelled
+        } else {
+            NodeStatus::Skipped
+        };
+        for (id, _) in std::mem::take(&mut state.waiting) {
+            let report = idle(&id, status, ms(state.start));
+            (self.on_event)(ExecutionEvent::NodeFinished {
+                report: report.clone(),
+            });
+            state.reports.push(report);
+            state.taken.insert(id, BTreeSet::new());
+        }
     }
 
     /// Prepares a node whose incoming connections are resolved. A node that
@@ -811,6 +1107,10 @@ impl Executor<'_> {
                 let mut outcome = finished(done(id, started_ms, "workflow stopped"), vec![]);
                 outcome.stops_workflow = true;
                 outcome
+            }
+            // Handled before a node is started (`Executor::interactive`).
+            NodeKind::Question(_) | NodeKind::Checklist(_) | NodeKind::Wait { .. } => {
+                finished(idle(id, NodeStatus::Skipped, started_ms), vec![])
             }
             NodeKind::Delay { ms: wait } => {
                 if self.cancel.wait(Duration::from_millis(u64::from(*wait))) {

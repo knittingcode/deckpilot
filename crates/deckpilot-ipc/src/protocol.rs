@@ -242,7 +242,16 @@ use crate::{connections, plugins};
 /// desktop clients use them. A client of protocol 22 or older never sends
 /// them (refused locally, and by the agent from such a connection) and
 /// receives neither the messages nor the event.
-pub const PROTOCOL_VERSION: u32 = TERMINAL_PROTOCOL;
+///
+/// Version 24: interactive workflows (capability `interactiveWorkflows`,
+/// [`crate::interactions`]): `listPendingInteractions`,
+/// `answerInteraction`, `setChecklistItem` and the
+/// `pendingInteractionsChanged` event (desktop clients only), and the
+/// execution state `waiting`. A client of protocol 23 or older never sends
+/// the requests (refused locally, and by the agent from such a
+/// connection), receives no such event, and sees `waiting` as `running`
+/// ([`Response::for_protocol`], [`AgentEvent::for_protocol`]).
+pub const PROTOCOL_VERSION: u32 = crate::interactions::INTERACTIVE_WORKFLOWS_PROTOCOL;
 
 /// The protocol of Calls ([`Capability::Calls`]).
 pub const CALLS_PROTOCOL: u32 = 19;
@@ -470,10 +479,15 @@ pub enum Capability {
     /// Interactive terminal sessions ([`crate::terminal`]). Without it the
     /// app shows no Terminals. Protocol [`TERMINAL_PROTOCOL`].
     Terminal,
+    /// Interactive workflows: paused runs, answers and checklist ticks
+    /// ([`crate::interactions`]). Without it the app shows no Pending
+    /// tasks. Protocol
+    /// [`crate::interactions::INTERACTIVE_WORKFLOWS_PROTOCOL`].
+    InteractiveWorkflows,
 }
 
 impl Capability {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::Workflows,
         Self::PrepareForUpdate,
         Self::ModuleNamespaces,
@@ -498,6 +512,7 @@ impl Capability {
         Self::DeviceStates,
         Self::TrayStatus,
         Self::Terminal,
+        Self::InteractiveWorkflows,
     ];
 
     /// The protocol that introduced the capability.
@@ -525,6 +540,7 @@ impl Capability {
             Self::DeviceStates => DEVICE_STATES_PROTOCOL,
             Self::TrayStatus => TRAY_STATUS_PROTOCOL,
             Self::Terminal => TERMINAL_PROTOCOL,
+            Self::InteractiveWorkflows => crate::interactions::INTERACTIVE_WORKFLOWS_PROTOCOL,
         }
     }
 
@@ -618,6 +634,25 @@ pub enum Request {
     /// protocol 5.
     GetExecution {
         execution: ExecutionId,
+    },
+    /// The paused runs of the active profile and what they wait for.
+    /// Since protocol 24.
+    ListPendingInteractions,
+    /// Answers what a paused run waits for at `node` (a question, or the
+    /// completion of a checklist), and continues the run. Since protocol 24.
+    AnswerInteraction {
+        execution: ExecutionId,
+        node: deckpilot_core::graph::NodeId,
+        answer: deckpilot_core::graph::Answer,
+    },
+    /// Ticks or clears an item of a checklist a paused run waits at. The
+    /// tick is stored at once; a checklist that continues by itself does
+    /// so when it is complete. Since protocol 24.
+    SetChecklistItem {
+        execution: ExecutionId,
+        node: deckpilot_core::graph::NodeId,
+        item: String,
+        checked: bool,
     },
     /// Deletes the recorded (finished) executions of the active profile, or
     /// of one of its workflows. Since protocol 5.
@@ -1674,6 +1709,16 @@ pub enum Response {
     Execution {
         execution: Box<ExecutionRecord>,
     },
+    /// Answer to `listPendingInteractions`. Since protocol 24.
+    PendingInteractions {
+        runs: Vec<crate::interactions::PendingRun>,
+    },
+    /// Answer to `answerInteraction` and `setChecklistItem`: the run as it
+    /// is now, `None` when it no longer waits (it continued). Since
+    /// protocol 24.
+    PendingRun {
+        run: Option<Box<crate::interactions::PendingRun>>,
+    },
     /// Answer to `getDatabaseKey`. Since protocol 4.
     DatabaseKey {
         key: KeyMaterial,
@@ -1926,6 +1971,22 @@ impl Response {
     /// variable registry (before protocol 9).
     #[must_use]
     pub fn for_protocol(mut self, protocol: u32) -> Self {
+        if protocol < crate::interactions::INTERACTIVE_WORKFLOWS_PROTOCOL {
+            match &mut self {
+                Self::ExecutionStarted { execution } => {
+                    execution.state = without_waiting(execution.state);
+                }
+                Self::Executions { executions } => {
+                    for execution in executions {
+                        execution.state = without_waiting(execution.state);
+                    }
+                }
+                Self::Execution { execution } => {
+                    execution.summary.state = without_waiting(execution.summary.state);
+                }
+                _ => {}
+            }
+        }
         if protocol < TRAY_STATUS_PROTOCOL
             && let Self::Status { status } = &mut self
         {
@@ -2228,6 +2289,14 @@ pub enum AgentEvent {
     TerminalsChanged {
         sessions: Vec<crate::terminal::TerminalSession>,
     },
+    /// The paused runs of the active profile changed: one paused,
+    /// continued, ended, or a checklist item was ticked. Ids only; the
+    /// app reads them with `listPendingInteractions`. Desktop clients
+    /// only. Since protocol 24.
+    PendingInteractionsChanged {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        execution: Option<ExecutionId>,
+    },
 }
 
 impl Request {
@@ -2331,6 +2400,9 @@ impl Request {
             | Self::TerminateTerminal { .. }
             | Self::CloseTerminal { .. }
             | Self::ResolveTerminalProgram { .. } => TERMINAL_PROTOCOL,
+            Self::ListPendingInteractions
+            | Self::AnswerInteraction { .. }
+            | Self::SetChecklistItem { .. } => crate::interactions::INTERACTIVE_WORKFLOWS_PROTOCOL,
             Self::RunWorkflow { .. } | Self::PrepareForUpdate => 2,
             Self::GetStatus
             | Self::ListDevices
@@ -2368,7 +2440,9 @@ impl AgentEvent {
     pub fn desktop_only(&self) -> bool {
         matches!(
             self,
-            Self::CallsChanged { .. } | Self::TerminalsChanged { .. }
+            Self::CallsChanged { .. }
+                | Self::TerminalsChanged { .. }
+                | Self::PendingInteractionsChanged { .. }
         )
     }
 
@@ -2389,6 +2463,9 @@ impl AgentEvent {
             Self::WorkSessionChanged { .. } => 8,
             Self::CallsChanged { .. } => CALLS_PROTOCOL,
             Self::TerminalsChanged { .. } => TERMINAL_PROTOCOL,
+            Self::PendingInteractionsChanged { .. } => {
+                crate::interactions::INTERACTIVE_WORKFLOWS_PROTOCOL
+            }
             Self::OpenWindow { .. } => 4,
             Self::State { .. }
             | Self::ActionCompleted { .. }
@@ -2406,6 +2483,23 @@ impl AgentEvent {
         if self.since_protocol() > protocol {
             return None;
         }
+        if protocol < crate::interactions::INTERACTIVE_WORKFLOWS_PROTOCOL {
+            match self {
+                Self::ExecutionStarted { mut execution } => {
+                    execution.state = without_waiting(execution.state);
+                    return Some(Self::ExecutionStarted { execution });
+                }
+                Self::ExecutionFinished { mut execution } => {
+                    execution.state = without_waiting(execution.state);
+                    return Some(Self::ExecutionFinished { execution });
+                }
+                other => return other.for_older_protocol(protocol),
+            }
+        }
+        self.for_older_protocol(protocol)
+    }
+
+    fn for_older_protocol(self, protocol: u32) -> Option<Self> {
         match self {
             Self::State { mut status } if protocol < TRAY_STATUS_PROTOCOL => {
                 status.tray = None;
@@ -2423,6 +2517,15 @@ impl AgentEvent {
             }
             other => Some(other),
         }
+    }
+}
+
+/// The execution state as a client before protocol 24 knows it: a paused
+/// run is not finished, so it is shown as running (and can be cancelled).
+fn without_waiting(state: deckpilot_core::ExecutionState) -> deckpilot_core::ExecutionState {
+    match state {
+        deckpilot_core::ExecutionState::Waiting => deckpilot_core::ExecutionState::Running,
+        other => other,
     }
 }
 
@@ -3596,7 +3699,7 @@ mod tests {
             serde_json::to_value(Capability::VariableRegistry).unwrap(),
             "variableRegistry"
         );
-        assert_eq!(PROTOCOL_VERSION, 23);
+        assert_eq!(PROTOCOL_VERSION, 24);
         let projects = deckpilot_core::ModuleId::new("projects").unwrap();
         let legacy = CatalogEntry {
             reference: VariableRef::System(SystemVariable::ProjectCurrentKey),
@@ -3894,6 +3997,62 @@ mod tests {
         assert!(event.desktop_only());
         assert!(event.clone().for_protocol(22).is_none());
         assert!(event.for_protocol(23).is_some());
+    }
+
+    #[test]
+    fn interactive_workflows_need_protocol_24() {
+        use deckpilot_core::{ExecutionState, ExecutionSummary};
+        assert!(!Capability::of_protocol(23).contains(&Capability::InteractiveWorkflows));
+        assert!(Capability::of_protocol(24).contains(&Capability::InteractiveWorkflows));
+        assert_eq!(
+            serde_json::to_value(Capability::InteractiveWorkflows).unwrap(),
+            "interactiveWorkflows"
+        );
+        assert_eq!(Request::ListPendingInteractions.since_protocol(), 24);
+        let answer: Request = serde_json::from_value(serde_json::json!({
+            "type": "answerInteraction",
+            "execution": ExecutionId::new().to_string(),
+            "node": "attended",
+            "answer": { "type": "yesNo", "value": true }
+        }))
+        .unwrap();
+        assert_eq!(answer.since_protocol(), 24);
+        assert_eq!(answer.name(), "answerInteraction");
+
+        // The event is for desktop clients of protocol 24 only.
+        let changed = AgentEvent::PendingInteractionsChanged { execution: None };
+        assert!(changed.desktop_only());
+        assert_eq!(changed.clone().for_protocol(23), None);
+        assert_eq!(changed.clone().for_protocol(24), Some(changed));
+
+        // Older clients see a paused run as running.
+        let workflow = deckpilot_core::Workflow::new("Daily Scrum");
+        let profile = deckpilot_core::Profile::new("Work");
+        let mut record = deckpilot_core::ExecutionRecord::start(
+            ExecutionId::new(),
+            &workflow,
+            &profile,
+            deckpilot_core::ExecutionTrigger::App,
+            1,
+        );
+        record.pause(Vec::new());
+        let summary: ExecutionSummary = record.summary.clone();
+        let list = Response::Executions {
+            executions: vec![summary.clone()],
+        };
+        let Response::Executions { executions } = list.clone().for_protocol(23) else {
+            panic!()
+        };
+        assert_eq!(executions[0].state, ExecutionState::Running);
+        let Response::Executions { executions } = list.for_protocol(24) else {
+            panic!()
+        };
+        assert_eq!(executions[0].state, ExecutionState::Waiting);
+        let event = AgentEvent::ExecutionFinished { execution: summary };
+        let Some(AgentEvent::ExecutionFinished { execution }) = event.for_protocol(5) else {
+            panic!()
+        };
+        assert_eq!(execution.state, ExecutionState::Running);
     }
 
     #[test]

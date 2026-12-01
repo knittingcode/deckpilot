@@ -22,6 +22,10 @@ pub const MAX_OUTPUTS: usize = 32;
 #[serde(rename_all = "camelCase")]
 pub enum ExecutionState {
     Running,
+    /// Paused at a question, checklist or wait
+    /// ([`crate::graph::interactive`]); stored, and continued when the user
+    /// answers — also after the agent restarted. Not finished.
+    Waiting,
     Succeeded,
     Failed,
     Cancelled,
@@ -31,13 +35,14 @@ pub enum ExecutionState {
 
 impl ExecutionState {
     pub fn is_finished(self) -> bool {
-        self != Self::Running
+        !matches!(self, Self::Running | Self::Waiting)
     }
 
     /// Stable name, as stored.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Running => "running",
+            Self::Waiting => "waiting",
             Self::Succeeded => "succeeded",
             Self::Failed => "failed",
             Self::Cancelled => "cancelled",
@@ -52,6 +57,7 @@ impl From<RunStatus> for ExecutionState {
             RunStatus::Succeeded => Self::Succeeded,
             RunStatus::Failed => Self::Failed,
             RunStatus::Cancelled => Self::Cancelled,
+            RunStatus::Waiting => Self::Waiting,
         }
     }
 }
@@ -220,7 +226,7 @@ impl ExecutionRecord {
     pub fn finish(&mut self, report: GraphReport, now_ms: u64) {
         self.summary.state = report.status.into();
         self.summary.message = match report.status {
-            RunStatus::Succeeded => String::new(),
+            RunStatus::Succeeded | RunStatus::Waiting => String::new(),
             RunStatus::Cancelled => "cancelled".into(),
             RunStatus::Failed => report
                 .nodes
@@ -232,6 +238,25 @@ impl ExecutionRecord {
         };
         self.nodes = report.nodes;
         self.close(now_ms);
+    }
+
+    /// The run paused at interactive nodes: it is [`ExecutionState::Waiting`]
+    /// with the nodes resolved so far (made safe with [`safe_report`]) and
+    /// not finished.
+    pub fn pause(&mut self, nodes: Vec<NodeReport>) {
+        self.summary.state = ExecutionState::Waiting;
+        self.summary.message = String::new();
+        self.summary.running_nodes.clear();
+        self.summary.finished_at = None;
+        self.nodes = nodes;
+        self.summary.completed_nodes = u32::try_from(self.nodes.len())
+            .unwrap_or(u32::MAX)
+            .min(self.summary.total_nodes);
+    }
+
+    /// A paused run continues.
+    pub fn resume(&mut self) {
+        self.summary.state = ExecutionState::Running;
     }
 
     /// Ends the run without a report: it could not run, or the agent
@@ -432,6 +457,7 @@ mod tests {
                 duration_ms: 9,
                 nodes: vec![report("step_1", NodeStatus::Succeeded), failed],
                 context_conflict: None,
+                suspended: None,
             },
             2_000,
         );
