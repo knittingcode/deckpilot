@@ -211,7 +211,7 @@ impl Executor {
     /// In a workflow run: the invocation's switch and the run's project,
     /// which a switch changes (and `current` and `profile.read` answer):
     /// the one this invocation selected, else the run's own.
-    fn in_run(&self) -> Option<(ProjectSwitch, Option<String>)> {
+    pub(super) fn in_run(&self) -> Option<(ProjectSwitch, Option<String>)> {
         (self.run.trigger == RunTrigger::Workflow).then(|| {
             let table = self.handles();
             let switched = table.switch().clone();
@@ -272,6 +272,8 @@ fn reply(
             projects: projects.into_iter().map(info).collect(),
         }),
         ProjectAnswer::Switched { to, .. } => serde_json::to_value(info(to)),
+        // `repository.open`'s, answered by `repository.rs`, never here.
+        ProjectAnswer::Repository(_) => Ok(Value::Null),
         ProjectAnswer::Profile { name, project } => {
             let granted = |scope| scopes.is_some_and(|s| s.contains(&scope));
             serde_json::to_value(ProfileInfo {

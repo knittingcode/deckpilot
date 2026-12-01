@@ -566,7 +566,11 @@ impl AgentHandle {
         match answer {
             Ok(ProjectAnswer::Current(project)) => Ok(project.map(|p| p.id)),
             Ok(ProjectAnswer::Switched { to, .. }) => Ok(Some(to.id)),
-            Ok(ProjectAnswer::List(_) | ProjectAnswer::Profile { .. }) => Ok(None),
+            Ok(
+                ProjectAnswer::List(_)
+                | ProjectAnswer::Profile { .. }
+                | ProjectAnswer::Repository(_),
+            ) => Ok(None),
             Err(refusal) => Err(refusal.code.to_owned()),
         }
     }

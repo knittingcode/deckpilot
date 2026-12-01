@@ -464,6 +464,106 @@
       ]
     },
     {
+      "id": "deckpilot.projects",
+      "version": "0.3.0",
+      "permissions": [
+        {
+          "kind": "projectContext",
+          "select": true,
+          "justification": "t:permissions.projectContext"
+        },
+        {
+          "kind": "resources",
+          "paths": true,
+          "open": true,
+          "justification": "t:permissions.resourcesOpen"
+        },
+        {
+          "kind": "profile",
+          "read": ["project"],
+          "justification": "t:permissions.profile"
+        },
+        {
+          "kind": "hostViews",
+          "justification": "t:permissions.hostViews"
+        }
+      ],
+      "constructs": [
+        {
+          "path": "permissions[0]",
+          "what": "the `projectContext` permission"
+        },
+        {
+          "path": "permissions[1]",
+          "what": "the `resources` permission"
+        },
+        {
+          "path": "permissions[3]",
+          "what": "the `hostViews` permission"
+        },
+        {
+          "path": "contributes.actions[0].node.changesContext",
+          "what": "`node.changesContext`",
+          "value": true
+        },
+        {
+          "path": "contributes.actions[1].node.changesContext",
+          "what": "`node.changesContext`",
+          "value": true
+        },
+        {
+          "path": "contributes.actions[6].node.changesContext",
+          "what": "`node.changesContext`",
+          "value": true
+        },
+        {
+          "path": "contributes.actions[7].node.changesContext",
+          "what": "`node.changesContext`",
+          "value": true
+        },
+        {
+          "path": "contributes.variables[0].source",
+          "what": "the host source `host:project.id`",
+          "value": "host:project.id"
+        },
+        {
+          "path": "contributes.variables[1].source",
+          "what": "the host source `host:project.key`",
+          "value": "host:project.key"
+        },
+        {
+          "path": "contributes.variables[2].source",
+          "what": "the host source `host:project.name`",
+          "value": "host:project.name"
+        },
+        {
+          "path": "contributes.variables[3].source",
+          "what": "the host source `host:project.repositories`",
+          "value": "host:project.repositories"
+        },
+        {
+          "path": "contributes.variables[4].source",
+          "what": "the host source `host:project.repository`",
+          "value": "host:project.repository"
+        },
+        {
+          "path": "contributes.views[0].kind",
+          "what": "the `projects` view",
+          "value": "projects"
+        },
+        {
+          "path": "contributes.statusItems",
+          "what": "`statusItems`",
+          "value": ["activeProject"]
+        },
+        {
+          "path": "contributes.dashboardCards",
+          "what": "`dashboardCards`",
+          "value": ["activeProject"]
+        }
+      ]
+    },
+    {
       "id": "deckpilot.workflows",
       "version": "0.1.1",
       "permissions": [

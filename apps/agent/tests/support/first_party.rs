@@ -146,6 +146,10 @@ pub struct Env {
     /// `plugins_projects_repositories.rs`), by plugin id; the module stays
     /// the released one.
     pub overlays: Vec<(&'static str, PathBuf)>,
+    /// Plugins staged from a test fixture's bundle (its manifest, LICENSE,
+    /// icons and `plugin.wasm`) in place of their release, by plugin id
+    /// ([`Env::fixture`], `projects_acceptance.rs`).
+    pub fixtures: Vec<(&'static str, PathBuf)>,
 }
 
 /// The Projects plugin: the only project context provider since the
@@ -167,6 +171,38 @@ impl Env {
         class: BundleClass,
         profile: Option<(&Profile, Option<deckpilot_core::ProjectId>)>,
         machine: Option<&MachineConfig>,
+    ) -> Self {
+        Self::staged(name, plugin, class, profile, machine, Vec::new())
+    }
+
+    /// [`Env::new`] with `plugin` staged from the test fixture's bundle
+    /// `bundle` (manifest, LICENSE, icons, `plugin.wasm`) instead of its
+    /// release: a stand-in for a version not released yet.
+    pub fn fixture(
+        name: &str,
+        plugin: FirstParty,
+        bundle: &Path,
+        class: BundleClass,
+        profile: Option<(&Profile, Option<deckpilot_core::ProjectId>)>,
+        machine: Option<&MachineConfig>,
+    ) -> Self {
+        Self::staged(
+            name,
+            plugin,
+            class,
+            profile,
+            machine,
+            vec![(plugin.id, bundle.to_path_buf())],
+        )
+    }
+
+    fn staged(
+        name: &str,
+        plugin: FirstParty,
+        class: BundleClass,
+        profile: Option<(&Profile, Option<deckpilot_core::ProjectId>)>,
+        machine: Option<&MachineConfig>,
+        fixtures: Vec<(&'static str, PathBuf)>,
     ) -> Self {
         let dir = TempDir::new(name);
         let paths = AgentPaths::in_dir(dir.path().join("data"));
@@ -191,6 +227,7 @@ impl Env {
             extra_args: Vec::new(),
             companions: Vec::new(),
             overlays: Vec::new(),
+            fixtures,
         };
         env.stage(class);
         env
@@ -299,10 +336,15 @@ impl Env {
         class: BundleClass,
         edit: &dyn Fn(&str, &mut Value),
     ) -> (PluginId, semver::Version, BundleClass) {
-        plugin.assert_released();
         let dir = self.bundled().join(plugin.id);
         let _ = std::fs::remove_dir_all(&dir);
-        official::copy_into(plugin.id, &dir);
+        if let Some((_, bundle)) = self.fixtures.iter().find(|(id, _)| *id == plugin.id) {
+            std::fs::create_dir_all(&dir).unwrap();
+            overlay_onto(bundle, &dir);
+        } else {
+            plugin.assert_released();
+            official::copy_into(plugin.id, &dir);
+        }
         for (_, overlay) in self.overlays.iter().filter(|(id, _)| *id == plugin.id) {
             overlay_onto(overlay, &dir);
         }
@@ -332,7 +374,7 @@ impl Env {
         command
             .args(["--headless", "--no-usb", "--log-level", "debug"])
             .arg("--plugin-host")
-            .arg(&artifacts(self.plugin).host)
+            .arg(host())
             .arg("--bundled-plugins")
             .arg(self.bundled())
             .env("DECKPILOT_DATA_DIR", &self.paths.data_dir)

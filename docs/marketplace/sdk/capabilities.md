@@ -511,6 +511,7 @@ is a result, not an error. A refusal starts with its reason code:
 | `project.current` → project or `null`, `project.list` → `{projects}` | `current_project`, `projects` | `projectContext` | any | |
 | `project.select {id}`, `project.cycle {direction, wrap?}` | `select_project`, `cycle_project` | `projectContext:select` | user-started (never a lifecycle event, so no loop on `ProjectChanged`) | 2 per second |
 | `profile.read` → `{profile?, project?}` | `profile` | `profile` with the `read` scopes (every publisher) | any | |
+| `repository.open {projectId?, repository \| repositoryId, path?}` → `{projectId, projectKey, projectName, repositoryId, repositoryKey, repositoryName, ide}` (plugin API 1.13) | `open_repository` | `resources:open` and a manifest of `^1.13` or later | user-started | with `resource.open`: 1 per second, 5 per invocation |
 
 - A resource **handle** is 128 random bits (32 lowercase hex characters),
   bound to the plugin and the invocation; the guest never receives a path
@@ -552,6 +553,31 @@ is a result, not an error. A refusal starts with its reason code:
   node's mapped value is `url-param-not-literal`. Other refusals: `invalid-url`,
   `url-param-missing`, `url-param-index`, `not-user-initiated`,
   `throttled`.
+- `repository.open` (plugin API 1.13, `REPOSITORY_OPEN_API_LEVEL`)
+  opens a repository of a project in the IDE the user chose for it: the
+  repository's own, else the project's default, else the system's handler
+  for folders (`ide` answers `phpstorm`, `vscode` or `system`). The
+  project is `projectId` (a project of the active profile), else the
+  run's project in a workflow run, else the active one; the repository is
+  named by exactly one of its key (`repository`, looked up in **that**
+  project only, never in another project with a repository of the same
+  key) and its id (`repositoryId`). The folder is the repository's
+  binding on this computer and opens with `path` (a folder inside it,
+  relative, never `..`) or else the repository's working directory; the
+  program and its arguments are the user's IDE settings, started as an
+  argument array, never through a shell. The guest names no path, program
+  or argument and receives none. It needs the existing `resources`
+  permission with `open` (high tier, consented to as `resources:open`;
+  nothing new is granted, implicitly or otherwise), a manifest of `^1.13`
+  or later (the same grant of an older manifest is refused) and a run the
+  user started. Refusals start with `no-active-project`,
+  `project-not-in-profile`, `repository-not-in-project`,
+  `repository-unbound` (no folder on this computer), `not-found` (the
+  folder or the working directory does not exist), `invalid-path`
+  (invalid configuration, or a working directory that leads outside the
+  folder), `ide-not-found` (the IDE is not installed where DeckPilot
+  looks, or the executable that was set does not exist) or
+  `not-permitted`; a broker refusal is `NotPermitted`.
 - No operation is available in a [state call](actions.md#key-state).
 - Every call, allowed or denied, is audited by operation, never by value.
 
@@ -591,7 +617,7 @@ token sends nothing (`unavailable`). A fetch that names a connection is
 never checked as an ordinary fetch. `time.sleep` is rate limited to 30 a
 minute. The agent's `PLUGIN_API` still reports the level it fully
 provides, so a `^1.14` plugin installs only once the agent's level reaches
-1.14 (with plugin API 1.12 and 1.13, `docs/compatibility.md`).
+1.14 (which also brings the Scripts plugin's constructs, `docs/compatibility.md`).
 
 ## Calls (plugin API 1.16, the bundled `deckpilot.calls` only)
 

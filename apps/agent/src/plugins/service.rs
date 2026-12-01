@@ -100,9 +100,13 @@ const INVALID_PARAMETERS: &str = "invalid-parameters";
 /// `engine::action_type`; `docs/action-contexts.md`) and 1.12 the typed
 /// repository variables of the host sources `host:project.repositories`
 /// and `host:project.repository` (`variables.rs`; `docs/variables.md`
-/// §2.8).
+/// §2.8) and 1.13 the capability operation `repository.open`
+/// (`executor/repository.rs`; `docs/compatibility.md`), which rides on
+/// `resources:open` of a `^1.13` manifest only
+/// (`convert::admit_repository_open`). The Scripts plugin's constructs and
+/// connections are 1.14, not provided.
 /// A plugin whose manifest asks for a higher minor is `incompatible`.
-const PLUGIN_API: ApiLevel = ApiLevel::new(1, 12);
+const PLUGIN_API: ApiLevel = ApiLevel::new(1, 13);
 /// Longest any invocation may take, whatever the manifest says.
 const MAX_INVOCATION: Duration = Duration::from_secs(600);
 /// Where the registry's verified state is kept (outside `plugins/`,

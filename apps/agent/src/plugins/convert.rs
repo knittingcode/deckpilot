@@ -1523,6 +1523,49 @@ mod tests {
         deckpilot_plugin_broker::Grants::derive(&approved).unwrap();
     }
 
+    /// Plugin API 1.13: `repository.open` rides on `resources:open`, only
+    /// for a manifest of `^1.13` or later, and never without `open`.
+    #[test]
+    fn repository_open_needs_resources_open_of_a_1_13_manifest() {
+        use deckpilot_plugin_manifest::ApiLevel;
+        let key = |text: &str| text.parse::<GrantKey>().unwrap();
+        let resources = |approved: &ApprovedPermissions| {
+            approved
+                .0
+                .iter()
+                .find_map(|p| match p {
+                    ApprovedPermission::Resources {
+                        open, repositories, ..
+                    } => Some((*open, *repositories)),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let with_open = [
+            (key("resources"), GrantScope::Resources),
+            (key("resources:open"), GrantScope::ResourceOpen),
+        ];
+        let without_open = [(key("resources"), GrantScope::Resources)];
+        for (level, effective, expected) in [
+            (ApiLevel::new(1, 13), &with_open[..], (true, true)),
+            (ApiLevel::new(1, 14), &with_open[..], (true, true)),
+            (ApiLevel::new(1, 12), &with_open[..], (true, false)),
+            (ApiLevel::new(1, 9), &with_open[..], (true, false)),
+            (ApiLevel::new(1, 13), &without_open[..], (false, false)),
+        ] {
+            let (mut approved, _) = approved(effective);
+            admit_repository_open(&mut approved, level);
+            assert_eq!(resources(&approved), expected, "{level}");
+            let grants = deckpilot_plugin_broker::Grants::derive(&approved).unwrap();
+            assert_eq!(grants.resources().unwrap().repositories, expected.1);
+        }
+        // Nothing else is granted by it.
+        let (mut approved, _) = approved(&[(key("profile"), GrantScope::Profile { read: vec![] })]);
+        let before = approved.clone();
+        admit_repository_open(&mut approved, ApiLevel::new(1, 13));
+        assert_eq!(approved, before);
+    }
+
     /// Plugin API 1.16's `calls` reaches the broker as one record, with
     /// `calls:control` as its sub-grant; a control grant without `calls`
     /// (revoked) gives nothing.

@@ -126,7 +126,7 @@ mod test_launcher {
 
 /// The real absolute path of `path`, without the `\\?\` prefix Windows
 /// adds to a plain drive path (which editors do not all read).
-fn canonical(path: &std::path::Path) -> Option<PathBuf> {
+pub(super) fn canonical(path: &std::path::Path) -> Option<PathBuf> {
     let real = std::fs::canonicalize(path).ok()?;
     #[cfg(windows)]
     {
@@ -143,14 +143,14 @@ fn canonical(path: &std::path::Path) -> Option<PathBuf> {
 /// A refusal: its reason code, its ABI code and a message that names
 /// labels and origins only.
 #[derive(Debug)]
-struct Refused {
-    code: &'static str,
-    call: CallErrorCode,
-    message: String,
+pub(super) struct Refused {
+    pub(super) code: &'static str,
+    pub(super) call: CallErrorCode,
+    pub(super) message: String,
 }
 
 impl Refused {
-    fn new(code: &'static str, call: CallErrorCode, message: impl Into<String>) -> Self {
+    pub(super) fn new(code: &'static str, call: CallErrorCode, message: impl Into<String>) -> Self {
         Self {
             code,
             call,
@@ -183,7 +183,7 @@ impl Refused {
         }
     }
 
-    fn result(&self) -> CallResult {
+    pub(super) fn result(&self) -> CallResult {
         if self.message.starts_with(self.code) {
             CallResult::error(self.call, self.message.clone())
         } else {
@@ -311,6 +311,11 @@ fn literal_url(text: &str) -> Result<url::Url, Refused> {
 }
 
 impl Executor {
+    /// The system plans are made for (the current one, or a test's).
+    pub(super) fn open_os(&self) -> Os {
+        self.opens.os
+    }
+
     /// Plans are run by `launcher` on `os` instead of the system's
     /// launcher and opener.
     #[cfg(test)]
@@ -320,7 +325,7 @@ impl Executor {
         self
     }
 
-    fn launch(&self, plan: &LaunchPlan) -> Result<(), Refused> {
+    pub(super) fn launch(&self, plan: &LaunchPlan) -> Result<(), Refused> {
         let result = match &self.opens.launcher {
             Some(launcher) => launcher.launch(plan),
             None => launch::SystemLauncher.launch(plan),
@@ -494,7 +499,7 @@ impl Executor {
         })
     }
 
-    fn count_resource_open(&self) -> Result<(), Refused> {
+    pub(super) fn count_resource_open(&self) -> Result<(), Refused> {
         if self.opens.resources.fetch_add(1, Ordering::SeqCst) >= MAX_RESOURCE_OPENS {
             return Err(Refused::new(
                 "throttled",

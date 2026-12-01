@@ -113,7 +113,7 @@ until their host side lands (WP-A4 to WP-A6).
 | Kind | Fields | Grant keys and tiers | Allows |
 | --- | --- | --- | --- |
 | `tools` | `tools`: 1-2 of `{executable, subcommands, network?, modify?}` ([below](#tools)) | `tools:git`, `tools:docker` (**high**); `tools:git:network` (**high**); `tools:docker:modify` (**high**, off by default: optional when actions name it in `requiresPermissions`) | `tool.run` of the declared subcommands and options; docker reads that need no folder also without a handle |
-| `resources` | `paths`, `open` (booleans) | `resources` (medium); `resources:paths` (medium); `resources:open` (**high**) | `resource.resolve` (labels only; with `paths` the bound path); `resource.open` in runs the user started |
+| `resources` | `paths`, `open` (booleans) | `resources` (medium); `resources:paths` (medium); `resources:open` (**high**) | `resource.resolve` (labels only; with `paths` the bound path); `resource.open` in runs the user started; with a manifest of `^1.13` or later, `open` also allows `repository.open` (plugin API 1.13, [capabilities.md](capabilities.md#plugin-api-19-resources-tools-and-the-project-context)) in runs the user started, under the same grant |
 | `openUrl` with `fromParams: true` | `hosts` may then be empty | `openUrl:from-params` (medium) | `url.openParam`: the literal http or https URL the user stored in the invocation's own parameter, in runs the user started |
 | `projectContext` | `select` (boolean) | `projectContext` (medium); `projectContext:select` (**high**) | `project.current`, `project.list`; with `select`, `project.select` and `project.cycle` in runs the user started |
 | `hostViews` | | `hostViews` (low) | The view kinds `workflows` and `projects`, `contributes.statusItems: ["activeProject"]` and `contributes.dashboardCards: ["activeProject"]`, all drawn by the app from core data: placement only, no data |
@@ -200,9 +200,9 @@ plugin store (`plugins.db` schema 7), one high-tier grant `connections`
 network escalates, a broker grant per connection, the binding of each
 invocation, the stricter redirect rule, per-connection rate limits and the
 app's connection requests (IPC protocol 20). The agent's `PLUGIN_API`
-reports the level it fully provides (1.11 today), so it still reports a
-`^1.14` plugin as `incompatible` until plugin API 1.12 and 1.13 are
-provided too.
+reports the level it fully provides (1.13 today), so it still reports a
+`^1.14` plugin as `incompatible` until plugin API 1.14 (connections and
+the Scripts plugin's constructs) is provided.
 
 | Kind | Fields | Grant | Allows |
 | --- | --- | --- | --- |

@@ -42,7 +42,7 @@ pipeline does not package plugins at all (see "Packaging" below).
 | `test-build.sh` | Tests of `build.sh`'s artifact path with throwaway keys made in the test (*Plugins in the agent* workflow) |
 | `support/` | `deckpilot-first-party-support`: a library the plugins for a user-entered server (`gitlab`, `jira`, `github` for GitHub Enterprise Server) share (URLs without a URL parser, the time limit counted with `Date` headers, text helpers). `knittingcode/deckpilot-plugins` depends on it at its pinned DeckPilot commit; never bundled by itself |
 | `build.sh` | Stages the listed release artifacts after verifying them (and builds the listed source plugins, the test fixtures, to wasm: `wasm32-unknown-unknown`, `guest` profile, reproducible on one platform), and pins them all |
-| `test-fixtures/` | **Test fixtures, never shipped**: `example-default` (`deckpilot.example-default`, class `default`, one action, one low-tier permission), `legacy-fixture` (`deckpilot.legacy-fixture`, class `migration`: the replacement of the agent's fixture legacy module in the module migration tests, with a low-, a medium- and a high-tier permission) and their own `bundled.json`, used only with `build.sh --test-fixtures` |
+| `test-fixtures/` | **Test fixtures, never shipped**: `example-default` (`deckpilot.example-default`, class `default`, one action, one low-tier permission), `legacy-fixture` (`deckpilot.legacy-fixture`, class `migration`: the replacement of the agent's fixture legacy module in the module migration tests, with a low-, a medium- and a high-tier permission) and their own `bundled.json`, used only with `build.sh --test-fixtures`; `projects-open` (a stand-in for `deckpilot.projects` 0.3.0 that calls plugin API 1.13's `repository.open`; not in any `bundled.json`, staged only by `apps/agent/tests/projects_acceptance.rs`) |
 
 The plugins' own tests, the differences from the built-ins they replaced
 (each plugin's README) and their sources are in
@@ -69,7 +69,7 @@ download), `--fetch-only` (download and check size and sha256, then stop),
 with `cargo build -p deckpilot-plugin-registry --features publish` when an
 artifact is listed), `--app-version V`, `--plugin-api MAJOR.MINOR` and
 `--platform macos|linux|windows` (the host the artifact is checked for;
-defaults: the workspace version, 1.12 (the agent's `PLUGIN_API`), this platform). Tests only:
+defaults: the workspace version, 1.13 (the agent's `PLUGIN_API`), this platform). Tests only:
 `--test-only-publisher-keys FILE` with `DECKPILOT_TEST_ONLY_PUBLISHER_KEYS=1`
 (see below). Besides `<out>/bundled/`, an artifact build writes
 `<out>/artifacts-audit.jsonl`, one `release verify` record per artifact,

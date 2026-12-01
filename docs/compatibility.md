@@ -340,6 +340,34 @@ before; text of 7 to 9 segments under a module or plugin root, which was not
 a reference, now parses as a member reference and resolves as unknown. No
 database, document or export change.
 
+Plugin API 1.13 (unreleased; 0.17.0 provides 1.12): the capability
+operation `repository.open` (`plugins/runtime/crates/abi/src/privileged.rs`,
+[capabilities.md](marketplace/sdk/capabilities.md#plugin-api-19-resources-tools-and-the-project-context)),
+which opens a repository of a project in the IDE the user chose for it
+(the repository's IDE settings, else the project's default, else the
+system's handler; the repository IDE settings of schema 18, below).
+Additive within ABI 1: a guest that does not use it never sends it, and
+an older host or agent answers `unsupported-op`. Nothing new is declared
+in a manifest and nothing new is granted: it rides on the existing
+`resources` permission with `open` (high tier, `resources:open`), and
+only for a manifest of `^1.13` or later (the agent passes the broker
+`repositories` with `open` for such a manifest only, so a `^1.12` plugin
+holding `resources:open` is refused); only in runs the user started,
+within `resource.open`'s rate and per-invocation count. The request
+names the project (optional, a project of the active profile) and the
+repository by key, looked up in that project only, or by id; never a
+path, a program or an argument, and the answer carries ids, keys, names
+and the IDE's kind only. The agent's `PLUGIN_API` is 1.13, so a `^1.13`
+plugin installs; an agent of 1.12 reports it `incompatible`. The plugin
+API levels are raised one at a time: the Scripts plugin's constructs,
+defined at 1.13 until then, move unchanged to 1.14 next to connections,
+and 1.14 is not provided. `apps/agent/tests/projects_acceptance.rs` runs
+the owner's PLG/FRG/Shared scenario through the real agent and host with
+a test fixture standing in for Projects 0.3.0 (released and bundled
+separately). The reviewed privileged policy lists Projects 0.3.0 next to
+0.1.1 and 0.2.0; its only change is `resources` with `open`. No IPC
+protocol, database, document or export change.
+
 IPC protocol 23 (0.17.0): interactive terminal sessions
 (capability `terminal`, [terminal.md](terminal.md); macOS and Linux only
 for now: on Windows the agent refuses every start with
