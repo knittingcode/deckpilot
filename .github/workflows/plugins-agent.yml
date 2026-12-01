@@ -158,7 +158,7 @@ jobs:
         run: cargo build --locked -p deckpilot-plugin-host --bin deckpilot-plugin-host
       - name: Build the example plugins and the SDK test guest
         working-directory: plugins/runtime
-        run: cargo build --locked -p hello-weather -p hello-world -p developer-tools -p deckpilot-sdk-test-guest -p deckpilot-example-default -p deckpilot-legacy-fixture --target wasm32-unknown-unknown --profile guest
+        run: cargo build --locked -p hello-weather -p hello-world -p developer-tools -p deckpilot-sdk-test-guest -p deckpilot-example-default -p deckpilot-legacy-fixture -p deckpilot-projects-open-fixture --target wasm32-unknown-unknown --profile guest
       # The official plugins the tests run are the ones a release bundles:
       # the signed release artifacts of plugins/first-party/artifacts.json,
       # downloaded once (size and sha256 checked), then verified offline
@@ -200,6 +200,12 @@ jobs:
       # fixture in the host, the mock call provider of a test-hooks agent).
       - name: Calls follow a plugin action to its end
         run: cargo test -p deckpilot-agent --features plugins --test calls_plugin_action --locked -- --nocapture
+      # Projects acceptance (plugin API 1.13, repository.open): the owner's
+      # PLG/FRG/Shared scenario through the real agent and host, with the
+      # test fixture standing in for Projects 0.3.0; fake IDEs, launches
+      # recorded, never started.
+      - name: Projects acceptance
+        run: cargo test -p deckpilot-agent --features plugins --test projects_acceptance --locked -- --nocapture
       # A built-in module moved to its migration-class bundled plugin: the
       # agent's fixture legacy module and the fixture plugin, consent,
       # restarts mid-migration, health check, retries, drift, the user's

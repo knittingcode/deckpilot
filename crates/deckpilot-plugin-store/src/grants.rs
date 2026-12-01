@@ -214,7 +214,7 @@ pub enum GrantScope {
     ProjectSelect,
     /// `hostViews`: the app's own views, status items and cards (X8).
     HostViews,
-    /// `scripts` (plugin API 1.13): the Scripts bridge's ceiling; what one
+    /// `scripts` (plugin API 1.14): the Scripts bridge's ceiling; what one
     /// script may do is that script's own grant.
     Scripts {
         fs: bool,

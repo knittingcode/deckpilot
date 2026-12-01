@@ -663,6 +663,9 @@ mod tests {
             resource: ResourceKey::new(format!("shop.{key}")).unwrap(),
             description: None,
             remotes: Vec::new(),
+            ide: None,
+            working_directory: None,
+            commands: Vec::new(),
         };
         shop.repositories = vec![make("cms"), make("api")];
         profile.projects.push(shop);
@@ -796,6 +799,9 @@ mod tests {
                 resource,
                 description: Some("d".repeat(200)),
                 remotes: Vec::new(),
+                ide: None,
+                working_directory: None,
+                commands: Vec::new(),
             });
         }
         project.default_repository = project.repositories.first().map(|r| r.id);

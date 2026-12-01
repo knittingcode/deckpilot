@@ -100,9 +100,13 @@ const INVALID_PARAMETERS: &str = "invalid-parameters";
 /// `engine::action_type`; `docs/action-contexts.md`) and 1.12 the typed
 /// repository variables of the host sources `host:project.repositories`
 /// and `host:project.repository` (`variables.rs`; `docs/variables.md`
-/// §2.8).
+/// §2.8) and 1.13 the capability operation `repository.open`
+/// (`executor/repository.rs`; `docs/compatibility.md`), which rides on
+/// `resources:open` of a `^1.13` manifest only
+/// (`convert::admit_repository_open`). The Scripts plugin's constructs and
+/// connections are 1.14, not provided.
 /// A plugin whose manifest asks for a higher minor is `incompatible`.
-const PLUGIN_API: ApiLevel = ApiLevel::new(1, 12);
+const PLUGIN_API: ApiLevel = ApiLevel::new(1, 13);
 /// Longest any invocation may take, whatever the manifest says.
 const MAX_INVOCATION: Duration = Duration::from_secs(600);
 /// Where the registry's verified state is kept (outside `plugins/`,
@@ -1540,6 +1544,18 @@ impl PluginService {
             .unwrap_or_default();
         let user_origins = self.user_origins(id, &effective);
         let (mut approved, skipped) = convert::approved_with(&effective, user_origins);
+        // Plugin API 1.13: `repository.open` within `resources:open`, for a
+        // manifest that needs 1.13 or later only.
+        if let Some(required) = self
+            .manager
+            .store()
+            .plugin(id)
+            .ok()
+            .flatten()
+            .and_then(|r| r.active().map(|v| v.manifest.engines.plugin_api.minimum))
+        {
+            convert::admit_repository_open(&mut approved, required);
+        }
         // Plugin API 1.14: the user's connections, within the grant.
         approved.0.extend(self.connection_grants(id, &effective));
         if !skipped.is_empty() {
@@ -3048,7 +3064,7 @@ impl PluginService {
                 return;
             }
         };
-        // The Scripts bridge (plugin API 1.13): the run of the action's own
+        // The Scripts bridge (plugin API 1.14): the run of the action's own
         // script, if it names one.
         let executor = super::executor::scripts::attach(
             executor,
@@ -3567,7 +3583,7 @@ fn host_config(
 }
 
 /// The guest limits of a plugin's host: the defaults, but for
-/// `deckpilot.scripts` (plugin API 1.13), whose privileged
+/// `deckpilot.scripts` (plugin API 1.14), whose privileged
 /// `runtime.limits.continuousMs` and `runtime.hostCalls` set the
 /// continuous deadline and the call budget, with the poll budget always
 /// beside it (the host answers a spent budget itself only for a budgeted

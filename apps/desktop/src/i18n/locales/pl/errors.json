@@ -35,7 +35,8 @@
     "workflow": "nie znaleziono przepływu pracy",
     "resourceBinding": "nie znaleziono powiązania zasobu",
     "project": "nie znaleziono projektu",
-    "sharedVariable": "nie znaleziono zmiennej współdzielonej"
+    "sharedVariable": "nie znaleziono zmiennej współdzielonej",
+    "repository": "nie znaleziono repozytorium"
   },
   "invalid": {
     "passwordIncorrect": "hasło jest nieprawidłowe",
@@ -108,7 +109,15 @@
     "workflowInWorkSession": "ustawienia sesji pracy używają tego przepływu pracy; wyczyść je też, aby go usunąć",
     "notMainWindow": "skrypty zmienia się tylko w oknie głównym",
     "scriptFolderMissing": "tego folderu nie ma na tym komputerze",
-    "scriptProgramTwice": "ten program jest już nadany"
+    "scriptProgramTwice": "ten program jest już nadany",
+    "repositoryUnbound": "{{name}} nie ma folderu na tym komputerze: wybierz jego folder w projekcie",
+    "repositoryFolderMissing": "nie znaleziono folderu {{name}}: {{path}}",
+    "repositoryFolderInvalid": "folder {{name}} jest nieprawidłowy: {{path}}",
+    "repositoryWorkingDirectoryInvalid": "folder roboczy {{name}} jest nieprawidłowy",
+    "ideNotFound": "nie znaleziono {{ide}} na tym komputerze: wybierz jego program w ustawieniach repozytorium",
+    "ideExecutableNotFound": "nie znaleziono programu {{ide}}: {{path}}",
+    "ideSettingsInvalid": "ustawienia IDE dla {{name}} są nieprawidłowe",
+    "ideLaunchFailed": "nie udało się uruchomić IDE dla {{name}}"
   },
   "storage": {
     "database": "błąd bazy danych: {{detail}}",
@@ -288,6 +297,12 @@
     "tooManyRemotes": "repozytorium może mieć najwyżej {{max}} zdalnych repozytoriów",
     "duplicateRemote": "zdalne repozytorium `{{name}}` występuje więcej niż raz",
     "severalPrimaryRemotes": "tylko jedno zdalne repozytorium może być główne",
+    "invalidIde": "IDE repozytorium `{{key}}` jest nieprawidłowe ({{reason}})",
+    "invalidDefaultIde": "domyślne IDE projektu jest nieprawidłowe ({{reason}})",
+    "invalidWorkingDirectory": "katalog roboczy repozytorium `{{key}}` musi być folderem wewnątrz niego, np. `public/www`",
+    "tooManyCommands": "repozytorium `{{key}}` może mieć najwyżej {{max}} poleceń",
+    "duplicateCommand": "identyfikator polecenia występuje więcej niż raz w repozytorium `{{key}}`",
+    "invalidCommand": "polecenie {{number}} repozytorium `{{key}}` jest nieprawidłowe ({{field}})",
     "notFound": "repozytorium nie istnieje w tym projekcie",
     "lastWithRole": "nie można usunąć ostatniego repozytorium, dopóki projekt ma rolę repozytorium; najpierw usuń tę rolę"
   }

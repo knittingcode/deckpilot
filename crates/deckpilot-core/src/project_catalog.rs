@@ -242,6 +242,9 @@ mod tests {
             resource: ResourceKey::new(format!("shop.{key}")).unwrap(),
             description: None,
             remotes: Vec::new(),
+            ide: None,
+            working_directory: None,
+            commands: Vec::new(),
         };
         let mut work = work();
         let mut shop = work.projects[0].clone();

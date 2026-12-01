@@ -357,7 +357,7 @@ describe("Layouts page", () => {
   it("creates a layout for a model, assigned to the profile being edited", async () => {
     api.createSharedLayout.mockResolvedValue(sharedLayout({ id: "layout-9", name: "Stream" }))
     const { user, titlebarAction } = await renderPage()
-    titlebarAction("layouts.new")
+    await titlebarAction("layouts.new")
     const dialog = await screen.findByRole("dialog", { name: "New layout" })
     await waitFor(() => {
       expect(within(dialog).getByRole("combobox", { name: "Device model" })).toHaveTextContent(

@@ -3,9 +3,9 @@
   "privilegedPolicyVersion": 1,
   "review": {
     "reviewer": "Independent security review (sprint review process, not the implementer), under the single-maintainer model",
-    "date": "2026-11-30",
+    "date": "2026-12-01",
     "outcome": "approved",
-    "record": "knittingcode/deckpilot#557, review of head cd4bf91d214c3a7bb53a513e1da3cea998b5e370: https://github.com/knittingcode/deckpilot/pull/557#issuecomment-7292078869 (the per-version policy and the deckpilot.projects 0.2.0 entry); the entries of 2026-11-21: docs/marketplace/reviews/2026-11-21-privileged-gate-review.md; docs/marketplace/publisher-review-request.md#sign-off"
+    "record": "knittingcode/deckpilot#557, review of head cd4bf91d214c3a7bb53a513e1da3cea998b5e370: https://github.com/knittingcode/deckpilot/pull/557#issuecomment-7292078869 (the per-version policy and the deckpilot.projects 0.2.0 entry); the entries of 2026-11-21: docs/marketplace/reviews/2026-11-21-privileged-gate-review.md; docs/marketplace/publisher-review-request.md#sign-off; knittingcode/deckpilot#584, review and security sign-off of the deckpilot.projects 0.3.0 entry at head cf3354c5c3d0633ec3af22e921ff1e846b7a8f00: https://github.com/knittingcode/deckpilot/pull/584#issuecomment-7305210706"
   },
   "minThreshold": 2,
   "plugins": [
@@ -377,6 +377,106 @@
           "kind": "resources",
           "paths": true,
           "justification": "t:permissions.resources"
+        },
+        {
+          "kind": "profile",
+          "read": ["project"],
+          "justification": "t:permissions.profile"
+        },
+        {
+          "kind": "hostViews",
+          "justification": "t:permissions.hostViews"
+        }
+      ],
+      "constructs": [
+        {
+          "path": "permissions[0]",
+          "what": "the `projectContext` permission"
+        },
+        {
+          "path": "permissions[1]",
+          "what": "the `resources` permission"
+        },
+        {
+          "path": "permissions[3]",
+          "what": "the `hostViews` permission"
+        },
+        {
+          "path": "contributes.actions[0].node.changesContext",
+          "what": "`node.changesContext`",
+          "value": true
+        },
+        {
+          "path": "contributes.actions[1].node.changesContext",
+          "what": "`node.changesContext`",
+          "value": true
+        },
+        {
+          "path": "contributes.actions[6].node.changesContext",
+          "what": "`node.changesContext`",
+          "value": true
+        },
+        {
+          "path": "contributes.actions[7].node.changesContext",
+          "what": "`node.changesContext`",
+          "value": true
+        },
+        {
+          "path": "contributes.variables[0].source",
+          "what": "the host source `host:project.id`",
+          "value": "host:project.id"
+        },
+        {
+          "path": "contributes.variables[1].source",
+          "what": "the host source `host:project.key`",
+          "value": "host:project.key"
+        },
+        {
+          "path": "contributes.variables[2].source",
+          "what": "the host source `host:project.name`",
+          "value": "host:project.name"
+        },
+        {
+          "path": "contributes.variables[3].source",
+          "what": "the host source `host:project.repositories`",
+          "value": "host:project.repositories"
+        },
+        {
+          "path": "contributes.variables[4].source",
+          "what": "the host source `host:project.repository`",
+          "value": "host:project.repository"
+        },
+        {
+          "path": "contributes.views[0].kind",
+          "what": "the `projects` view",
+          "value": "projects"
+        },
+        {
+          "path": "contributes.statusItems",
+          "what": "`statusItems`",
+          "value": ["activeProject"]
+        },
+        {
+          "path": "contributes.dashboardCards",
+          "what": "`dashboardCards`",
+          "value": ["activeProject"]
+        }
+      ]
+    },
+    {
+      "id": "deckpilot.projects",
+      "version": "0.3.0",
+      "permissions": [
+        {
+          "kind": "projectContext",
+          "select": true,
+          "justification": "t:permissions.projectContext"
+        },
+        {
+          "kind": "resources",
+          "paths": true,
+          "open": true,
+          "justification": "t:permissions.resourcesOpen"
         },
         {
           "kind": "profile",

@@ -63,7 +63,11 @@ import type {
   ProfilesView,
   ProfileView,
   PreviewItem,
+  DetectedIdes,
+  IdeSettings,
+  OpenedRepository,
   Project,
+  RepositoryCommand,
   ReferencePreview,
   ResolutionContext,
   ResourceCheck,
@@ -109,9 +113,14 @@ export interface ProjectInput {
   /** Left out: the stored repositories are kept as they are. */
   repositories?: RepositoryInput[]
   defaultRepository?: string | null
+  /** Left out: the system default. */
+  defaultIde?: IdeSettings
 }
 
-/** A repository as the form saves it; remotes are kept by the backend. */
+/**
+ * A repository as the form saves it. Remotes are kept by the backend, by
+ * id; `remoteUrl` changes only the one typed by hand.
+ */
 export interface RepositoryInput {
   id?: string
   key: string
@@ -119,6 +128,15 @@ export interface RepositoryInput {
   /** Left out for a new one: the backend makes a key no binding uses. */
   resource?: string
   description?: string
+  /**
+   * The URL of the remote typed by hand (the first without a connection):
+   * left out, it stays as stored; `""` removes it; another URL sets it,
+   * adding `origin` when there is none.
+   */
+  remoteUrl?: string
+  ide?: IdeSettings
+  workingDirectory?: string
+  commands?: RepositoryCommand[]
 }
 
 /** Typed wrappers around the backend commands. */
@@ -405,6 +423,11 @@ export const api = {
   /** Marks the default repository and points the `repository` role at it (R2). */
   setDefaultRepository: (profileId: string, projectId: string, repositoryId: string | null) =>
     invoke<Project>("set_default_repository", { profileId, projectId, repositoryId }),
+  /** Where PhpStorm and VS Code are installed on this computer. */
+  detectIdes: () => invoke<DetectedIdes>("detect_ides"),
+  /** Opens a saved repository in its IDE (repository, then project, then the system default). */
+  openRepository: (profileId: string, projectId: string, repositoryId: string) =>
+    invoke<OpenedRepository>("open_repository", { profileId, projectId, repositoryId }),
   copyProject: (profileId: string, projectId: string, targetProfileId: string) =>
     invoke<Project>("copy_project", { profileId, projectId, targetProfileId }),
   cycleProject: (profileId: string, direction: "next" | "previous") =>

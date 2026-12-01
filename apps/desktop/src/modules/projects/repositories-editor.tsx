@@ -12,7 +12,11 @@
 // form's save, and the form only shows the remotes; its save never sends
 // them (the backend keeps them by id). Only in builds with connections
 // (`connectionsAvailable`, plugin API 1.14): elsewhere the remotes are only
-// shown.
+// shown. A remote URL typed by hand (`remoteUrl`, the first remote without
+// a connection) is saved with the form.
+//
+// Each repository also names the IDE it opens in (or the project's), its
+// working directory and its commands (`repository-details.tsx`).
 
 import {
   DndContext,
@@ -53,11 +57,34 @@ import { useTranslation } from "@/i18n"
 import { failureDetail } from "@/lib/failure"
 import { STATUS } from "@/lib/resource-status"
 import { baseName } from "@/lib/system-actions"
-import type { RepositoryRemote, ResourceCheck } from "@/lib/types"
+import type { DetectedIdes, IdeKind, RepositoryRemote, ResourceCheck } from "@/lib/types"
 import { connectionsAvailable } from "@/plugins/connections/availability"
 import { LinkRemoteDialog } from "@/plugins/connections/link-remote-dialog"
 
-import { MAX_REPOSITORY_NAME, type RepositoryRow, proposeKey, rowProblems } from "./repositories"
+import {
+  ideLabel,
+  MAX_REPOSITORY_NAME,
+  type RepositoryRow,
+  newRow,
+  pathProblemText,
+  proposeKey,
+  rowProblems,
+  shown,
+  typedRemoteName,
+} from "./repositories"
+import { CommandsEditor, IdeFields, OpenInIdeButton } from "./repository-details"
+
+/** Where the repositories are: to open them, and to name their Terminal sessions. */
+export interface RepositoriesPlace {
+  profileId: string
+  /** `null` for a project not saved yet. */
+  projectId: string | null
+  /** The project's key as the form has it. */
+  projectKey: string
+  /** The project's default IDE as the form has it, and as saved. */
+  projectIde: IdeKind
+  savedProjectIde: IdeKind
+}
 
 export function RepositoriesEditor({
   rows,
@@ -70,6 +97,8 @@ export function RepositoriesEditor({
   roleResource,
   checks,
   link,
+  place,
+  detected,
 }: {
   rows: RepositoryRow[]
   onChange: (rows: RepositoryRow[]) => void
@@ -94,6 +123,9 @@ export function RepositoriesEditor({
     remotes: Record<string, RepositoryRemote[]>
     onLinked: (repositoryId: string, remotes: RepositoryRemote[]) => void
   } | null
+  place: RepositoriesPlace
+  /** Where the IDEs are installed; `undefined` while it is asked. */
+  detected: DetectedIdes | undefined
 }) {
   const { t } = useTranslation()
   const [linking, setLinking] = useState<RepositoryRow | null>(null)
@@ -134,14 +166,7 @@ export function RepositoriesEditor({
     )
     onChange([
       ...rows,
-      {
-        id: crypto.randomUUID(),
-        key,
-        name: Array.from(folder.trim()).slice(0, MAX_REPOSITORY_NAME).join("") || key,
-        description: "",
-        resource: null,
-        pendingPath: path,
-      },
+      newRow(key, Array.from(folder.trim()).slice(0, MAX_REPOSITORY_NAME).join("") || key, path),
     ])
   }
   const marked = rows.find((r) => r.id === defaultId)
@@ -196,6 +221,9 @@ export function RepositoriesEditor({
                   // role stands for) can be linked.
                   linkable={link !== null && savedRows.some((r) => r.id === row.id)}
                   savedName={savedRows.find((r) => r.id === row.id)?.name ?? null}
+                  saved={savedRows.find((r) => r.id === row.id) ?? null}
+                  place={place}
+                  detected={detected}
                   onLink={() => {
                     setLinking(row)
                   }}
@@ -256,14 +284,6 @@ export function RepositoriesEditor({
   )
 }
 
-/**
- * Stored text as shown: without bidirectional and other invisible format
- * characters, so a URL from an imported profile cannot read as another.
- */
-function shown(text: string): string {
-  return text.replace(/[\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, "")
-}
-
 function RepositoryItem({
   row,
   index,
@@ -278,6 +298,9 @@ function RepositoryItem({
   remotes,
   linkable,
   savedName,
+  saved,
+  place,
+  detected,
   onLink,
   onChange,
   onDefault,
@@ -304,6 +327,10 @@ function RepositoryItem({
   linkable: boolean
   /** Its name as saved: the link is made on the stored repository. */
   savedName: string | null
+  /** The row as saved, `null` for a new one (it opens as saved). */
+  saved: RepositoryRow | null
+  place: RepositoriesPlace
+  detected: DetectedIdes | undefined
   onLink: () => void
   onChange: (patch: Partial<RepositoryRow>) => void
   onDefault: () => void
@@ -322,9 +349,21 @@ function RepositoryItem({
         ? t("workspace:projects.repositories.invalidKey")
         : null
   // Not bound yet (a new repository, or another folder chosen): the folder
-  // is bound when the project is saved.
-  const status = row.pendingPath ? null : (check?.status ?? (row.resource ? "unbound" : null))
+  // is bound when the project is saved. A binding that is not a folder
+  // (set in Settings › Resources) is invalid for a repository.
+  const bound = row.pendingPath ? null : (check?.status ?? (row.resource ? "unbound" : null))
+  const status =
+    bound !== null && bound !== "unbound" && check?.kind && check.kind !== "directory"
+      ? "invalid"
+      : bound
   const path = row.pendingPath ?? check?.value ?? null
+  // Where its commands run: the folder chosen here, or the bound one that is there.
+  const folder = row.pendingPath ?? (status === "ok" ? (check?.value ?? null) : null)
+  const savedIde = saved
+    ? saved.ide.kind === "project"
+      ? place.savedProjectIde
+      : saved.ide.kind
+    : place.projectIde
   const usesRole = row.resource !== null && row.resource === roleResource
   // What else uses this folder besides this repository: other projects'
   // roles and repositories (the role of this one is said on its own).
@@ -362,19 +401,31 @@ function RepositoryItem({
         </label>
         {status && (
           <span className="ml-auto flex items-center gap-1 text-xs text-muted-foreground">
-            <StatusIcon status={status} />
+            <StatusIcon status={status === "invalid" ? "missing" : status} />
             {status === "missing"
               ? t("workspace:projects.repositories.folderMissing")
-              : t(STATUS[status].label)}
+              : status === "unbound"
+                ? t("workspace:projects.repositories.folderUnbound")
+                : status === "invalid"
+                  ? t("workspace:projects.repositories.folderInvalid")
+                  : t(STATUS[status].label)}
           </span>
         )}
+        <OpenInIdeButton
+          profileId={place.profileId}
+          projectId={place.projectId}
+          repositoryId={row.id}
+          name={savedName ?? label}
+          ide={savedIde}
+          saved={saved !== null}
+          className={status ? undefined : "ml-auto"}
+        />
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
               type="button"
               variant="ghost"
               size="icon-sm"
-              className={status ? undefined : "ml-auto"}
               aria-label={t("workspace:projects.repositories.menu", { name: label })}
             >
               <MoreHorizontal />
@@ -561,6 +612,84 @@ function RepositoryItem({
           )}
         </div>
       )}
+      <div className="grid gap-1">
+        <Label htmlFor={`${ids}-remote-url`}>
+          {t("workspace:projects.repositories.remoteUrl")}
+        </Label>
+        <Input
+          id={`${ids}-remote-url`}
+          value={row.remoteUrl}
+          spellCheck={false}
+          className="font-mono"
+          placeholder="git@example.com:team/repository.git"
+          aria-invalid={problems.remoteUrl ? true : undefined}
+          aria-describedby={`${ids}-remote-url-hint${problems.remoteUrl ? ` ${ids}-remote-url-error` : ""}`}
+          onChange={(e) => {
+            onChange({ remoteUrl: e.target.value })
+          }}
+        />
+        <p id={`${ids}-remote-url-hint`} className="text-caption text-muted-foreground">
+          {t("workspace:projects.repositories.remoteUrlHint", {
+            name: shown(typedRemoteName(remotes)),
+          })}
+        </p>
+        <FieldError
+          id={`${ids}-remote-url-error`}
+          message={
+            problems.remoteUrl === "tooLong"
+              ? t("workspace:projects.repositories.remoteUrlTooLong")
+              : problems.remoteUrl
+                ? t("workspace:projects.repositories.remoteUrlInvalid")
+                : null
+          }
+        />
+      </div>
+      <IdeFields
+        id={`${ids}-ide`}
+        value={row.ide}
+        onChange={(ide) => {
+          onChange({ ide })
+        }}
+        detected={detected}
+        inherit={t(ideLabel(place.projectIde))}
+      />
+      <div className="grid gap-1">
+        <Label htmlFor={`${ids}-cwd`}>{t("workspace:projects.workingDirectory.label")}</Label>
+        <Input
+          id={`${ids}-cwd`}
+          value={row.workingDirectory}
+          spellCheck={false}
+          className="font-mono"
+          placeholder="."
+          aria-invalid={problems.workingDirectory ? true : undefined}
+          aria-describedby={`${ids}-cwd-hint${problems.workingDirectory ? ` ${ids}-cwd-error` : ""}`}
+          onChange={(e) => {
+            onChange({ workingDirectory: e.target.value })
+          }}
+        />
+        <p id={`${ids}-cwd-hint`} className="text-caption text-muted-foreground">
+          {t("workspace:projects.workingDirectory.hint")}
+        </p>
+        <FieldError
+          id={`${ids}-cwd-error`}
+          message={(() => {
+            const key = pathProblemText(problems.workingDirectory)
+            return key ? t(key) : null
+          })()}
+        />
+      </div>
+      <CommandsEditor
+        id={`${ids}-commands`}
+        commands={row.commands}
+        onChange={(commands) => {
+          onChange({ commands })
+        }}
+        place={{
+          folder,
+          workingDirectory: row.workingDirectory.trim(),
+          title: `${place.projectKey.trim()} · ${label}`,
+        }}
+      />
     </li>
   )
 }

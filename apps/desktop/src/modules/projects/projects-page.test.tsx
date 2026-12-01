@@ -52,7 +52,7 @@ describe("Projects page", () => {
   it("creates a project with resource roles", async () => {
     api.createProject.mockResolvedValue(project("API"))
     const { user, titlebarAction, context } = await renderProjects()
-    titlebarAction("projects.new")
+    await titlebarAction("projects.new")
     const dialog = await screen.findByRole("dialog", { name: "New project" })
     // The key field takes focus; saving needs a key.
     expect(within(dialog).getByLabelText("Key")).toHaveFocus()
@@ -81,7 +81,7 @@ describe("Projects page", () => {
   it("keeps the project dialog open with the reason when saving fails", async () => {
     api.createProject.mockRejectedValue("the key API is taken")
     const { titlebarAction, user } = await renderProjects()
-    titlebarAction("projects.new")
+    await titlebarAction("projects.new")
     const dialog = await screen.findByRole("dialog", { name: "New project" })
     await user.type(within(dialog).getByLabelText("Key"), "API{Enter}")
     expect(
@@ -92,7 +92,7 @@ describe("Projects page", () => {
 
   it("refuses half-filled and repeated resource roles", async () => {
     const { user, titlebarAction } = await renderProjects()
-    titlebarAction("projects.new")
+    await titlebarAction("projects.new")
     const dialog = await screen.findByRole("dialog", { name: "New project" })
     await user.type(within(dialog).getByLabelText("Key"), "API")
     await user.click(within(dialog).getByRole("button", { name: "Add resource" }))

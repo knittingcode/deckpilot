@@ -85,6 +85,9 @@ fn a_repository_has_its_folder_here_and_all_its_remotes_with_their_ids() {
         resource: ResourceKey::new(resource).unwrap(),
         description: None,
         remotes: vec![remote("origin", true), remote("upstream", false)],
+        ide: None,
+        working_directory: None,
+        commands: Vec::new(),
     };
     project.repositories = vec![
         repository("web", "shop.web"),

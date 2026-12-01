@@ -84,6 +84,7 @@ impl ProjectHost for FakeAgent {
                 name: "Work".into(),
                 project: self.provider.then(|| entry("a", "SHOP")),
             },
+            ProjectCall::Repository { .. } => panic!("not a project operation"),
         })
     }
 }

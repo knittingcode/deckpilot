@@ -1,4 +1,4 @@
-//! The Scripts host bridge, the agent's side (plugin API 1.13,
+//! The Scripts host bridge, the agent's side (plugin API 1.14,
 //! `docs/scripts-bridge.md`, `design-projects-scripts.md` §4.5, §5).
 //!
 //! The broker allowed the call for `deckpilot.scripts` within its

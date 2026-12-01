@@ -487,6 +487,40 @@ export interface Project {
   /** In order; left out when there are none (docs/data-model.md, "Repositories"). */
   repositories?: Repository[]
   defaultRepository?: string
+  /** The IDE its repositories open in unless they name their own; left out: the system default. */
+  defaultIde?: IdeSettings
+}
+
+/** The IDEs this version knows (`deckpilot_core::ide::IdeKind`). */
+export type KnownIdeKind = "phpstorm" | "vscode" | "system"
+
+/**
+ * An IDE kind as stored: a known one, or a name a newer DeckPilot wrote,
+ * kept as it is and opened like `system` (`IdeKind::Unknown`).
+ */
+export type IdeKind = KnownIdeKind | (string & Record<never, never>)
+
+/** Which IDE opens a repository, and how (docs/data-model.md, "Repositories"). */
+export interface IdeSettings {
+  kind: IdeKind
+  /**
+   * An absolute path to the program (a `.app` on macOS) instead of the
+   * detected one. Set on this computer only: never exported.
+   */
+  executable?: string
+  /** Passed before the folder, each as one argument (never split, no shell). */
+  args?: string[]
+}
+
+/** A command a repository offers; it runs as a Terminal session (docs/terminal.md). */
+export interface RepositoryCommand {
+  id: string
+  name: string
+  /** An absolute path or a program name on the agent's PATH; never a command line. */
+  program: string
+  args?: string[]
+  /** Relative to the repository's folder, `/`-separated. */
+  workingDirectory?: string
 }
 
 /** A repository of a project; its folder is the machine binding of `resource`. */
@@ -496,8 +530,16 @@ export interface Repository {
   name: string
   resource: string
   description?: string
-  /** Written only by the app (Git Providers); kept by every save. */
+  /**
+   * Linked by the app (Git Providers) or typed by hand (a remote without
+   * `connectionId`); a save keeps them unless it names a new URL.
+   */
   remotes?: RepositoryRemote[]
+  /** Overrides the project's `defaultIde`. */
+  ide?: IdeSettings
+  /** Where its IDE and commands start, relative to its folder, `/`-separated. */
+  workingDirectory?: string
+  commands?: RepositoryCommand[]
 }
 
 export interface RepositoryRemote {
@@ -1233,6 +1275,15 @@ export interface InstalledApp {
   path?: string
   /** It opens web pages. */
   browser: boolean
+}
+
+/** Where an IDE is installed on this computer, `null` when it was not found (`detect_ides`). */
+export type DetectedIdes = Record<Exclude<KnownIdeKind, "system">, string | null>
+
+/** What `open_repository` opened, and with which IDE. */
+export interface OpenedRepository {
+  repositoryName: string
+  ide: IdeKind
 }
 
 export interface ResourceCheck {

@@ -183,7 +183,9 @@
       "delete": "Delete {{key}}",
       "deleteTitle": "Delete {{key}}?",
       "deleteDescription": "Actions that refer to its resources through the active project will no longer resolve while no project provides them.",
-      "deleteFailed": "{{key}} was not deleted"
+      "deleteFailed": "{{key}} was not deleted",
+      "moveUp": "Move {{key}} up",
+      "moveDown": "Move {{key}} down"
     },
     "copy": {
       "title": "Copy {{key}} to another profile",
@@ -286,7 +288,82 @@
       "linkNeedsSave": "Save the project first to link a remote.",
       "primaryRemote": "primary",
       "linkedRemote": "linked ({{id}})",
-      "linked": "Remote linked"
+      "linked": "Remote linked",
+      "folderUnbound": "No folder on this computer",
+      "folderInvalid": "Not a folder",
+      "remoteUrl": "Remote URL",
+      "remoteUrlHint": "Typed by hand and saved as the remote {{name}}. Links made with Link remote… stay as they are.",
+      "remoteUrlInvalid": "Enter an https://, http://, ssh:// or git:// URL, or user@host:path, without spaces, a password, a query or a fragment.",
+      "remoteUrlTooLong": "Use at most 2048 characters."
+    },
+    "ide": {
+      "label": "IDE",
+      "system": "System default",
+      "phpstorm": "PhpStorm",
+      "vscode": "VS Code",
+      "inherit": "Project default ({{ide}})",
+      "installedAt": "Installed at {{path}}",
+      "notFound": "{{ide}} was not found on this computer. Choose its program below.",
+      "executable": "Program",
+      "executableHint": "The program and its arguments are set on this computer only and are never exported. Leave the program empty to use the one found on this computer.",
+      "chooseProgram": "Choose…",
+      "chooseProgramFor": "Choose the {{ide}} program",
+      "pickFailed": "The program could not be chosen",
+      "executableRelative": "Enter the program's full path.",
+      "executableScript": "Batch files (.bat, .cmd) cannot be used: choose the program itself.",
+      "executableInvalid": "Use at most 4096 characters, without control characters.",
+      "args": "Arguments (one per line, before the folder)",
+      "argsTooMany": "Use at most {{max}} arguments.",
+      "projectTitle": "Default IDE",
+      "projectDescription": "Repositories open in this IDE unless they name their own.",
+      "unknown": "Saved as “{{kind}}”, which this version does not know: it opens like System default and is kept until you choose an IDE.",
+      "asSaved": "System default (as saved)",
+      "kindInvalid": "This IDE setting cannot be saved as it is: choose an IDE."
+    },
+    "args": {
+      "invalid": "Each argument can have at most 1024 characters and no control characters."
+    },
+    "workingDirectory": {
+      "label": "Working folder",
+      "hint": "Relative to the repository's folder, with / between folders. Its IDE and commands start there.",
+      "absolute": "Enter a path inside the repository's folder, not a full path.",
+      "parent": "The working folder cannot leave the repository's folder (..).",
+      "invalid": "Use folder names with one / between them, without \\, :, control characters, or names that are . or end in a dot or space.",
+      "tooLong": "Use at most 1024 characters."
+    },
+    "commands": {
+      "title": "Commands",
+      "add": "Add command",
+      "empty": "No commands yet.",
+      "item": "Command {{name}}",
+      "unnamed": "Command {{number}}",
+      "name": "Command name",
+      "namePlaceholder": "Tests",
+      "program": "Program",
+      "args": "Arguments (one per line)",
+      "workingDirectory": "Working folder",
+      "nameEmpty": "Enter a name.",
+      "programEmpty": "Enter a program name or its full path.",
+      "programInvalid": "Use at most 1024 characters, without control characters.",
+      "argsTooMany": "Use at most {{max}} arguments.",
+      "tooMany": "A repository can have at most {{max}} commands.",
+      "run": "Run {{name}}",
+      "remove": "Remove {{name}}",
+      "unavailable": "Commands run as Terminal sessions, which are not available on Windows yet.",
+      "needsFolder": "The repository's folder is not on this computer.",
+      "fixFirst": "Correct the command first.",
+      "started": "{{name}} started",
+      "startedHint": "It runs in Terminals.",
+      "startFailed": "{{name}} was not started",
+      "allowFailed": "The program was not allowed",
+      "fixWorkingFolder": "Correct the repository's working folder first."
+    },
+    "open": {
+      "button": "Open",
+      "label": "Open {{name}} in {{ide}}",
+      "needsSave": "Save the project first to open this repository.",
+      "done": "{{name}} opened in {{ide}}",
+      "failed": "{{name}} was not opened"
     }
   },
   "workSession": {

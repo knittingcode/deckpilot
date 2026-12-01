@@ -7,8 +7,8 @@ use std::sync::Arc;
 use deckpilot_plugin_abi::CapabilityRequest;
 use deckpilot_plugin_abi::capability::{NoArgs, RunCause, RunContext, RunTrigger};
 use deckpilot_plugin_abi::privileged::{
-    CycleDirection, OpenUrlParam, ProjectCycle, ProjectSelect, ResourceKind, ResourceOpen,
-    ResourceResolve, Tool, ToolAccess, ToolRun,
+    CycleDirection, OpenUrlParam, ProjectCycle, ProjectSelect, RepositoryOpen, ResourceKind,
+    ResourceOpen, ResourceResolve, Tool, ToolAccess, ToolRun,
 };
 use deckpilot_plugin_broker::*;
 
@@ -48,6 +48,15 @@ fn open() -> CapabilityRequest {
     })
 }
 
+fn open_repository() -> CapabilityRequest {
+    CapabilityRequest::RepositoryOpen(RepositoryOpen {
+        project_id: None,
+        repository: Some("www".into()),
+        repository_id: None,
+        path: None,
+    })
+}
+
 fn run(tool: Tool, args: &[&str]) -> CapabilityRequest {
     CapabilityRequest::ToolRun(ToolRun {
         tool,
@@ -75,11 +84,13 @@ fn cycle() -> CapabilityRequest {
     })
 }
 
-/// One request of every plugin API 1.9 operation.
+/// One request of every plugin API 1.9 operation, and 1.13's
+/// `repository.open`.
 fn every_op() -> Vec<CapabilityRequest> {
     vec![
         resolve(),
         open(),
+        open_repository(),
         run(Tool::Git, &["status", "-z"]),
         run(Tool::Git, &["ls-remote", "--", "origin"]),
         run(Tool::Docker, &["ps"]),
@@ -315,6 +326,83 @@ fn opening_switching_and_modifying_need_a_run_the_user_started() {
         s.authorize_in(&run(Tool::Git, &["status"]), Some(&not_user[0]))
             .is_allowed()
     );
+}
+
+/// Plugin API 1.13: `repository.open` needs `resources:open` of a manifest
+/// of `^1.13` or later (the agent's `repositories`), never `repositories`
+/// alone, a run the user started, and shares `resource.open`'s rate.
+#[test]
+fn repository_open_needs_open_of_a_1_13_manifest_and_the_users_run() {
+    for perms in [
+        r#"[{"kind":"resources"}]"#,
+        r#"[{"kind":"resources","paths":true}]"#,
+        // `resources:open` of an older manifest.
+        r#"[{"kind":"resources","open":true}]"#,
+        // Never without `open`.
+        r#"[{"kind":"resources","repositories":true}]"#,
+        r#"[{"kind":"projectContext","select":true}]"#,
+    ] {
+        let (_, s, _) = session(perms);
+        assert_eq!(
+            denial(&s, &open_repository(), &user()),
+            Some(DenyReason::NotGranted),
+            "{perms}"
+        );
+    }
+    let (_, s, audit) = session(r#"[{"kind":"resources","open":true,"repositories":true}]"#);
+    assert!(matches!(
+        s.authorize_in(&open_repository(), Some(&user())),
+        Decision::Allow(Allowed::RepositoryOpen { request })
+            if request.repository.as_deref() == Some("www")
+    ));
+    assert!(
+        s.authorize_in(
+            &open_repository(),
+            Some(&RunContext::workflow(RunCause::User, None))
+        )
+        .is_allowed()
+    );
+    for context in [
+        RunContext::workflow(RunCause::Schedule, None),
+        RunContext::workflow(RunCause::Event, None),
+        RunContext::workflow(RunCause::Startup, None),
+        RunContext::workflow(RunCause::WorkSession, None),
+        RunContext::unknown(),
+    ] {
+        assert_eq!(
+            denial(&s, &open_repository(), &context),
+            Some(DenyReason::PrivilegedNotUserInitiated),
+            "{context:?}"
+        );
+    }
+    assert_eq!(
+        s.authorize(&open_repository()).denial(),
+        Some(DenyReason::PrivilegedNotUserInitiated)
+    );
+    // Audited under its operation, without the key.
+    assert!(
+        audit
+            .records()
+            .iter()
+            .all(|r| r.op == "repository.open" && r.target.is_none())
+    );
+
+    // One budget with `resource.open`: a burst of 5, then 1 per second.
+    let (_, s, _) = session(r#"[{"kind":"resources","open":true,"repositories":true}]"#);
+    for _ in 0..3 {
+        assert!(s.authorize_in(&open(), Some(&user())).is_allowed());
+    }
+    for _ in 0..2 {
+        assert!(
+            s.authorize_in(&open_repository(), Some(&user()))
+                .is_allowed()
+        );
+    }
+    assert_eq!(
+        denial(&s, &open_repository(), &user()),
+        Some(DenyReason::RateLimited)
+    );
+    assert_eq!(denial(&s, &open(), &user()), Some(DenyReason::RateLimited));
 }
 
 #[test]

@@ -261,7 +261,7 @@ pub(crate) enum Command {
         /// Whether the lane still waits, and until when.
         pending: plugin_calls::Pending,
     },
-    /// A script run's question to the script store (plugin API 1.13),
+    /// A script run's question to the script store (plugin API 1.14),
     /// from its lane thread.
     #[cfg(feature = "plugins")]
     PluginScript {
@@ -566,7 +566,11 @@ impl AgentHandle {
         match answer {
             Ok(ProjectAnswer::Current(project)) => Ok(project.map(|p| p.id)),
             Ok(ProjectAnswer::Switched { to, .. }) => Ok(Some(to.id)),
-            Ok(ProjectAnswer::List(_) | ProjectAnswer::Profile { .. }) => Ok(None),
+            Ok(
+                ProjectAnswer::List(_)
+                | ProjectAnswer::Profile { .. }
+                | ProjectAnswer::Repository(_),
+            ) => Ok(None),
             Err(refusal) => Err(refusal.code.to_owned()),
         }
     }

@@ -74,7 +74,7 @@ fetch_only=false
 registry_tool=""
 app_version=""
 # The plugin API the agent hosts (PLUGIN_API, apps/agent/src/plugins/service.rs).
-plugin_api="1.12"
+plugin_api="1.13"
 platform=""
 test_keys=""
 

@@ -716,7 +716,7 @@ fn permissions(c: &mut Checker, m: &Manifest) {
             | Permission::HostViews { .. }
             | Permission::Calls { .. } => privileged::permission(c, &path, permission),
             Permission::Connections { .. } => connections::permission(c, &path, permission),
-            // Plugin API 1.13: checked in `scripts.rs`.
+            // Plugin API 1.14: checked in `scripts.rs`.
             Permission::Notifications { routing: None, .. }
             | Permission::Dialogs { .. }
             | Permission::Scripts { .. } => {}

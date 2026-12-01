@@ -614,7 +614,7 @@ describe("legacy action types a plugin replaces", () => {
     expect(screen.getByDisplayValue("knittingcode/deckpilot")).toBeInTheDocument()
 
     // The picker offers the plugin's type, not the legacy one.
-    titlebarAction("actions.new")
+    await titlebarAction("actions.new")
     const chooser = within(screen.getByRole("group", { name: "Action types" }))
     expect(chooser.queryByRole("region", { name: "GitHub" })).toBeTruthy()
     const buttons = chooser.getAllByRole("button", { name: /Pull requests/ })
