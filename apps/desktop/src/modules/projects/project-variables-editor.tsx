@@ -27,7 +27,8 @@ import { Textarea } from "@/components/ui/textarea"
 import { useTranslation } from "@/i18n"
 import { api } from "@/lib/api"
 import { failureMessage } from "@/lib/failure"
-import type { CredentialInfo, ProjectVariableDefinition } from "@/lib/types"
+import { errorCode } from "@/lib/backend-error"
+import type { CredentialInfo, Project, ProjectVariableDefinition } from "@/lib/types"
 
 import {
   type DefinitionDraft,
@@ -41,20 +42,36 @@ import {
   PROJECT_VARIABLES_SECTION,
   definitionOf,
   draftOf,
+  patternPreview,
   referenceOf,
   shownValue,
+  usePatternNote,
   useProjectVariables,
 } from "./project-variables"
 
 /** Projects › Variables. */
-export function ProjectVariablesSection({ onChange }: { onChange?: () => void }) {
+export function ProjectVariablesSection({
+  projects,
+  onChange,
+}: {
+  /** The profile's projects, to say whose own values a deletion removes. */
+  projects: Project[]
+  onChange?: () => void
+}) {
   const { t } = useTranslation()
   const loaded = useProjectVariables()
   const [editing, setEditing] = useState<{ index: number | null } | null>(null)
   const definitions = loaded.state.status === "ready" ? loaded.state.data.definitions : []
   const credentials = loaded.state.status === "ready" ? loaded.state.data.credentials : []
   const save = async (next: ProjectVariableDefinition[]) => {
-    await api.saveProjectVariables(next)
+    try {
+      // The list as loaded: the backend refuses the save when it changed
+      // meanwhile, so nothing this page did not show is deleted.
+      await api.saveProjectVariables(next, definitions)
+    } catch (e) {
+      if (errorCode(e) === "invalid.projectVariablesChanged") loaded.reload()
+      throw e
+    }
     loaded.reload()
     onChange?.()
   }
@@ -104,6 +121,9 @@ export function ProjectVariablesSection({ onChange }: { onChange?: () => void })
             <DefinitionItem
               key={definition.key}
               definition={definition}
+              owners={projects
+                .filter((p) => p.variables && definition.key in p.variables)
+                .map((p) => p.key)}
               onEdit={() => {
                 setEditing({ index })
               }}
@@ -140,10 +160,13 @@ export function ProjectVariablesSection({ onChange }: { onChange?: () => void })
 
 function DefinitionItem({
   definition,
+  owners,
   onEdit,
   onDelete,
 }: {
   definition: ProjectVariableDefinition
+  /** The keys of this profile's projects with their own value of it. */
+  owners: string[]
   onEdit: () => void
   onDelete: () => Promise<void>
 }) {
@@ -218,7 +241,13 @@ function DefinitionItem({
           description={t("workspace:projects.variables.deleteDescription", { reference })}
           onConfirm={onDelete}
           describeError={(e) => failureMessage(t("workspace:projects.variables.saveFailed"), e)}
-        />
+        >
+          <p className="text-sm">
+            {owners.length > 0
+              ? t("workspace:projects.variables.deleteOwners", { projects: owners.join(", ") })
+              : t("workspace:projects.variables.deleteNoOwners")}
+          </p>
+        </ConfirmDialog>
       )}
     </li>
   )
@@ -274,6 +303,7 @@ function DefinitionForm({
       })
     : null
   const defaultError = problems.default ? t(ISSUE_TEXT[problems.default]) : null
+  const previewText = usePatternNote()
   const kind = draft.kind
   return (
     <FormDialog
@@ -310,7 +340,9 @@ function DefinitionForm({
             className="font-mono"
             placeholder="command"
             autoFocus={!definition}
-            disabled={draft.builtin}
+            // A saved key stays: another key is another variable, and
+            // replacing it would drop every project's value of it.
+            disabled={draft.builtin || definition !== null}
             spellCheck={false}
             aria-invalid={keyError ? true : undefined}
             aria-describedby={`${ids}-key-hint${keyError ? ` ${ids}-key-error` : ""}`}
@@ -324,6 +356,7 @@ function DefinitionForm({
                   reference: `{{ ${referenceOf(draft.key.trim())} }}`,
                 })
               : t("workspace:projects.variables.keyHint")}
+            {definition && !draft.builtin && ` ${t("workspace:projects.variables.keyFixed")}`}
           </p>
           <FieldError id={`${ids}-key-error`} message={keyError} />
         </div>
@@ -421,6 +454,13 @@ function DefinitionForm({
             choices={draft.choices.split("\n").filter((c) => c !== "")}
             credentials={credentials}
             error={defaultError}
+            hint={
+              kind === "string" && draft.pattern
+                ? previewText(
+                    patternPreview({ validation: { pattern: draft.pattern } }, draft.defaultText),
+                  )
+                : null
+            }
             onChange={(text) => {
               set({ defaultText: text })
             }}
@@ -489,10 +529,14 @@ function ValidationFields({
               className="font-mono"
               spellCheck={false}
               placeholder="^[a-z-]+$"
+              aria-describedby={`${id}-pattern-hint`}
               onChange={(e) => {
                 set({ pattern: e.target.value })
               }}
             />
+            <p id={`${id}-pattern-hint`} className="text-caption text-muted-foreground">
+              {t("workspace:projects.variables.patternHint")}
+            </p>
           </div>
         </div>
         <div className="grid gap-1">
@@ -548,6 +592,7 @@ export function ValueInput({
   choices,
   credentials,
   error,
+  hint,
   disabled,
   onChange,
 }: {
@@ -558,6 +603,8 @@ export function ValueInput({
   choices: string[]
   credentials: CredentialInfo[]
   error: string | null
+  /** A note that never blocks a save (the pattern's preview). */
+  hint?: string | null
   disabled?: boolean
   onChange: (text: string) => void
 }) {
@@ -668,6 +715,11 @@ export function ValueInput({
       {kind === "argv" && (
         <p id={`${id}-hint`} className="text-caption text-muted-foreground">
           {t("workspace:projects.variables.argvItems")}
+        </p>
+      )}
+      {hint && (
+        <p className="text-caption text-muted-foreground" role="note">
+          {hint}
         </p>
       )}
       <FieldError id={`${id}-error`} message={error} />

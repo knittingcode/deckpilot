@@ -8,16 +8,19 @@
 import { Switch } from "@/components/ui/switch"
 import { InlineStatus, type StatusTone } from "@/components/settings-layout"
 import { useTranslation } from "@/i18n"
-import type { CredentialInfo, ProjectVariableDefinition } from "@/lib/types"
+import type { CredentialInfo, ProjectVariableDefinition, ProjectVariableState } from "@/lib/types"
 
 import {
   ISSUE_TEXT,
   type OverrideDraft,
   type OverrideState,
+  type Effective,
   effectiveOf,
+  patternPreview,
   referenceOf,
   shownValue,
   textOf,
+  usePatternNote,
 } from "./project-variables"
 import { ValueInput } from "./project-variables-editor"
 
@@ -32,12 +35,18 @@ export function ProjectVariableOverrides({
   definitions,
   credentials,
   drafts,
+  stored,
+  changed,
   onChange,
   onManage,
 }: {
   definitions: ProjectVariableDefinition[]
   credentials: CredentialInfo[]
   drafts: Record<string, OverrideDraft>
+  /** The core's verdict on each variable as saved (`project_variable_values`). */
+  stored: Record<string, ProjectVariableState>
+  /** The keys the form changed: their state is computed from the form. */
+  changed: Set<string>
   onChange: (key: string, draft: OverrideDraft) => void
   /** Opens Projects › Variables (the definitions). */
   onManage?: () => void
@@ -75,6 +84,7 @@ export function ProjectVariableOverrides({
               definition={definition}
               credentials={credentials}
               draft={drafts[definition.key] ?? { on: false, text: "" }}
+              stored={changed.has(definition.key) ? undefined : stored[definition.key]}
               onChange={(draft) => {
                 onChange(definition.key, draft)
               }}
@@ -90,16 +100,28 @@ function OverrideItem({
   definition,
   credentials,
   draft,
+  stored,
   onChange,
 }: {
   definition: ProjectVariableDefinition
   credentials: CredentialInfo[]
   draft: OverrideDraft
+  /** As saved, when the form did not change it: the core decides its state. */
+  stored: ProjectVariableState | undefined
   onChange: (draft: OverrideDraft) => void
 }) {
   const { t } = useTranslation()
+  const patternNote = usePatternNote()
   const id = `override-${definition.key}`
-  const effective = effectiveOf(definition, draft)
+  const effective: Effective = stored
+    ? {
+        state: stored.state,
+        value: stored.effective,
+        source: stored.source,
+        issue: stored.issue,
+        requiredWithoutValue: Boolean(stored.requiredWithoutValue),
+      }
+    : effectiveOf(definition, draft)
   const kind = definition.valueType.type
   const stateText = {
     overridden: t("workspace:projects.overrides.state.overridden"),
@@ -166,6 +188,7 @@ function OverrideItem({
           error={
             effective.state === "invalid" && effective.issue ? t(ISSUE_TEXT[effective.issue]) : null
           }
+          hint={kind === "string" ? patternNote(patternPreview(definition, draft.text)) : null}
           onChange={(text) => {
             onChange({ on: true, text })
           }}

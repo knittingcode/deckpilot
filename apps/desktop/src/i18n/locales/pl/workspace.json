@@ -457,7 +457,13 @@
         "item": "Element jest za długi lub zawiera znak sterujący.",
         "notForType": "Ta reguła nie dotyczy tego typu.",
         "limit": "Limit jest poza zakresem."
-      }
+      },
+      "keyFixed": "Zapisanego klucza nie można zmienić: aby użyć innego, dodaj zmienną i usuń tę (własne wartości projektów zostaną usunięte razem z nią).",
+      "deleteOwners": "Projekty tego profilu z własną wartością tej zmiennej, która zostanie usunięta: {{projects}}. Własne wartości w innych profilach też zostaną usunięte.",
+      "deleteNoOwners": "Żaden projekt tego profilu nie ma własnej wartości tej zmiennej. Własne wartości w innych profilach też zostaną usunięte.",
+      "patternHint": "Dopasowywany w dowolnym miejscu wartości — użyj ^…$, aby dopasować całą wartość. Sprawdzany przy zapisie.",
+      "patternPreviewMismatch": "Podgląd: wartość chyba nie pasuje do wzorca; zostanie sprawdzona przy zapisie.",
+      "patternPreviewUnknown": "Podgląd niedostępny dla tego wzorca; zostanie sprawdzony przy zapisie."
     },
     "overrides": {
       "title": "Zmienne projektu",

@@ -58,6 +58,7 @@ import { useTitlebar } from "@/hooks/use-titlebar"
 import { useAppContext } from "@/lib/app-context"
 import type {
   DetectedIdes,
+  ProjectVariableState,
   Project,
   ProfileView,
   RepositoryRemote,
@@ -130,7 +131,7 @@ function Projects() {
         checks={resourceChecks}
         onChange={reloadAll}
       />
-      <ProjectVariablesSection onChange={reloadAll} />
+      <ProjectVariablesSection projects={state.data.profile.projects} onChange={reloadAll} />
       {/* This computer's bindings are the core's (Settings › Resources). */}
       <p className="text-sm text-muted-foreground">
         {t("workspace:projects.machine.moved")}{" "}
@@ -654,6 +655,17 @@ function ProjectForm({
     ),
   )
   const [overrides, setOverrides] = useState<Record<string, OverrideDraft>>(initialOverrides)
+  // The core's verdict on the values as saved, shown while unchanged.
+  const storedValues = useAsync(
+    async () => (project ? await api.projectVariableValues(profileId, project.id) : []),
+    `values:${project?.id ?? "new"}`,
+  )
+  const stored: Record<string, ProjectVariableState> = Object.fromEntries(
+    (storedValues.state.status === "ready" && Array.isArray(storedValues.state.data)
+      ? storedValues.state.data
+      : []
+    ).map((s) => [s.key, s]),
+  )
   const OFF: OverrideDraft = { on: false, text: "" }
   /** Keys whose own value the form changed: switched, or another value. */
   const changedOverrides = definitions.filter((d) => {
@@ -875,6 +887,8 @@ function ProjectForm({
         definitions={definitions}
         credentials={credentials}
         drafts={overrides}
+        stored={stored}
+        changed={new Set(changedOverrides.map((d) => d.key))}
         onChange={(variable, draft) => {
           setOverrides((current) => ({ ...current, [variable]: draft }))
         }}

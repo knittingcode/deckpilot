@@ -388,17 +388,43 @@ pub fn list_project_variables(
 /// their order: checked as a whole (keys, reserved names, types, defaults,
 /// validation; the built-in one kept). A definition left out is deleted
 /// with every project's value of it. The agent reloads.
+///
+/// `expected` is the list the editor loaded: when the stored list differs
+/// (another window, an import), nothing is saved and the editor is asked
+/// to reload (`invalid.projectVariablesChanged`), so a save never deletes
+/// a definition it did not show. Left out (an older editor): not checked.
 #[tauri::command]
 pub fn save_project_variables(
     state: State<'_, AppState>,
     definitions: Vec<ProjectVariableDefinition>,
+    expected: Option<Vec<ProjectVariableDefinition>>,
 ) -> CommandResult<Vec<ProjectVariableDefinition>> {
     state.require_feature(PROJECTS_PLUGIN)?;
-    let saved = state
-        .store()?
-        .save_project_variable_definitions(definitions)?;
+    let store = state.store()?;
+    // Checked and written under the same guard of the store.
+    if let Some(expected) = &expected {
+        unchanged_since(expected, &store.project_variable_definitions()?)?;
+    }
+    let saved = store.save_project_variable_definitions(definitions)?;
+    drop(store);
     agent::notify_reload(&state.paths);
     Ok(saved)
+}
+
+/// Refuses a save of definitions edited from `expected` when the stored
+/// list is no longer that one.
+fn unchanged_since(
+    expected: &[ProjectVariableDefinition],
+    stored: &[ProjectVariableDefinition],
+) -> CommandResult<()> {
+    if expected == stored {
+        Ok(())
+    } else {
+        Err(CommandError::invalid(
+            "projectVariablesChanged",
+            "the project variables were changed elsewhere; reload them and try again",
+        ))
+    }
 }
 
 /// Every project variable's value in one project: overridden, inherited,
@@ -1238,5 +1264,23 @@ mod tests {
             "invalid.repositoryFolderInvalid"
         );
         assert_eq!(launcher.plans(), []);
+    }
+
+    #[test]
+    fn a_definitions_save_is_refused_when_the_stored_list_changed_since_it_was_loaded() {
+        use deckpilot_core::variables::project_variables::ProjectVariableType;
+        let environment = ProjectVariableDefinition::environment();
+        let command = ProjectVariableDefinition::new(
+            ProjectVariableKey::new("command").unwrap(),
+            ProjectVariableType::Argv,
+        );
+        let loaded = vec![environment.clone()];
+        assert!(unchanged_since(&loaded, &loaded).is_ok());
+        // Another window added `command` since: this editor never showed it.
+        let stored = vec![environment, command];
+        assert_eq!(
+            unchanged_since(&loaded, &stored).unwrap_err().code().0,
+            "invalid.projectVariablesChanged"
+        );
     }
 }

@@ -117,7 +117,8 @@
     "ideNotFound": "nie znaleziono {{ide}} na tym komputerze: wybierz jego program w ustawieniach repozytorium",
     "ideExecutableNotFound": "nie znaleziono programu {{ide}}: {{path}}",
     "ideSettingsInvalid": "ustawienia IDE dla {{name}} są nieprawidłowe",
-    "ideLaunchFailed": "nie udało się uruchomić IDE dla {{name}}"
+    "ideLaunchFailed": "nie udało się uruchomić IDE dla {{name}}",
+    "projectVariablesChanged": "zmienne projektów zostały zmienione gdzie indziej; wczytaj je ponownie i spróbuj jeszcze raz"
   },
   "storage": {
     "database": "błąd bazy danych: {{detail}}",

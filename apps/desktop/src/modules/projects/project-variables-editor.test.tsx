@@ -8,12 +8,12 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 
 import { i18n } from "@/i18n"
 import { describeStatus } from "@/lib/variables"
-import type { ProjectVariableDefinition } from "@/lib/types"
+import type { Project, ProjectVariableDefinition } from "@/lib/types"
 import { ProjectsPage } from "@/modules/projects/projects-page"
 import { definitionOf, EMPTY_DRAFT, valueIssue } from "@/modules/projects/project-variables"
 import { api, resetApi } from "@/test/api-mock"
 import { installDomStubs } from "@/test/dom"
-import { profileView } from "@/test/fixtures"
+import { profileView, project } from "@/test/fixtures"
 import { type AppRender, renderWithApp } from "@/test/render"
 import { resetToasts, toast } from "@/test/toast"
 
@@ -41,9 +41,9 @@ beforeEach(() => {
 })
 afterEach(cleanup)
 
-async function renderVariables(definitions = [ENVIRONMENT, COMMAND]) {
+async function renderVariables(definitions = [ENVIRONMENT, COMMAND], projects: Project[] = []) {
   let stored = [...definitions]
-  api.getProfile.mockResolvedValue(profileView())
+  api.getProfile.mockResolvedValue(profileView({ projects }))
   api.checkResources.mockResolvedValue([])
   api.listCredentials.mockResolvedValue([{ id: "bonprix-token", updatedAt: 0 }])
   api.listProjectVariables.mockImplementation(() => Promise.resolve([...stored]))
@@ -229,6 +229,90 @@ describe("Projects › Variables", () => {
     expect(definitions[0]).toEqual({ ...ENVIRONMENT, label: "Stage" })
   })
 
+  it("never changes a saved key: another key is another variable", async () => {
+    const { user, section } = await renderVariables()
+    await user.click(within(section).getByRole("button", { name: "Edit Command" }))
+    const form = await screen.findByRole("dialog", { name: "Edit Command" })
+    expect(within(form).getByRole("textbox", { name: "Key" })).toBeDisabled()
+    expect(within(form).getByRole("combobox", { name: "Type" })).toBeDisabled()
+    expect(within(form).getByText(/A saved key cannot be changed/)).toBeInTheDocument()
+    const label = within(form).getByRole("textbox", { name: "Name" })
+    await user.clear(label)
+    await user.type(label, "Start command")
+    const definitions = await saved(user, form)
+    expect(definitions.map((d) => d.key)).toEqual(["environment", "command"])
+    expect(definitions[1]?.label).toBe("Start command")
+  })
+
+  it("names the projects whose own values a deletion removes", async () => {
+    const own = { command: { type: "argv" as const, value: ["bonprix", "start", "--frg"] } }
+    const { user, section } = await renderVariables(
+      [ENVIRONMENT, COMMAND],
+      [
+        project("PLG", {
+          variables: { command: { type: "argv", value: ["bonprix", "start", "--plg"] } },
+        }),
+        project("FRG", { variables: own }),
+        project("Shared"),
+      ],
+    )
+    await user.click(within(section).getByRole("button", { name: "Delete Command" }))
+    const confirm = screen.getByRole("alertdialog", { name: "Delete Command?" })
+    expect(
+      within(confirm).getByText(
+        "Projects of this profile with their own value of it, which is deleted: PLG, FRG. Own values in other profiles are deleted too.",
+      ),
+    ).toBeVisible()
+  })
+
+  it("says a pattern matches anywhere, and leaves patterns to the core", async () => {
+    const { user, section } = await renderVariables()
+    const form = await newVariable(user, section, "stage", "Stage")
+    expect(
+      within(form).getByText(
+        "Matched anywhere in the value — use ^…$ to match the whole value. Checked when you save.",
+      ),
+    ).toBeVisible()
+    // A Rust pattern the browser cannot read is not refused here.
+    await user.type(
+      within(form).getByRole("textbox", { name: "Pattern (regular expression)" }),
+      "(?i)frg",
+    )
+    await user.click(within(form).getByRole("checkbox", { name: "Default value" }))
+    await user.type(within(form).getByRole("textbox", { name: "Default" }), "FRG")
+    expect(
+      within(form).getByText(
+        "Preview not available for this pattern; it is checked when you save.",
+      ),
+    ).toBeVisible()
+    const definitions = await saved(user, form)
+    expect(definitions.at(-1)).toMatchObject({ validation: { pattern: "(?i)frg" } })
+  })
+
+  it("refuses a save made on a list that changed elsewhere, and reloads it", async () => {
+    const { user, section } = await renderVariables()
+    const form = await newVariable(user, section, "suffix", "Suffix")
+    api.saveProjectVariables.mockRejectedValueOnce({
+      code: "invalid.projectVariablesChanged",
+      message: "the project variables were changed elsewhere; reload them and try again",
+    })
+    const loads = api.listProjectVariables.mock.calls.length
+    await user.click(within(form).getByRole("button", { name: "Save" }))
+    expect(
+      await within(form).findByText(
+        "The project variables were not saved: The project variables were changed elsewhere; reload them and try again.",
+      ),
+    ).toBeVisible()
+    // Sent with the list as loaded, and the list is read again.
+    expect(api.saveProjectVariables).toHaveBeenCalledWith(
+      [ENVIRONMENT, COMMAND, { key: "suffix", label: "Suffix", valueType: { type: "string" } }],
+      [ENVIRONMENT, COMMAND],
+    )
+    await waitFor(() => {
+      expect(api.listProjectVariables.mock.calls.length).toBeGreaterThan(loads)
+    })
+  })
+
   it("deletes a variable after a confirmation that says what it removes", async () => {
     const { user, section } = await renderVariables()
     await user.click(within(section).getByRole("button", { name: "Delete Command" }))
@@ -238,7 +322,7 @@ describe("Projects › Variables", () => {
     ).toBeVisible()
     await user.click(within(confirm).getByRole("button", { name: "Delete" }))
     await waitFor(() => {
-      expect(api.saveProjectVariables).toHaveBeenCalledWith([ENVIRONMENT])
+      expect(api.saveProjectVariables).toHaveBeenCalledWith([ENVIRONMENT], [ENVIRONMENT, COMMAND])
     })
   })
 
@@ -286,7 +370,16 @@ describe("project variable checks (mirroring deckpilot-core)", () => {
     expect(definitionOf({ ...draft, min: "5", max: "1" }, [])).toEqual({
       problems: { validation: "limit" },
     })
-    expect(definitionOf({ ...draft, kind: "string", pattern: "(" }, [])).toEqual({
+    // A pattern is the core's to judge (Rust's `regex`): only its length is checked here.
+    expect(definitionOf({ ...draft, kind: "string", pattern: "(?i)frg" }, [])).toEqual({
+      definition: {
+        key: "port",
+        label: "Port",
+        valueType: { type: "string" },
+        validation: { pattern: "(?i)frg" },
+      },
+    })
+    expect(definitionOf({ ...draft, kind: "string", pattern: "x".repeat(257) }, [])).toEqual({
       problems: { validation: "pattern" },
     })
     expect(

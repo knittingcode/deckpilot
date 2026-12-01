@@ -469,7 +469,15 @@ reasons as `noValue` (`Response::for_protocol`); no request changes.
 **Where they are edited** (desktop): Projects › Variables lists the
 definitions (key, name, description, type, default, required, rules; the
 built-in `environment` can be renamed and given a default, never removed
-or retyped) and saves them as a whole (`save_project_variables`). A
+or retyped; a saved key and type never change, since another key is
+another variable) and saves them as a whole (`save_project_variables`,
+refused with `invalid.projectVariablesChanged` when the stored list
+changed since the page loaded it). A text rule's pattern is matched
+anywhere in the value (`regex::Regex::is_match`): `frg|plg` accepts
+`notfrg`; write `^(frg|plg)$` to match the whole value. The core checks
+patterns and values when they are saved; the page only previews a
+pattern with the browser's engine, which differs in places, and never
+refuses a save for it. A
 project's own values are in its form, one switch per variable (**Own
 value**): off, the project inherits the default (*Inherited*); on, its
 value is an override (*Overridden*), an empty text included. Each row

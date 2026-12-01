@@ -447,7 +447,13 @@
         "item": "An item is too long or contains a control character.",
         "notForType": "This rule does not apply to the type.",
         "limit": "A limit is out of range."
-      }
+      },
+      "keyFixed": "A saved key cannot be changed: for another key, add a variable and delete this one (projects' own values of it are deleted with it).",
+      "deleteOwners": "Projects of this profile with their own value of it, which is deleted: {{projects}}. Own values in other profiles are deleted too.",
+      "deleteNoOwners": "No project of this profile has its own value of it. Own values in other profiles are deleted too.",
+      "patternHint": "Matched anywhere in the value — use ^…$ to match the whole value. Checked when you save.",
+      "patternPreviewMismatch": "Preview: this does not seem to match the pattern; it is checked when you save.",
+      "patternPreviewUnknown": "Preview not available for this pattern; it is checked when you save."
     },
     "overrides": {
       "title": "Project variables",

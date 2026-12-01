@@ -48,10 +48,10 @@ beforeEach(() => {
 })
 afterEach(cleanup)
 
-async function openShop() {
+async function openShop(definitions: ProjectVariableDefinition[] = DEFINITIONS) {
   api.getProfile.mockResolvedValue(profileView({ projects: [shop] }))
   api.checkResources.mockResolvedValue([])
-  api.listProjectVariables.mockResolvedValue(DEFINITIONS)
+  api.listProjectVariables.mockResolvedValue(definitions)
   api.listCredentials.mockResolvedValue([
     { id: "shop-token", updatedAt: 0 },
     { id: "other-token", updatedAt: 0 },
@@ -107,6 +107,61 @@ describe("Project variables in the project form", () => {
     expect(within(port).getByText("This is not a value of the variable's type.")).toBeVisible()
     await user.clear(value)
     await user.type(value, "3000")
+    expect(within(form).getByRole("button", { name: "Save" })).toBeEnabled()
+  })
+
+  it("shows the core's verdict on a value as saved, until the form changes it", async () => {
+    api.projectVariableValues.mockResolvedValue([
+      {
+        key: "port",
+        state: "inherited",
+        effective: { type: "integer", value: 8080 },
+        source: "default",
+      },
+      // The core finds the stored secret invalid (the form would not).
+      { key: "token", state: "invalid", effective: null, source: "override", issue: "wrongType" },
+      { key: "debug", state: "missing", effective: null, source: null },
+      { key: "stage", state: "missing", effective: null, source: null },
+    ])
+    const { form } = await openShop()
+    await waitFor(() => {
+      expect(within(item(form, "Token")).getByText("Invalid")).toBeInTheDocument()
+    })
+    expect(api.projectVariableValues).toHaveBeenCalledWith("profile-1", shop.id)
+    // An unchanged stored value never blocks the project's save.
+    expect(within(form).getByRole("button", { name: "Save" })).toBeEnabled()
+  })
+
+  it("refuses numbers a value cannot carry, and only previews a pattern", async () => {
+    const { form, user } = await openShop([
+      ...DEFINITIONS,
+      {
+        key: "suffix",
+        label: "Suffix",
+        valueType: { type: "string" },
+        validation: { pattern: "^-[a-z]+$" },
+      },
+    ])
+    const port = item(form, "Port")
+    await user.click(within(port).getByRole("switch", { name: "Own value for Port" }))
+    const value = within(port).getByRole("textbox", { name: "Value of Port for this project" })
+    await user.clear(value)
+    await user.type(value, "9007199254740993")
+    expect(within(port).getByText("The number is out of range.")).toBeVisible()
+    await user.clear(value)
+    await user.type(value, "3000")
+    const suffix = await within(form).findByRole("listitem", { name: "Project variable Suffix" })
+    await user.click(within(suffix).getByRole("switch", { name: "Own value for Suffix" }))
+    await user.type(
+      within(suffix).getByRole("textbox", { name: "Value of Suffix for this project" }),
+      "PROD",
+    )
+    expect(
+      within(suffix).getByText(
+        "Preview: this does not seem to match the pattern; it is checked when you save.",
+      ),
+    ).toBeVisible()
+    // A preview never blocks: the core decides when the value is written.
     expect(within(form).getByRole("button", { name: "Save" })).toBeEnabled()
   })
 

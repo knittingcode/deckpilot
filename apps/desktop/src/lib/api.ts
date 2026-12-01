@@ -428,9 +428,15 @@ export const api = {
   // Project variables (docs/variables.md, "Project variables"): the
   // definitions are database-wide, each project's own values per profile.
   listProjectVariables: () => invoke<ProjectVariableDefinition[]>("list_project_variables"),
-  /** Replaces every definition, in order; one left out is deleted with its values. */
-  saveProjectVariables: (definitions: ProjectVariableDefinition[]) =>
-    invoke<ProjectVariableDefinition[]>("save_project_variables", { definitions }),
+  /**
+   * Replaces every definition, in order; one left out is deleted with its
+   * values. `expected`: the list as loaded; refused
+   * (`invalid.projectVariablesChanged`) when the stored one differs.
+   */
+  saveProjectVariables: (
+    definitions: ProjectVariableDefinition[],
+    expected?: ProjectVariableDefinition[],
+  ) => invoke<ProjectVariableDefinition[]>("save_project_variables", { definitions, expected }),
   projectVariableValues: (profileId: string, projectId: string) =>
     invoke<ProjectVariableState[]>("project_variable_values", { profileId, projectId }),
   /** Sets a project's own value (an override; `""` is a value) or removes it (`null`). */

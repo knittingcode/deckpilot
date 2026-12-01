@@ -6,8 +6,9 @@
 // say what to fix, inline.
 
 import { useAsync } from "@/hooks/use-async"
-import type { TranslationKey } from "@/i18n"
+import { type TranslationKey, useTranslation } from "@/i18n"
 import { api } from "@/lib/api"
+import { formatArgv } from "@/lib/variables"
 import type {
   CredentialInfo,
   ProjectVariableDefinition,
@@ -120,9 +121,12 @@ export function parseValue(kind: ProjectVariableKind, text: string): ParsedValue
       return { value: { type: "string", value: text } }
     case "integer": {
       const trimmed = text.trim()
-      const number = Number(trimmed)
-      if (!/^-?\d+$/.test(trimmed) || !Number.isSafeInteger(number)) return { issue: "wrongType" }
-      return { value: { type: "integer", value: number } }
+      if (!/^-?\d+$/.test(trimmed)) return { issue: "wrongType" }
+      // The core takes any 64-bit number, but a value travels as a JSON
+      // number: beyond ±2^53 it would arrive changed, so it is refused
+      // here as out of range (compared exactly, as text).
+      if (!Number.isSafeInteger(Number(trimmed))) return { issue: "outOfRange" }
+      return { value: { type: "integer", value: Number(trimmed) } }
     }
     case "boolean":
       if (text !== "true" && text !== "false") return { issue: "wrongType" }
@@ -130,6 +134,8 @@ export function parseValue(kind: ProjectVariableKind, text: string): ParsedValue
     case "argv":
       return { value: { type: "argv", value: argvItems(text) } }
     case "secretRef":
+      // The core takes an empty name; the form asks for a credential to be
+      // chosen instead (a stored empty one shows the core's verdict).
       return text ? { value: { type: "secretRef", value: text } } : { issue: "wrongType" }
   }
 }
@@ -144,9 +150,10 @@ function stringIssue(text: string): ProjectVariableIssue | null {
 }
 
 /**
- * A compiled pattern, or `null` when this window cannot read it (the core
- * uses Rust's `regex`, whose syntax is close to but not exactly
- * JavaScript's; the core decides).
+ * A pattern compiled with JavaScript's engine, or `null` when it cannot
+ * read it. Only for a preview: the core matches with Rust's `regex`,
+ * whose syntax and classes differ (`(?i)`, `\pL`, Unicode `\d`), and
+ * decides on save.
  */
 function compile(pattern: string): RegExp | null {
   try {
@@ -170,10 +177,6 @@ export function valueIssue(
       if (issue) return issue
       if (v.maxLength !== undefined && Array.from(value.value).length > v.maxLength) {
         return "tooLong"
-      }
-      if (v.pattern) {
-        const re = compile(v.pattern)
-        if (re && !re.test(value.value)) return "pattern"
       }
       if (v.choices?.length && !v.choices.includes(value.value)) return "choices"
       return null
@@ -206,6 +209,24 @@ export function valueIssue(
   }
 }
 
+/**
+ * Whether a text value seems to match the variable's pattern, as a hint:
+ * `"mismatch"` when JavaScript's engine says it does not, `"unknown"`
+ * when it cannot read the pattern, `null` when it matches or there is no
+ * pattern. Never blocks a save: the core checks the pattern (matched
+ * anywhere in the value) when the value is written.
+ */
+export function patternPreview(
+  definition: Pick<ProjectVariableDefinition, "validation">,
+  text: string,
+): "mismatch" | "unknown" | null {
+  const pattern = definition.validation?.pattern
+  if (!pattern) return null
+  const re = compile(pattern)
+  if (!re) return "unknown"
+  return re.test(text) ? null : "mismatch"
+}
+
 /** A value as the page shows it; a credential is named, never its secret. */
 export function shownValue(value: VariableValue): string {
   switch (value.type) {
@@ -217,8 +238,7 @@ export function shownValue(value: VariableValue): string {
     case "boolean":
       return value.value ? "true" : "false"
     case "argv":
-      // Items with a space are quoted so the split is visible.
-      return value.value.map((item) => (/\s/.test(item) ? JSON.stringify(item) : item)).join(" ")
+      return formatArgv(value.value)
     default:
       return ""
   }
@@ -301,7 +321,8 @@ const wholeNumber = (text: string): number | null | undefined => {
 
 /**
  * The validation of a draft, or the issue with it: rules only for their
- * type, limits in range, a pattern this window can read, unique choices.
+ * type, limits in range, unique choices. A pattern is only checked for
+ * its length here: the core compiles it on save and says if it cannot.
  */
 function validationOf(draft: DefinitionDraft): ProjectVariableValidation | ProjectVariableIssue {
   const validation: ProjectVariableValidation = {}
@@ -314,7 +335,7 @@ function validationOf(draft: DefinitionDraft): ProjectVariableValidation | Proje
     }
     const pattern = draft.pattern
     if (pattern !== "") {
-      if (Array.from(pattern).length > MAX_PATTERN || !compile(pattern)) return "pattern"
+      if (Array.from(pattern).length > MAX_PATTERN) return "pattern"
       validation.pattern = pattern
     }
     const choices = draft.choices.split("\n").filter((c) => c !== "")
@@ -478,4 +499,15 @@ export function useProjectVariables(enabled = true) {
     },
     `project-variables:${String(enabled)}`,
   )
+}
+
+/** The pattern preview as a note (`patternPreview`), or `null`. */
+export function usePatternNote(): (preview: "mismatch" | "unknown" | null) => string | null {
+  const { t } = useTranslation()
+  return (preview) =>
+    preview === "mismatch"
+      ? t("workspace:projects.variables.patternPreviewMismatch")
+      : preview === "unknown"
+        ? t("workspace:projects.variables.patternPreviewUnknown")
+        : null
 }

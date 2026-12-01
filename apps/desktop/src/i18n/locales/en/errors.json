@@ -113,7 +113,8 @@
     "ideNotFound": "{{ide}} was not found on this computer: choose its program in the repository's settings",
     "ideExecutableNotFound": "the {{ide}} program was not found: {{path}}",
     "ideSettingsInvalid": "the IDE settings of {{name}} are not valid",
-    "ideLaunchFailed": "the IDE could not be started for {{name}}"
+    "ideLaunchFailed": "the IDE could not be started for {{name}}",
+    "projectVariablesChanged": "the project variables were changed elsewhere; reload them and try again"
   },
   "storage": {
     "database": "database error: {{detail}}",

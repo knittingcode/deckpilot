@@ -17,6 +17,7 @@ import type {
   VariableValue,
 } from "./types"
 import { controlLabel } from "./layout-model"
+import { formatArgv } from "./variables"
 import { type TranslationKey, i18n } from "@/i18n"
 import { describeTrigger } from "@/workflow-builder/trigger-model"
 
@@ -256,7 +257,7 @@ export function formatValue(
     case "map":
       return i18n.t("workflows:sharedVariables.shown.structured")
     case "argv":
-      return value.value.join(" ")
+      return formatArgv(value.value)
   }
 }
 

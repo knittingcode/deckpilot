@@ -207,7 +207,7 @@ async function save(user: AppRender["user"], form: HTMLElement) {
 }
 
 // Many fields typed through the UI: slow under a full parallel run.
-describe("Projects acceptance: PLG, FRG and Shared", { timeout: 60_000 }, () => {
+describe("Projects acceptance: PLG, FRG and Shared", { timeout: 30_000 }, () => {
   it("configures three projects with six repositories through the page", async () => {
     const backend = fakeBackend()
     const { user, titlebarAction } = renderWithApp(<ProjectsPage />, { modules: [TERMINAL] })
@@ -847,7 +847,7 @@ const argv = (...value: string[]): VariableValue => ({ type: "argv", value })
 
 describe(
   "Project variables acceptance: the command of PLG, FRG and Shared",
-  { timeout: 60_000 },
+  { timeout: 30_000 },
   () => {
     it("overrides per project, inherits, follows the default, restores it and keeps an explicit empty value", async () => {
       const backend = fakeBackend({

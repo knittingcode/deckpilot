@@ -533,8 +533,13 @@ export function formatValue(value: VariableValue): string {
     case "map":
       return i18n.t("editor:variableText.status.structured", { count: value.value.entries.length })
     case "argv":
-      return value.value.join(" ")
+      return formatArgv(value.value)
   }
+}
+
+/** A command's items in one line; an item with a space is quoted, so the split shows. */
+export function formatArgv(items: string[]): string {
+  return items.map((item) => (/\s/.test(item) ? JSON.stringify(item) : item)).join(" ")
 }
 
 const SOURCE_LABEL: Record<VariableScope, TranslationKey> = {
