@@ -21,6 +21,7 @@ page says what happens then and how it is tested.
 | Release 0.15.0 | 0.15.0 | 17 | 13 |
 | Release 0.16.0 | 0.16.0 | 22 | 16 |
 | Release 0.17.0 | 0.17.0 | 24 | 17 |
+| Release 0.18.0 | 0.18.0 | 24 | 18 |
 | Current main | see `Cargo.toml` | 24 | 18 |
 
 Besides these, 0.10.0 provides plugin API 1.9 (0.9.0 provides 1.4): the
@@ -81,6 +82,17 @@ bytes. The migration is forward-only: a 0.16.x agent refuses
 the upgraded database and changes nothing, and the way back to 0.16.x is
 restoring that backup (below), which holds no runs paused after the
 upgrade.
+
+0.18.0 moves the configuration database from schema 17 to 18 (a
+project's default IDE; a repository's IDE, working directory and commands,
+below), after its encrypted backup (`backups/deckpilot-schema17-*.db`);
+the plugin store stays at schema 7. IPC protocol 24, unchanged, and plugin
+API 1.13 (`repository.open`, below). The bundled Projects is 0.3.0
+(plugin API 1.13); the other eight bundled plugins are those of 0.17.0,
+same versions and bytes. The migration is forward-only: a 0.17.x agent
+refuses the upgraded database and changes nothing, and the way back to
+0.17.x is restoring that backup (below), which holds no IDE settings,
+working directories or commands saved after the upgrade.
 
 0.17.0 also adds, without a protocol or schema change, the plugin runtime
 feature `bundledCatalog` (like `storefront`, gated by the feature, not by a
@@ -340,7 +352,7 @@ before; text of 7 to 9 segments under a module or plugin root, which was not
 a reference, now parses as a member reference and resolves as unknown. No
 database, document or export change.
 
-Plugin API 1.13 (unreleased; 0.17.0 provides 1.12): the capability
+Plugin API 1.13 (0.18.0; 0.17.0 provides 1.12): the capability
 operation `repository.open` (`plugins/runtime/crates/abi/src/privileged.rs`,
 [capabilities.md](marketplace/sdk/capabilities.md#plugin-api-19-resources-tools-and-the-project-context)),
 which opens a repository of a project in the IDE the user chose for it
@@ -467,7 +479,7 @@ records too). Forward migration is tested on every released fixture
 (`upgrade_tests.rs`: 0.5.0, 0.6.0, schema 8, 0.8.1, 0.13.0, 0.14.0) and on
 a schema 14 store.
 
-Schema **18**, after 17: a project's default IDE (`projects.default_ide`,
+Schema **18** (0.18.0), after 17: a project's default IDE (`projects.default_ide`,
 JSON such as `{"kind":"phpstorm"}`, `NULL` when the project has none;
 `crates/deckpilot-storage/src/repositories.rs`, `DEFAULT_IDE_SCHEMA`). The
 migration is additive: one nullable column, no row rewritten. A
