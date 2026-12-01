@@ -8,87 +8,23 @@ import { Switch } from "@/components/ui/switch"
 import { useTranslation } from "@/i18n"
 import { api, errorMessage } from "@/lib/api"
 import type { LiveExecution } from "@/lib/executions"
-import type {
-  ExecutionSummary,
-  NodeReport,
-  TestMock,
-  Workflow,
-  WorkflowGraph,
-  WorkflowTest,
-} from "@/lib/types"
+import type { ExecutionSummary, Workflow, WorkflowGraph } from "@/lib/types"
 
 import type { Lookup } from "./describe"
+import { MockEditor } from "./mock-editor"
 import {
+  MOCKED,
   type MockDraft,
-  type MockTarget,
-  MockEditor,
+  type RevisionsInfo,
+  SKIPPED,
+  type Source,
+  buildTest,
+  defaultSource,
   initialMock,
   mockTargets,
-  toMock,
-} from "./mock-editor"
-import { MASK } from "./run-transcript"
-
-/** The report message of a mocked node and of a node a test skipped (`graph::executor`). */
-const MOCKED = "mocked (test)"
-const SKIPPED = "skipped (test)"
-
-/** Output keys that hold data the run must not show (a command's streams, a response body). */
-const SENSITIVE_KEYS = new Set(["stdout", "stderr", "body"])
-
-/** Which definition a test run uses. */
-type Source = { type: "draft" } | { type: "revision"; revision: number }
-
-/**
- * The test run as `startWorkflowTest` sends it: mocks of the nodes the user
- * kept mocked, and real side effects only when the user allowed them for
- * this run (off by default).
- */
-export function buildTest(
-  workflow: string,
-  source: Source,
-  targets: MockTarget[],
-  drafts: Record<string, MockDraft>,
-  allowSideEffects: boolean,
-  inputs: Record<string, string>,
-): WorkflowTest {
-  const mocks: Record<string, TestMock> = {}
-  for (const target of targets) {
-    const mock = toMock(target, drafts[target.node] ?? initialMock(target))
-    if (mock) mocks[target.node] = mock
-  }
-  const given = Object.fromEntries(Object.entries(inputs).filter(([, v]) => v !== ""))
-  return {
-    workflow,
-    source,
-    ...(Object.keys(given).length > 0 ? { inputs: given } : {}),
-    mode: {
-      ...(Object.keys(mocks).length > 0 ? { mocks } : {}),
-      ...(allowSideEffects ? { allowSideEffects: true } : {}),
-    },
-  }
-}
-
-/**
- * A node's values as a test run shows them: anything declared sensitive,
- * a command's streams and a response body are masked, even when a value
- * came along (the agent keeps only declared, non-sensitive outputs).
- */
-export function shownValues(
-  report: NodeReport,
-  sensitive: (node: string, key: string) => boolean,
-): [string, string][] {
-  return Object.entries(report.output ?? {}).map(([key, value]) => [
-    key,
-    SENSITIVE_KEYS.has(key) || sensitive(report.node, key) ? MASK : value,
-  ])
-}
-
-/** The path a run took: its nodes in the order they started, those a test skipped flagged. */
-export function testPath(run: Pick<LiveExecution, "nodes">): NodeReport[] {
-  return [...run.nodes]
-    .filter((r) => r.status !== "skipped" || r.message === SKIPPED)
-    .sort((a, b) => a.startedMs - b.startedMs)
-}
+  shownValues,
+  testPath,
+} from "./test-run-model"
 
 /**
  * Test mode (decision 8) in the workflow panel: mock results per Run
@@ -101,7 +37,7 @@ export function TestRunPanel({
   workflow,
   graph,
   lookup,
-  headRevision,
+  revisions,
   blocked,
   run,
   title,
@@ -112,8 +48,8 @@ export function TestRunPanel({
   workflow: Workflow
   graph: WorkflowGraph
   lookup: Lookup
-  /** The workflow's current revision, when the agent said. */
-  headRevision?: number
+  /** The workflow's head revision and whether it has a draft; `null` until read. */
+  revisions: RevisionsInfo | null
   /** Why no run can start now (as for Run); `null` when one can. */
   blocked: string | null
   /** The newest test run of this workflow, when there is one. */
@@ -128,15 +64,19 @@ export function TestRunPanel({
   const targets = useMemo(() => mockTargets(graph, lookup), [graph, lookup])
   const [drafts, setDrafts] = useState<Record<string, MockDraft>>({})
   const [allowSideEffects, setAllowSideEffects] = useState(false)
-  const [useDraft, setUseDraft] = useState(headRevision === undefined)
+  // `null`: the default, the current (head) revision.
+  const [chosen, setChosen] = useState<Source | null>(null)
   const [inputs, setInputs] = useState<Record<string, string>>({})
   const [starting, setStarting] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
-  const source: Source =
-    useDraft || headRevision === undefined
-      ? { type: "draft" }
-      : { type: "revision", revision: headRevision }
+  const headRevision = revisions?.head
+  const hasDraft = revisions?.draft === true
+  // A choice that no longer exists (the draft was published) falls back.
+  const source =
+    chosen?.type === "draft" && hasDraft ? chosen : revisions ? defaultSource(revisions) : null
+  const noSource = source === null ? t("runs:test.noSource") : null
   const start = () => {
+    if (!source) return
     setStarting(true)
     setProblem(null)
     api
@@ -180,28 +120,30 @@ export function TestRunPanel({
                 type="radio"
                 name={`test-source-${workflow.id}`}
                 className="accent-primary"
-                checked={!useDraft && headRevision !== undefined}
+                checked={source?.type === "revision"}
                 disabled={headRevision === undefined}
                 onChange={() => {
-                  setUseDraft(false)
+                  setChosen(null)
                 }}
               />
               {headRevision === undefined
                 ? t("runs:test.sourceHeadUnknown")
                 : t("runs:test.sourceHead", { revision: headRevision })}
             </label>
-            <label className="flex items-center gap-2 text-xs">
-              <input
-                type="radio"
-                name={`test-source-${workflow.id}`}
-                className="accent-primary"
-                checked={useDraft || headRevision === undefined}
-                onChange={() => {
-                  setUseDraft(true)
-                }}
-              />
-              {t("runs:test.sourceDraft")}
-            </label>
+            {hasDraft && (
+              <label className="flex items-center gap-2 text-xs">
+                <input
+                  type="radio"
+                  name={`test-source-${workflow.id}`}
+                  className="accent-primary"
+                  checked={source?.type === "draft"}
+                  onChange={() => {
+                    setChosen({ type: "draft" })
+                  }}
+                />
+                {t("runs:test.sourceDraft")}
+              </label>
+            )}
           </div>
           {(workflow.inputs ?? []).length > 0 && (
             <div className="grid gap-1">
@@ -271,13 +213,15 @@ export function TestRunPanel({
           <Button
             size="sm"
             className="w-fit"
-            disabled={blocked !== null || starting}
-            title={blocked ?? undefined}
+            disabled={blocked !== null || noSource !== null || starting}
+            title={blocked ?? noSource ?? undefined}
             onClick={start}
           >
             {t("runs:test.start")}
           </Button>
-          {blocked && <p className="text-xs text-muted-foreground">{blocked}</p>}
+          {(blocked ?? noSource) && (
+            <p className="text-xs text-muted-foreground">{blocked ?? noSource}</p>
+          )}
         </div>
       )}
       {run && <TestRunResult run={run} title={title} sensitive={sensitive} />}

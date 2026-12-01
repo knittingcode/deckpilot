@@ -1,49 +1,7 @@
-import { useEffect, useState } from "react"
-
 import { useTranslation } from "@/i18n"
-import { api, errorMessage } from "@/lib/api"
 import type { TranscriptEntry } from "@/lib/types"
 
-/** How the agent masks a sensitive answer (`deckpilot_ipc::workflows`). */
-export const MASK = "••••"
-
-/**
- * The transcript of a run (protocol 26, `getRunTranscript`): what it asked
- * and the answers given, sensitive ones masked by the agent. Read again
- * whenever `version` changes (the run was answered, went back, …). `null`
- * while loading or when `enabled` is false.
- */
-export function useTranscript(
-  execution: string,
-  version: number,
-  enabled: boolean,
-): { entries: TranscriptEntry[] | null; problem: string | null } {
-  const [state, setState] = useState<{
-    entries: TranscriptEntry[] | null
-    problem: string | null
-  }>({ entries: null, problem: null })
-  useEffect(() => {
-    if (!enabled) return
-    let current = true
-    api.getRunTranscript(execution).then(
-      (entries) => {
-        if (current) setState({ entries, problem: null })
-      },
-      (e: unknown) => {
-        if (current) setState({ entries: null, problem: errorMessage(e) })
-      },
-    )
-    return () => {
-      current = false
-    }
-  }, [execution, version, enabled])
-  return enabled ? state : { entries: null, problem: null }
-}
-
-/** The questions a run answered so far (not those it waits at). */
-export function answered(entries: TranscriptEntry[]): TranscriptEntry[] {
-  return entries.filter((e) => e.answer !== undefined)
-}
+import { MASK, answered } from "./paused-run-model"
 
 /**
  * Previous answers of a paused run. A sensitive answer is never shown: the

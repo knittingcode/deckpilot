@@ -1,13 +1,31 @@
-import { CalendarClock, Hourglass, Search, ShieldQuestion, TriangleAlert } from "lucide-react"
+import {
+  CalendarClock,
+  Hourglass,
+  Search,
+  ShieldQuestion,
+  SquareTerminal,
+  TriangleAlert,
+} from "lucide-react"
 import { useId, useMemo, useState } from "react"
 
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { currentLanguage, i18n, useTranslation } from "@/i18n"
+import { currentLanguage, useTranslation } from "@/i18n"
 import { formatDateTime } from "@/i18n/format"
-import type { DynamicOption, Interaction, InteractionAnswer } from "@/lib/types"
+import type { Interaction, InteractionAnswer } from "@/lib/types"
+
+import { OpenTerminalButton } from "./run-terminal"
+import {
+  DATE_INPUT,
+  type DateTimeMode,
+  SEARCH_FROM,
+  eventSourceName,
+  filterOptions,
+  groupOptions,
+  useTerminalSessionsAvailable,
+} from "./run-interaction-model"
 
 // The interactions of decision workflows (protocol 26, docs/workflow-graphs.md
 // "Decision nodes") as Pending tasks and the run view show them. The agent
@@ -21,32 +39,6 @@ interface FormProps<K extends Interaction["type"]> {
   interaction: Of<K>
   busy: boolean
   onAnswer: (answer: InteractionAnswer) => void
-}
-
-/** More options than this get a search field (IDW-AUDIT D4). */
-export const SEARCH_FROM = 16
-
-/** Options whose label, value, description or group contain `query` (any case). */
-export function filterOptions(options: DynamicOption[], query: string): DynamicOption[] {
-  const needle = query.trim().toLocaleLowerCase()
-  if (!needle) return options
-  return options.filter((option) =>
-    [option.label, option.value, option.description ?? "", option.group ?? ""].some((text) =>
-      text.toLocaleLowerCase().includes(needle),
-    ),
-  )
-}
-
-/** Options by group, groups in the order they first appear; ungrouped first. */
-export function groupOptions(options: DynamicOption[]): [string, DynamicOption[]][] {
-  const groups = new Map<string, DynamicOption[]>()
-  for (const option of options) {
-    const group = option.group ?? ""
-    const list = groups.get(group)
-    if (list) list.push(option)
-    else groups.set(group, [option])
-  }
-  return [...groups.entries()]
 }
 
 /**
@@ -121,7 +113,8 @@ export function DynamicChoiceAnswer({ interaction, busy, onAnswer }: FormProps<"
                 </legend>
               )}
               {list.map((option) => {
-                const optionId = `${id}-${option.value}`
+                // Values may hold characters an element id cannot.
+                const optionId = `${id}-${options.indexOf(option)}`
                 const on = selected.includes(option.value)
                 return (
                   <label
@@ -355,11 +348,6 @@ export function InterruptedPrompt({ interaction, busy, onAnswer }: FormProps<"in
   )
 }
 
-/** The name of an event source the user knows; the source key otherwise. */
-export function eventSourceName(source: string): string {
-  return source === "calls.meetingEnded" ? i18n.t("runs:event.meetingEnded") : source
-}
-
 /** Wait for Event: only the agent continues it (the event, or its timeout). */
 export function EventWait({ interaction }: { interaction: Of<"event"> }) {
   const { t } = useTranslation()
@@ -409,23 +397,6 @@ export function WaitForUserPrompt({ interaction, busy, onAnswer }: FormProps<"wa
   )
 }
 
-/** The input type and placeholder of a date/time question's mode. */
-const DATE_INPUT = {
-  date: "date",
-  time: "time",
-  dateTime: "datetime-local",
-} as const
-
-/** Whether `value` has the form of `mode` (the engine checks real dates). */
-export function dateTimeFits(mode: keyof typeof DATE_INPUT, value: string): boolean {
-  const date = /^\d{4}-\d{2}-\d{2}$/
-  const time = /^\d{2}:\d{2}$/
-  if (mode === "date") return date.test(value)
-  if (mode === "time") return time.test(value)
-  const [d, tm] = value.split("T")
-  return value.split("T").length === 2 && date.test(d ?? "") && time.test(tm ?? "")
-}
-
 /** The answer field of a date/time question: local ISO-8601 text. */
 export function DateTimeField({
   id,
@@ -438,7 +409,7 @@ export function DateTimeField({
 }: {
   id: string
   label: string
-  mode: keyof typeof DATE_INPUT
+  mode: DateTimeMode
   min?: string
   max?: string
   value: string
@@ -462,5 +433,47 @@ export function DateTimeField({
         }}
       />
     </>
+  )
+}
+
+/**
+ * Interactive Terminal: the program runs in a terminal session of the agent
+ * (its arguments are never shown). Open terminal shows the session; the run
+ * goes on by itself when the session ends, or now with Continue, without
+ * an exit code.
+ */
+export function TerminalSessionPrompt({
+  interaction,
+  busy,
+  onAnswer,
+}: FormProps<"terminalSession">) {
+  const { t } = useTranslation()
+  const terminals = useTerminalSessionsAvailable()
+  return (
+    <section className="grid gap-2">
+      <p className="flex items-center gap-1.5 text-sm font-medium">
+        <SquareTerminal className="size-4 text-muted-foreground" aria-hidden />
+        {t("runs:terminal.title")}
+      </p>
+      <p className="rounded bg-muted px-2 py-1.5 font-mono text-xs break-all">
+        {interaction.program}
+      </p>
+      <p className="text-xs text-muted-foreground">
+        {terminals ? t("runs:terminal.explanation") : t("runs:terminal.explanationNoTerminal")}
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <OpenTerminalButton session={interaction.session} />
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={busy}
+          onClick={() => {
+            onAnswer({ type: "continue" })
+          }}
+        >
+          {t("runs:terminal.continue")}
+        </Button>
+      </div>
+    </section>
   )
 }

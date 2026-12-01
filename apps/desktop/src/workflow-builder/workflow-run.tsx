@@ -9,11 +9,12 @@ import { useAppContext } from "@/lib/app-context"
 import { ExecutionStore, isActive } from "@/lib/executions"
 
 import { type BuilderProps, WorkflowBuilder } from "./builder"
-import { useDecisionWorkflows, usePendingRuns } from "./pending-tasks"
+import { usePendingRuns } from "./pending-tasks"
 import { RunDebugger } from "./run-debugger"
 import { nodeRuns, runBlockedReason, runNodeInfo, runSummary } from "./run-model"
 import { RunHistory, StateIcon } from "./run-panel"
-import { useHeadRevision } from "./run-revision"
+import { useDecisionWorkflows } from "./run-interaction-model"
+import { useWorkflowRevisions } from "./run-revision"
 import { RunView } from "./run-view"
 import { TestRunPanel } from "./test-run-panel"
 
@@ -111,12 +112,14 @@ export function WorkflowRun(props: Props) {
   // revision a run runs on, and test runs.
   const decisions = useDecisionWorkflows()
   const pending = usePendingRuns()
-  const headRevision = useHeadRevision(
+  // Read again when the stored workflow changes: a save publishes a new head.
+  const revisions = useWorkflowRevisions(
     props.profileId,
     workflowId,
     decisions && !props.isNew,
-    latest?.id,
+    props.initial,
   )
+  const headRevision = revisions?.head
   const latestTest = runs.find((r) => r.test === true || r.trigger === "test")
 
   const cancel = (id: string) => {
@@ -198,7 +201,7 @@ export function WorkflowRun(props: Props) {
                 workflow={props.initial}
                 graph={props.graph}
                 lookup={lookup}
-                headRevision={headRevision}
+                revisions={revisions}
                 blocked={runBlocked}
                 run={latestTest}
                 title={title}

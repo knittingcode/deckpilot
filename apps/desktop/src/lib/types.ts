@@ -1518,8 +1518,18 @@ export type Interaction = { node: string; label?: string } & (
       items: PendingItem[]
       completion: ChecklistCompletion
       autoContinue: boolean
+      /** Protocol 26: minutes after it was asked until it is overdue. */
+      deadlineMinutes?: number
+      /** Protocol 26: when it is overdue (ms since the Unix epoch); the agent then ends it. */
+      dueAt?: number
     }
   | { type: "wait"; minutes: number; dueAt?: number }
+  /**
+   * Interactive Terminal (protocol 26): a terminal session of the agent runs
+   * `program` (never its arguments); the run goes on when the session ends,
+   * or when the user continues (`continue`, without an exit code).
+   */
+  | { type: "terminalSession"; session: number; program: string }
   /** Wait for User (protocol 26): continues when the user says so (`continue`). */
   | { type: "waitForUser"; prompt?: string }
   /** Options read from data (protocol 26); answered with `choice`, never preselected. */
@@ -1609,8 +1619,12 @@ export interface PendingRun {
   test?: boolean
   /** Interactions this app cannot show were left out; the run can be cancelled. */
   unsupported?: boolean
-  /** Where Back leads, when the agent says (see {@link PendingBack}). */
+  /** Where Back leads (see {@link PendingBack}); absent: there is no earlier question. */
   back?: PendingBack
+  /** Protocol 26: terminal sessions the run started, by id (the app offers to open them). */
+  terminalSessions?: number[]
+  /** Protocol 26: the session an Interactive Terminal node of the run waits for. */
+  terminalSessionId?: number
 }
 
 /** One step of a run's transcript (`deckpilot_ipc::workflows::TranscriptEntry`, protocol 26). */

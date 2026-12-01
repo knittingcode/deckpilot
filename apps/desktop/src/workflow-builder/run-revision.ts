@@ -1,27 +1,32 @@
 import { invoke } from "@tauri-apps/api/core"
 import { useEffect, useState } from "react"
 
+import { type RevisionEntry, type RevisionsInfo, revisionsSummary } from "./test-run-model"
+
 /**
- * The workflow's current (head) revision (protocol 26), for "runs on
- * revision N; current is M". Read with the revisions command of the
- * workflow editor (`list_workflow_revisions`, the same as
- * `api.listWorkflowRevisions`) whenever `version` changes; `undefined`
- * without decision workflows or when the agent cannot say.
+ * The workflow's head revision and whether it has a draft (protocol 26),
+ * for "runs on revision N; current is M" and test runs. Read with the
+ * workflow editor's revisions command (`list_workflow_revisions`, the same
+ * as `api.listWorkflowRevisions`), which answers every revision with the
+ * head flagged, whenever `version` changes (a save publishes a revision).
+ * `null` without decision workflows, until read, or when it cannot be read.
  */
-export function useHeadRevision(
+export function useWorkflowRevisions(
   profileId: string,
   workflowId: string,
   enabled: boolean,
   version: unknown,
-): number | undefined {
-  const [head, setHead] = useState<{ key: string; head: number } | null>(null)
+): RevisionsInfo | null {
+  const [read, setRead] = useState<{ key: string; info: RevisionsInfo } | null>(null)
   const key = `${profileId}/${workflowId}`
   useEffect(() => {
     if (!enabled) return
     let current = true
-    invoke<{ head?: number }>("list_workflow_revisions", { profileId, workflowId }).then(
+    invoke<RevisionEntry[]>("list_workflow_revisions", { profileId, workflowId }).then(
       (revisions) => {
-        if (current && typeof revisions.head === "number") setHead({ key, head: revisions.head })
+        if (current && Array.isArray(revisions)) {
+          setRead({ key, info: revisionsSummary(revisions) })
+        }
       },
       () => undefined,
     )
@@ -29,5 +34,5 @@ export function useHeadRevision(
       current = false
     }
   }, [enabled, profileId, workflowId, key, version])
-  return enabled && head?.key === key ? head.head : undefined
+  return enabled && read?.key === key ? read.info : null
 }

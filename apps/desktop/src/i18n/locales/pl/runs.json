@@ -14,7 +14,9 @@
     "runningNow": "Teraz działa",
     "running": "Działa: {{step}}",
     "result": "Wynik",
-    "ended": "{{workflow}}: {{state}}"
+    "ended": "{{workflow}}: {{state}}",
+    "openTerminal": "Otwórz terminal",
+    "openTerminalNumber": "Otwórz terminal {{number}}"
   },
   "revision": {
     "same": "Wersja {{revision}}",
@@ -35,9 +37,17 @@
   },
   "question": {
     "skip": "Pomiń",
-    "pattern": "Odpowiedź nie ma oczekiwanego formatu.",
     "step": "Liczba musi być wielokrotnością {{step}}.",
-    "dateTime": "Wpisz pełną datę lub godzinę."
+    "dateTime": "Wpisz pełną datę lub godzinę.",
+    "required": "Odpowiedź jest wymagana.",
+    "minLength_one": "Odpowiedź musi mieć co najmniej {{count}} znak.",
+    "minLength_few": "Odpowiedź musi mieć co najmniej {{count}} znaki.",
+    "minLength_many": "Odpowiedź musi mieć co najmniej {{count}} znaków.",
+    "minLength_other": "Odpowiedź musi mieć co najmniej {{count}} znaku.",
+    "maxLength_one": "Odpowiedź może mieć najwyżej {{count}} znak.",
+    "maxLength_few": "Odpowiedź może mieć najwyżej {{count}} znaki.",
+    "maxLength_many": "Odpowiedź może mieć najwyżej {{count}} znaków.",
+    "maxLength_other": "Odpowiedź może mieć najwyżej {{count}} znaku."
   },
   "choice": {
     "search": "Szukaj w opcjach",
@@ -127,6 +137,17 @@
       "ran": "wykonany",
       "failed": "nieudany",
       "other": "zatrzymany"
-    }
+    },
+    "noSource": "Nie udało się odczytać wersji przepływu pracy; uruchom test ponownie, gdy agent działa."
+  },
+  "terminal": {
+    "title": "Program działa w terminalu",
+    "explanation": "Otwórz terminal, aby go zobaczyć i odpowiedzieć. Gdy sesja się zakończy, przebieg pójdzie dalej sam. Kontynuuj idzie dalej od razu, bez czekania; krok nie ma wtedy kodu wyjścia.",
+    "continue": "Kontynuuj bez czekania",
+    "explanationNoTerminal": "Gdy sesja się zakończy, przebieg pójdzie dalej sam. Kontynuuj idzie dalej od razu, bez czekania; krok nie ma wtedy kodu wyjścia."
+  },
+  "checklist": {
+    "due": "Termin: {{time}}",
+    "overdue": "Po terminie od {{time}}"
   }
 }

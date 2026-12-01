@@ -1,5 +1,5 @@
 import { listen } from "@tauri-apps/api/event"
-import { FlaskConical, Hourglass, Inbox, Undo2 } from "lucide-react"
+import { AlarmClock, FlaskConical, Hourglass, Inbox, Undo2 } from "lucide-react"
 import { useCallback, useContext, useEffect, useState } from "react"
 
 import { Button } from "@/components/ui/button"
@@ -15,11 +15,10 @@ import {
 } from "@/components/ui/sheet"
 import { Textarea } from "@/components/ui/textarea"
 import { useTitlebar } from "@/hooks/use-titlebar"
-import { currentLanguage, i18n, useTranslation } from "@/i18n"
+import { currentLanguage, useTranslation } from "@/i18n"
 import { formatDateTime } from "@/i18n/format"
 import { api, errorMessage } from "@/lib/api"
 import { AppContext, useAppContext } from "@/lib/app-context"
-import { isBackendError } from "@/lib/backend-error"
 import type { Interaction, InteractionAnswer, PendingItem, PendingRun } from "@/lib/types"
 
 import {
@@ -30,11 +29,13 @@ import {
   EventWait,
   FailurePrompt,
   InterruptedPrompt,
+  TerminalSessionPrompt,
   WaitForUserPrompt,
-  dateTimeFits,
 } from "./decision-interactions"
-import { backState, currentStep, revisionText } from "./paused-run-model"
-import { RunTranscript, answered, useTranscript } from "./run-transcript"
+import { answered, backState, currentStep, revisionText, useTranscript } from "./paused-run-model"
+import { answerProblem, rewindRefused, useDecisionWorkflows } from "./run-interaction-model"
+import { OpenTerminalButton } from "./run-terminal"
+import { RunTranscript } from "./run-transcript"
 
 /** Backend event: the paused workflow runs changed (protocol 24); ids only. */
 export const PENDING_EVENT = "agent-pending-interactions"
@@ -48,23 +49,6 @@ export function useInteractiveWorkflows(): boolean {
   // Without the app around it (the editor rendered on its own), no agent.
   const agent = useContext(AppContext)?.agent
   return agent?.running === true && agent.capabilities?.includes("interactiveWorkflows") === true
-}
-
-/**
- * Whether the running agent has decision workflows (capability
- * `decisionWorkflows`, protocol 26): transcripts, Back and test runs.
- */
-export function useDecisionWorkflows(): boolean {
-  const agent = useContext(AppContext)?.agent
-  return (
-    agent?.running === true &&
-    (agent.capabilities as readonly string[] | undefined)?.includes("decisionWorkflows") === true
-  )
-}
-
-/** Whether `error` is the agent's refusal to go back (`rewindRefused`). */
-function rewindRefused(error: unknown): boolean {
-  return isBackendError(error) && error.params?.reason === "rewindRefused"
 }
 
 /**
@@ -228,6 +212,17 @@ export function PendingRunCard({
     : null
   const revision = revisionText(run.revision, currentRevision, run.definitionChanged === true)
   const step = currentStep(run)
+  // Sessions the run started, but not the one an Interactive Terminal card
+  // already opens.
+  const waitingSessions = new Set(
+    run.interactions.flatMap((i) => (i.type === "terminalSession" ? [i.session] : [])),
+  )
+  const otherSessions = [
+    ...new Set([
+      ...(run.terminalSessions ?? []),
+      ...(run.terminalSessionId !== undefined ? [run.terminalSessionId] : []),
+    ]),
+  ].filter((s) => !waitingSessions.has(s))
   const answeredCount = transcript.entries ? answered(transcript.entries).length : null
   return (
     <article
@@ -324,6 +319,17 @@ export function PendingRunCard({
               : t("runs:back.label")}
           </Button>
         )}
+        {otherSessions.map((session, index) => (
+          <OpenTerminalButton
+            key={session}
+            session={session}
+            label={
+              otherSessions.length > 1
+                ? t("runs:view.openTerminalNumber", { number: index + 1 })
+                : undefined
+            }
+          />
+        ))}
         <Button
           variant="ghost"
           size="sm"
@@ -392,6 +398,7 @@ function InteractionForm({
           <p className="text-xs text-muted-foreground">
             {t("workflows:pending.progress", { done, total: interaction.items.length })}
           </p>
+          {interaction.dueAt !== undefined && <ChecklistDue dueAt={interaction.dueAt} />}
           <ul className="grid gap-1.5">
             {interaction.items.map((item) => (
               <li key={item.key}>
@@ -456,6 +463,8 @@ function InteractionForm({
       return <InterruptedPrompt interaction={interaction} busy={busy} onAnswer={onAnswer} />
     case "event":
       return <EventWait interaction={interaction} />
+    case "terminalSession":
+      return <TerminalSessionPrompt interaction={interaction} busy={busy} onAnswer={onAnswer} />
     case "waitForUser":
       return <WaitForUserPrompt interaction={interaction} busy={busy} onAnswer={onAnswer} />
     case "wait":
@@ -472,44 +481,36 @@ function InteractionForm({
   }
 }
 
-/**
- * A question's pattern (graph format 2) as a whole-answer check in this
- * window; `null` when there is none or this window cannot read it (the
- * engine's syntax differs in places): the agent checks every answer anyway.
- */
-export function answerPattern(pattern: string | undefined): RegExp | null {
-  if (!pattern) return null
-  try {
-    return new RegExp(`^(?:${pattern})$`, "u")
-  } catch {
-    return null
-  }
-}
-
-/** Why a typed answer does not fit, in words; `null` when it fits as far as this window knows. */
-export function answerProblem(
-  spec: Extract<Interaction, { type: "question" }>["answer"],
-  text: string,
-): string | null {
-  switch (spec.type) {
-    case "text": {
-      const pattern = answerPattern((spec as { pattern?: string }).pattern)
-      if (text !== "" && pattern && !pattern.test(text)) return i18n.t("runs:question.pattern")
-      return null
+/** A checklist's deadline: when it is due, or that it is overdue. */
+function ChecklistDue({ dueAt }: { dueAt: number }) {
+  const { t } = useTranslation()
+  const time = formatDateTime(currentLanguage(), dueAt)
+  // Overdue from `dueAt` on, also while the card stays open.
+  const [overdue, setOverdue] = useState(() => dueAt <= Date.now())
+  useEffect(() => {
+    const wait = dueAt - Date.now()
+    if (wait <= 0) return
+    const timer = setTimeout(
+      () => {
+        setOverdue(true)
+      },
+      Math.min(wait, 2 ** 31 - 1),
+    )
+    return () => {
+      clearTimeout(timer)
     }
-    case "number": {
-      const step = (spec as { step?: number }).step
-      if (text.trim() === "") return null
-      if (step && step > 0 && Math.trunc(Number(text)) % step !== 0) {
-        return i18n.t("runs:question.step", { step })
-      }
-      return null
-    }
-    case "dateTime":
-      return text !== "" && !dateTimeFits(spec.mode, text) ? i18n.t("runs:question.dateTime") : null
-    default:
-      return null
-  }
+  }, [dueAt])
+  return overdue ? (
+    <p className="flex items-center gap-1.5 text-xs font-medium text-destructive">
+      <AlarmClock className="size-3.5" aria-hidden />
+      {t("runs:checklist.overdue", { time })}
+    </p>
+  ) : (
+    <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+      <AlarmClock className="size-3.5" aria-hidden />
+      {t("runs:checklist.due", { time })}
+    </p>
+  )
 }
 
 function QuestionAnswer({
@@ -673,7 +674,7 @@ function QuestionAnswer({
                   id={id}
                   value={text}
                   maxLength={spec.maxLength}
-                  aria-invalid={problem !== null}
+                  aria-invalid={problem !== null && !empty}
                   onChange={(e) => {
                     setText(e.target.value)
                   }}
@@ -687,7 +688,7 @@ function QuestionAnswer({
                   max={spec.type === "number" ? spec.max : undefined}
                   step={spec.type === "number" ? (spec as { step?: number }).step : undefined}
                   maxLength={spec.type === "text" ? spec.maxLength : undefined}
-                  aria-invalid={problem !== null}
+                  aria-invalid={problem !== null && !empty}
                   onChange={(e) => {
                     setText(e.target.value)
                   }}
@@ -695,7 +696,7 @@ function QuestionAnswer({
               )}
             </>
           )}
-          {problem && <p className="text-xs text-destructive">{problem}</p>}
+          {problem && !empty && <p className="text-xs text-destructive">{problem}</p>}
           <div className="flex gap-2">
             <Button
               type="submit"

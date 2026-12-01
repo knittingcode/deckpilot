@@ -12,7 +12,9 @@
     "runningNow": "Running now",
     "running": "Running: {{step}}",
     "result": "Result",
-    "ended": "{{workflow}}: {{state}}"
+    "ended": "{{workflow}}: {{state}}",
+    "openTerminal": "Open terminal",
+    "openTerminalNumber": "Open terminal {{number}}"
   },
   "revision": {
     "same": "Revision {{revision}}",
@@ -33,9 +35,13 @@
   },
   "question": {
     "skip": "Skip",
-    "pattern": "The answer does not have the expected format.",
     "step": "The number must be a multiple of {{step}}.",
-    "dateTime": "Enter a complete date or time."
+    "dateTime": "Enter a complete date or time.",
+    "required": "An answer is required.",
+    "minLength_one": "The answer needs at least {{count}} character.",
+    "minLength_other": "The answer needs at least {{count}} characters.",
+    "maxLength_one": "The answer may have at most {{count}} character.",
+    "maxLength_other": "The answer may have at most {{count}} characters."
   },
   "choice": {
     "search": "Search the options",
@@ -92,7 +98,6 @@
     "description": "Runs this workflow with mock results instead of running commands and actions that open or change something. Questions are asked as in any run.",
     "source": "Run",
     "sourceHead": "The current revision ({{revision}})",
-    "sourceHeadUnknown": "The current revision",
     "sourceDraft": "The draft",
     "inputs": "Inputs",
     "mocks": "Mock results",
@@ -123,6 +128,18 @@
       "ran": "ran",
       "failed": "failed",
       "other": "stopped"
-    }
+    },
+    "noSource": "The workflow's revisions could not be read; start the test again when the agent is running.",
+    "sourceHeadUnknown": "The current revision"
+  },
+  "terminal": {
+    "title": "A program runs in a terminal",
+    "explanation": "Open terminal to see it and answer it. When the session ends, the run goes on by itself. Continue goes on now without waiting; the step then has no exit code.",
+    "continue": "Continue without waiting",
+    "explanationNoTerminal": "When the session ends, the run goes on by itself. Continue goes on now without waiting; the step then has no exit code."
+  },
+  "checklist": {
+    "due": "Due {{time}}",
+    "overdue": "Overdue since {{time}}"
   }
 }

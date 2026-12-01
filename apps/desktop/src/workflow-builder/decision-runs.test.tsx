@@ -22,10 +22,13 @@ import { ACTION_TYPES, action, agentConnection } from "@/test/fixtures"
 import { renderWithApp } from "@/test/render"
 import { resetBackend } from "@/test/tauri"
 
-import { SEARCH_FROM } from "./decision-interactions"
+import { takeRequestedSession } from "@/modules/terminal/model"
+
 import { PendingTasks, usePendingRuns } from "./pending-tasks"
+import { SEARCH_FROM, answerProblem, dateTimeFits } from "./run-interaction-model"
 import { RunView } from "./run-view"
-import { TestRunPanel, buildTest } from "./test-run-panel"
+import { buildTest, defaultSource, revisionsSummary } from "./test-run-model"
+import { TestRunPanel } from "./test-run-panel"
 
 vi.mock("@/lib/api", async () => (await import("@/test/api-mock")).apiModule)
 vi.mock("@tauri-apps/api/event", async () => (await import("@/test/tauri")).eventModule)
@@ -302,33 +305,150 @@ describe("Decision interactions", () => {
     expect(api.answerInteraction).toHaveBeenCalledWith("e-1", "minutes", { type: "skip" })
   })
 
-  it("checks a text pattern and a number step before sending", async () => {
+  it("leaves a text pattern to the agent and shows its verdict", async () => {
+    api.answerInteraction.mockRejectedValue(new Error("the answer does not have the required form"))
     const { user } = pendingTasks([
       run([
         {
           node: "key",
           type: "question",
           prompt: "Task key?",
-          answer: { type: "text", pattern: "[A-Z]+-[0-9]+" } as never,
+          // `\d` is Unicode in the engine and ASCII in JavaScript: this
+          // window does not judge patterns.
+          answer: { type: "text", pattern: "[A-Z]+-\\d+" } as never,
         },
+      ]),
+    ])
+    await user.type(screen.getByLabelText("Task key?"), "BP-١٢٥٦")
+    const submit = screen.getByRole("button", { name: "Answer" })
+    expect(submit).toBeEnabled()
+    await user.click(submit)
+    expect(api.answerInteraction).toHaveBeenCalledWith("e-1", "key", {
+      type: "text",
+      value: "BP-١٢٥٦",
+    })
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "the answer does not have the required form",
+    )
+  })
+
+  it("checks a number step and text lengths as the engine does", async () => {
+    const { user } = pendingTasks([
+      run([
         {
           node: "minutes",
           type: "question",
           prompt: "Minutes?",
           answer: { type: "number", step: 15 } as never,
         },
+        {
+          node: "note",
+          type: "question",
+          prompt: "Note?",
+          answer: { type: "text", minLength: 3, maxLength: 5 },
+        },
       ]),
     ])
-    await user.type(screen.getByLabelText("Task key?"), "bp 1256")
-    expect(screen.getByText("The answer does not have the expected format.")).toBeInTheDocument()
-    const [keySubmit, minutesSubmit] = screen.getAllByRole("button", { name: "Answer" })
-    expect(keySubmit).toBeDisabled()
-    await user.clear(screen.getByLabelText("Task key?"))
-    await user.type(screen.getByLabelText("Task key?"), "BP-1256")
-    expect(keySubmit).toBeEnabled()
+    const [minutesSubmit, noteSubmit] = screen.getAllByRole("button", { name: "Answer" })
     await user.type(screen.getByLabelText("Minutes?"), "20")
     expect(screen.getByText("The number must be a multiple of 15.")).toBeInTheDocument()
     expect(minutesSubmit).toBeDisabled()
+    await user.clear(screen.getByLabelText("Minutes?"))
+    await user.type(screen.getByLabelText("Minutes?"), "-30")
+    expect(minutesSubmit).toBeEnabled()
+    // Required by its minimum: nothing said until something is typed.
+    expect(noteSubmit).toBeDisabled()
+    expect(screen.queryByText(/at least 3 characters/)).toBeNull()
+    await user.type(screen.getByLabelText("Note?"), " a ")
+    expect(screen.getByText("The answer needs at least 3 characters.")).toBeInTheDocument()
+    await user.clear(screen.getByLabelText("Note?"))
+    await user.type(screen.getByLabelText("Note?"), "żółw")
+    expect(noteSubmit).toBeEnabled()
+  })
+
+  it("judges lengths, steps and dates like the engine", () => {
+    // Code points, like `chars().count()`: an emoji is one character.
+    expect(answerProblem({ type: "text", maxLength: 2 }, "😀😀")).toBeNull()
+    expect(answerProblem({ type: "text", minLength: 1 }, "   ")).toBe("An answer is required.")
+    expect(answerProblem({ type: "number", step: 5 } as never, "-10")).toBeNull()
+    expect(answerProblem({ type: "number", step: 5 } as never, "-7")).not.toBeNull()
+    expect(dateTimeFits("date", "2026-02-29")).toBe(false)
+    expect(dateTimeFits("date", "2028-02-29")).toBe(true)
+    expect(dateTimeFits("time", "24:00")).toBe(false)
+    expect(dateTimeFits("dateTime", "2026-12-01T09:30")).toBe(true)
+  })
+
+  it("shows an Interactive Terminal: the program, Open terminal and Continue", async () => {
+    const terminal = { id: "terminal", enabled: true, supported: true } as never
+    const navigate = vi.fn()
+    const session: Interaction = {
+      node: "shell",
+      type: "terminalSession",
+      session: 9,
+      program: "/opt/bonprix/bin/bonprix",
+    }
+    const { user } = renderWithApp(<PendingTasks runs={[run([session])]} reload={vi.fn()} />, {
+      agent: decisions,
+      modules: [terminal],
+      navigate,
+    })
+    expect(screen.getByText("/opt/bonprix/bin/bonprix")).toBeInTheDocument()
+    expect(screen.getByText(/the step then has no exit code/)).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Open terminal" }))
+    expect(navigate).toHaveBeenCalledWith("terminal/terminals")
+    expect(takeRequestedSession([{ id: 9 }])).toBe(9)
+    await user.click(screen.getByRole("button", { name: "Continue without waiting" }))
+    expect(api.answerInteraction).toHaveBeenCalledWith("e-1", "shell", { type: "continue" })
+    cleanup()
+    // Where sessions are refused (Windows), no way to a terminal; Continue stays.
+    renderWithApp(<PendingTasks runs={[run([session])]} reload={vi.fn()} />, {
+      agent: decisions,
+      modules: [{ ...(terminal as object), supported: false } as never],
+    })
+    expect(screen.queryByRole("button", { name: "Open terminal" })).toBeNull()
+    expect(screen.getByRole("button", { name: "Continue without waiting" })).toBeInTheDocument()
+    // The text does not point to a terminal that cannot be opened.
+    expect(screen.queryByText(/Open terminal/)).toBeNull()
+    expect(screen.getByText(/When the session ends, the run goes on by itself/)).toBeInTheDocument()
+  })
+
+  it("offers every terminal session the run started, but not twice", () => {
+    const terminal = { id: "terminal", enabled: true, supported: true } as never
+    const session: Interaction = {
+      node: "shell",
+      type: "terminalSession",
+      session: 9,
+      program: "/bin/zsh",
+    }
+    renderWithApp(
+      <PendingTasks
+        runs={[run([session], { terminalSessions: [4, 9, 5], terminalSessionId: 9 })]}
+        reload={vi.fn()}
+      />,
+      { agent: decisions, modules: [terminal] },
+    )
+    // The card's own button for 9, and one per other session.
+    expect(screen.getAllByRole("button", { name: /^Open terminal/ })).toHaveLength(3)
+    expect(screen.getByRole("button", { name: "Open terminal 1" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Open terminal 2" })).toBeInTheDocument()
+  })
+
+  it("shows a checklist's deadline and when it is overdue", () => {
+    const checklist = (dueAt: number): Interaction => ({
+      node: "after",
+      type: "checklist",
+      items: [{ key: "a", label: "A", required: true }],
+      completion: { type: "all" },
+      autoContinue: true,
+      deadlineMinutes: 60,
+      dueAt,
+    })
+    pendingTasks([run([checklist(Date.now() + 3_600_000)])])
+    expect(screen.getByText(/^Due /)).toBeInTheDocument()
+    expect(screen.queryByText(/Overdue since/)).toBeNull()
+    cleanup()
+    pendingTasks([run([checklist(Date.now() - 60_000)])])
+    expect(screen.getByText(/Overdue since/)).toBeInTheDocument()
   })
 
   it("keeps a run with interactions this app cannot show cancellable", () => {
@@ -386,7 +506,7 @@ describe("The paused run", () => {
     api.getRunTranscript.mockResolvedValue(transcript)
     api.rewindInteraction.mockResolvedValue(null)
     const reload = vi.fn()
-    const { user } = pendingTasks([run([minutes])], reload)
+    const { user } = pendingTasks([run([minutes], { back: { to: "task" } })], reload)
     const back = await screen.findByRole("button", { name: "Back to Task" })
     await user.click(back)
     expect(api.rewindInteraction).toHaveBeenCalledWith("e-1", "task")
@@ -412,7 +532,7 @@ describe("The paused run", () => {
       message: "start_task opened or changed something since; going back would repeat it",
       params: { reason: "rewindRefused" },
     })
-    const { user } = pendingTasks([run([minutes])])
+    const { user } = pendingTasks([run([minutes], { back: { to: "task" } })])
     await user.click(await screen.findByRole("button", { name: "Back to Task" }))
     const back = await screen.findByRole("button", { name: "Back" })
     expect(back).toBeDisabled()
@@ -420,7 +540,48 @@ describe("The paused run", () => {
     expect(screen.queryByRole("alert")).toBeNull()
   })
 
-  it("offers no Back without an earlier answer, and none without decision workflows", async () => {
+  it("uses the agent's Back target when it says", async () => {
+    api.getRunTranscript.mockResolvedValue(transcript)
+    api.rewindInteraction.mockResolvedValue(null)
+    const { user } = pendingTasks([run([minutes], { back: { to: "team" } })])
+    await user.click(await screen.findByRole("button", { name: "Back to Team" }))
+    expect(api.rewindInteraction).toHaveBeenCalledWith("e-1", "team")
+  })
+
+  it("opens the run's terminal session where terminals work", async () => {
+    const terminal = {
+      id: "terminal",
+      enabled: true,
+      supported: true,
+    } as never
+    const navigate = vi.fn()
+    const { user } = renderWithApp(
+      <PendingTasks runs={[run([minutes], { terminalSessionId: 7 })]} reload={vi.fn()} />,
+      { agent: decisions, modules: [terminal], navigate },
+    )
+    await user.click(screen.getByRole("button", { name: "Open terminal" }))
+    expect(navigate).toHaveBeenCalledWith("terminal/terminals")
+    expect(takeRequestedSession([{ id: 3 }, { id: 7 }])).toBe(7)
+    // Used up once.
+    expect(takeRequestedSession([{ id: 7 }])).toBeNull()
+    cleanup()
+    // Windows: the module is not supported; no session: nothing to open.
+    renderWithApp(
+      <PendingTasks runs={[run([minutes], { terminalSessionId: 7 })]} reload={vi.fn()} />,
+      { agent: decisions, modules: [{ ...(terminal as object), supported: false } as never] },
+    )
+    expect(screen.queryByRole("button", { name: "Open terminal" })).toBeNull()
+    cleanup()
+    renderWithApp(<PendingTasks runs={[run([minutes])]} reload={vi.fn()} />, {
+      agent: decisions,
+      modules: [terminal],
+    })
+    expect(screen.queryByRole("button", { name: "Open terminal" })).toBeNull()
+  })
+
+  it("offers no Back without an earlier question, and none without decision workflows", async () => {
+    // Answers exist, but the agent names no question to go back to.
+    api.getRunTranscript.mockResolvedValue(transcript)
     pendingTasks([run([minutes])])
     expect(await screen.findByRole("button", { name: "Back" })).toBeDisabled()
     expect(screen.getByText(/there is no earlier question/)).toBeInTheDocument()
@@ -671,7 +832,7 @@ describe("Test mode", () => {
         workflow={workflow}
         graph={graph}
         lookup={lookup}
-        headRevision={4}
+        revisions={{ head: 4, draft: false }}
         blocked={null}
         title={(n) => n}
         sensitive={() => false}
@@ -686,6 +847,9 @@ describe("Test mode", () => {
     api.startWorkflowTest.mockResolvedValue(finished({ state: "running", trigger: "test" }))
     const { user } = panel()
     await user.click(screen.getByRole("button", { name: "Set up" }))
+    // The current revision by default; no draft to offer.
+    expect(screen.getByRole("radio", { name: "The current revision (4)" })).toBeChecked()
+    expect(screen.queryByRole("radio", { name: "The draft" })).toBeNull()
     expect(screen.getByRole("switch", { name: "Allow real side effects" })).not.toBeChecked()
     await user.click(screen.getByLabelText("Output “stdout”"))
     await user.paste('{"tasks":[]}')
@@ -713,7 +877,7 @@ describe("Test mode", () => {
   })
 
   it("tests the draft when asked, and turns a mock off", async () => {
-    const { user } = panel()
+    const { user } = panel({ revisions: { head: 4, draft: true } })
     await user.click(screen.getByRole("button", { name: "Set up" }))
     await user.click(screen.getByRole("radio", { name: "The draft" }))
     await user.click(screen.getByRole("checkbox", { name: "Use a mock result for Open Jira" }))
@@ -764,6 +928,25 @@ describe("Test mode", () => {
     expect(within(path).queryByText("abc")).toBeNull()
     expect(within(path).getByText("main")).toBeInTheDocument()
     expect(within(path).getAllByText("••••")).toHaveLength(2)
+  })
+
+  it("cannot start without knowing which definition to test", async () => {
+    const { user } = panel({ revisions: null })
+    await user.click(screen.getByRole("button", { name: "Set up" }))
+    expect(screen.getByRole("button", { name: "Start test run" })).toBeDisabled()
+    expect(screen.getByText(/revisions could not be read/)).toBeInTheDocument()
+  })
+
+  it("reads the head from the agent's list of revisions", () => {
+    const info = revisionsSummary([
+      { revision: 5, state: "draft" },
+      { revision: 4, state: "published", head: true },
+      { revision: 3, state: "published", head: false },
+    ])
+    expect(info).toEqual({ head: 4, draft: true })
+    expect(defaultSource(info)).toEqual({ type: "revision", revision: 4 })
+    expect(defaultSource({ draft: true })).toEqual({ type: "draft" })
+    expect(defaultSource({ draft: false })).toBeNull()
   })
 
   it("builds no mocks and no side effects for a workflow without effects", () => {
