@@ -717,6 +717,8 @@ async fn handle_message(
             | Request::StartWorkflowTest { .. }
             | Request::RewindInteraction { .. }
             | Request::GetRunTranscript { .. }
+            | Request::ExportWorkflowFile { .. }
+            | Request::ImportWorkflowFile { .. }
     ) && client != ClientKind::Desktop
     {
         // What a paused workflow asks and what the user answers are for

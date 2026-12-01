@@ -283,7 +283,7 @@ impl SqliteStore {
     }
 
     /// How many runs of `workflow` in `profile` are paused (checkpoints of
-    /// running runs not counted).
+    /// running runs and test runs not counted).
     pub fn paused_run_count_of_workflow(
         &self,
         profile: ProfileId,
@@ -291,7 +291,8 @@ impl SqliteStore {
     ) -> Result<usize> {
         let count: i64 = self.connection().query_row(
             "SELECT count(*) FROM workflow_waiting_runs
-             WHERE profile_id = ?1 AND workflow_id = ?2 AND phase = 'paused'",
+             WHERE profile_id = ?1 AND workflow_id = ?2 AND phase = 'paused'
+               AND json_extract(snapshot, '$.test') IS NULL",
             params![profile.to_string(), workflow.to_string()],
             |r| r.get(0),
         )?;

@@ -733,6 +733,26 @@ pub enum Request {
     GetRunTranscript {
         execution: ExecutionId,
     },
+    /// One workflow as a file (`deckpilot.workflow`, format 1): the head,
+    /// or `revision` (0: the draft). No program, arguments, command or
+    /// secret; at most [`crate::workflows::MAX_WORKFLOW_FILE_BYTES`].
+    /// Since protocol 26.
+    ExportWorkflowFile {
+        workflow: WorkflowId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        revision: Option<u32>,
+    },
+    /// Keeps a workflow file's workflow (and its sub-workflows) as drafts
+    /// of the active profile — of the workflow with the same id, or of a
+    /// new one — triggers paused, never published. Since protocol 26.
+    ImportWorkflowFile {
+        file: serde_json::Value,
+        /// The workflow of the active profile whose draft the file's
+        /// workflow becomes; `None`: a new workflow (new ids; nothing is
+        /// added to the profile until its draft is published).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        replace: Option<WorkflowId>,
+    },
     /// Deletes the recorded (finished) executions of the active profile, or
     /// of one of its workflows. Since protocol 5.
     ClearExecutionHistory {
@@ -1812,6 +1832,14 @@ pub enum Response {
     RunTranscript {
         entries: Vec<crate::workflows::TranscriptEntry>,
     },
+    /// Answer to `exportWorkflowFile`: the file's JSON. Since protocol 26.
+    WorkflowFile {
+        file: serde_json::Value,
+    },
+    /// Answer to `importWorkflowFile`. Since protocol 26.
+    WorkflowImported {
+        import: Box<crate::workflows::WorkflowFileImport>,
+    },
     /// Answer to `getDatabaseKey`. Since protocol 4.
     DatabaseKey {
         key: KeyMaterial,
@@ -2057,6 +2085,19 @@ pub enum Response {
     Ok,
 }
 
+/// A run summary as a client before protocol 26 knows it: no revision,
+/// business state, test flag or terminal sessions, the trigger `test` as
+/// `other`.
+fn summary_without_decisions(summary: &mut ExecutionSummary) {
+    summary.revision = None;
+    summary.business_state = None;
+    summary.test = false;
+    summary.terminal_sessions.clear();
+    if summary.trigger == deckpilot_core::ExecutionTrigger::Test {
+        summary.trigger = deckpilot_core::ExecutionTrigger::Other;
+    }
+}
+
 impl Response {
     /// The response as a client speaking `protocol` understands it: effects
     /// it does not know are removed from action results (`cycleProject`
@@ -2138,14 +2179,7 @@ impl Response {
     /// trigger `test` as `other`, and no revision, business state or test
     /// flag in run summaries.
     fn without_decisions(mut self) -> Self {
-        fn summary(summary: &mut ExecutionSummary) {
-            summary.revision = None;
-            summary.business_state = None;
-            summary.test = false;
-            if summary.trigger == deckpilot_core::ExecutionTrigger::Test {
-                summary.trigger = deckpilot_core::ExecutionTrigger::Other;
-            }
-        }
+        let summary = summary_without_decisions;
         match &mut self {
             Self::PendingInteractions { runs } => {
                 for run in runs {
@@ -2547,7 +2581,9 @@ impl Request {
             | Self::SetWorkflowEnabled { .. }
             | Self::StartWorkflowTest { .. }
             | Self::RewindInteraction { .. }
-            | Self::GetRunTranscript { .. } => crate::workflows::WORKFLOW_DECISIONS_PROTOCOL,
+            | Self::GetRunTranscript { .. }
+            | Self::ExportWorkflowFile { .. }
+            | Self::ImportWorkflowFile { .. } => crate::workflows::WORKFLOW_DECISIONS_PROTOCOL,
             Self::RunWorkflow { .. } | Self::PrepareForUpdate => 2,
             Self::GetStatus
             | Self::ListDevices
@@ -2627,6 +2663,12 @@ impl AgentEvent {
     pub fn for_protocol(mut self, protocol: u32) -> Option<Self> {
         if self.since_protocol() > protocol {
             return None;
+        }
+        if protocol < crate::workflows::WORKFLOW_DECISIONS_PROTOCOL
+            && let Self::ExecutionStarted { execution } | Self::ExecutionFinished { execution } =
+                &mut self
+        {
+            summary_without_decisions(execution);
         }
         if protocol < deckpilot_core::variables::PROJECT_VARIABLES_PROTOCOL
             && let Self::State { status } = &mut self

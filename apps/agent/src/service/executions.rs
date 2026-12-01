@@ -479,6 +479,13 @@ impl Agent {
                 let Some(run) = self.executions.get_mut(execution) else {
                     return;
                 };
+                // A terminal session the run started: the app can open it.
+                if let ExecutionEvent::NodeFinished { report } = &event
+                    && let Some(session) = started_terminal(&run.profile, report)
+                    && !run.record.summary.terminal_sessions.contains(&session)
+                {
+                    run.record.summary.terminal_sessions.push(session);
+                }
                 let event = safe_event(event, &run.profile, run.engine.registry());
                 run.record.apply(&event);
                 let (completed, total) = (
@@ -894,6 +901,14 @@ pub(super) enum RunStart {
             deckpilot_core::graph::Answer,
         >,
     },
+}
+
+/// The terminal session a `terminal.run` node started, if `report` is one.
+fn started_terminal(profile: &Profile, report: &deckpilot_core::graph::NodeReport) -> Option<u64> {
+    let action = profile.action(report.action?)?;
+    (action.action_type.as_str() == deckpilot_modules::terminal::RUN)
+        .then(|| report.output.get("session")?.parse().ok())
+        .flatten()
 }
 
 /// What a run carries besides its definition: the revision it started on

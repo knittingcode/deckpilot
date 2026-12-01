@@ -245,14 +245,25 @@ same policy, in the agent (`apps/agent/src/service/commands.rs`):
    the file it resolves to.
 4. A program not on the allow-list pauses the run with a consent question
    that names the executable (never the arguments). Allowing it adds exactly
-   that file to `executableAllowList` and runs it; it does not ask again.
-5. It runs without a shell, with the minimal environment, its output kept
+   the file the question showed — the same path, size and modification
+   time — to `executableAllowList` and runs it; if the program now resolves
+   to another file (a link repointed, an update), the run asks again about
+   that one.
+5. The folder is an existing absolute folder (as for terminal sessions),
+   or the home folder (`command-invalid-folder`).
+6. It runs without a shell, with the minimal environment, its output kept
    up to the node's limit (`truncated`), stopped at its timeout or when the
    run is cancelled.
 
-Each start, refusal and exit is an audit record with `origin`
-`workflowCommand` — the executable, the folder, the exit code; never
-arguments or output. History never holds a command's output.
+Before a Run Command node (or another node that acts) starts, the run's
+progress is stored; if it cannot be, the node does not start and the run
+asks (retry or cancel, `checkpoint-failed`).
+
+Each start, refusal, exit, timeout (`timedOut`), cancellation
+(`cancelled`) and consent answer (`consented`, `declined`) is an audit
+record with `origin` `workflowCommand`, the `workflow`, `execution` and
+`node` ids, the executable, the folder and the exit code; never arguments
+or output. History never holds a command's output.
 `system.run-command` keeps its own rules (decision 3).
 
 ## IPC (protocol 23)

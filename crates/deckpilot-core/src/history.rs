@@ -163,6 +163,10 @@ pub struct ExecutionSummary {
     /// A test run: mocked side effects, not counted for triggers or keys.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub test: bool,
+    /// Terminal sessions the run started (`terminal.run`), by id, so the
+    /// app can open them; older readers ignore them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub terminal_sessions: Vec<u64>,
 }
 
 /// A run with the report of every resolved node.
@@ -210,6 +214,7 @@ impl ExecutionRecord {
                 revision: None,
                 business_state: None,
                 test: false,
+                terminal_sessions: Vec::new(),
             },
             nodes: Vec::new(),
         }

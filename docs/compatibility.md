@@ -439,8 +439,9 @@ IPC protocol 26: decision workflows (capability `decisionWorkflows`,
 `crates/deckpilot-ipc/src/workflows.rs`): `listWorkflowRevisions`,
 `getWorkflowRevision`, `saveWorkflowDraft`, `publishWorkflowDraft`,
 `discardWorkflowDraft`, `restoreWorkflowRevision`, `setWorkflowEnabled`,
-`startWorkflowTest`, `rewindInteraction` and `getRunTranscript` (desktop
-clients only), the interactions of decision nodes (dynamic choices,
+`startWorkflowTest`, `rewindInteraction`, `getRunTranscript`,
+`exportWorkflowFile` and `importWorkflowFile` (desktop clients only),
+a paused run's `back` target and `terminalSessions`, the interactions of decision nodes (dynamic choices,
 consent to run a program, failures, interrupted steps, events to wait for,
 date and time answers), the trigger `test`, and a run summary's
 `revision`, `businessState` and `test`. A client of protocol 25 or older
@@ -448,7 +449,8 @@ never sends the requests (refused locally, and by the agent from such a
 connection), receives a paused run without the interactions it cannot
 show, flagged `unsupported` so that it can still cancel it, sees the
 trigger `test` as `other`, and gets no revision, business state or test
-flag (`Response::for_protocol`). An app of 26 with an agent of 25 offers
+flag (`Response::for_protocol`, and the execution events,
+`AgentEvent::for_protocol`). An app of 26 with an agent of 25 offers
 none of these. Tested by `protocol_25_client_sees_v24_v25_interactions_only`
 and `the_requests_and_the_capability_are_protocol_26`.
 
@@ -561,12 +563,19 @@ snapshots are version 3 (versions 1 and 2 still continue). Exports with
 decision workflows (a graph of format 2, business states, an icon or a
 disabled workflow) are **payload version 8**; any other export keeps its
 version (7 and older still import), and a release that reads at most 7
-refuses a version 8 file. Revisions, drafts, paused runs and this
-computer's command settings (allow-list, *Allow running commands*) are
-never exported. One workflow travels as a **workflow file of format 1**
-(`kind: deckpilot.workflow`, `crates/deckpilot-portability/src/workflow_file.rs`):
-an import keeps it as a draft with its triggers paused, never published;
-a newer format is refused. Tested by
+refuses a version 8 file. Revisions, drafts, paused runs, this
+computer's command settings (allow-list, *Allow running commands*) and
+Run Command programs and arguments (machine-local, like repository
+commands) are never exported; importing a version 8 file removes them
+again and pauses the triggers of the imported workflows (decision 9). One
+workflow travels as a **workflow file of format 1** (`kind:
+deckpilot.workflow`, `crates/deckpilot-portability/src/workflow_file.rs`,
+IPC `exportWorkflowFile`/`importWorkflowFile`, at most 48 KiB): no
+program, arguments, command line or secret (`requires.commandsToSet`
+names the nodes to set again); an import gets new ids (or replaces the
+draft of a workflow the user names), is a draft with its triggers paused,
+never published or started; a newer format is refused
+(`workflowFileFormat`, "update DeckPilot"). Tested by
 `schema_20_seeds_revision_one_per_workflow`,
 `schema_20_upgrade_from_18_and_19`, the upgrades of the released fixtures,
 `payload_7_imports`, `payload_8_only_when_needed`,

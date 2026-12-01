@@ -308,6 +308,17 @@ impl Agent {
             .runtime
             .profile()
             .and_then(|p| p.workflow(run.definition.id));
+        let back = match run.snapshot.back_target() {
+            Ok(to) => Some(deckpilot_ipc::interactions::BackTarget {
+                to: Some(to),
+                blocked_by: None,
+            }),
+            Err(Some(blocker)) => Some(deckpilot_ipc::interactions::BackTarget {
+                to: None,
+                blocked_by: Some(blocker),
+            }),
+            Err(None) => None,
+        };
         let mut interactions: Vec<_> = run.snapshot.waiting.into_values().collect();
         // In the order of the graph the run started with.
         if let Some(graph) = &run.definition.graph {
@@ -332,6 +343,10 @@ impl Agent {
             business_state: record.and_then(|r| r.summary.business_state.clone()),
             test: record.is_some_and(|r| r.summary.test),
             unsupported: false,
+            back,
+            terminal_sessions: record
+                .map(|r| r.summary.terminal_sessions.clone())
+                .unwrap_or_default(),
         }
     }
 
@@ -349,6 +364,35 @@ impl Agent {
         interaction
             .accept(&answer)
             .map_err(|message| IpcError::new(ErrorCode::InvalidRequest, message))?;
+        // A consent counts for exactly the file the question showed
+        // (`commands.rs`), and is audited.
+        if let (InteractionKind::Consent { executable, .. }, Answer::Consent { allow }) =
+            (&interaction.kind, &answer)
+        {
+            let key = (execution.to_string(), node.to_string());
+            self.handle.terminals.answer_consent(
+                key.clone(),
+                std::path::PathBuf::from(executable),
+                *allow,
+            );
+            let workflow = run.definition.id.to_string();
+            self.handle
+                .terminals
+                .audit_command(&crate::terminal::CommandAudit {
+                    event: if *allow {
+                        crate::terminal::CommandEvent::Consented
+                    } else {
+                        crate::terminal::CommandEvent::Declined
+                    },
+                    workflow: &workflow,
+                    execution: Some(&key.0),
+                    node: &key.1,
+                    executable,
+                    cwd: None,
+                    reason: None,
+                    code: None,
+                });
+        }
         self.continue_run(run, BTreeMap::from([(node.clone(), answer)]))
     }
 

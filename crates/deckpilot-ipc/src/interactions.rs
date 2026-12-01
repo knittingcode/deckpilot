@@ -60,6 +60,27 @@ pub struct PendingRun {
     /// the run (a client older than protocol 26).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unsupported: bool,
+    /// Whether the run can go back (`rewindInteraction`), and to where
+    /// (protocol 26). `None`: there is no earlier question.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub back: Option<BackTarget>,
+    /// Terminal sessions the run started, by id (protocol 26): the app
+    /// offers to open them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub terminal_sessions: Vec<u64>,
+}
+
+/// Where a paused run can go back to, or what prevents it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackTarget {
+    /// The question going back returns to (`rewindInteraction`'s `toNode`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<deckpilot_core::graph::NodeId>,
+    /// The node since that question that opened or changed something:
+    /// going back would repeat it, so it is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked_by: Option<deckpilot_core::graph::NodeId>,
 }
 
 impl PendingRun {
@@ -73,6 +94,8 @@ impl PendingRun {
         self.revision = None;
         self.business_state = None;
         self.test = false;
+        self.back = None;
+        self.terminal_sessions.clear();
         if self.trigger == ExecutionTrigger::Test {
             self.trigger = ExecutionTrigger::Other;
         }

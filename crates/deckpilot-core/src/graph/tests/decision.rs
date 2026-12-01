@@ -428,8 +428,9 @@ fn scrum_and_hr_branches_never_run_coredev_command() {
 struct Journal(std::sync::Mutex<Vec<RunSnapshot>>);
 
 impl EffectJournal for Journal {
-    fn checkpoint(&self, _execution: Option<crate::ExecutionId>, snapshot: &RunSnapshot) {
+    fn checkpoint(&self, _execution: Option<crate::ExecutionId>, snapshot: &RunSnapshot) -> bool {
         self.0.lock().unwrap().push(snapshot.clone());
+        true
     }
 }
 
@@ -1907,4 +1908,50 @@ fn an_interactive_terminal_follows_the_command_rules() {
     .unwrap();
     assert_eq!(stored["type"], "terminal");
     assert_eq!(stored["command"]["template"], "bonprix");
+}
+
+/// A journal that cannot store (the database locked, the disk full).
+struct BrokenJournal(std::sync::atomic::AtomicBool);
+
+impl EffectJournal for BrokenJournal {
+    fn checkpoint(&self, _execution: Option<crate::ExecutionId>, _snapshot: &RunSnapshot) -> bool {
+        self.0.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+/// Decision 11, fail-closed: when the run's progress cannot be stored
+/// before a node that acts, the node does not start; the run asks (retry,
+/// cancel) and a retry runs it once the journal works again.
+#[test]
+fn an_acting_node_never_starts_without_its_checkpoint() {
+    let runner = Arc::new(ScriptedRunner::new(vec![finished_with("", 0)]));
+    let journal = Arc::new(BrokenJournal(std::sync::atomic::AtomicBool::new(false)));
+    let mut f = decision_fixture(&runner);
+    f.engine = std::mem::take(&mut f.engine).with_effects(journal.clone());
+    let workflow = with_side_effect(&mut f);
+    let invocation = Invocation::default();
+    let first = paused(&step(&f, workflow, None, &[], &invocation));
+    let report = step(
+        &f,
+        workflow,
+        Some(&first),
+        &[("ready", Answer::Confirm)],
+        &invocation,
+    );
+    let asked = paused(&report);
+    let InteractionKind::Failure { code, .. } = &asked.waiting[&n("sync")].kind else {
+        panic!("{asked:#?}")
+    };
+    assert_eq!(code, crate::graph::command::CHECKPOINT_FAILED);
+    assert_eq!(runner.calls().len(), 0, "the command did not start");
+    journal.0.store(true, std::sync::atomic::Ordering::SeqCst);
+    let report = step(
+        &f,
+        workflow,
+        Some(&asked),
+        &[("sync", Answer::Retry)],
+        &invocation,
+    );
+    assert_eq!(waiting(&paused(&report)), ["done"]);
+    assert_eq!(runner.calls().len(), 1);
 }

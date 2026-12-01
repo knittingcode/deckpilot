@@ -58,24 +58,50 @@ use tracing::{debug, info, warn};
 
 use audit::{AuditLog, Event, Record};
 
-/// What happened to a workflow's Run Command, for the audit log.
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum CommandAudit<'a> {
-    Started {
-        executable: &'a str,
-        cwd: Option<&'a str>,
-    },
-    Refused {
-        executable: &'a str,
-        cwd: Option<&'a str>,
-        reason: &'a str,
-    },
-    Exited {
-        executable: &'a str,
-        cwd: Option<&'a str>,
-        code: Option<i32>,
-    },
+/// A program a workflow run asked consent for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Consent {
+    file: PathBuf,
+    stamp: Option<(u64, Option<SystemTime>)>,
+    allowed: bool,
 }
+
+/// A file's size and modification time, when they can be read.
+fn file_stamp(file: &Path) -> Option<(u64, Option<SystemTime>)> {
+    std::fs::metadata(file)
+        .ok()
+        .map(|m| (m.len(), m.modified().ok()))
+}
+
+/// What happened to a workflow's Run Command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CommandEvent {
+    Started,
+    Refused,
+    Exited,
+    TimedOut,
+    Cancelled,
+    /// The user allowed the program in the run's consent question.
+    Consented,
+    /// The user did not allow it.
+    Declined,
+}
+
+/// One audit record of a workflow's Run Command (origin
+/// `workflowCommand`): which run and node, the executable, the folder, the
+/// outcome — never arguments or output.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CommandAudit<'a> {
+    pub(crate) event: CommandEvent,
+    pub(crate) workflow: &'a str,
+    pub(crate) execution: Option<&'a str>,
+    pub(crate) node: &'a str,
+    pub(crate) executable: &'a str,
+    pub(crate) cwd: Option<&'a str>,
+    pub(crate) reason: Option<&'a str>,
+    pub(crate) code: Option<i32>,
+}
+
 pub use filter::EscapeFilter;
 pub use scrollback::Scrollback;
 
@@ -290,6 +316,8 @@ pub(crate) struct Terminals {
     /// The executables the user allowed on this computer
     /// ([`policy`]); empty until the configuration is read.
     allowed: Mutex<Vec<PathBuf>>,
+    /// Consent questions of workflow runs, by (execution, node).
+    consents: Mutex<BTreeMap<(String, String), Consent>>,
     audit: AuditLog,
 }
 
@@ -332,6 +360,7 @@ impl Terminals {
             events,
             stopping: AtomicBool::new(false),
             allowed: Mutex::new(Vec::new()),
+            consents: Mutex::new(BTreeMap::new()),
             audit: AuditLog::new(log_dir),
         }
     }
@@ -359,36 +388,75 @@ impl Terminals {
         true
     }
 
-    /// Records a workflow's Run Command in the audit log (origin
-    /// `workflowCommand`): the executable, the folder, the outcome — never
-    /// arguments or output.
-    pub(crate) fn audit_command(&self, outcome: CommandAudit<'_>) {
-        let (event, reason, code) = match outcome {
-            CommandAudit::Started { .. } => (Event::Started, None, None),
-            CommandAudit::Refused { reason, .. } => (Event::Refused, Some(reason), None),
-            CommandAudit::Exited { code, .. } => (Event::Exited, None, code),
-        };
-        let (executable, cwd) = match outcome {
-            CommandAudit::Started { executable, cwd }
-            | CommandAudit::Refused {
-                executable, cwd, ..
-            }
-            | CommandAudit::Exited {
-                executable, cwd, ..
-            } => (executable, cwd),
+    /// Records a workflow's Run Command in the audit log.
+    pub(crate) fn audit_command(&self, audit: &CommandAudit<'_>) {
+        let event = match audit.event {
+            CommandEvent::Started => Event::Started,
+            CommandEvent::Refused => Event::Refused,
+            CommandEvent::Exited => Event::Exited,
+            CommandEvent::TimedOut => Event::TimedOut,
+            CommandEvent::Cancelled => Event::Cancelled,
+            CommandEvent::Consented => Event::Consented,
+            CommandEvent::Declined => Event::Declined,
         };
         self.audit.record(
             event,
             &Record {
                 origin_name: Some("workflowCommand"),
-                executable: Some(executable),
-                cwd,
-                started_at: matches!(outcome, CommandAudit::Started { .. }).then(now_ms),
-                reason,
-                code,
+                workflow: Some(audit.workflow),
+                execution: audit.execution,
+                node: Some(audit.node),
+                executable: Some(audit.executable),
+                cwd: audit.cwd,
+                started_at: (audit.event == CommandEvent::Started).then(now_ms),
+                reason: audit.reason,
+                code: audit.code,
                 ..Record::default()
             },
         );
+    }
+
+    /// The program a run's consent question showed, with its size and
+    /// modification time then (the user allows exactly that file).
+    pub(crate) fn show_for_consent(&self, run: (String, String), file: PathBuf) {
+        let stamp = file_stamp(&file);
+        lock(&self.consents).insert(
+            run,
+            Consent {
+                file,
+                stamp,
+                allowed: false,
+            },
+        );
+    }
+
+    /// The user answered the consent question of `run` about `file` (what
+    /// the question showed).
+    pub(crate) fn answer_consent(&self, run: (String, String), file: PathBuf, allowed: bool) {
+        let mut consents = lock(&self.consents);
+        match consents.get_mut(&run) {
+            Some(shown) if shown.file == file => shown.allowed = allowed,
+            // Shown before a restart: only the path is known.
+            _ => {
+                let stamp = file_stamp(&file);
+                consents.insert(
+                    run,
+                    Consent {
+                        file,
+                        stamp,
+                        allowed,
+                    },
+                );
+            }
+        }
+    }
+
+    /// Whether the user allowed `file`, as it is now, for `run` (the
+    /// answer is used once): the same file, unchanged since it was shown.
+    pub(crate) fn take_consent(&self, run: &(String, String), file: &Path) -> bool {
+        lock(&self.consents)
+            .remove(run)
+            .is_some_and(|c| c.allowed && c.file == file && c.stamp == file_stamp(file))
     }
 
     /// Which file `program` is, and whether it may run
@@ -907,7 +975,7 @@ fn pty_size(size: TerminalSize) -> PtySize {
 }
 
 /// `cwd`, an existing absolute folder, or the user's home folder.
-fn working_folder(cwd: Option<&str>) -> Result<PathBuf, IpcError> {
+pub(crate) fn working_folder(cwd: Option<&str>) -> Result<PathBuf, IpcError> {
     let Some(cwd) = cwd.filter(|c| !c.trim().is_empty()) else {
         return Ok(std::env::home_dir().unwrap_or_else(std::env::temp_dir));
     };

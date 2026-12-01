@@ -196,13 +196,17 @@ pub(crate) enum Command {
     HostEvent {
         source: String,
         id: String,
+        /// What the source says about the occurrence (a Wait for Event's
+        /// `match`); never secrets.
+        fields: std::collections::BTreeMap<String, String>,
     },
     /// A run's snapshot before or after a node that acts
-    /// ([`commands::Journal`]); `stored` is answered once it is stored.
+    /// ([`commands::Journal`]); `stored` is answered with whether it is
+    /// stored.
     Checkpoint {
         execution: deckpilot_core::ExecutionId,
         snapshot: Box<deckpilot_core::graph::RunSnapshot>,
-        stored: std::sync::mpsc::Sender<()>,
+        stored: std::sync::mpsc::Sender<bool>,
     },
     /// The user allowed this executable for a workflow's Run Command: it
     /// joins the terminal allow-list in the database.
@@ -393,9 +397,21 @@ impl AgentHandle {
     /// once per occurrence (`docs/workflow-graphs.md`, "Event triggers").
     /// Only for occurrences that really happened.
     pub fn host_event(&self, source: impl Into<String>, id: impl Into<String>) {
+        self.host_event_with(source, id, std::collections::BTreeMap::new());
+    }
+
+    /// [`AgentHandle::host_event`] with what the source says about the
+    /// occurrence (fields a Wait for Event's `match` compares).
+    pub fn host_event_with(
+        &self,
+        source: impl Into<String>,
+        id: impl Into<String>,
+        fields: std::collections::BTreeMap<String, String>,
+    ) {
         let _ = self.commands.send(Command::HostEvent {
             source: source.into(),
             id: id.into(),
+            fields,
         });
     }
 
@@ -1383,8 +1399,8 @@ impl Agent {
                 self.handle_button_state(update);
                 Flow::Continue
             }
-            Command::HostEvent { source, id } => {
-                self.host_event(&source, &id);
+            Command::HostEvent { source, id, fields } => {
+                self.host_event_with(&source, &id, &fields);
                 Flow::Continue
             }
             Command::Checkpoint {
@@ -1392,8 +1408,7 @@ impl Agent {
                 snapshot,
                 stored,
             } => {
-                self.store_checkpoint(execution, *snapshot);
-                let _ = stored.send(());
+                let _ = stored.send(self.store_checkpoint(execution, *snapshot));
                 Flow::Continue
             }
             Command::AllowExecutable(executable) => {
@@ -1843,7 +1858,9 @@ impl Agent {
             | Request::SetWorkflowEnabled { .. }
             | Request::StartWorkflowTest { .. }
             | Request::RewindInteraction { .. }
-            | Request::GetRunTranscript { .. }) => self.decision_request(request),
+            | Request::GetRunTranscript { .. }
+            | Request::ExportWorkflowFile { .. }
+            | Request::ImportWorkflowFile { .. }) => self.decision_request(request),
             Request::RefreshDevices => {
                 self.refresh_devices();
                 Ok(Response::Ok)

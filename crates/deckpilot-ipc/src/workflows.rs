@@ -38,12 +38,48 @@ pub mod reason {
     pub const WORKFLOW_DISABLED: &str = "workflowDisabled";
     /// A paused run's revision uses something this build cannot run.
     pub const WORKFLOW_REVISION_INCOMPATIBLE: &str = "workflowRevisionIncompatible";
-    /// The workflow already has as many paused runs as it may.
+    /// The profile already has as many paused runs as it may (64). A
+    /// workflow with as many paused runs as it may (four started by hand,
+    /// or one for a trigger) is `workflowPaused`.
     pub const WORKFLOW_PAUSED_LIMIT: &str = "workflowPausedLimit";
+    /// A workflow at its paused-run limit.
+    pub const WORKFLOW_PAUSED: &str = "workflowPaused";
     /// Going back would repeat something that opened or changed anything.
     pub const REWIND_REFUSED: &str = "rewindRefused";
     /// No such revision (or no draft).
     pub const REVISION_NOT_FOUND: &str = "revisionNotFound";
+    /// A workflow file of a format this build cannot read (a newer one).
+    pub const WORKFLOW_FILE_FORMAT: &str = "workflowFileFormat";
+    /// Not a workflow file, or one that is damaged or too large.
+    pub const WORKFLOW_FILE_INVALID: &str = "workflowFileInvalid";
+}
+
+/// The largest workflow file `exportWorkflowFile` and `importWorkflowFile`
+/// carry (within one IPC message).
+pub const MAX_WORKFLOW_FILE_BYTES: usize = 48 * 1024;
+
+/// What `importWorkflowFile` kept.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowFileImport {
+    /// The workflow whose draft the file became (its id in the file).
+    pub workflow: deckpilot_core::WorkflowId,
+    /// Always the draft (0): an import is never published.
+    pub revision: u32,
+    /// Whether the draft is of a workflow the profile has (`replace`).
+    pub existing: bool,
+    /// Sub-workflows kept as drafts too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sub_workflows: Vec<deckpilot_core::WorkflowId>,
+    /// Action types the profile has no action of.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing_actions: Vec<String>,
+    /// Project variables the profile does not define.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing_project_variables: Vec<String>,
+    /// Nodes (`<workflow id>/<node id>`) whose command the user sets.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commands_to_set: Vec<String>,
 }
 
 /// Whether a revision is published or the workflow's draft.
@@ -58,6 +94,7 @@ pub enum RevisionState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowRevisionInfo {
+    /// 1, 2, …: published revisions; 0: the draft (`state` `draft`).
     pub revision: u32,
     pub state: RevisionState,
     /// The definition's version (SHA-256 of its canonical JSON).
@@ -154,6 +191,8 @@ mod tests {
             business_state: Some("Planning".into()),
             test: true,
             unsupported: false,
+            back: None,
+            terminal_sessions: vec![3],
         }
     }
 
@@ -197,6 +236,38 @@ mod tests {
         };
         assert!(!older.unsupported);
         assert_eq!(older.trigger, ExecutionTrigger::Device);
+    }
+
+    /// Events too: a client below 26 gets run summaries without the
+    /// fields of decision workflows.
+    #[test]
+    fn execution_events_are_downgraded_below_26() {
+        use crate::protocol::AgentEvent;
+        let mut summary: deckpilot_core::ExecutionSummary =
+            serde_json::from_value(serde_json::json!({
+                "id": ExecutionId::new().to_string(), "workflow": WorkflowId::new().to_string(),
+                "workflowName": "w", "profile": deckpilot_core::ProfileId::new().to_string(),
+                "trigger": "test", "state": "waiting", "startedAt": 1, "totalNodes": 1,
+                "completedNodes": 0
+            }))
+            .unwrap();
+        summary.revision = Some(2);
+        summary.business_state = Some("Planning".into());
+        summary.test = true;
+        summary.terminal_sessions = vec![7];
+        let event = AgentEvent::ExecutionStarted {
+            execution: summary.clone(),
+        };
+        assert_eq!(event.clone().for_protocol(26), Some(event.clone()));
+        let Some(AgentEvent::ExecutionStarted { execution }) = event.for_protocol(25) else {
+            panic!()
+        };
+        assert_eq!(execution.trigger, ExecutionTrigger::Other);
+        assert_eq!(
+            (execution.revision, execution.business_state, execution.test),
+            (None, None, false)
+        );
+        assert_eq!(execution.terminal_sessions, Vec::<u64>::new());
     }
 
     #[test]

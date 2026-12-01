@@ -197,10 +197,15 @@ impl Agent {
     /// trigger's `dedupeMinutes`, under the rules of every trigger (unlocked,
     /// not paused, not already running). Only for real occurrences: a
     /// source never reports one it did not observe.
-    pub(crate) fn host_event(&mut self, source: &str, id: &str) {
+    pub(crate) fn host_event_with(
+        &mut self,
+        source: &str,
+        id: &str,
+        fields: &std::collections::BTreeMap<String, String>,
+    ) {
         // Paused runs that wait for this event continue first (Wait for
         // Event), whether or not triggers are active.
-        self.deliver_event(source, id);
+        self.deliver_event(source, id, fields);
         if !self.triggers_active() {
             return;
         }

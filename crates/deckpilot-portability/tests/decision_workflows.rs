@@ -102,3 +102,37 @@ fn payload_7_imports() {
         Some(1)
     );
 }
+
+/// Decision 9 for whole exports with decision workflows: no Run Command
+/// program or argument leaves the computer, and the imported workflows do
+/// not start by a trigger until the user resumes them.
+#[test]
+fn payload_8_carries_no_commands_and_imports_with_triggers_paused() {
+    let mut decision: Workflow = serde_json::from_str(AFTER_MEETING).unwrap();
+    decision.triggers = vec![
+        serde_json::from_value(
+            serde_json::json!({"type": "event", "source": "calls.meetingEnded"}),
+        )
+        .unwrap(),
+    ];
+    let (source, profile) = store(decision.clone(), true);
+    let payload = exported(&source);
+    assert_eq!(payload.version, PAYLOAD_VERSION);
+    let json = serde_json::to_string(&payload).unwrap();
+    assert!(!json.contains("tasks\\nlist"), "{json}");
+    let target = SqliteStore::open_in_memory().unwrap();
+    let options = ImportOptions {
+        mode: ImportMode::Merge,
+        profiles: payload.profiles.iter().map(|p| p.id).collect(),
+        conflicts: payload
+            .profiles
+            .iter()
+            .map(|p| (p.id, ConflictResolution::Replace))
+            .collect(),
+        ..ImportOptions::default()
+    };
+    let (changes, _) = plan(&payload, &options, &target, &modules()).unwrap();
+    target.apply_changes(&changes).unwrap();
+    let imported = target.load_profile(profile.id).unwrap().unwrap();
+    assert!(imported.workflow(decision.id).unwrap().triggers_paused);
+}

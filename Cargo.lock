@@ -1107,6 +1107,7 @@ dependencies = [
  "deckpilot-plugin-registry",
  "deckpilot-plugin-store",
  "deckpilot-plugin-supervisor",
+ "deckpilot-portability",
  "deckpilot-presence",
  "deckpilot-render",
  "deckpilot-storage",

@@ -25,6 +25,10 @@ use serde::{Deserialize, Serialize};
 use super::{ConfirmSpec, ErrorPolicy, Mapping, NodeId, OutputSpec, ValueKind};
 use crate::{ExecutionId, WorkflowId};
 
+/// The failure of a node that acts whose progress could not be stored
+/// before it started ([`EffectJournal`]): it did not run.
+pub const CHECKPOINT_FAILED: &str = "checkpoint-failed";
+
 /// Longest command timeout, in seconds (the node bound).
 pub const MAX_COMMAND_SECONDS: u32 = 600;
 /// Default timeout, in seconds.
@@ -260,6 +264,12 @@ impl CommandRunner for ScriptedRunner {
 /// it, and a node still listed asks the user instead of running again.
 /// Only runs that can pause have a journal entry (a run that cannot pause
 /// is never continued after a restart).
+///
+/// Fail-closed: `checkpoint` returns whether the snapshot is stored. A node
+/// that acts does not start when its "before" snapshot was not stored: it
+/// pauses with a failure (`checkpoint-failed`) the user retries or
+/// cancels. The "after" snapshot is best-effort (a missing one only means
+/// an extra *interrupted* question after a crash).
 pub trait EffectJournal: Send + Sync {
-    fn checkpoint(&self, execution: Option<ExecutionId>, snapshot: &super::RunSnapshot);
+    fn checkpoint(&self, execution: Option<ExecutionId>, snapshot: &super::RunSnapshot) -> bool;
 }

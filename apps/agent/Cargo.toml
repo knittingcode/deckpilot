@@ -76,6 +76,7 @@ deckpilot-distribution.workspace = true
 deckpilot-hid.workspace = true
 deckpilot-ipc.workspace = true
 deckpilot-modules.workspace = true
+deckpilot-portability.workspace = true
 rusqlite.workspace = true
 deckpilot-storage.workspace = true
 deckpilot-keystore.workspace = true

@@ -80,11 +80,9 @@ pub fn uses_decision_workflows(profiles: &[Profile]) -> bool {
         .iter()
         .flat_map(|profile| &profile.workflows)
         .any(|workflow| {
-            workflow
-                .graph
-                .as_ref()
-                .is_some_and(|graph| graph.version >= deckpilot_core::graph::GRAPH_VERSION)
-                || workflow.states.is_some()
+            workflow.graph.as_ref().is_some_and(|graph| {
+                graph.version.max(graph.required_version()) >= deckpilot_core::graph::GRAPH_VERSION
+            }) || workflow.states.is_some()
                 || workflow.icon.is_some()
                 || !workflow.enabled
         })
@@ -457,6 +455,11 @@ pub fn export(
         }
         if let Some(mut profile) = store.load_profile(summary.id)? {
             portable_projects(&mut profile);
+            // Run Command programs and arguments are this computer's
+            // (like repository commands): never exported.
+            for workflow in &mut profile.workflows {
+                crate::workflow_file::strip_commands(workflow);
+            }
             selected.push(profile);
         }
     }

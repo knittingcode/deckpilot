@@ -1370,3 +1370,341 @@ async fn test_runs_are_discarded_after_a_restart() {
     assert_eq!(pending(&agent).await, Vec::new());
     agent.shutdown().await;
 }
+
+async fn import_file(
+    agent: &TestAgent,
+    file: serde_json::Value,
+    replace: Option<deckpilot_core::WorkflowId>,
+) -> Result<Response, deckpilot_ipc::ClientError> {
+    agent
+        .request(Request::ImportWorkflowFile { file, replace })
+        .await
+}
+
+/// One workflow as a file: exported without its program or arguments,
+/// imported as a draft (of a new or the same workflow) whose triggers are
+/// paused, never published or started; a newer format is refused with
+/// what to do.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::too_many_lines)] // Export, two imports, refusals, in one store.
+async fn workflow_file_imports_as_a_draft_without_programs() {
+    let dir = TempDir::new("deckpilot-idw-workflow-file");
+    let mut profile = Profile::new("Work");
+    let mut workflow = command_workflow("Tool", "/opt/fixture/tool\n--secret-arg-9", true);
+    workflow.triggers = vec![
+        serde_json::from_value(json!({"type": "event", "source": "calls.meetingEnded"})).unwrap(),
+    ];
+    profile.workflows.push(workflow.clone());
+    let (paths, key_) = support::data_dir(&dir, &profile, &command_settings(true, &[]));
+    let agent = TestAgent::start_unlocked(&paths, &key_, &MockBackend::new(), None).await;
+
+    let Response::WorkflowFile { file } = agent
+        .request(Request::ExportWorkflowFile {
+            workflow: workflow.id,
+            revision: None,
+        })
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    let text = file.to_string();
+    assert!(
+        !text.contains("/opt/fixture") && !text.contains("secret-arg"),
+        "{text}"
+    );
+    assert_eq!(file["kind"], "deckpilot.workflow");
+    assert_eq!(file["format"], 1);
+    assert_eq!(
+        file["requires"]["commandsToSet"],
+        json!([format!("{}/run", workflow.id)])
+    );
+
+    // As a new workflow: new ids, a draft only, nothing in the profile,
+    // nothing starts it.
+    let Response::WorkflowImported { import: imported } =
+        import_file(&agent, file.clone(), None).await.unwrap()
+    else {
+        panic!()
+    };
+    let new_id = imported.workflow;
+    assert_ne!(new_id, workflow.id, "a new id");
+    assert_eq!((imported.revision, imported.existing), (0, false));
+    assert_eq!(imported.commands_to_set, [format!("{new_id}/run")]);
+    let listed = revisions(&agent, new_id).await;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].state, RevisionState::Draft);
+    let stored = agent.store().load_profile(profile.id).unwrap().unwrap();
+    assert!(stored.workflow(new_id).is_none(), "not published");
+    agent.handle.host_event("calls.meetingEnded", "meeting-9");
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(agent.runs(new_id).await.len(), 0);
+    let draft = agent
+        .store()
+        .workflow_revision(profile.id, new_id, 0)
+        .unwrap()
+        .unwrap();
+    assert!(draft.definition.triggers_paused);
+    // Published by the user, it joins the profile with its triggers paused
+    // and its command still to set.
+    agent
+        .request(Request::PublishWorkflowDraft {
+            workflow: new_id,
+            note: None,
+        })
+        .await
+        .unwrap();
+    let stored = agent.store().load_profile(profile.id).unwrap().unwrap();
+    let published = stored.workflow(new_id).unwrap();
+    assert!(published.triggers_paused);
+    assert!(
+        !serde_json::to_string(published)
+            .unwrap()
+            .contains("/opt/fixture")
+    );
+
+    // Into an existing workflow, asked for: its draft; the published head
+    // does not change.
+    let Response::WorkflowImported { import: imported } =
+        import_file(&agent, file.clone(), Some(workflow.id))
+            .await
+            .unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!((imported.workflow, imported.existing), (workflow.id, true));
+    assert_eq!(
+        agent
+            .store()
+            .head_revision(profile.id, workflow.id)
+            .unwrap(),
+        Some(1)
+    );
+
+    // A newer format, or not a workflow file: refused with what to do.
+    let mut newer = file.clone();
+    newer["format"] = json!(2);
+    let refused = import_file(&agent, newer, None).await.unwrap_err();
+    let shown = format!("{refused:?}");
+    assert!(
+        shown.contains("workflowFileFormat") && shown.contains("update DeckPilot"),
+        "{shown}"
+    );
+    let refused = import_file(
+        &agent,
+        json!({"kind": "deckpilot.layout", "format": 1}),
+        None,
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        format!("{refused:?}").contains("workflowFileInvalid"),
+        "{refused:?}"
+    );
+
+    // Only the configuration app.
+    let mut other = AgentClient::connect(&paths, ClientKind::Other)
+        .await
+        .unwrap();
+    let refused = other
+        .request(Request::ImportWorkflowFile {
+            file,
+            replace: None,
+        })
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{refused:?}").contains("Unauthorized"),
+        "{refused:?}"
+    );
+    agent.shutdown().await;
+}
+
+/// Scenario D with a real crash (L7): the agent process is killed (no
+/// shutdown) while the command runs; the next agent finds the checkpoint,
+/// asks about the interrupted command and never runs it again by itself.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn in_flight_command_survives_a_killed_agent() {
+    use deckpilot_storage::waiting_runs::RunPhase;
+    let dir = TempDir::new("deckpilot-idw-killed");
+    let (tool, log) = fixture(&dir);
+    let mut profile = Profile::new("Work");
+    let workflow = command_workflow("Slow", &format!("{}\nslow\n3", tool.display()), true);
+    profile.workflows.push(workflow.clone());
+    let (paths, key_) = support::data_dir(&dir, &profile, &command_settings(true, &[&tool]));
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_deckpilot-agent"))
+        .args(["--headless", "--no-usb", "--disable-plugins"])
+        .env("DECKPILOT_DATA_DIR", &paths.data_dir)
+        .env_remove("DECKPILOT_TEST_AGENT_ARGS")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("the agent starts");
+    let deadline = tokio::time::Instant::now() + support::TIMEOUT;
+    let mut client = loop {
+        match AgentClient::connect(&paths, ClientKind::Desktop).await {
+            Ok(client) => break client,
+            Err(_) if tokio::time::Instant::now() < deadline => {
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+            Err(error) => panic!("{error}"),
+        }
+    };
+    client
+        .request(Request::Unlock {
+            key: deckpilot_ipc::KeyMaterial::new(key_.to_hex()),
+        })
+        .await
+        .unwrap();
+    let Response::ExecutionStarted { execution } = client
+        .request(Request::StartWorkflow {
+            workflow: workflow.id,
+        })
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    let store = support::open_store(&paths, &key_);
+    loop {
+        if store
+            .waiting_run(execution.id)
+            .unwrap()
+            .is_some_and(|row| row.phase == RunPhase::Running && !row.snapshot.in_flight.is_empty())
+            && !calls(&log).is_empty()
+        {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "no checkpoint");
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    drop(store);
+    // Killed: no shutdown, nothing cleaned up.
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let ran = calls(&log).len();
+
+    let agent = TestAgent::start_unlocked(&paths, &key_, &MockBackend::new(), None).await;
+    let waiting = paused(&agent, execution.id).await;
+    assert!(
+        matches!(
+            waiting.interactions[0].kind,
+            InteractionKind::Interrupted { .. }
+        ),
+        "{waiting:#?}"
+    );
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(calls(&log).len(), ran, "not run again by itself");
+    answer(&agent, execution.id, "run", Answer::MarkDone).await;
+    let waiting = paused(&agent, execution.id).await;
+    assert_eq!(waiting.interactions[0].node.as_str(), "ok");
+    assert_eq!(calls(&log).len(), ran);
+    agent.shutdown().await;
+}
+
+/// L5: a Wait for Event with `match` continues only on an occurrence whose
+/// fields match.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn wait_for_event_continues_only_on_a_matching_event() {
+    let dir = TempDir::new("deckpilot-idw-event-match");
+    let mut profile = Profile::new("Work");
+    let workflow = v2(
+        "Wait for the review",
+        graph(
+            &json!([
+                {"id": "start", "type": "trigger"},
+                {"id": "meeting", "type": "waitEvent", "source": "calls.meetingEnded",
+                 "match": {"title": "Review"}},
+                {"id": "done", "type": "stop"},
+            ]),
+            &json!([{"from": "start", "to": "meeting"}, {"from": "meeting", "to": "done"}]),
+        ),
+    );
+    profile.workflows.push(workflow.clone());
+    let (paths, key_) = support::data_dir(&dir, &profile, &[]);
+    let agent = TestAgent::start_unlocked(&paths, &key_, &MockBackend::new(), None).await;
+    let run = agent.start_workflow(workflow.id).await.unwrap().id;
+    paused(&agent, run).await;
+    let field =
+        |title: &str| std::collections::BTreeMap::from([("title".to_owned(), title.to_owned())]);
+    agent.handle.host_event("calls.meetingEnded", "m-1");
+    agent
+        .handle
+        .host_event_with("calls.meetingEnded", "m-2", field("Planning"));
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(
+        agent.execution(run).await.summary.state,
+        ExecutionState::Waiting,
+        "no match: it waits on"
+    );
+    agent
+        .handle
+        .host_event_with("calls.meetingEnded", "m-3", field("Review"));
+    assert_eq!(
+        agent.wait_finished(run).await.summary.state,
+        ExecutionState::Succeeded
+    );
+    agent.shutdown().await;
+}
+
+/// Enabled belongs to the workflow (L3 review M2): publishing a draft or
+/// restoring a revision never enables a disabled workflow.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_disabled_workflow_stays_disabled_across_publish_and_restore() {
+    let dir = TempDir::new("deckpilot-idw-enabled");
+    let mut profile = Profile::new("Work");
+    let workflow = planning_workflow(&[("scrum", "Scrum")]);
+    profile.workflows.push(workflow.clone());
+    let (paths, key_) = support::data_dir(&dir, &profile, &[]);
+    let agent = TestAgent::start_unlocked(&paths, &key_, &MockBackend::new(), None).await;
+    agent
+        .request(Request::SetWorkflowEnabled {
+            workflow: workflow.id,
+            enabled: false,
+        })
+        .await
+        .unwrap();
+    let mut draft = workflow.clone();
+    draft.graph = planning_workflow(&[("scrum", "Scrum"), ("hr", "HR")]).graph;
+    agent
+        .request(Request::SaveWorkflowDraft {
+            workflow: Box::new(draft),
+            note: None,
+        })
+        .await
+        .unwrap();
+    agent
+        .request(Request::PublishWorkflowDraft {
+            workflow: workflow.id,
+            note: None,
+        })
+        .await
+        .unwrap();
+    let enabled = || {
+        agent
+            .store()
+            .load_profile(profile.id)
+            .unwrap()
+            .unwrap()
+            .workflow(workflow.id)
+            .unwrap()
+            .enabled
+    };
+    assert!(!enabled());
+    agent
+        .request(Request::RestoreWorkflowRevision {
+            workflow: workflow.id,
+            revision: 1,
+        })
+        .await
+        .unwrap();
+    assert!(!enabled());
+    let refused = agent.start_workflow(workflow.id).await.unwrap_err();
+    assert!(
+        format!("{refused:?}").contains("workflowDisabled"),
+        "{refused:?}"
+    );
+    agent.shutdown().await;
+}

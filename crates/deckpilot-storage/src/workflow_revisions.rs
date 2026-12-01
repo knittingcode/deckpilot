@@ -136,6 +136,40 @@ pub(crate) fn record_profile(
     for workflow in &profile.workflows {
         record(connection, profile.id, workflow, note)?;
     }
+    forget_deleted(connection, profile)
+}
+
+/// Drops the published revisions of workflows the profile no longer has,
+/// unless a stored run uses them or the workflow has a draft (an imported
+/// workflow not published yet).
+fn forget_deleted(connection: &Connection, profile: &Profile) -> Result<()> {
+    let stored: Vec<String> = connection
+        .prepare(
+            "SELECT DISTINCT workflow_id FROM workflow_revisions
+             WHERE profile_id = ?1 AND state = 'published'",
+        )?
+        .query_map([profile.id.to_string()], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for workflow in stored {
+        if profile
+            .workflows
+            .iter()
+            .any(|w| w.id.to_string() == workflow)
+        {
+            continue;
+        }
+        connection.execute(
+            "DELETE FROM workflow_revisions
+             WHERE profile_id = ?1 AND workflow_id = ?2 AND state = 'published'
+               AND NOT EXISTS (SELECT 1 FROM workflow_revisions d
+                               WHERE d.profile_id = ?1 AND d.workflow_id = ?2
+                                 AND d.state = 'draft')
+               AND revision NOT IN (
+                   SELECT revision FROM workflow_waiting_runs
+                   WHERE profile_id = ?1 AND workflow_id = ?2 AND revision IS NOT NULL)",
+            params![profile.id.to_string(), workflow],
+        )?;
+    }
     Ok(())
 }
 
@@ -344,7 +378,8 @@ impl SqliteStore {
 
     /// Publishes `definition` as the next revision of its workflow in
     /// `profile`: the profile's workflow becomes it (keeping whether it is
-    /// enabled), and a draft is dropped when `drop_draft`. Returns the new
+    /// enabled; a workflow it does not have yet is added), and a draft is
+    /// dropped when `drop_draft`. Returns the new
     /// head's number. Used to publish a draft and to restore an older
     /// revision (a copy, never a rewrite).
     pub fn publish_workflow_revision(
@@ -357,13 +392,19 @@ impl SqliteStore {
         let tx = self.write_transaction()?;
         let mut document = crate::sqlite::load_profile_in(&tx, profile)?
             .ok_or(crate::StorageError::UnknownProfile)?;
-        let Some(slot) = document
+        // A draft of a workflow the profile does not have yet (an import)
+        // adds it.
+        let index = if let Some(index) = document
             .workflows
-            .iter_mut()
-            .find(|w| w.id == definition.id)
-        else {
-            return Err(crate::StorageError::UnknownProfile);
+            .iter()
+            .position(|w| w.id == definition.id)
+        {
+            index
+        } else {
+            document.workflows.push(definition.clone());
+            document.workflows.len() - 1
         };
+        let slot = &mut document.workflows[index];
         let enabled = slot.enabled;
         *slot = definition.clone();
         slot.enabled = enabled;
@@ -496,6 +537,69 @@ mod tests {
             !store
                 .discard_workflow_draft(profile.id, workflow.id)
                 .unwrap()
+        );
+    }
+
+    #[test]
+    fn revisions_of_a_deleted_workflow_are_dropped_and_a_new_draft_publishes() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let (mut profile, workflow) = profile();
+        store.save_profile(&profile).unwrap();
+        profile.workflows.clear();
+        store.save_profile(&profile).unwrap();
+        assert_eq!(
+            store.workflow_revisions(profile.id, workflow.id).unwrap(),
+            Vec::new()
+        );
+        // A draft of a workflow the profile does not have (an import):
+        // kept, and publishing it adds the workflow, enabled as it was.
+        let mut imported = Workflow::new("Imported");
+        imported.enabled = false;
+        store
+            .save_workflow_draft(profile.id, &imported, None)
+            .unwrap();
+        store.save_profile(&profile).unwrap();
+        assert_eq!(
+            store
+                .workflow_revisions(profile.id, imported.id)
+                .unwrap()
+                .len(),
+            1
+        );
+        let head = store
+            .publish_workflow_revision(profile.id, &imported, None, true)
+            .unwrap();
+        assert_eq!(head, 1);
+        let loaded = store.load_profile(profile.id).unwrap().unwrap();
+        assert!(!loaded.workflow(imported.id).unwrap().enabled);
+    }
+
+    /// Publishing or restoring never changes whether a workflow is
+    /// enabled: that belongs to the workflow, not to a revision.
+    #[test]
+    fn publishing_keeps_a_disabled_workflow_disabled() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let (mut profile, workflow) = profile();
+        profile.workflows[0].enabled = false;
+        store.save_profile(&profile).unwrap();
+        let mut draft = workflow.clone();
+        draft.description = "v2".into();
+        assert!(draft.enabled);
+        store
+            .publish_workflow_revision(profile.id, &draft, None, false)
+            .unwrap();
+        let first = store
+            .workflow_revision(profile.id, workflow.id, 1)
+            .unwrap()
+            .unwrap();
+        store
+            .publish_workflow_revision(profile.id, &first.definition, None, false)
+            .unwrap();
+        let loaded = store.load_profile(profile.id).unwrap().unwrap();
+        assert!(!loaded.workflows[0].enabled);
+        assert_eq!(
+            store.head_revision(profile.id, workflow.id).unwrap(),
+            Some(3)
         );
     }
 

@@ -16,11 +16,12 @@
 //!   executable, the folder and the outcome (origin `workflowCommand`) —
 //!   never arguments or output.
 //! - [`Journal`] stores the run's snapshot before a node that acts starts
+//!   (fail-closed: unstored, the node does not start and the run asks)
 //!   and after it ended (the waiting-run row, phase `running`), so a run
 //!   that stopped mid-way continues from there after a restart and the
 //!   node that was running asks the user instead of running again.
 
-use std::path::PathBuf;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -35,7 +36,7 @@ use tracing::{info, warn};
 
 use super::Command;
 use crate::terminal::policy::{Verdict, judge};
-use crate::terminal::{CommandAudit, Terminals};
+use crate::terminal::{CommandAudit, CommandEvent, Terminals};
 
 /// How long a run waits for its checkpoint to be stored.
 const CHECKPOINT_WAIT: Duration = Duration::from_secs(5);
@@ -48,6 +49,7 @@ pub(crate) mod code {
     pub const NOT_FOUND: &str = "command-not-found";
     pub const CANCELLED: &str = "cancelled";
     pub const START_FAILED: &str = "command-start-failed";
+    pub const INVALID_FOLDER: &str = "command-invalid-folder";
 }
 
 /// The agent's [`CommandRunner`].
@@ -59,31 +61,83 @@ pub(crate) struct WorkflowCommands {
     pub(crate) commands: UnboundedSender<Command>,
 }
 
+/// Which run and node a request is, for the audit log and consent.
+struct Run {
+    workflow: String,
+    execution: Option<String>,
+    node: String,
+}
+
+impl Run {
+    fn of(request: &CommandRequest) -> Self {
+        Self {
+            workflow: request.workflow.to_string(),
+            execution: request.execution.map(|e| e.to_string()),
+            node: request.node.to_string(),
+        }
+    }
+
+    fn key(&self) -> Option<(String, String)> {
+        Some((self.execution.clone()?, self.node.clone()))
+    }
+
+    fn audit<'a>(
+        &'a self,
+        event: CommandEvent,
+        executable: &'a str,
+        cwd: Option<&'a str>,
+    ) -> CommandAudit<'a> {
+        CommandAudit {
+            event,
+            workflow: &self.workflow,
+            execution: self.execution.as_deref(),
+            node: &self.node,
+            executable,
+            cwd,
+            reason: None,
+            code: None,
+        }
+    }
+}
+
 impl WorkflowCommands {
     fn refused(
         &self,
+        run: &Run,
         executable: &str,
         cwd: Option<&str>,
         code: &str,
         message: &str,
     ) -> CommandOutcome {
-        self.terminals.audit_command(CommandAudit::Refused {
-            executable,
-            cwd,
-            reason: code,
+        self.terminals.audit_command(&CommandAudit {
+            reason: Some(code),
+            ..run.audit(CommandEvent::Refused, executable, cwd)
         });
         CommandOutcome::Refused {
             code: code.to_owned(),
             message: message.to_owned(),
         }
     }
+
+    /// Asks the user about `file`, remembering exactly what was shown.
+    fn ask(&self, run: &Run, file: &Path, request: &CommandRequest) -> CommandOutcome {
+        if let Some(key) = run.key() {
+            self.terminals.show_for_consent(key, file.to_path_buf());
+        }
+        CommandOutcome::NeedsConsent {
+            executable: file.to_string_lossy().into_owned(),
+            working_directory: request.working_directory.clone(),
+        }
+    }
 }
 
 impl CommandRunner for WorkflowCommands {
     fn run(&self, request: &CommandRequest, cancel: &CancellationToken) -> CommandOutcome {
+        let run = Run::of(request);
         let cwd = request.working_directory.as_deref();
         if !self.allow_commands {
             return self.refused(
+                &run,
                 &request.program,
                 cwd,
                 code::COMMANDS_OFF,
@@ -91,13 +145,26 @@ impl CommandRunner for WorkflowCommands {
                  commands)",
             );
         }
+        // The folder: an existing absolute folder (as for terminal
+        // sessions), or the home folder.
+        let folder = match crate::terminal::working_folder(cwd) {
+            Ok(folder) if !cwd.is_some_and(|c| c.contains(['\n', '\r'])) => folder,
+            _ => {
+                return self.refused(
+                    &run,
+                    &request.program,
+                    cwd,
+                    code::INVALID_FOLDER,
+                    "the folder to run the command in must be an existing absolute folder",
+                );
+            }
+        };
         let verdict = match judge(&request.program, &self.terminals.allowed()) {
             Ok(verdict) => verdict,
             Err(error) => {
-                self.terminals.audit_command(CommandAudit::Refused {
-                    executable: &request.program,
-                    cwd,
-                    reason: code::NOT_FOUND,
+                self.terminals.audit_command(&CommandAudit {
+                    reason: Some(code::NOT_FOUND),
+                    ..run.audit(CommandEvent::Refused, &request.program, cwd)
                 });
                 return CommandOutcome::Failed {
                     code: code::NOT_FOUND.into(),
@@ -107,7 +174,7 @@ impl CommandRunner for WorkflowCommands {
         };
         let path = match verdict {
             Verdict::Denied(file, why) => {
-                return self.refused(&file.to_string_lossy(), cwd, code::DENIED_CLASS, why);
+                return self.refused(&run, &file.to_string_lossy(), cwd, code::DENIED_CLASS, why);
             }
             Verdict::Allowed(path) => path,
             Verdict::NotAllowed(file) => {
@@ -118,6 +185,7 @@ impl CommandRunner for WorkflowCommands {
                     )
                 {
                     return self.refused(
+                        &run,
                         &file.to_string_lossy(),
                         cwd,
                         code::SHELL_INTERPOLATION,
@@ -125,11 +193,14 @@ impl CommandRunner for WorkflowCommands {
                          from variables or earlier steps",
                     );
                 }
-                if !request.consented {
-                    return CommandOutcome::NeedsConsent {
-                        executable: file.to_string_lossy().into_owned(),
-                        working_directory: request.working_directory.clone(),
-                    };
+                // Consent counts for exactly the file the question showed,
+                // unchanged since: anything else asks again.
+                let consented = request.consented
+                    && run
+                        .key()
+                        .is_some_and(|key| self.terminals.take_consent(&key, &file));
+                if !consented {
+                    return self.ask(&run, &file, request);
                 }
                 if self.terminals.allow(file.clone()) {
                     info!(executable = %file.display(), "the user allowed a program for workflows");
@@ -142,6 +213,7 @@ impl CommandRunner for WorkflowCommands {
             && deckpilot_modules::system::support::runs_what_it_is_given(&request.program, &path)
         {
             return self.refused(
+                &run,
                 &path.to_string_lossy(),
                 cwd,
                 code::SHELL_INTERPOLATION,
@@ -149,58 +221,31 @@ impl CommandRunner for WorkflowCommands {
                  variables or earlier steps",
             );
         }
-        run_program(&self.terminals, &path, request, cancel)
+        run_program(&self.terminals, &run, &path, &folder, request, cancel)
     }
-}
-
-fn home() -> Option<PathBuf> {
-    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
 }
 
 /// Runs the program: no shell, minimal environment, bounded output and
 /// time, stopped when the run is cancelled.
 fn run_program(
     terminals: &Terminals,
-    path: &std::path::Path,
+    run: &Run,
+    path: &Path,
+    folder: &Path,
     request: &CommandRequest,
     cancel: &CancellationToken,
 ) -> CommandOutcome {
     let executable = path.to_string_lossy().into_owned();
     let cwd = request.working_directory.as_deref();
     let mut command = std::process::Command::new(path);
-    command.args(&request.args);
+    command.args(&request.args).current_dir(folder);
     minimal_environment(&mut command, &[]);
-    match request
-        .working_directory
-        .as_ref()
-        .map(PathBuf::from)
-        .or_else(home)
-    {
-        Some(folder) if folder.is_dir() => {
-            command.current_dir(folder);
-        }
-        Some(_) if request.working_directory.is_some() => {
-            terminals.audit_command(CommandAudit::Refused {
-                executable: &executable,
-                cwd,
-                reason: code::START_FAILED,
-            });
-            return CommandOutcome::Failed {
-                code: code::START_FAILED.into(),
-                message: "the folder to run the command in does not exist".into(),
-            };
-        }
-        _ => {}
-    }
     let seconds = request
         .timeout_seconds
         .clamp(1, deckpilot_core::graph::command::MAX_COMMAND_SECONDS);
     let started = Instant::now();
     let token = cancel.child_with_deadline(started + Duration::from_secs(u64::from(seconds)));
-    terminals.audit_command(CommandAudit::Started {
-        executable: &executable,
-        cwd,
-    });
+    terminals.audit_command(&run.audit(CommandEvent::Started, &executable, cwd));
     let limits = ProcessLimits {
         max_output: request.max_output_bytes.max(1),
         ..ProcessLimits::default()
@@ -209,10 +254,9 @@ fn run_program(
     let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     match outcome {
         Ok(output) => {
-            terminals.audit_command(CommandAudit::Exited {
-                executable: &executable,
-                cwd,
+            terminals.audit_command(&CommandAudit {
                 code: output.code,
+                ..run.audit(CommandEvent::Exited, &executable, cwd)
             });
             CommandOutcome::Finished {
                 exit_code: output.code.unwrap_or(-1),
@@ -224,11 +268,7 @@ fn run_program(
             }
         }
         Err(ProcessError::TimedOut) => {
-            terminals.audit_command(CommandAudit::Exited {
-                executable: &executable,
-                cwd,
-                code: None,
-            });
+            terminals.audit_command(&run.audit(CommandEvent::TimedOut, &executable, cwd));
             CommandOutcome::Finished {
                 exit_code: -1,
                 stdout: String::new(),
@@ -238,18 +278,20 @@ fn run_program(
                 duration_ms,
             }
         }
-        Err(error) => {
-            terminals.audit_command(CommandAudit::Exited {
-                executable: &executable,
-                cwd,
-                code: None,
-            });
-            let code = match error {
-                ProcessError::Cancelled => code::CANCELLED,
-                _ => code::START_FAILED,
-            };
+        Err(ProcessError::Cancelled) => {
+            terminals.audit_command(&run.audit(CommandEvent::Cancelled, &executable, cwd));
             CommandOutcome::Failed {
-                code: code.into(),
+                code: code::CANCELLED.into(),
+                message: ProcessError::Cancelled.to_string(),
+            }
+        }
+        Err(error) => {
+            terminals.audit_command(&CommandAudit {
+                reason: Some(code::START_FAILED),
+                ..run.audit(CommandEvent::Refused, &executable, cwd)
+            });
+            CommandOutcome::Failed {
+                code: code::START_FAILED.into(),
                 message: error.to_string(),
             }
         }
@@ -264,9 +306,12 @@ pub(crate) struct Journal {
 }
 
 impl EffectJournal for Journal {
-    fn checkpoint(&self, execution: Option<ExecutionId>, snapshot: &RunSnapshot) {
+    /// Stored, or `false`: not confirmed in time, the agent gone, or the
+    /// store failed (fail-closed; the core does not start the node).
+    fn checkpoint(&self, execution: Option<ExecutionId>, snapshot: &RunSnapshot) -> bool {
+        // A run without an id is never kept or continued: nothing to store.
         let Some(execution) = execution else {
-            return;
+            return true;
         };
         let (stored, wait) = std::sync::mpsc::channel();
         if self
@@ -278,10 +323,13 @@ impl EffectJournal for Journal {
             })
             .is_err()
         {
-            return;
+            return false;
         }
-        if wait.recv_timeout(CHECKPOINT_WAIT).is_err() {
+        if let Ok(stored) = wait.recv_timeout(CHECKPOINT_WAIT) {
+            stored
+        } else {
             warn!(%execution, "the run's checkpoint was not confirmed in time");
+            false
         }
     }
 }
@@ -291,6 +339,7 @@ mod tests {
     use super::*;
     use deckpilot_core::graph::command::CommandRequest;
     use deckpilot_core::{ExecutionId, WorkflowId};
+    use std::path::PathBuf;
 
     fn runner(allow_commands: bool, allowed: Vec<PathBuf>) -> WorkflowCommands {
         let terminals = Arc::new(Terminals::new(tokio::sync::broadcast::channel(4).0, None));
@@ -302,10 +351,15 @@ mod tests {
         }
     }
 
-    fn request(program: &str, interpolated: bool, consented: bool) -> CommandRequest {
+    fn request(
+        execution: ExecutionId,
+        program: &str,
+        interpolated: bool,
+        consented: bool,
+    ) -> CommandRequest {
         CommandRequest {
             workflow: WorkflowId::new(),
-            execution: Some(ExecutionId::new()),
+            execution: Some(execution),
             node: deckpilot_core::graph::NodeId::new("run").unwrap(),
             program: program.into(),
             args: vec!["-c".into(), "echo injected".into()],
@@ -325,13 +379,27 @@ mod tests {
         }
     }
 
+    fn run(runner: &WorkflowCommands, request: &CommandRequest) -> CommandOutcome {
+        runner.run(request, &CancellationToken::new())
+    }
+
     #[test]
     fn nothing_runs_while_commands_are_off() {
-        let outcome = runner(false, Vec::new()).run(
-            &request("/nonexistent/tool", false, true),
-            &CancellationToken::new(),
+        let outcome = run(
+            &runner(false, Vec::new()),
+            &request(ExecutionId::new(), "/nonexistent/tool", false, true),
         );
         assert_eq!(code(&outcome), code::COMMANDS_OFF);
+    }
+
+    #[test]
+    fn the_folder_is_an_existing_absolute_one() {
+        let mut relative = request(ExecutionId::new(), "/nonexistent/tool", false, false);
+        relative.working_directory = Some("../somewhere".into());
+        assert_eq!(
+            code(&run(&runner(true, Vec::new()), &relative)),
+            code::INVALID_FOLDER
+        );
     }
 
     /// A shell named by a variable (the graph cannot tell) never takes an
@@ -340,26 +408,78 @@ mod tests {
     #[test]
     fn a_shell_from_a_variable_never_takes_interpolated_arguments() {
         let sh = std::fs::canonicalize("/bin/sh").unwrap();
+        let execution = ExecutionId::new();
         let allowed = runner(true, vec![sh.clone()]);
-        let outcome = allowed.run(&request("/bin/sh", true, false), &CancellationToken::new());
+        let outcome = run(&allowed, &request(execution, "/bin/sh", true, false));
         assert_eq!(code(&outcome), code::SHELL_INTERPOLATION);
         let consented = runner(true, Vec::new());
-        let outcome = consented.run(&request("/bin/sh", true, true), &CancellationToken::new());
+        let outcome = run(&consented, &request(execution, "/bin/sh", true, true));
         assert_eq!(code(&outcome), code::SHELL_INTERPOLATION);
-        assert!(consented.terminals.allowed().is_empty(), "never allowed");
+        assert_eq!(
+            consented.terminals.allowed(),
+            Vec::<PathBuf>::new(),
+            "never allowed"
+        );
         // Typed by the user, it asks for consent like any program.
-        let outcome = consented.run(&request("/bin/sh", false, false), &CancellationToken::new());
+        let outcome = run(&consented, &request(execution, "/bin/sh", false, false));
         assert_eq!(code(&outcome), "consent");
     }
 
     #[cfg(unix)]
     #[test]
     fn a_denied_class_never_asks() {
-        let outcome =
-            runner(true, Vec::new()).run(&request("su", false, false), &CancellationToken::new());
+        let outcome = run(
+            &runner(true, Vec::new()),
+            &request(ExecutionId::new(), "su", false, false),
+        );
         assert!(
             matches!(code(&outcome), code::DENIED_CLASS | code::NOT_FOUND),
             "{outcome:?}"
         );
+    }
+
+    /// M1: the consent counts for the file the question showed. A link
+    /// repointed between the question and the answer asks again about
+    /// the new file, which is not allowed meanwhile.
+    #[cfg(unix)]
+    #[test]
+    fn consent_is_bound_to_the_file_shown() {
+        let dir = std::env::temp_dir().join(format!("deckpilot-consent-{}", ExecutionId::new()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let link = dir.join("tool");
+        let echo = std::fs::canonicalize("/bin/echo").unwrap();
+        let cat = std::fs::canonicalize("/bin/cat").unwrap();
+        std::os::unix::fs::symlink(&echo, &link).unwrap();
+        let program = link.to_string_lossy().into_owned();
+        let runner = runner(true, Vec::new());
+        let execution = ExecutionId::new();
+        let key = (execution.to_string(), "run".to_owned());
+        let CommandOutcome::NeedsConsent { executable, .. } =
+            run(&runner, &request(execution, &program, false, false))
+        else {
+            panic!("asks first")
+        };
+        assert_eq!(PathBuf::from(&executable), echo);
+        runner
+            .terminals
+            .answer_consent(key.clone(), PathBuf::from(&executable), true);
+        // Repointed before the run continues.
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(&cat, &link).unwrap();
+        let CommandOutcome::NeedsConsent { executable, .. } =
+            run(&runner, &request(execution, &program, false, true))
+        else {
+            panic!("asks again")
+        };
+        assert_eq!(PathBuf::from(&executable), cat);
+        assert_eq!(runner.terminals.allowed(), Vec::<PathBuf>::new());
+        // Allowing that file allows exactly it.
+        runner
+            .terminals
+            .answer_consent(key, PathBuf::from(&executable), true);
+        let outcome = run(&runner, &request(execution, &program, false, true));
+        assert_eq!(code(&outcome), "finished");
+        assert_eq!(runner.terminals.allowed(), [cat]);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

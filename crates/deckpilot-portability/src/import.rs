@@ -1286,7 +1286,21 @@ pub fn plan(
     // Close Application actions close nothing until confirmed (an imported
     // one could name an application bound here): unbound by id in every
     // copy, the profiles' and the layout library's, before anything else.
-    let (payload, unbound) = unbind_unconfirmed_closes(payload, &options.confirmed_close_actions)?;
+    let (mut payload, unbound) =
+        unbind_unconfirmed_closes(payload, &options.confirmed_close_actions)?;
+    // Decision 9 for exports with decision workflows (payload 8): the
+    // imported workflows never start by a trigger until the user resumes
+    // them, and no Run Command program or argument comes in.
+    if payload.version >= crate::payload::PAYLOAD_VERSION {
+        for profile in &mut payload.profiles {
+            for workflow in &mut profile.workflows {
+                crate::workflow_file::strip_commands(workflow);
+                if !workflow.triggers.is_empty() {
+                    workflow.triggers_paused = true;
+                }
+            }
+        }
+    }
     let payload = &payload;
     // Reported for what this import writes: the selected profiles and the
     // layout library.

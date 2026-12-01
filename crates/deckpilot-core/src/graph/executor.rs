@@ -644,14 +644,32 @@ impl Executor<'_> {
                                 started_at_ms: unix_ms(),
                             },
                         );
-                        self.checkpoint(state, &acting);
+                        if !self.checkpoint(state, &acting) {
+                            // Fail-closed (decision 11): without its marker
+                            // on disk the node does not start; the user
+                            // retries or cancels.
+                            acting.remove(id);
+                            let outcome = paused(
+                                id,
+                                ms(state.start),
+                                InteractionKind::Failure {
+                                    code: super::command::CHECKPOINT_FAILED.to_owned(),
+                                    message: "the run's progress could not be stored before this \
+                                              step; it did not run"
+                                        .to_owned(),
+                                },
+                            );
+                            self.record(outcome, Some(carried), Some(variables), state);
+                            progressed = true;
+                            continue;
+                        }
                     }
                     if running.is_empty() && ready.len() == 1 {
                         // Nothing can run alongside it: no thread needed.
                         let outcome = self.node(id, &input, &outputs, state.start, go);
                         self.record(outcome, Some(carried), Some(variables), state);
                         if acting.remove(id).is_some() {
-                            self.checkpoint(state, &acting);
+                            let _ = self.checkpoint(state, &acting);
                         }
                         progressed = true;
                     } else if running.len() < self.limits.max_parallel.max(1) {
@@ -704,7 +722,7 @@ impl Executor<'_> {
                     received.map_or((None, None), |(c, v)| (Some(c), Some(v)));
                 self.record(outcome, carried, variables, state);
                 if acting.remove(&node).is_some() {
-                    self.checkpoint(state, &acting);
+                    let _ = self.checkpoint(state, &acting);
                 }
             }
         });
@@ -2462,13 +2480,13 @@ impl Executor<'_> {
         &self,
         state: &RunState,
         in_flight: &BTreeMap<NodeId, super::interactive::InFlight>,
-    ) {
+    ) -> bool {
         let Some(journal) = self.services.effects else {
-            return;
+            return true;
         };
         let mut snapshot = self.snapshot_of(state);
         snapshot.in_flight = in_flight.values().cloned().collect();
-        journal.checkpoint(self.services.execution, &snapshot);
+        journal.checkpoint(self.services.execution, &snapshot)
     }
 
     /// A snapshot of the run as it is now (paused or not).
@@ -3038,20 +3056,19 @@ impl Executor<'_> {
                 report.error = Some(StepError::new(code, message, false));
                 self.route_failure(report, on_error, id)
             }
+            // Also after a consent: the program found now is not the file
+            // the user allowed (it changed meanwhile), so they are asked
+            // about this one.
             CommandOutcome::NeedsConsent {
                 executable,
                 working_directory,
-            } if !go.consented => paused(
+            } => paused(
                 id,
                 started_ms,
                 InteractionKind::Consent {
                     executable,
                     working_directory,
                 },
-            ),
-            CommandOutcome::NeedsConsent { .. } => fail(
-                "command-not-allowed",
-                "the program is still not allowed".into(),
             ),
             CommandOutcome::Refused { code, message }
             | CommandOutcome::Failed { code, message } => fail(&code, message),

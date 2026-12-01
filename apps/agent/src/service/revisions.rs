@@ -26,9 +26,11 @@ use std::collections::BTreeMap;
 use deckpilot_core::graph::{Answer, Interaction, InteractionKind, NodeId, RunSnapshot};
 use deckpilot_core::{ExecutionId, ExecutionTrigger, Workflow, WorkflowId};
 use deckpilot_ipc::workflows::{
-    RevisionState, TestSource, TranscriptEntry, WorkflowRevisionInfo, reason,
+    MAX_WORKFLOW_FILE_BYTES, RevisionState, TestSource, TranscriptEntry, WorkflowFileImport,
+    WorkflowRevisionInfo, reason,
 };
 use deckpilot_ipc::{ErrorCode, IpcError, Request, Response, SecurityState};
+use deckpilot_portability::{PortabilityError, workflow_file};
 use deckpilot_storage::ConfigStore;
 use deckpilot_storage::waiting_runs::{RunPhase, WaitingMeta, WaitingRun};
 use deckpilot_storage::workflow_revisions::{DRAFT, StoredRevision};
@@ -52,6 +54,7 @@ fn revision_not_found() -> IpcError {
 
 impl Agent {
     /// The requests of protocol 26 (desktop clients only, `server.rs`).
+    #[allow(clippy::too_many_lines)] // One arm per request of protocol 26.
     pub(super) fn decision_request(&mut self, request: Request) -> Result<Response, IpcError> {
         if self.security != SecurityState::Unlocked {
             return Err(locked());
@@ -148,11 +151,125 @@ impl Agent {
             Request::GetRunTranscript { execution } => Ok(Response::RunTranscript {
                 entries: self.transcript(execution)?,
             }),
+            Request::ExportWorkflowFile { workflow, revision } => Ok(Response::WorkflowFile {
+                file: self.export_workflow_file(workflow, revision)?,
+            }),
+            Request::ImportWorkflowFile { file, replace } => Ok(Response::WorkflowImported {
+                import: Box::new(self.import_workflow_file(&file, replace)?),
+            }),
             other => Err(IpcError::new(
                 ErrorCode::InvalidRequest,
                 format!("{} is not a decision workflow request", other.name()),
             )),
         }
+    }
+
+    /// `exportWorkflowFile`: the head (or `revision`, 0 the draft) of a
+    /// workflow of the active profile as a workflow file.
+    fn export_workflow_file(
+        &self,
+        workflow: WorkflowId,
+        revision: Option<u32>,
+    ) -> Result<serde_json::Value, IpcError> {
+        let mut profile = self
+            .runtime
+            .profile()
+            .ok_or_else(|| engine_error(&deckpilot_core::EngineError::NoActiveProfile))?
+            .clone();
+        if let Some(revision) = revision {
+            let stored = self
+                .store()?
+                .workflow_revision(profile.id, workflow, revision)
+                .map_err(|e| storage_error(&e))?
+                .ok_or_else(revision_not_found)?;
+            match profile.workflows.iter_mut().find(|w| w.id == workflow) {
+                Some(slot) => *slot = stored.definition,
+                None => profile.workflows.push(stored.definition),
+            }
+        }
+        let file = workflow_file::export_workflow(&profile, workflow, env!("CARGO_PKG_VERSION"))
+            .map_err(|_| engine_error(&deckpilot_core::EngineError::UnknownWorkflow(workflow)))?;
+        let value = serde_json::to_value(&file)
+            .map_err(|e| IpcError::new(ErrorCode::Failed, e.to_string()))?;
+        if value.to_string().len() > MAX_WORKFLOW_FILE_BYTES {
+            return Err(IpcError::new(
+                ErrorCode::InvalidRequest,
+                format!(
+                    "the workflow is larger than {} KiB and cannot be exported as one file",
+                    MAX_WORKFLOW_FILE_BYTES / 1024
+                ),
+            )
+            .with_reason(reason::WORKFLOW_FILE_INVALID));
+        }
+        Ok(value)
+    }
+
+    /// `importWorkflowFile`: keeps the file's workflows as drafts of the
+    /// active profile, triggers paused; never publishes or starts them.
+    fn import_workflow_file(
+        &mut self,
+        file: &serde_json::Value,
+        replace: Option<WorkflowId>,
+    ) -> Result<WorkflowFileImport, IpcError> {
+        let invalid = |message: String| {
+            IpcError::new(ErrorCode::InvalidRequest, message)
+                .with_reason(reason::WORKFLOW_FILE_INVALID)
+        };
+        let bytes = file.to_string();
+        if bytes.len() > MAX_WORKFLOW_FILE_BYTES {
+            return Err(invalid(format!(
+                "the file is larger than {} KiB",
+                MAX_WORKFLOW_FILE_BYTES / 1024
+            )));
+        }
+        let read =
+            workflow_file::read_workflow_file(bytes.as_bytes()).map_err(|error| match error {
+                PortabilityError::UnsupportedVersion(format) => IpcError::new(
+                    ErrorCode::InvalidRequest,
+                    format!(
+                        "this workflow file needs a newer DeckPilot (it uses format {format}, this \
+                     version reads up to {}); update DeckPilot, then import it again",
+                        workflow_file::WORKFLOW_FILE_FORMAT
+                    ),
+                )
+                .with_reason(reason::WORKFLOW_FILE_FORMAT),
+                PortabilityError::NotAnArchive => {
+                    invalid("this is not a DeckPilot workflow file".into())
+                }
+                other => invalid(format!("the workflow file cannot be read: {other}")),
+            })?;
+        let profile = self
+            .runtime
+            .profile()
+            .ok_or_else(|| engine_error(&deckpilot_core::EngineError::NoActiveProfile))?
+            .clone();
+        if let Some(target) = replace
+            && profile.workflow(target).is_none()
+        {
+            return Err(engine_error(&deckpilot_core::EngineError::UnknownWorkflow(
+                target,
+            )));
+        }
+        let import = workflow_file::import_workflow(read, &profile, replace);
+        let store = self.store()?;
+        let mut ids = Vec::new();
+        for draft in &import.drafts {
+            store
+                .save_workflow_draft(profile.id, draft, Some("Imported"))
+                .map_err(|e| storage_error(&e))?;
+            ids.push(draft.id);
+        }
+        let workflow = ids[0];
+        info!(%workflow, drafts = ids.len(), "a workflow file was imported as drafts");
+        Ok(WorkflowFileImport {
+            workflow,
+            revision: DRAFT,
+            existing: replace.is_some(),
+            sub_workflows: ids[1..].to_vec(),
+            missing_actions: import.missing_actions,
+            missing_project_variables: import.missing_project_variables,
+            commands_to_set: import.commands_to_set,
+        })
     }
 
     fn head(&self, workflow: WorkflowId) -> Option<u32> {
@@ -302,10 +419,18 @@ impl Agent {
             .map_err(|e| storage_error(&e))?
             .filter(|r| Some(r.summary.profile) == profile)
             .ok_or_else(|| IpcError::new(ErrorCode::NotFound, "no such workflow run"))?;
-        let definition = self
-            .runtime
-            .profile()
-            .and_then(|p| p.workflow(record.summary.workflow));
+        // Classified with the revision the run ran, when it is kept.
+        let stored = record.summary.revision.and_then(|revision| {
+            store
+                .workflow_revision(record.summary.profile, record.summary.workflow, revision)
+                .ok()
+                .flatten()
+        });
+        let definition = stored.as_ref().map(|r| &r.definition).or_else(|| {
+            self.runtime
+                .profile()
+                .and_then(|p| p.workflow(record.summary.workflow))
+        });
         Ok(record
             .nodes
             .iter()
@@ -327,16 +452,20 @@ impl Agent {
 
     /// Stores the snapshot of a running run ([`super::commands::Journal`]):
     /// its waiting-run row, phase `running`.
-    pub(super) fn store_checkpoint(&mut self, execution: ExecutionId, mut snapshot: RunSnapshot) {
+    pub(super) fn store_checkpoint(
+        &mut self,
+        execution: ExecutionId,
+        mut snapshot: RunSnapshot,
+    ) -> bool {
         let now = self.now_ms();
         let Some(run) = self.executions.get(execution) else {
-            return;
+            return false;
         };
         let Some(definition) = run.profile.workflow(run.record.summary.workflow).cloned() else {
-            return;
+            return false;
         };
         let Some(store) = self.store.as_ref() else {
-            return;
+            return false;
         };
         snapshot.captured.clone_from(&run.captured);
         let existing = store.waiting_run(execution).ok().flatten();
@@ -361,8 +490,12 @@ impl Agent {
             phase: RunPhase::Running,
             event_source: None,
         };
-        if let Err(error) = store.save_waiting_run(&waiting) {
-            warn!(%error, %execution, "cannot store the run's checkpoint");
+        match store.save_waiting_run(&waiting) {
+            Ok(()) => true,
+            Err(error) => {
+                warn!(%error, %execution, "cannot store the run's checkpoint");
+                false
+            }
         }
     }
 
@@ -473,8 +606,13 @@ impl Agent {
     }
 
     /// Continues the paused runs of the active profile that wait for an
-    /// event of `source` (occurrence `id`).
-    pub(super) fn deliver_event(&mut self, source: &str, id: &str) {
+    /// event of `source` (occurrence `id`) whose `match` its fields meet.
+    pub(super) fn deliver_event(
+        &mut self,
+        source: &str,
+        id: &str,
+        fields: &BTreeMap<String, String>,
+    ) {
         if self.security != SecurityState::Unlocked {
             return;
         }
@@ -494,15 +632,20 @@ impl Agent {
                 .waiting
                 .values()
                 .filter(|i| {
+                    // Every field the wait names has that value (`id`: the
+                    // occurrence's id).
                     matches!(&i.kind, InteractionKind::Event { source: wanted, match_fields, .. }
-                        if wanted == source && match_fields.is_empty())
+                    if wanted == source
+                        && match_fields.iter().all(|(key, value)| {
+                            fields.get(key) == Some(value) || (key == "id" && value == id)
+                        }))
                 })
                 .map(|i| {
                     (
                         i.node.clone(),
                         Answer::Event {
                             id: id.to_owned(),
-                            fields: BTreeMap::new(),
+                            fields: fields.clone(),
                         },
                     )
                 })
