@@ -193,6 +193,7 @@ mod tests {
             unsupported: false,
             back: None,
             terminal_sessions: vec![3],
+            terminal_session_id: Some(3),
         }
     }
 

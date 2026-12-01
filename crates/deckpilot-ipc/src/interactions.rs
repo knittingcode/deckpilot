@@ -68,6 +68,10 @@ pub struct PendingRun {
     /// offers to open them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub terminal_sessions: Vec<u64>,
+    /// The session an Interactive Terminal node of the run waits for
+    /// (protocol 26): the app opens it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_session_id: Option<u64>,
 }
 
 /// Where a paused run can go back to, or what prevents it.
@@ -96,6 +100,7 @@ impl PendingRun {
         self.test = false;
         self.back = None;
         self.terminal_sessions.clear();
+        self.terminal_session_id = None;
         if self.trigger == ExecutionTrigger::Test {
             self.trigger = ExecutionTrigger::Other;
         }

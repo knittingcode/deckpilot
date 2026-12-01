@@ -1708,3 +1708,228 @@ async fn a_disabled_workflow_stays_disabled_across_publish_and_restore() {
     );
     agent.shutdown().await;
 }
+
+/// Module settings for Interactive Terminal: sessions allowed and the
+/// allow-list (commands stay off: the session gate is `allowSessions`).
+fn session_settings(allowed: &[&Path]) -> Vec<(ModuleId, ActionParameters)> {
+    let list = allowed
+        .iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join("\n");
+    vec![(
+        ModuleId::new("terminal").unwrap(),
+        ActionParameters::new()
+            .with("allowSessions", ParameterValue::Boolean(true))
+            .with("executableAllowList", ParameterValue::Text(list)),
+    )]
+}
+
+fn terminal_workflow(command: &str) -> Workflow {
+    v2(
+        "In a terminal",
+        graph(
+            &json!([
+                {"id": "start", "type": "trigger"},
+                {"id": "term", "type": "terminal",
+                 "command": {"type": "template", "template": command}},
+                {"id": "done", "type": "stop"},
+            ]),
+            &json!([{"from": "start", "to": "term"}, {"from": "term", "to": "done"}]),
+        ),
+    )
+}
+
+/// Interactive Terminal: the session starts, the run waits for it (the
+/// app sees which session), only DeckPilot answers its end, and the run
+/// continues when the program exits.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn interactive_terminal_waits_for_its_session() {
+    let dir = TempDir::new("deckpilot-idw-terminal");
+    let (tool, log) = fixture(&dir);
+    let mut profile = Profile::new("Work");
+    let workflow = terminal_workflow(&format!("{}\nslow\n1", tool.display()));
+    profile.workflows.push(workflow.clone());
+    let (paths, key_) = support::data_dir(&dir, &profile, &session_settings(&[&tool]));
+    let agent = TestAgent::start_unlocked(&paths, &key_, &MockBackend::new(), None).await;
+    let run = agent.start_workflow(workflow.id).await.unwrap().id;
+    let waiting = paused(&agent, run).await;
+    let InteractionKind::TerminalSession { session, .. } = waiting.interactions[0].kind else {
+        panic!("{waiting:#?}")
+    };
+    assert_eq!(waiting.terminal_session_id, Some(session));
+    // The app never answers a session's end.
+    let refused = agent
+        .request(Request::AnswerInteraction {
+            execution: run,
+            node: n("term"),
+            answer: Answer::SessionEnded { exit_code: 0 },
+        })
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{refused:?}").contains("only DeckPilot"),
+        "{refused:?}"
+    );
+    let deadline = tokio::time::Instant::now() + support::TIMEOUT;
+    let record = loop {
+        let record = agent.execution(run).await;
+        if record.summary.state != ExecutionState::Waiting
+            && record.summary.state != ExecutionState::Running
+        {
+            break record;
+        }
+        if tokio::time::Instant::now() > deadline {
+            let sessions = agent.request(Request::ListTerminals).await.unwrap();
+            panic!("still waiting: {sessions:#?} {:?}", calls(&log));
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    };
+    assert_eq!(
+        record.summary.state,
+        ExecutionState::Succeeded,
+        "{record:#?}"
+    );
+    assert_eq!(calls(&log), ["slow 1"]);
+    let audited = audit(&paths);
+    assert!(
+        audited.contains("workflowCommand") && audited.contains("\"node\":\"term\""),
+        "{audited}"
+    );
+    agent.shutdown().await;
+}
+
+/// After a restart the session is gone: the run asks (retry or mark as
+/// done) and never starts the session again by itself.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lost_terminal_session_asks_after_a_restart() {
+    let dir = TempDir::new("deckpilot-idw-terminal-lost");
+    let (tool, log) = fixture(&dir);
+    let mut profile = Profile::new("Work");
+    let workflow = terminal_workflow(&format!("{}\nslow\n30", tool.display()));
+    profile.workflows.push(workflow.clone());
+    let (paths, key_) = support::data_dir(&dir, &profile, &session_settings(&[&tool]));
+    let mock = MockBackend::new();
+    let agent = TestAgent::start_unlocked(&paths, &key_, &mock, None).await;
+    let run = agent.start_workflow(workflow.id).await.unwrap().id;
+    let waiting = paused(&agent, run).await;
+    assert!(matches!(
+        waiting.interactions[0].kind,
+        InteractionKind::TerminalSession { .. }
+    ));
+    // The program started in its session.
+    let deadline = tokio::time::Instant::now() + support::TIMEOUT;
+    while calls(&log).is_empty() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the session did not start"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    agent.shutdown().await;
+    let agent = TestAgent::start_unlocked(&paths, &key_, &mock, None).await;
+    let waiting = paused(&agent, run).await;
+    assert!(
+        matches!(
+            waiting.interactions[0].kind,
+            InteractionKind::Interrupted { .. }
+        ),
+        "{waiting:#?}"
+    );
+    assert_eq!(waiting.terminal_session_id, None);
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(calls(&log).len(), 1, "not started again by itself");
+    answer(&agent, run, "term", Answer::MarkDone).await;
+    assert_eq!(
+        agent.wait_finished(run).await.summary.state,
+        ExecutionState::Succeeded
+    );
+    agent.shutdown().await;
+}
+
+/// With sessions off, an Interactive Terminal is refused (no consent).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn interactive_terminal_refused_while_sessions_are_off() {
+    let dir = TempDir::new("deckpilot-idw-terminal-off");
+    let mut profile = Profile::new("Work");
+    let workflow = terminal_workflow("whatever");
+    profile.workflows.push(workflow.clone());
+    let (paths, key_) = support::data_dir(&dir, &profile, &[]);
+    let agent = TestAgent::start_unlocked(&paths, &key_, &MockBackend::new(), None).await;
+    let run = agent.start_workflow(workflow.id).await.unwrap().id;
+    let record = agent.wait_finished(run).await;
+    assert_eq!(record.summary.state, ExecutionState::Failed);
+    let expected = if cfg!(windows) {
+        "terminal-unsupported"
+    } else {
+        "terminal-sessions-off"
+    };
+    assert_eq!(error_code(&record, "term").as_deref(), Some(expected));
+    agent.shutdown().await;
+}
+
+/// A checklist past its deadline continues through `overdue` with the
+/// ticks so far.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_overdue_checklist_continues_through_overdue() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let dir = TempDir::new("deckpilot-idw-overdue");
+    let mut profile = Profile::new("Work");
+    let workflow = v2(
+        "After the meeting",
+        graph(
+            &json!([
+                {"id": "start", "type": "trigger"},
+                {"id": "list", "type": "checklist", "items": [
+                    {"key": "worklog", "label": "Update worklog"}],
+                 "completion": {"type": "allRequired"}, "autoContinue": true,
+                 "deadlineMinutes": 5},
+                {"id": "done", "type": "stop", "label": "Done"},
+                {"id": "late", "type": "stop", "label": "Late"},
+            ]),
+            &json!([
+                {"from": "start", "to": "list"},
+                {"from": "list", "port": "out", "to": "done"},
+                {"from": "list", "port": "overdue", "to": "late"},
+            ]),
+        ),
+    );
+    profile.workflows.push(workflow.clone());
+    let (paths, key_) = support::data_dir(&dir, &profile, &[]);
+    let offset = Arc::new(AtomicU64::new(0));
+    let clock: deckpilot_agent::Clock = {
+        let offset = offset.clone();
+        Arc::new(move || {
+            std::time::SystemTime::now()
+                + std::time::Duration::from_secs(offset.load(Ordering::SeqCst))
+        })
+    };
+    let agent = TestAgent::start_unlocked(&paths, &key_, &MockBackend::new(), Some(clock)).await;
+    let run = agent.start_workflow(workflow.id).await.unwrap().id;
+    let waiting = paused(&agent, run).await;
+    assert!(matches!(
+        waiting.interactions[0].kind,
+        InteractionKind::Checklist {
+            due_at: Some(_),
+            ..
+        }
+    ));
+    offset.fetch_add(6 * 60, Ordering::SeqCst);
+    let deadline = tokio::time::Instant::now() + support::TIMEOUT;
+    let record = loop {
+        let record = agent.execution(run).await;
+        if record.summary.state == ExecutionState::Succeeded {
+            break record;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "{record:#?}");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    };
+    assert!(
+        record.nodes.iter().any(|n| n.node.as_str() == "late"
+            && n.status == deckpilot_core::graph::NodeStatus::Succeeded)
+    );
+    agent.shutdown().await;
+}

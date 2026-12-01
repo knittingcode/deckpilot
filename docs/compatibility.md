@@ -441,7 +441,9 @@ IPC protocol 26: decision workflows (capability `decisionWorkflows`,
 `discardWorkflowDraft`, `restoreWorkflowRevision`, `setWorkflowEnabled`,
 `startWorkflowTest`, `rewindInteraction`, `getRunTranscript`,
 `exportWorkflowFile` and `importWorkflowFile` (desktop clients only),
-a paused run's `back` target and `terminalSessions`, the interactions of decision nodes (dynamic choices,
+a paused run's `back` target, `terminalSessions` and
+`terminalSessionId` (Interactive Terminal; its interaction is hidden from
+older clients like the other decision kinds), the interactions of decision nodes (dynamic choices,
 consent to run a program, failures, interrupted steps, events to wait for,
 date and time answers), the trigger `test`, and a run summary's
 `revision`, `businessState` and `test`. A client of protocol 25 or older

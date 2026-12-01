@@ -266,6 +266,17 @@ record with `origin` `workflowCommand`, the `workflow`, `execution` and
 or output. History never holds a command's output.
 `system.run-command` keeps its own rules (decision 3).
 
+An **Interactive Terminal** node starts its command as a session under the
+gates of `terminal.run`: *Allow sessions* (`allowSessions`,
+`terminal-sessions-off`), the same judge as Run Command (allow-list,
+denied classes, the shell rule, consent bound to the file shown), not on
+Windows yet (`terminal-unsupported`). The run waits for the session
+(`terminalSessionId` on the paused run); when the program exits the agent
+continues the run with its exit code (`sessionEnded`, never an answer the
+app may send, like `timedOut` and `event`). Sessions end with the agent:
+after a restart the run asks instead (retry starts a new session, or mark
+as done) and never starts one by itself.
+
 ## IPC (protocol 23)
 
 Only desktop clients use the requests (`terminal.desktopOnly` otherwise) and

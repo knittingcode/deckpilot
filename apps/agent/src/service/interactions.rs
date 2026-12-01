@@ -101,6 +101,11 @@ impl Agent {
                 timeout_minutes: Some(minutes),
                 due_at: due @ None,
                 ..
+            }
+            | InteractionKind::Checklist {
+                deadline_minutes: Some(minutes),
+                due_at: due @ None,
+                ..
             } = &mut interaction.kind
             {
                 *due = Some(now + u64::from(*minutes) * 60_000);
@@ -325,6 +330,10 @@ impl Agent {
             let order: Vec<&NodeId> = graph.topological_order().unwrap_or_default();
             interactions.sort_by_key(|i| order.iter().position(|id| **id == i.node));
         }
+        let terminal_session_id = interactions.iter().find_map(|i| match i.kind {
+            InteractionKind::TerminalSession { session, .. } => Some(session),
+            _ => None,
+        });
         PendingRun {
             execution: run.execution,
             workflow: run.definition.id,
@@ -344,6 +353,7 @@ impl Agent {
             test: record.is_some_and(|r| r.summary.test),
             unsupported: false,
             back,
+            terminal_session_id,
             terminal_sessions: record
                 .map(|r| r.summary.terminal_sessions.clone())
                 .unwrap_or_default(),
@@ -357,6 +367,17 @@ impl Agent {
         node: &NodeId,
         answer: Answer,
     ) -> Result<(), IpcError> {
+        // What only DeckPilot itself observes (a session's end, a deadline,
+        // an event) is never an answer the app sends.
+        if matches!(
+            answer,
+            Answer::SessionEnded { .. } | Answer::TimedOut | Answer::Event { .. }
+        ) {
+            return Err(IpcError::new(
+                ErrorCode::InvalidRequest,
+                "only DeckPilot itself gives this answer (a session's end, a deadline or an event)",
+            ));
+        }
         let run = self.waiting_run_of_profile(execution)?;
         let interaction = run.snapshot.interaction(node).ok_or_else(|| {
             IpcError::new(ErrorCode::NotFound, "the run does not wait at this node")
@@ -592,6 +613,9 @@ impl Agent {
                     } if at <= now => Some((i.node.clone(), Answer::Continue)),
                     InteractionKind::Event {
                         due_at: Some(at), ..
+                    }
+                    | InteractionKind::Checklist {
+                        due_at: Some(at), ..
                     } if at <= now => Some((i.node.clone(), Answer::TimedOut)),
                     _ => None,
                 })
@@ -751,7 +775,9 @@ pub(super) fn due_of(snapshot: &deckpilot_core::graph::RunSnapshot) -> Option<u6
         .waiting
         .values()
         .filter_map(|i| match i.kind {
-            InteractionKind::Wait { due_at, .. } | InteractionKind::Event { due_at, .. } => due_at,
+            InteractionKind::Wait { due_at, .. }
+            | InteractionKind::Event { due_at, .. }
+            | InteractionKind::Checklist { due_at, .. } => due_at,
             _ => None,
         })
         .min()

@@ -605,6 +605,90 @@ impl Agent {
         }
     }
 
+    /// Continues the paused runs of the active profile whose Interactive
+    /// Terminal session ended, with its exit code (only DeckPilot answers
+    /// `sessionEnded`, for the session the run waits for). Called by the
+    /// agent's periodic check.
+    pub(super) fn continue_ended_sessions(&mut self) {
+        if self.security != SecurityState::Unlocked {
+            return;
+        }
+        let Some(profile) = self.runtime.profile().map(|p| p.id) else {
+            return;
+        };
+        let Some(store) = self.store.as_ref() else {
+            return;
+        };
+        let runs = store.waiting_runs(profile).unwrap_or_default();
+        if !runs.iter().any(|run| {
+            run.snapshot
+                .waiting
+                .values()
+                .any(|i| matches!(i.kind, InteractionKind::TerminalSession { .. }))
+        }) {
+            return;
+        }
+        let sessions = self.handle.terminals.list();
+        for run in runs {
+            if run.phase != RunPhase::Paused || self.executions.get(run.execution).is_some() {
+                continue;
+            }
+            let answers: BTreeMap<NodeId, Answer> = run
+                .snapshot
+                .waiting
+                .values()
+                .filter_map(|i| {
+                    let InteractionKind::TerminalSession { session, .. } = i.kind else {
+                        return None;
+                    };
+                    let exit = sessions.iter().find(|s| s.id == session)?.exit.as_ref()?;
+                    let exit_code = exit.code.and_then(|c| i32::try_from(c).ok()).unwrap_or(-1);
+                    Some((i.node.clone(), Answer::SessionEnded { exit_code }))
+                })
+                .collect();
+            if answers.is_empty() {
+                continue;
+            }
+            let execution = run.execution;
+            if let Err(error) = self.continue_run(run, answers) {
+                info!(%execution, %error, "the ended session does not continue the run yet");
+            }
+        }
+    }
+
+    /// After a restart: a run that waits for an Interactive Terminal
+    /// session that no longer exists (sessions end with the agent) waits
+    /// instead for the user: retry (a new session) or mark as done. It is
+    /// never shown as running and never restarted by itself.
+    pub(super) fn mark_lost_sessions(&mut self) {
+        let Some(store) = self.store.as_ref() else {
+            return;
+        };
+        let sessions = self.handle.terminals.list();
+        for mut run in store
+            .waiting_runs_in_phase(RunPhase::Paused)
+            .unwrap_or_default()
+        {
+            let mut lost = false;
+            for interaction in run.snapshot.waiting.values_mut() {
+                if let InteractionKind::TerminalSession { session, .. } = interaction.kind
+                    && !sessions.iter().any(|s| s.id == session)
+                {
+                    interaction.kind = InteractionKind::Interrupted {
+                        effect: deckpilot_core::graph::ActionEffect::Modifies,
+                    };
+                    lost = true;
+                }
+            }
+            if lost {
+                info!(execution = %run.execution, "a run's terminal session is gone; it asks");
+                if let Err(error) = store.save_waiting_run(&run) {
+                    warn!(%error, "cannot keep a run whose terminal session is gone");
+                }
+            }
+        }
+    }
+
     /// Continues the paused runs of the active profile that wait for an
     /// event of `source` (occurrence `id`) whose `match` its fields meet.
     pub(super) fn deliver_event(

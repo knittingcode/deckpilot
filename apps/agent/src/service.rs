@@ -1300,6 +1300,7 @@ impl Agent {
                     self.check_auto_lock();
                     self.expire_cancelled_executions();
                     self.continue_due_waits();
+                    self.continue_ended_sessions();
                     self.tick_schedules();
                     Flow::Continue
                 }
@@ -2341,6 +2342,7 @@ impl Agent {
                 .with_context_warnings(Arc::new(ContextLog))
                 .with_commands(Arc::new(commands::WorkflowCommands {
                     allow_commands: self.commands_allowed(),
+                    allow_sessions: self.sessions_allowed(),
                     terminals: self.handle.terminals.clone(),
                     commands: self.handle.commands.clone(),
                 }))
@@ -3415,6 +3417,18 @@ impl Agent {
             .into_iter()
             .find(|m| m.manifest.id.as_str() == system::MODULE_ID)
             .and_then(|m| m.config_values.boolean(system::ALLOW_COMMANDS))
+            .unwrap_or(false)
+    }
+
+    /// *Allow sessions* (the `terminal` module's setting): Interactive
+    /// Terminal nodes may start sessions.
+    fn sessions_allowed(&self) -> bool {
+        use deckpilot_modules::terminal;
+        self.modules
+            .modules()
+            .into_iter()
+            .find(|m| m.manifest.id.as_str() == terminal::MODULE_ID)
+            .and_then(|m| m.config_values.boolean(terminal::ALLOW_SESSIONS))
             .unwrap_or(false)
     }
 

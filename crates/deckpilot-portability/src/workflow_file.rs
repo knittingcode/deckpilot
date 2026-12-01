@@ -112,7 +112,7 @@ fn portable(workflow: &Workflow, removed: &mut BTreeSet<String>) -> Workflow {
     if let Some(graph) = &mut workflow.graph {
         for node in &mut graph.nodes {
             match &mut node.kind {
-                NodeKind::Command(command) => {
+                NodeKind::Command(command) | NodeKind::Terminal(command) => {
                     if command
                         .working_directory
                         .as_ref()

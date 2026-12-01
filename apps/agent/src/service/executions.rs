@@ -783,6 +783,8 @@ impl Agent {
         // Test runs never continue after a restart.
         self.discard_test_runs();
         self.recover_checkpoints();
+        // Sessions do not survive the agent.
+        self.mark_lost_sessions();
         let Some(store) = self.store.as_ref() else {
             return;
         };

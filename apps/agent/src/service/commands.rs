@@ -21,7 +21,7 @@
 //!   that stopped mid-way continues from there after a restart and the
 //!   node that was running asks the user instead of running again.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -37,6 +37,7 @@ use tracing::{info, warn};
 use super::Command;
 use crate::terminal::policy::{Verdict, judge};
 use crate::terminal::{CommandAudit, CommandEvent, Terminals};
+use deckpilot_ipc::terminal::{TerminalOrigin, TerminalSize, TerminalStart};
 
 /// How long a run waits for its checkpoint to be stored.
 const CHECKPOINT_WAIT: Duration = Duration::from_secs(5);
@@ -50,12 +51,18 @@ pub(crate) mod code {
     pub const CANCELLED: &str = "cancelled";
     pub const START_FAILED: &str = "command-start-failed";
     pub const INVALID_FOLDER: &str = "command-invalid-folder";
+    pub const SESSIONS_OFF: &str = "terminal-sessions-off";
+    pub const SESSIONS_UNSUPPORTED: &str = "terminal-unsupported";
+    pub const SESSION_START_FAILED: &str = "terminal-start-failed";
 }
 
 /// The agent's [`CommandRunner`].
 pub(crate) struct WorkflowCommands {
     /// *Allow running commands* when the engine was built.
     pub(crate) allow_commands: bool,
+    /// The `terminal` module's *Allow sessions* then (Interactive
+    /// Terminal nodes).
+    pub(crate) allow_sessions: bool,
     pub(crate) terminals: Arc<Terminals>,
     /// Stores consents (the allow-list) in the database.
     pub(crate) commands: UnboundedSender<Command>,
@@ -131,6 +138,96 @@ impl WorkflowCommands {
     }
 }
 
+impl WorkflowCommands {
+    /// The folder a command or session runs in: an existing absolute
+    /// folder (as for terminal sessions), or the home folder.
+    fn folder(&self, run: &Run, request: &CommandRequest) -> Result<PathBuf, CommandOutcome> {
+        let cwd = request.working_directory.as_deref();
+        match crate::terminal::working_folder(cwd) {
+            Ok(folder) if !cwd.is_some_and(|c| c.contains(['\n', '\r'])) => Ok(folder),
+            _ => Err(self.refused(
+                run,
+                &request.program,
+                cwd,
+                code::INVALID_FOLDER,
+                "the folder to run the command in must be an existing absolute folder",
+            )),
+        }
+    }
+
+    /// One judge for Run Command and Interactive Terminal: the program as
+    /// it resolves (Windows: never a batch file), never a denied class,
+    /// never a shell or a program that runs what it is given with an
+    /// interpolated argument (judged on the resolved file), and only an
+    /// executable on the allow-list or the exact file the user allowed in
+    /// this run's consent question. `Err`: what the node gets instead.
+    fn program(&self, run: &Run, request: &CommandRequest) -> Result<PathBuf, CommandOutcome> {
+        let cwd = request.working_directory.as_deref();
+        let verdict = match judge(&request.program, &self.terminals.allowed()) {
+            Ok(verdict) => verdict,
+            Err(error) => {
+                self.terminals.audit_command(&CommandAudit {
+                    reason: Some(code::NOT_FOUND),
+                    ..run.audit(CommandEvent::Refused, &request.program, cwd)
+                });
+                return Err(CommandOutcome::Failed {
+                    code: code::NOT_FOUND.into(),
+                    message: error.message,
+                });
+            }
+        };
+        let shell = |file: &Path| {
+            request.interpolated
+                && deckpilot_modules::system::support::runs_what_it_is_given(&request.program, file)
+        };
+        let refuse_shell = |file: &Path| {
+            self.refused(
+                run,
+                &file.to_string_lossy(),
+                cwd,
+                code::SHELL_INTERPOLATION,
+                "a shell or a program that runs what it is given never takes values from \
+                 variables or earlier steps",
+            )
+        };
+        let path = match verdict {
+            Verdict::Denied(file, why) => {
+                return Err(self.refused(
+                    run,
+                    &file.to_string_lossy(),
+                    cwd,
+                    code::DENIED_CLASS,
+                    why,
+                ));
+            }
+            Verdict::Allowed(path) => path,
+            Verdict::NotAllowed(file) => {
+                if shell(&file) {
+                    return Err(refuse_shell(&file));
+                }
+                // Consent counts for exactly the file the question showed,
+                // unchanged since: anything else asks again.
+                let consented = request.consented
+                    && run
+                        .key()
+                        .is_some_and(|key| self.terminals.take_consent(&key, &file));
+                if !consented {
+                    return Err(self.ask(run, &file, request));
+                }
+                if self.terminals.allow(file.clone()) {
+                    info!(executable = %file.display(), "the user allowed a program for workflows");
+                    let _ = self.commands.send(Command::AllowExecutable(file.clone()));
+                }
+                file
+            }
+        };
+        if shell(&path) {
+            return Err(refuse_shell(&path));
+        }
+        Ok(path)
+    }
+}
+
 impl CommandRunner for WorkflowCommands {
     fn run(&self, request: &CommandRequest, cancel: &CancellationToken) -> CommandOutcome {
         let run = Run::of(request);
@@ -145,83 +242,81 @@ impl CommandRunner for WorkflowCommands {
                  commands)",
             );
         }
-        // The folder: an existing absolute folder (as for terminal
-        // sessions), or the home folder.
-        let folder = match crate::terminal::working_folder(cwd) {
-            Ok(folder) if !cwd.is_some_and(|c| c.contains(['\n', '\r'])) => folder,
-            _ => {
-                return self.refused(
-                    &run,
-                    &request.program,
-                    cwd,
-                    code::INVALID_FOLDER,
-                    "the folder to run the command in must be an existing absolute folder",
-                );
-            }
+        let folder = match self.folder(&run, request) {
+            Ok(folder) => folder,
+            Err(refused) => return refused,
         };
-        let verdict = match judge(&request.program, &self.terminals.allowed()) {
-            Ok(verdict) => verdict,
-            Err(error) => {
-                self.terminals.audit_command(&CommandAudit {
-                    reason: Some(code::NOT_FOUND),
-                    ..run.audit(CommandEvent::Refused, &request.program, cwd)
-                });
-                return CommandOutcome::Failed {
-                    code: code::NOT_FOUND.into(),
-                    message: error.message,
-                };
-            }
-        };
-        let path = match verdict {
-            Verdict::Denied(file, why) => {
-                return self.refused(&run, &file.to_string_lossy(), cwd, code::DENIED_CLASS, why);
-            }
-            Verdict::Allowed(path) => path,
-            Verdict::NotAllowed(file) => {
-                if request.interpolated
-                    && deckpilot_modules::system::support::runs_what_it_is_given(
-                        &request.program,
-                        &file,
-                    )
-                {
-                    return self.refused(
-                        &run,
-                        &file.to_string_lossy(),
-                        cwd,
-                        code::SHELL_INTERPOLATION,
-                        "a shell or a program that runs what it is given never takes values \
-                         from variables or earlier steps",
-                    );
-                }
-                // Consent counts for exactly the file the question showed,
-                // unchanged since: anything else asks again.
-                let consented = request.consented
-                    && run
-                        .key()
-                        .is_some_and(|key| self.terminals.take_consent(&key, &file));
-                if !consented {
-                    return self.ask(&run, &file, request);
-                }
-                if self.terminals.allow(file.clone()) {
-                    info!(executable = %file.display(), "the user allowed a program for workflows");
-                    let _ = self.commands.send(Command::AllowExecutable(file.clone()));
-                }
-                file
-            }
-        };
-        if request.interpolated
-            && deckpilot_modules::system::support::runs_what_it_is_given(&request.program, &path)
-        {
+        match self.program(&run, request) {
+            Ok(path) => run_program(&self.terminals, &run, &path, &folder, request, cancel),
+            Err(outcome) => outcome,
+        }
+    }
+
+    /// An Interactive Terminal: the gates of `terminal.run` (sessions
+    /// allowed on this computer, not on Windows) and the same judge as Run
+    /// Command; the session starts and the run waits until it ends.
+    fn start_session(
+        &self,
+        request: &CommandRequest,
+        _cancel: &CancellationToken,
+    ) -> CommandOutcome {
+        let run = Run::of(request);
+        let cwd = request.working_directory.as_deref();
+        if cfg!(windows) {
             return self.refused(
                 &run,
-                &path.to_string_lossy(),
+                &request.program,
                 cwd,
-                code::SHELL_INTERPOLATION,
-                "a shell or a program that runs what it is given never takes values from \
-                 variables or earlier steps",
+                code::SESSIONS_UNSUPPORTED,
+                "interactive terminal sessions are not available on Windows yet",
             );
         }
-        run_program(&self.terminals, &run, &path, &folder, request, cancel)
+        if !self.allow_sessions {
+            return self.refused(
+                &run,
+                &request.program,
+                cwd,
+                code::SESSIONS_OFF,
+                "terminal sessions are off on this computer (Settings › Terminal › Allow \
+                 sessions)",
+            );
+        }
+        let folder = match self.folder(&run, request) {
+            Ok(folder) => folder,
+            Err(refused) => return refused,
+        };
+        let path = match self.program(&run, request) {
+            Ok(path) => path,
+            Err(outcome) => return outcome,
+        };
+        let executable = path.to_string_lossy().into_owned();
+        let start = TerminalStart {
+            program: executable.clone(),
+            args: request.args.clone(),
+            cwd: Some(folder.to_string_lossy().into_owned()),
+            env: std::collections::BTreeMap::new(),
+            size: TerminalSize::default(),
+            title: Some(request.node.to_string()),
+        };
+        match self.terminals.start(&start, TerminalOrigin::Action) {
+            Ok(session) => {
+                self.terminals
+                    .audit_command(&run.audit(CommandEvent::Started, &executable, cwd));
+                CommandOutcome::SessionStarted {
+                    session: session.id,
+                }
+            }
+            Err(error) => {
+                self.terminals.audit_command(&CommandAudit {
+                    reason: Some(code::SESSION_START_FAILED),
+                    ..run.audit(CommandEvent::Refused, &executable, cwd)
+                });
+                CommandOutcome::Failed {
+                    code: code::SESSION_START_FAILED.into(),
+                    message: error.message,
+                }
+            }
+        }
     }
 }
 
@@ -339,13 +434,13 @@ mod tests {
     use super::*;
     use deckpilot_core::graph::command::CommandRequest;
     use deckpilot_core::{ExecutionId, WorkflowId};
-    use std::path::PathBuf;
 
     fn runner(allow_commands: bool, allowed: Vec<PathBuf>) -> WorkflowCommands {
         let terminals = Arc::new(Terminals::new(tokio::sync::broadcast::channel(4).0, None));
         terminals.set_allowed(allowed);
         WorkflowCommands {
             allow_commands,
+            allow_sessions: true,
             terminals,
             commands: tokio::sync::mpsc::unbounded_channel().0,
         }
@@ -376,6 +471,7 @@ mod tests {
             CommandOutcome::Refused { code, .. } | CommandOutcome::Failed { code, .. } => code,
             CommandOutcome::NeedsConsent { .. } => "consent",
             CommandOutcome::Finished { .. } => "finished",
+            CommandOutcome::SessionStarted { .. } => "session",
         }
     }
 
