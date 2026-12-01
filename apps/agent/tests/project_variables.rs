@@ -437,7 +437,7 @@ async fn a_running_run_keeps_what_it_started_with() {
 
 /// Criterion 9: a run paused at a question keeps the values it started
 /// with across a switch, an edit and an agent restart; the snapshot holds
-/// them (version 2), a secret reference only as its name.
+/// them (version 2 and later), a secret reference only as its name.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_paused_run_keeps_its_values_across_an_agent_restart() {
     let mut profile = scenario();
@@ -478,10 +478,15 @@ async fn a_paused_run_keeps_its_values_across_an_agent_restart() {
     .await;
     agent.stop().await;
 
-    // The stored snapshot is version 2 and holds FRG's values as they were.
+    // The stored snapshot (version 3, which keeps version 2's captured
+    // context) holds FRG's values as they were.
     let store = support::open_store(&f.env.paths, &f.env.key);
     let waiting = store.waiting_run(execution).unwrap().unwrap();
-    assert_eq!(waiting.snapshot.version, 2);
+    assert_eq!(
+        waiting.snapshot.version,
+        deckpilot_core::graph::interactive::SNAPSHOT_VERSION
+    );
+    assert!(waiting.snapshot.version >= 2);
     let captured = waiting.snapshot.captured.as_ref().expect("captured");
     assert_eq!(
         captured.projects[&f.project("FRG")].variables[&key("environment")],

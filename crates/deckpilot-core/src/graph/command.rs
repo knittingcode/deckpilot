@@ -98,6 +98,9 @@ pub fn command_outputs() -> Vec<OutputSpec> {
         OutputSpec::new("truncated", "Output was cut", ValueKind::Boolean),
         OutputSpec::new("timedOut", "Timed out", ValueKind::Boolean),
         OutputSpec::new("durationMs", "Duration (ms)", ValueKind::Integer),
+        // On the error path: why it failed (`command-exit`, `timeout`,
+        // `command-not-allowed`, …).
+        OutputSpec::new("errorCode", "Error code", ValueKind::Text).optional(),
     ]
 }
 
@@ -202,13 +205,15 @@ impl CommandRunner for ScriptedRunner {
     }
 }
 
-/// Where the engine records a node that acts while it runs (decision 11):
-/// `started` before a node that opens or changes something (a Run Command
-/// node, an action whose effect is not read-only) begins, `finished` when
-/// it ended. The agent stores the marker with the run (snapshot version 3,
-/// `in_flight`), so a run found with a marker after a crash asks the user
-/// instead of running the node again.
+/// Where the engine keeps a run's progress around the nodes that act
+/// (decision 11). Before a node that opens or changes something (a Run
+/// Command node, an action whose effect is not read-only) starts, and
+/// again after it was recorded, the engine hands the caller a snapshot of
+/// the run (version 3) whose `in_flight` lists the nodes running then. The
+/// agent stores it with the run: a run found after a crash continues from
+/// it, and a node still listed asks the user instead of running again.
+/// Only runs that can pause have a journal entry (a run that cannot pause
+/// is never continued after a restart).
 pub trait EffectJournal: Send + Sync {
-    fn started(&self, execution: Option<ExecutionId>, node: &NodeId, effect: super::ActionEffect);
-    fn finished(&self, execution: Option<ExecutionId>, node: &NodeId);
+    fn checkpoint(&self, execution: Option<ExecutionId>, snapshot: &super::RunSnapshot);
 }

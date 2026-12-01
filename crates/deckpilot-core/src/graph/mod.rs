@@ -61,6 +61,12 @@ pub const GRAPH_VERSION: u32 = 2;
 /// The first format version, still written when it suffices.
 pub const GRAPH_VERSION_1: u32 = 1;
 
+/// The code of a validation issue for an action whose type is not
+/// available now (its plugin is missing, disabled or needs a newer plugin
+/// API). A run that continues after a pause is not stopped by it: the node
+/// asks the user when the run reaches it (design D18).
+pub const ACTION_UNSUPPORTED: &str = "action-unsupported";
+
 /// Depth and leaves of a combined condition, at most.
 pub const MAX_PREDICATE_DEPTH: usize = 4;
 pub const MAX_PREDICATE_LEAVES: usize = 16;

@@ -77,6 +77,11 @@ pub struct Engine {
     /// Runs in a context their type does not declare: warned about once,
     /// still run ([`crate::contexts::ContextGuard`]).
     contexts: crate::contexts::ContextGuard,
+    /// Runs the programs of Run Command nodes; none outside the agent.
+    commands: Option<std::sync::Arc<dyn crate::graph::command::CommandRunner>>,
+    /// Records nodes that act while they run (the agent's in-flight
+    /// marker, decision 11).
+    effects: Option<std::sync::Arc<dyn crate::graph::command::EffectJournal>>,
 }
 
 impl std::fmt::Debug for Engine {
@@ -106,6 +111,33 @@ impl Engine {
             // Devices described by the built-in catalog; no work session.
             live: std::sync::Arc::new(deckpilot_device::ModelCatalog::builtin()),
             contexts: crate::contexts::ContextGuard::default(),
+            commands: None,
+            effects: None,
+        }
+    }
+
+    /// The engine with the runner of Run Command nodes (the agent's: the
+    /// terminal's allow-list, denied classes, consent and audit).
+    #[must_use]
+    pub fn with_commands(
+        self,
+        commands: std::sync::Arc<dyn crate::graph::command::CommandRunner>,
+    ) -> Self {
+        Self {
+            commands: Some(commands),
+            ..self
+        }
+    }
+
+    /// The engine with a journal of nodes that act while they run.
+    #[must_use]
+    pub fn with_effects(
+        self,
+        effects: std::sync::Arc<dyn crate::graph::command::EffectJournal>,
+    ) -> Self {
+        Self {
+            effects: Some(effects),
+            ..self
         }
     }
 
@@ -489,11 +521,26 @@ impl Engine {
 
     /// The graph of `workflow`, if it has one, has no errors.
     fn check_graph(&self, profile: &Profile, workflow: WorkflowId) -> Result<(), EngineError> {
+        self.check_graph_for(profile, workflow, false)
+    }
+
+    /// [`Engine::check_graph`]; for a run that continues
+    /// (`resuming`), an action whose type is unavailable now does not
+    /// stop it ([`crate::graph::ACTION_UNSUPPORTED`]).
+    fn check_graph_for(
+        &self,
+        profile: &Profile,
+        workflow: WorkflowId,
+        resuming: bool,
+    ) -> Result<(), EngineError> {
         let definition = profile
             .workflow(workflow)
             .ok_or(EngineError::UnknownWorkflow(workflow))?;
         if let Some(graph) = &definition.graph {
-            let issues = graph.validate(workflow, profile, &self.registry);
+            let mut issues = graph.validate(workflow, profile, &self.registry);
+            if resuming {
+                issues.retain(|i| i.code.as_deref() != Some(crate::graph::ACTION_UNSUPPORTED));
+            }
             if !WorkflowGraph::is_runnable(&issues) {
                 let first = issues
                     .iter()
@@ -589,6 +636,7 @@ impl Engine {
                 variables_without_paths: Some(&without_paths),
                 device: invocation.device.as_ref(),
                 execution: invocation.execution,
+                ..self.run_services(&invocation)
             };
             self.run_graph_nested(
                 profile,
@@ -654,6 +702,7 @@ impl Engine {
             variables_without_paths: Some(&without_paths),
             device: invocation.device.as_ref(),
             execution: invocation.execution,
+            ..self.run_services(&invocation)
         };
         // The start node's outputs (the run's inputs) are in the snapshot.
         let inputs = std::collections::BTreeMap::new();
@@ -813,6 +862,8 @@ impl Engine {
         let services = RunServices {
             variables: Some(&resolver),
             variables_without_paths: Some(&without_paths),
+            commands: self.commands.as_deref(),
+            effects: self.effects.as_deref(),
             ..RunServices::default()
         };
         self.run_graph_nested(
@@ -892,7 +943,9 @@ impl Engine {
             .graph
             .as_ref()
             .ok_or_else(|| EngineError::InvalidWorkflow("the workflow has no graph".into()))?;
-        self.check_graph(profile, workflow)?;
+        // A paused run whose plugin action is unavailable now continues:
+        // that node asks the user when the run reaches it (design D18).
+        self.check_graph_for(profile, workflow, resume.is_some())?;
         if depth > MAX_NESTING {
             return Err(EngineError::InvalidWorkflow(
                 "workflows are nested too deeply".into(),
@@ -1005,9 +1058,22 @@ impl Engine {
                 ..crate::RunSummary::default()
             }),
             started: std::time::Instant::now(),
+            business: std::sync::Mutex::new(None),
             resume,
         }
         .run(context)
+    }
+
+    /// The engine's services of a run (`invocation`'s test settings and
+    /// revision), without the resolvers the caller adds.
+    fn run_services<'s>(&'s self, invocation: &'s Invocation) -> RunServices<'s> {
+        RunServices {
+            commands: self.commands.as_deref(),
+            effects: self.effects.as_deref(),
+            test: invocation.test.as_ref(),
+            revision: invocation.revision,
+            ..RunServices::default()
+        }
     }
 
     /// One action through the resolution pipeline (see

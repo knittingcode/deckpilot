@@ -1172,12 +1172,14 @@ pub struct RunSnapshot {
     /// restores.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) checkpoints: Vec<Checkpoint>,
-    /// A node that acts and was running when the snapshot was stored
-    /// (version 3, decision 11): set by the caller before the node starts
-    /// and cleared when it finished. A snapshot read back with it set is a
-    /// run that stopped mid-action.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub in_flight: Option<InFlight>,
+    /// Nodes that act and were running when the snapshot was stored
+    /// (version 3, decision 11): the engine hands the caller a snapshot
+    /// with them before such a node starts, and one without them once it
+    /// finished ([`super::command::EffectJournal`]). A snapshot read back
+    /// with one is a run that stopped mid-action: that node asks the user
+    /// (retry, mark as done, cancel) and never runs again by itself.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub in_flight: Vec<InFlight>,
     /// A test run's mocks and settings (version 3).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test: Option<super::test_mode::TestRun>,

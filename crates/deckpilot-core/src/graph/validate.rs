@@ -1931,7 +1931,7 @@ impl<'a> Checker<'a> {
                 format!("the state `{to}` is not declared"),
             ));
         } else if !states.transitions.iter().any(|t| t.to == to) {
-            self.issues.push(GraphIssue::coded(
+            self.issues.push(GraphIssue::coded_warning(
                 Some(id),
                 "transition-invalid",
                 format!("no declared transition leads to `{to}`"),
@@ -2055,8 +2055,11 @@ impl<'a> Checker<'a> {
             let reason = registry
                 .unavailable_reason(action_type)
                 .unwrap_or("its action type is not available");
-            self.issues
-                .push(GraphIssue::error(Some(id), format!("{name}: {reason}")));
+            self.issues.push(GraphIssue::coded(
+                Some(id),
+                super::ACTION_UNSUPPORTED,
+                format!("{name}: {reason}"),
+            ));
         }
         definition
     }

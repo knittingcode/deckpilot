@@ -115,6 +115,7 @@ impl Fixture {
                     variables_without_paths: None,
                     device: None,
                     execution: Some(execution),
+                    ..RunServices::default()
                 },
                 &CancellationToken::new(),
                 &|_| {},
