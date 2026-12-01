@@ -632,7 +632,8 @@
       "secretRef": "nazwa poświadczenia",
       "object": "wartość złożona",
       "map": "wartości złożone według klucza",
-      "resourceOfKind": "zasób ({{kind}})"
+      "resourceOfKind": "zasób ({{kind}})",
+      "argv": "polecenie: program i jego argumenty"
     },
     "scope": {
       "global": "globalny",
@@ -698,7 +699,10 @@
       "otherProfile": "Wartość należy do innego profilu.",
       "unknownMember": "Nie ma takiego pola.",
       "repositoryNotInProject": "Projekt nie ma repozytorium o tym kluczu.",
-      "noDefaultRepository": "Projekt ma kilka repozytoriów i żadne nie jest domyślne."
+      "noDefaultRepository": "Projekt ma kilka repozytoriów i żadne nie jest domyślne.",
+      "requiredWithoutValue": "Zmienna projektu jest wymagana, a projekt nie ma wartości.",
+      "invalidValue": "Wartość projektu nie pasuje do zmiennej projektu.",
+      "unknownProjectVariable": "Nie zdefiniowano zmiennej projektu „{{key}}”. Zdefiniuj ją w sekcji Projekty › Zmienne."
     },
     "status": {
       "resolved": "Rozwiązana",

@@ -83,7 +83,7 @@ export function ReferenceDiagnostics({
             </Line>
           )
         }
-        const description = describeStatus(status)
+        const description = describeStatus(status, reference)
         return (
           <Line key={reference} tone={description.tone === "error" ? "error" : "info"}>
             {label}: {description.label}

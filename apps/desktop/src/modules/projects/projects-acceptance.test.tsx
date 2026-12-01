@@ -11,7 +11,13 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 
 import type { ProjectInput } from "@/lib/api"
 import { i18n } from "@/i18n"
-import type { ModuleInfo, Project, ResourceCheck } from "@/lib/types"
+import type {
+  ModuleInfo,
+  Project,
+  ProjectVariableDefinition,
+  ResourceCheck,
+  VariableValue,
+} from "@/lib/types"
 import { ProjectsPage } from "@/modules/projects/projects-page"
 import { api, resetApi } from "@/test/api-mock"
 import { installDomStubs } from "@/test/dom"
@@ -29,9 +35,17 @@ const PLG_CMS = "/Users/owner/Projekty źródła/PLG CMS"
 
 const TERMINAL = { id: "terminal", supported: true, configValues: {} } as unknown as ModuleInfo
 
-/** The fake backend: projects and this computer's bindings as saved. */
-function fakeBackend() {
-  const projects: Project[] = []
+/**
+ * The fake backend: projects and this computer's bindings as saved, and
+ * (when given) the project variables' definitions and each project's own
+ * values, kept like the backend keeps them (a project save never touches
+ * them).
+ */
+function fakeBackend({
+  projects = [] as Project[],
+  variables,
+}: { projects?: Project[]; variables?: ProjectVariableDefinition[] } = {}) {
+  let definitions = variables ? [...variables] : []
   const bindings = new Map<string, string>()
   let active: string | null = null
   const build = (id: string, input: ProjectInput): Project => ({
@@ -74,7 +88,13 @@ function fakeBackend() {
   })
   api.updateProject.mockImplementation((_profile, id, input) => {
     const index = projects.findIndex((p) => p.id === id)
-    const updated = build(id, input)
+    const before = projects[index]
+    // Repositories left out are kept as stored; variables always are.
+    const updated: Project = {
+      ...build(id, input),
+      ...(input.repositories ? {} : { repositories: before?.repositories ?? [] }),
+      ...(before?.variables ? { variables: before.variables } : {}),
+    }
     projects[index] = updated
     return Promise.resolve(updated)
   })
@@ -93,7 +113,33 @@ function fakeBackend() {
     return Promise.resolve(null)
   })
   api.detectIdes.mockResolvedValue({ phpstorm: "/Applications/PhpStorm.app", vscode: null })
-  return { projects, bindings }
+  api.listProjectVariables.mockImplementation(() => Promise.resolve([...definitions]))
+  api.listCredentials.mockResolvedValue([])
+  api.saveProjectVariables.mockImplementation((next) => {
+    // A definition left out is deleted with every project's value of it.
+    const keys = new Set(next.map((d) => d.key))
+    for (const p of projects) {
+      if (!p.variables) continue
+      p.variables = Object.fromEntries(Object.entries(p.variables).filter(([k]) => keys.has(k)))
+    }
+    definitions = [...next]
+    return Promise.resolve(next)
+  })
+  api.setProjectVariableValue.mockImplementation((_profile, projectId, key, value) => {
+    const p = projects.find((candidate) => candidate.id === projectId)
+    if (!p) return Promise.reject(new Error("the project is not in this profile"))
+    const own: Record<string, VariableValue> = { ...(p.variables ?? {}) }
+    if (value === null) Reflect.deleteProperty(own, key)
+    else own[key] = value
+    p.variables = own
+    return Promise.resolve({
+      key,
+      state: value === null ? "inherited" : "overridden",
+      effective: value,
+      source: value === null ? "default" : "override",
+    })
+  })
+  return { projects, bindings, definitions: () => definitions }
 }
 
 beforeAll(installDomStubs)
@@ -161,7 +207,7 @@ async function save(user: AppRender["user"], form: HTMLElement) {
 }
 
 // Many fields typed through the UI: slow under a full parallel run.
-describe("Projects acceptance: PLG, FRG and Shared", { timeout: 30_000 }, () => {
+describe("Projects acceptance: PLG, FRG and Shared", { timeout: 60_000 }, () => {
   it("configures three projects with six repositories through the page", async () => {
     const backend = fakeBackend()
     const { user, titlebarAction } = renderWithApp(<ProjectsPage />, { modules: [TERMINAL] })
@@ -728,3 +774,211 @@ describe("Repository settings in Polish", () => {
     expect(within(form).getByText("Domyślne IDE")).toBeVisible()
   })
 })
+
+// --- Project variables: the owner's `command` per project -------------------
+
+const ENVIRONMENT: ProjectVariableDefinition = {
+  key: "environment",
+  label: "Environment",
+  valueType: { type: "string" },
+  default: { type: "string", value: "" },
+  builtin: true,
+}
+const COMMAND: ProjectVariableDefinition = {
+  key: "command",
+  label: "Command",
+  description: "What starts this project",
+  valueType: { type: "argv" },
+  default: { type: "argv", value: ["bonprix", "status"] },
+  required: true,
+}
+const SUFFIX: ProjectVariableDefinition = {
+  key: "suffix",
+  label: "Suffix",
+  valueType: { type: "string" },
+  default: { type: "string", value: "-dev" },
+}
+
+/** PLG, FRG and Shared as saved by 0.18.0: repositories and IDEs, no variables. */
+function savedProjects(): Project[] {
+  const repository = (projectKey: string, key: string) => ({
+    id: `${projectKey}-${key}`,
+    key,
+    name: key.toUpperCase(),
+    resource: `${projectKey}.${key}`,
+  })
+  return [
+    project("PLG", {
+      name: "Polska",
+      defaultIde: { kind: "phpstorm" },
+      repositories: [repository("plg", "cms"), repository("plg", "www")],
+    }),
+    project("FRG", { name: "France", repositories: [repository("frg", "www")] }),
+    project("Shared", { name: "Shared", repositories: [repository("shared", "cms")] }),
+  ]
+}
+
+async function editProject(user: AppRender["user"], key: string) {
+  await user.click(await screen.findByRole("button", { name: `Edit ${key}` }))
+  return screen.findByRole("dialog", { name: `Edit ${key}` })
+}
+
+function variable(form: HTMLElement, label: string): HTMLElement {
+  return within(form).getByRole("listitem", { name: `Project variable ${label}` })
+}
+
+/** Turns the project's own value of `label` on and sets it to `items`, one per line. */
+async function ownCommand(user: AppRender["user"], form: HTMLElement, items: string[]) {
+  const item = variable(form, "Command")
+  await user.click(within(item).getByRole("switch", { name: "Own value for Command" }))
+  const value = within(item).getByRole("textbox", { name: "Value of Command for this project" })
+  await user.clear(value)
+  await user.type(value, items.join("{Enter}"))
+}
+
+async function saveForm(user: AppRender["user"], form: HTMLElement) {
+  await user.click(within(form).getByRole("button", { name: "Save" }))
+  await waitFor(() => {
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+  })
+}
+
+const argv = (...value: string[]): VariableValue => ({ type: "argv", value })
+
+describe(
+  "Project variables acceptance: the command of PLG, FRG and Shared",
+  { timeout: 60_000 },
+  () => {
+    it("overrides per project, inherits, follows the default, restores it and keeps an explicit empty value", async () => {
+      const backend = fakeBackend({
+        projects: savedProjects(),
+        variables: [ENVIRONMENT, COMMAND, SUFFIX],
+      })
+      const { user } = renderWithApp(<ProjectsPage />, { modules: [TERMINAL] })
+
+      // Projects › Variables lists the definitions, the built-in one too.
+      const section = await screen.findByRole("region", { name: "Variables" })
+      const list = await within(section).findByRole("list", { name: "Project variables" })
+      expect(within(list).getByText("{{ projects.current.command }}")).toBeInTheDocument()
+      expect(within(list).getByText("Default: bonprix status")).toBeInTheDocument()
+      expect(within(list).getByText("Built in")).toBeInTheDocument()
+
+      // (1) FRG: bonprix start --frg, its own value.
+      let form = await editProject(user, "FRG")
+      expect(within(variable(form, "Command")).getByText("Inherited")).toBeInTheDocument()
+      await ownCommand(user, form, ["bonprix", "start", "--frg"])
+      expect(within(variable(form, "Command")).getByText("Overridden")).toBeInTheDocument()
+      expect(within(variable(form, "Command")).getByRole("status")).toHaveTextContent(
+        "Effective value: bonprix start --frg",
+      )
+      await saveForm(user, form)
+      expect(api.setProjectVariableValue).toHaveBeenLastCalledWith(
+        "profile-1",
+        "p-frg",
+        "command",
+        argv("bonprix", "start", "--frg"),
+      )
+      // (12) The project's other data is not sent again, so it is kept.
+      expect(api.updateProject).toHaveBeenLastCalledWith("profile-1", "p-frg", {
+        key: "FRG",
+        name: "France",
+        resources: {},
+      })
+
+      // (2) PLG: bonprix start --plg.
+      form = await editProject(user, "PLG")
+      await ownCommand(user, form, ["bonprix", "start", "--plg"])
+      await saveForm(user, form)
+      expect(api.setProjectVariableValue).toHaveBeenLastCalledWith(
+        "profile-1",
+        "p-plg",
+        "command",
+        argv("bonprix", "start", "--plg"),
+      )
+      // (12) PLG's repositories and default IDE are still there.
+      const plg = backend.projects.find((p) => p.key === "PLG")
+      expect(plg?.repositories?.map((r) => r.key)).toEqual(["cms", "www"])
+      expect(plg?.defaultIde).toEqual({ kind: "phpstorm" })
+      expect(await screen.findByText("Repositories: cms, www")).toBeInTheDocument()
+
+      // (3) Shared inherits bonprix status; (6) an explicit empty suffix.
+      form = await editProject(user, "Shared")
+      expect(within(variable(form, "Command")).getByText("Inherited")).toBeInTheDocument()
+      expect(within(variable(form, "Command")).getByRole("status")).toHaveTextContent(
+        "Effective value: bonprix status (the default)",
+      )
+      const suffix = variable(form, "Suffix")
+      await user.click(within(suffix).getByRole("switch", { name: "Own value for Suffix" }))
+      const suffixValue = within(suffix).getByRole("textbox", {
+        name: "Value of Suffix for this project",
+      })
+      expect(suffixValue).toHaveValue("-dev")
+      await user.clear(suffixValue)
+      expect(within(suffix).getByRole("status")).toHaveTextContent(
+        "Effective value: empty text (this project's own value)",
+      )
+      await saveForm(user, form)
+      expect(api.setProjectVariableValue).toHaveBeenCalledWith("profile-1", "p-shared", "suffix", {
+        type: "string",
+        value: "",
+      })
+      expect(
+        api.setProjectVariableValue.mock.calls.filter(
+          ([, id, key]) => id === "p-shared" && key === "command",
+        ),
+      ).toEqual([])
+
+      // (4) A new default reaches Shared only.
+      await user.click(within(list).getByRole("button", { name: "Edit Command" }))
+      const definitionForm = await screen.findByRole("dialog", { name: "Edit Command" })
+      const fallback = within(definitionForm).getByRole("textbox", { name: "Default" })
+      await user.clear(fallback)
+      await user.type(fallback, "bonprix{Enter}status{Enter}--all")
+      await user.click(within(definitionForm).getByRole("button", { name: "Save" }))
+      await waitFor(() => {
+        expect(api.saveProjectVariables).toHaveBeenCalled()
+      })
+      expect(
+        api.saveProjectVariables.mock.calls.at(-1)?.[0].find((d) => d.key === "command"),
+      ).toMatchObject({ default: argv("bonprix", "status", "--all"), required: true })
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+      })
+      form = await editProject(user, "Shared")
+      expect(within(variable(form, "Command")).getByRole("status")).toHaveTextContent(
+        "Effective value: bonprix status --all (the default)",
+      )
+      // (6) The empty suffix is still Shared's own value.
+      expect(within(variable(form, "Suffix")).getByText("Overridden")).toBeInTheDocument()
+      expect(within(variable(form, "Suffix")).getByRole("status")).toHaveTextContent(
+        "empty text (this project's own value)",
+      )
+      await user.click(within(form).getByRole("button", { name: "Cancel" }))
+      form = await editProject(user, "FRG")
+      expect(within(variable(form, "Command")).getByRole("status")).toHaveTextContent(
+        "Effective value: bonprix start --frg",
+      )
+
+      // (5) Removing FRG's own value restores the default.
+      await user.click(
+        within(variable(form, "Command")).getByRole("switch", { name: "Own value for Command" }),
+      )
+      expect(within(variable(form, "Command")).getByText("Inherited")).toBeInTheDocument()
+      await saveForm(user, form)
+      expect(api.setProjectVariableValue).toHaveBeenLastCalledWith(
+        "profile-1",
+        "p-frg",
+        "command",
+        null,
+      )
+      form = await editProject(user, "FRG")
+      expect(within(variable(form, "Command")).getByRole("status")).toHaveTextContent(
+        "Effective value: bonprix status --all (the default)",
+      )
+      expect(backend.projects.find((p) => p.key === "FRG")?.variables).toEqual({})
+      expect(backend.projects.find((p) => p.key === "PLG")?.variables).toEqual({
+        command: argv("bonprix", "start", "--plg"),
+      })
+    })
+  },
+)

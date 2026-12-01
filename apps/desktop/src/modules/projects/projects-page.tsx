@@ -81,6 +81,16 @@ import {
   rowsValid,
 } from "./repositories"
 import { RepositoriesEditor } from "./repositories-editor"
+import { ProjectVariableOverrides } from "./project-variable-overrides"
+import { ProjectVariablesSection } from "./project-variables-editor"
+import {
+  type OverrideDraft,
+  PROJECT_VARIABLES_SECTION,
+  effectiveOf,
+  parseValue,
+  textOf,
+  useProjectVariables,
+} from "./project-variables"
 import { IdeFields } from "./repository-details"
 
 export function ProjectsPage() {
@@ -120,6 +130,7 @@ function Projects() {
         checks={resourceChecks}
         onChange={reloadAll}
       />
+      <ProjectVariablesSection onChange={reloadAll} />
       {/* This computer's bindings are the core's (Settings › Resources). */}
       <p className="text-sm text-muted-foreground">
         {t("workspace:projects.machine.moved")}{" "}
@@ -629,7 +640,32 @@ function ProjectForm({
   // the form says nothing about it.
   const detection = useAsync<DetectedIdes | undefined>(() => api.detectIdes(), "ides")
   const detected = detection.state.status === "ready" ? detection.state.data : undefined
+  // Project variables: their definitions, and this project's own values as
+  // the form edits them (written after the project is saved).
+  const variables = useProjectVariables()
+  const definitions = variables.state.status === "ready" ? variables.state.data.definitions : []
+  const credentials = variables.state.status === "ready" ? variables.state.data.credentials : []
+  const [initialOverrides] = useState<Record<string, OverrideDraft>>(() =>
+    Object.fromEntries(
+      Object.entries(project?.variables ?? {}).map(([k, value]) => [
+        k,
+        { on: true, text: textOf(value) },
+      ]),
+    ),
+  )
+  const [overrides, setOverrides] = useState<Record<string, OverrideDraft>>(initialOverrides)
+  const OFF: OverrideDraft = { on: false, text: "" }
+  /** Keys whose own value the form changed: switched, or another value. */
+  const changedOverrides = definitions.filter((d) => {
+    const before = initialOverrides[d.key] ?? OFF
+    const after = overrides[d.key] ?? OFF
+    return before.on !== after.on || (after.on && before.text !== after.text)
+  })
+  const overridesValid = changedOverrides.every(
+    (d) => effectiveOf(d, overrides[d.key] ?? OFF).state !== "invalid",
+  )
   const dirty =
+    changedOverrides.length > 0 ||
     key !== (project?.key ?? "") ||
     name !== (project?.name ?? "") ||
     JSON.stringify(defaultIde) !== JSON.stringify(initialIde) ||
@@ -693,10 +729,32 @@ function ProjectForm({
         failed.push(`${row.key}: ${failureDetail(e)}`)
       }
     }
+    // This project's own values of project variables, one per change: a
+    // value (an empty text too) is an override, none inherits the default.
+    const unset: string[] = []
+    for (const definition of changedOverrides) {
+      const draft = overrides[definition.key] ?? OFF
+      const parsed = draft.on ? parseValue(definition.valueType.type, draft.text) : null
+      if (parsed && "issue" in parsed) continue
+      try {
+        await api.setProjectVariableValue(
+          profileId,
+          stored.id,
+          definition.key,
+          parsed ? parsed.value : null,
+        )
+      } catch (e) {
+        unset.push(`${definition.label}: ${failureDetail(e)}`)
+      }
+    }
     submitted.current = true
     if (failed.length > 0) {
       toast.error(t("workspace:projects.repositories.bindFailed"), {
         description: failed.join("\n"),
+      })
+    } else if (unset.length > 0) {
+      toast.error(t("workspace:projects.overrides.saveFailed"), {
+        description: unset.join("\n"),
       })
     } else {
       toast.success(t("workspace:projects.form.saved"))
@@ -722,7 +780,8 @@ function ProjectForm({
       canSubmit={
         Boolean(key.trim()) &&
         rowsValid(repositories) &&
-        Object.keys(ideProblems(defaultIde)).length === 0
+        Object.keys(ideProblems(defaultIde)).length === 0 &&
+        overridesValid
       }
       dirty={dirty}
       // A link was written already: the list shows it once the form closes.
@@ -811,6 +870,18 @@ function ProjectForm({
               }
             : null
         }
+      />
+      <ProjectVariableOverrides
+        definitions={definitions}
+        credentials={credentials}
+        drafts={overrides}
+        onChange={(variable, draft) => {
+          setOverrides((current) => ({ ...current, [variable]: draft }))
+        }}
+        onManage={() => {
+          onClose()
+          document.getElementById(PROJECT_VARIABLES_SECTION)?.scrollIntoView({ block: "start" })
+        }}
       />
       <div className="grid gap-2">
         <Button

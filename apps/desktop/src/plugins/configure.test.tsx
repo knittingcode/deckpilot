@@ -14,7 +14,8 @@ import { installedItem, openInstalled } from "@/test/marketplace"
 import { renderWithApp } from "@/test/render"
 import { resetToasts, toast } from "@/test/toast"
 
-import { PluginClientContext, PluginError } from "./api"
+import { type PluginClient, PluginClientContext, PluginError } from "./api"
+import { PluginConfiguration } from "./configure"
 import { PluginsSettings } from "./marketplace"
 import { secretProblem } from "./model"
 import { settingsChanges, settingsProblems } from "./settings-form"
@@ -491,5 +492,31 @@ describe("form helpers", () => {
     expect(secretProblem("a\nb")).toBe("A secret cannot contain line breaks.")
     expect(secretProblem("x".repeat(16 * 1024 + 1))).toBe("The secret is longer than 16 KiB.")
     expect(secretProblem(SECRET)).toBeNull()
+  })
+})
+
+describe("the Projects plugin's configuration", () => {
+  it("leads to Projects › Variables for the project variables", async () => {
+    const client = {
+      getSettings: vi.fn(() => Promise.resolve({ fields: [], values: {} })),
+      listCredentials: vi.fn(() => Promise.resolve([])),
+    } as unknown as PluginClient
+    const onClose = vi.fn()
+    const { user, context } = renderWithApp(
+      <PluginConfiguration
+        id="deckpilot.projects"
+        name="Projects"
+        client={client}
+        onClose={onClose}
+        onChanged={vi.fn()}
+      />,
+    )
+    const section = await screen.findByRole("region", { name: "Project variables" })
+    expect(within(section).getByText(/Values every project has/)).toBeInTheDocument()
+    await user.click(within(section).getByRole("button", { name: "Open Projects › Variables" }))
+    expect(onClose).toHaveBeenCalled()
+    expect(context.navigate).toHaveBeenCalledWith("projects/projects")
+    // Nothing else to configure is not said: the variables are.
+    expect(screen.queryByText(/nothing to configure/i)).toBeNull()
   })
 })

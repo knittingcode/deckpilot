@@ -466,6 +466,24 @@ keeps them from then on. Shared variables are not captured (unchanged).
 or older receives `argv` as `json` (a value as its JSON array) and both
 reasons as `noValue` (`Response::for_protocol`); no request changes.
 
+**Where they are edited** (desktop): Projects › Variables lists the
+definitions (key, name, description, type, default, required, rules; the
+built-in `environment` can be renamed and given a default, never removed
+or retyped) and saves them as a whole (`save_project_variables`). A
+project's own values are in its form, one switch per variable (**Own
+value**): off, the project inherits the default (*Inherited*); on, its
+value is an override (*Overridden*), an empty text included. Each row
+shows the effective value the project has with the form's values, and
+*Invalid* with the reason when a value does not fit the variable; the
+values changed are written once the project is saved
+(`set_project_variable_value`, `null` to inherit again). The Projects
+plugin's configure page leads there. While the Projects plugin is on, the
+variable picker and the `{{` autocomplete offer `projects.current.<key>`
+for what fits the field: text, numbers and yes/no inside text; a command
+(`argv`) only whole, in a one-argument-per-line field such as *Run in
+terminal*'s `command`; a secret only in a credential field. The app lists
+them from the definitions when the agent does not list them itself.
+
 ## 3. Variables in key titles
 
 Key titles are **display templates**: plain text with references in the

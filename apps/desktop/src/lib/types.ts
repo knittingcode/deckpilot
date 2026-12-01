@@ -489,6 +489,11 @@ export interface Project {
   defaultRepository?: string
   /** The IDE its repositories open in unless they name their own; left out: the system default. */
   defaultIde?: IdeSettings
+  /**
+   * This project's own values of project variables, by key: an entry is an
+   * override (an empty text too); a variable left out inherits its default.
+   */
+  variables?: Record<string, VariableValue>
 }
 
 /** The IDEs this version knows (`deckpilot_core::ide::IdeKind`). */
@@ -2232,6 +2237,12 @@ export type VariableType =
   | { type: "object"; shape: Shape }
   /** Objects of a shape by key, in order (protocol 18). Never text. */
   | { type: "map"; of: Shape }
+  /**
+   * A program and its arguments, one item each (project variables only,
+   * protocol 25). Never text: it fills a one-argument-per-line parameter
+   * whole, one line per item.
+   */
+  | { type: "argv" }
 
 /** The shapes of structured values (docs/variables.md §2.8). */
 export type Shape = "repository"
@@ -2250,6 +2261,70 @@ export type VariableValue =
   | { type: "secretRef"; value: string }
   | { type: "object"; value: { shape: Shape; members: Members } }
   | { type: "map"; value: { shape: Shape; entries: { key: string; members: Members }[] } }
+  | { type: "argv"; value: string[] }
+
+/** The types a project variable can have (`ProjectVariableType`). */
+export type ProjectVariableType =
+  | { type: "string" }
+  | { type: "integer" }
+  | { type: "boolean" }
+  | { type: "argv" }
+  | { type: "secretRef" }
+
+/** Rules a project variable's values must follow, by type; all optional. */
+export interface ProjectVariableValidation {
+  /** Text: most characters. */
+  maxLength?: number
+  /** Text: a regular expression the whole value must match somewhere. */
+  pattern?: string
+  /** Text: the only values allowed. */
+  choices?: string[]
+  /** Number: smallest and largest value. */
+  min?: number
+  max?: number
+  /** Command: most items. */
+  maxItems?: number
+}
+
+/**
+ * A project variable (`docs/variables.md`, "Project variables"):
+ * database-wide; each project of a profile may set its own value.
+ */
+export interface ProjectVariableDefinition {
+  key: string
+  label: string
+  description?: string
+  valueType: ProjectVariableType
+  default?: VariableValue
+  required?: boolean
+  validation?: ProjectVariableValidation
+  /** The built-in `environment`: never removed, renamed or retyped. */
+  builtin?: boolean
+}
+
+/** What is wrong with a value or a rule (`ValueIssue`). */
+export type ProjectVariableIssue =
+  | "wrongType"
+  | "tooLong"
+  | "lineBreak"
+  | "pattern"
+  | "choices"
+  | "outOfRange"
+  | "items"
+  | "item"
+  | "notForType"
+  | "limit"
+
+/** A project variable's value in one project (`project_variable_values`). */
+export interface ProjectVariableState {
+  key: string
+  state: "overridden" | "inherited" | "missing" | "invalid"
+  /** A `secretRef` is the credential's name, never the secret. */
+  effective: VariableValue | null
+  source: "override" | "default" | null
+  requiredWithoutValue?: boolean
+  issue?: ProjectVariableIssue
+}
 
 /** Most specific first: execution, project, profile, global. */
 export type VariableScope = "global" | "profile" | "project" | "execution"
@@ -2307,6 +2382,10 @@ export type MissingReason =
   | "unknownMember"
   /** Protocol 18: the project has no repository with that key. */
   | "repositoryNotInProject"
+  /** Protocol 25: a required project variable without a value in the project. */
+  | "requiredWithoutValue"
+  /** Protocol 25: the project's value does not fit the project variable. */
+  | "invalidValue"
   /** Protocol 18: several repositories and none is the default. */
   | "noDefaultRepository"
 

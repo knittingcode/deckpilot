@@ -8,8 +8,8 @@
 // is read once, the input is cleared at once, and it goes to the agent.
 // Nothing here logs it, puts it into browser storage, or shows it again.
 
-import { RotateCcw, Settings2 } from "lucide-react"
-import { useEffect, useId, useRef, useState, type SyntheticEvent } from "react"
+import { RotateCcw, Settings2, Variable } from "lucide-react"
+import { useContext, useEffect, useId, useRef, useState, type SyntheticEvent } from "react"
 import { toast } from "sonner"
 
 import { FieldError, ModalShell } from "@/components/dialogs"
@@ -26,7 +26,10 @@ import {
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { i18n, useTranslation } from "@/i18n"
+import { AppContext } from "@/lib/app-context"
+import { PROJECTS_PLUGIN } from "@/lib/plugin-features"
 import { cn } from "@/lib/utils"
+import { PROJECTS_PAGE } from "@/modules/projects"
 
 import { pluginErrorText, type PluginClient, type PluginErrorText } from "./api"
 import { Notice } from "./components"
@@ -138,9 +141,39 @@ export function PluginConfiguration({
 
   const hasSettings = settings.status !== "ready" || settings.settings.fields.length > 0
   const hasCredentials = slots.status !== "ready" || slots.credentials.length > 0
+  // The Projects plugin's project variables are edited on the Projects
+  // page (the app draws it; a plugin setting cannot hold definitions).
+  const app = useContext(AppContext)
+  const variables = id === PROJECTS_PLUGIN && app !== null
 
   return (
     <>
+      {variables && (
+        <section className="grid gap-2" aria-labelledby="configure-project-variables">
+          <h4
+            id="configure-project-variables"
+            className="text-xs font-medium text-muted-foreground uppercase"
+          >
+            {t("plugins:configure.projectVariables.title")}
+          </h4>
+          <p className="text-sm text-muted-foreground">
+            {t("plugins:configure.projectVariables.description")}
+          </p>
+          <div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                onClose()
+                app.navigate(PROJECTS_PAGE)
+              }}
+            >
+              <Variable /> {t("plugins:configure.projectVariables.open")}
+            </Button>
+          </div>
+        </section>
+      )}
       {hasSettings && (
         <section className="grid gap-3" aria-labelledby="configure-settings">
           <h4
@@ -225,7 +258,7 @@ export function PluginConfiguration({
           )}
         </section>
       )}
-      {!hasSettings && !hasCredentials && (
+      {!hasSettings && !hasCredentials && !variables && (
         <p className="text-sm text-muted-foreground">{t("plugins:configure.nothing")}</p>
       )}
     </>
