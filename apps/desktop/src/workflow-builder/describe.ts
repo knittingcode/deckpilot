@@ -1,13 +1,16 @@
 import type { TFunction } from "i18next"
 
-import { currentLanguage, i18n } from "@/i18n"
+import { type TranslationKey, currentLanguage, i18n } from "@/i18n"
 import { formatNumber } from "@/i18n/format"
 import type {
   ActionInstance,
   ActionType,
+  GraphMapping,
   GraphNode,
+  GraphOperand,
   GraphPredicate,
   ModuleInfo,
+  StateMachine,
   ValueKind,
   Workflow,
   WorkflowGraph,
@@ -18,6 +21,7 @@ import type {
 } from "@/lib/types"
 
 import { FLOW_TITLE } from "./catalog"
+import { OP_LABEL } from "./decision-model"
 import { VARIABLES_NODE, upstream } from "./graph"
 import { triggersSummary } from "./trigger-model"
 
@@ -37,6 +41,15 @@ export interface Lookup {
   /** The open workflow's triggers, shown on its start node. */
   triggers?: WorkflowTrigger[]
   triggersPaused?: boolean
+  /** The open workflow's business states, for Transition nodes. */
+  states?: StateMachine
+}
+
+/** The program of a command mapping, as far as it is literal (its first line). */
+export function commandProgram(command: GraphMapping): string {
+  if (command.type === "template") return command.template.split("\n")[0]?.trim() ?? ""
+  if (command.type === "variable") return `{{ ${command.reference} }}`
+  return `${command.reference.node}.${command.reference.output}`
 }
 
 /** An output a node provides to later nodes. */
@@ -65,6 +78,80 @@ export function nodeOutputs(node: GraphNode, lookup: Lookup): NodeOutput[] {
     case "question":
     case "checklist":
       return interactiveOutputs(node)
+    case "dynamicChoice":
+    case "command":
+    case "buildUrl":
+    case "waitEvent":
+      return decisionOutputs(node)
+    default:
+      return []
+  }
+}
+
+/** The words of the decision nodes' outputs. */
+const DECISION_OUTPUT = {
+  value: "workflows:decision.outputs.value",
+  label: "workflows:decision.outputs.label",
+  description: "workflows:decision.outputs.description",
+  group: "workflows:decision.outputs.group",
+  values: "workflows:decision.outputs.values",
+  count: "workflows:decision.outputs.count",
+  exitCode: "workflows:decision.outputs.exitCode",
+  stdout: "workflows:decision.outputs.stdout",
+  stderr: "workflows:decision.outputs.stderr",
+  truncated: "workflows:decision.outputs.truncated",
+  timedOut: "workflows:decision.outputs.timedOut",
+  durationMs: "workflows:decision.outputs.durationMs",
+  url: "workflows:decision.outputs.url",
+  eventId: "workflows:decision.outputs.eventId",
+  source: "workflows:decision.outputs.source",
+} as const satisfies Record<string, TranslationKey>
+
+/**
+ * The outputs of a decision node (graph format 2, docs/workflow-graphs.md
+ * "Decision nodes"). A command's output streams are sensitive: they may
+ * hold anything the program prints.
+ */
+export function decisionOutputs(node: GraphNode): NodeOutput[] {
+  const t = defaultT()
+  const out = (
+    key: keyof typeof DECISION_OUTPUT,
+    kind: ValueKind = "text",
+    sensitive = false,
+  ): NodeOutput => ({
+    key,
+    label: t(DECISION_OUTPUT[key]),
+    kind,
+    ...(sensitive ? { sensitive } : {}),
+  })
+  switch (node.type) {
+    case "dynamicChoice":
+      return node.multiple
+        ? [out("values"), out("count", "integer")]
+        : [
+            out("value"),
+            out("label"),
+            ...(node.map.description ? [out("description")] : []),
+            ...(node.map.group ? [out("group")] : []),
+            ...Object.keys(node.map.metadata ?? {}).map((key) => ({
+              key: `meta_${key}`,
+              label: key,
+              kind: "text" as const,
+            })),
+          ]
+    case "command":
+      return [
+        out("exitCode", "integer"),
+        out("stdout", "text", true),
+        out("stderr", "text", true),
+        out("truncated", "boolean"),
+        out("timedOut", "boolean"),
+        out("durationMs", "integer"),
+      ]
+    case "buildUrl":
+      return [out("url", "url")]
+    case "waitEvent":
+      return [out("eventId"), out("source")]
     default:
       return []
   }
@@ -94,11 +181,16 @@ export function interactiveOutputs(node: GraphNode): NodeOutput[] {
   switch (spec.type) {
     case "yesNo":
     case "confirm":
-      return [{ key: "answer", label: answer, kind: "boolean" }]
+      return [{ key: "answer", label: answer, kind: "boolean" }, ...skipped(node)]
     case "number":
-      return [{ key: "answer", label: answer, kind: "integer" }]
+      return [{ key: "answer", label: answer, kind: "integer" }, ...skipped(node)]
+    case "dateTime":
+      return [{ key: "answer", label: answer, kind: "text" }, ...skipped(node)]
     case "text":
-      return [{ key: "answer", label: answer, kind: "text", sensitive: spec.sensitive === true }]
+      return [
+        { key: "answer", label: answer, kind: "text", sensitive: spec.sensitive === true },
+        ...skipped(node),
+      ]
     case "choice":
       if (spec.multiple) {
         return [
@@ -122,6 +214,14 @@ export function interactiveOutputs(node: GraphNode): NodeOutput[] {
   }
 }
 
+/** `skipped` of an optional or conditional question (graph format 2). */
+function skipped(node: GraphNode): NodeOutput[] {
+  if (node.type !== "question" || (node.required !== false && !node.visibleWhen)) return []
+  return [
+    { key: "skipped", label: defaultT()("workflows:interactive.outputs.skipped"), kind: "boolean" },
+  ]
+}
+
 export function actionOf(node: GraphNode, lookup: Lookup) {
   if (node.type !== "action") return { action: undefined, type: undefined }
   const action = lookup.actions.find((a) => a.id === node.action)
@@ -137,7 +237,7 @@ function defaultT(): TFunction {
   return i18n.getFixedT(currentLanguage())
 }
 
-function predicateText(predicate: GraphPredicate, t: TFunction) {
+function predicateText(predicate: GraphPredicate, t: TFunction): string {
   switch (predicate.type) {
     case "equals":
       return t("workflows:node.predicate.equals", {
@@ -152,7 +252,25 @@ function predicateText(predicate: GraphPredicate, t: TFunction) {
       return t("workflows:node.predicate.succeeded", { node: predicate.node })
     case "activeProject":
       return t("workflows:node.predicate.activeProject", { key: predicate.key || "…" })
+    case "compare":
+      return t("workflows:node.predicate.compare", {
+        left: operandText(predicate.left),
+        op: t(OP_LABEL[predicate.op]),
+        right: operandText(predicate.right),
+      })
+    case "isEmpty":
+      return t("workflows:node.predicate.isEmpty", { operand: operandText(predicate.operand) })
+    case "all":
+      return t("workflows:node.predicate.all", { count: predicate.of.length })
+    case "any":
+      return t("workflows:node.predicate.any", { count: predicate.of.length })
+    case "not":
+      return t("workflows:node.predicate.not", { inner: predicateText(predicate.of, t) })
   }
+}
+
+function operandText(operand: GraphOperand): string {
+  return "reference" in operand ? operand.reference || "…" : `"${operand.value}"`
 }
 
 /** Title and one-line summary of a node. */
@@ -216,7 +334,9 @@ export function describeNode(
     case "question":
       return {
         title: label || node.prompt || t(FLOW_TITLE.question),
-        detail: t(`workflows:interactive.answerType.${node.answer.type}`),
+        detail: t(
+          `workflows:interactive.answerType.${node.answer.type}` as "workflows:interactive.answerType.text",
+        ),
       }
     case "checklist":
       return {
@@ -224,9 +344,53 @@ export function describeNode(
         detail: t("workflows:interactive.itemCount", { count: node.items.length }),
       }
     case "wait":
+      return node.minutes === undefined
+        ? {
+            title: label || t("workflows:node.title.waitUser"),
+            detail: t("workflows:decision.waitUser.detail"),
+          }
+        : { title: label || t(FLOW_TITLE.wait), detail: formatMs(node.minutes * 60_000, t) }
+    case "stop":
       return {
-        title: label || t(FLOW_TITLE.wait),
-        detail: formatMs(node.minutes * 60_000, t),
+        title: label || t(FLOW_TITLE.stop),
+        detail:
+          node.outcome === "failed"
+            ? t("workflows:decision.stop.failedDetail")
+            : t("workflows:decision.stop.succeededDetail"),
+      }
+    case "dynamicChoice":
+      return {
+        title: label || node.prompt || t(FLOW_TITLE.dynamicChoice),
+        detail:
+          node.source.type === "output"
+            ? t("workflows:decision.choice.fromOutput", {
+                node: node.source.reference.node,
+                output: node.source.reference.output,
+              })
+            : t("workflows:decision.choice.fromVariable", {
+                reference: node.source.reference || "…",
+              }),
+      }
+    case "command":
+      return {
+        title: label || t(FLOW_TITLE.command),
+        detail: commandProgram(node.command) || t("workflows:decision.command.noProgram"),
+      }
+    case "buildUrl":
+      return { title: label || t(FLOW_TITLE.buildUrl), detail: t("workflows:decision.url.detail") }
+    case "waitEvent":
+      return {
+        title: label || t(FLOW_TITLE.waitEvent),
+        detail: node.source || t("workflows:decision.event.noSource"),
+      }
+    case "transition":
+      return {
+        title: label || t(FLOW_TITLE.transition),
+        detail: node.to
+          ? t("workflows:decision.transition.detail", {
+              state: lookup.states?.states.find((s) => s.key === node.to)?.label ?? node.to,
+            })
+          : t("workflows:decision.transition.noState"),
       }
     default:
       return { title: label || t(FLOW_TITLE[node.type]), detail: "" }

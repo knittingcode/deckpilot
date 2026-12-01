@@ -10,7 +10,8 @@
     "stepsIntro": "A step workflow runs its actions in order. It can be opened in the graph editor later.",
     "stepsHint": "This workflow runs its steps in order. Open it in the graph editor to add branches, parallel steps and loops; the steps are kept.",
     "convertFailed": "The workflow could not be opened in the graph editor",
-    "openInGraph": "Open in graph editor"
+    "openInGraph": "Open in graph editor",
+    "disabledMark": " (off)"
   },
   "steps": {
     "condition": {
@@ -256,7 +257,10 @@
       "actionFailedHint": "{{error}} You can create it in the Action Library instead.",
       "duplicated": "Workflow duplicated",
       "duplicateFailed": "The workflow was not duplicated",
-      "deleted": "Workflow deleted"
+      "deleted": "Workflow deleted",
+      "enabled": "Workflow enabled",
+      "disabled": "Workflow disabled",
+      "enableFailed": "The workflow was not changed"
     },
     "save": {
       "label": "Save",
@@ -302,7 +306,11 @@
       "copyName": "{{name}} (copy)",
       "duplicate": "Duplicate",
       "deleteTitle": "Delete “{{name}}”?",
-      "deleteDescription": "The workflow and its graph are removed from this profile."
+      "deleteDescription": "The workflow and its graph are removed from this profile.",
+      "icon": "Icon",
+      "enabled": "Enabled",
+      "enabledHint": "Starts from keys, triggers and the app.",
+      "disabledHint": "Does not start from keys, triggers or the app. Paused runs can still be answered or cancelled."
     }
   },
   "catalog": {
@@ -329,7 +337,13 @@
       "stop": "Stop",
       "question": "Question",
       "checklist": "Checklist",
-      "wait": "Wait"
+      "wait": "Wait",
+      "dynamicChoice": "Dynamic choice",
+      "command": "Run command",
+      "buildUrl": "Build URL",
+      "waitEvent": "Wait for event",
+      "transition": "State transition",
+      "waitUser": "Wait for user"
     },
     "description": {
       "trigger": "Where the workflow starts.",
@@ -345,13 +359,23 @@
       "stop": "Ends the workflow successfully.",
       "question": "Asks you and waits for the answer; the run pauses meanwhile.",
       "checklist": "Items to tick; continues when the checklist is complete.",
-      "wait": "Pauses the run for 1 minute to 7 days, also across restarts."
+      "wait": "Pauses the run for 1 minute to 7 days, also across restarts.",
+      "dynamicChoice": "Asks you to choose from options an earlier step or a variable lists.",
+      "command": "Runs a program and keeps its output, exit code and duration.",
+      "buildUrl": "Builds a URL from a configured base and encoded parts.",
+      "waitEvent": "Pauses until an event happens (or a time limit passes).",
+      "transition": "Moves the run to another of the workflow's business states.",
+      "waitUser": "Pauses until you continue the run."
     },
     "port": {
       "out": "Next",
       "error": "On error",
       "true": "Yes",
-      "false": "No"
+      "false": "No",
+      "empty": "No options",
+      "timeout": "Timed out",
+      "overdue": "Overdue",
+      "skipped": "Skipped"
     },
     "missingAction": "Missing action",
     "actionGone": "The action no longer exists",
@@ -364,7 +388,14 @@
       "equals": "{{output}} = “{{value}}”",
       "notEmpty": "{{output}} is set",
       "succeeded": "{{node}} succeeded",
-      "activeProject": "project is {{key}}"
+      "activeProject": "project is {{key}}",
+      "compare": "{{left}} {{op}} {{right}}",
+      "isEmpty": "{{operand}} is empty",
+      "all_one": "all of {{count}} condition",
+      "all_other": "all of {{count}} conditions",
+      "any_one": "any of {{count}} condition",
+      "any_other": "any of {{count}} conditions",
+      "not": "not ({{inner}})"
     },
     "duration": {
       "ms": "{{value}} ms",
@@ -426,7 +457,8 @@
       "timeout": "Timeout (seconds)",
       "timeoutCancellable": "Default {{duration}}. Stops at once when the run is cancelled or the time is up.",
       "timeoutNotCancellable": "Default {{duration}}. Cannot be interrupted: it finishes before a cancellation or timeout takes effect, and a late result is discarded.",
-      "callTimeoutHint": "Default {{duration}}. Cancelling the run or reaching the timeout stops the sub-workflow too."
+      "callTimeoutHint": "Default {{duration}}. Cancelling the run or reaching the timeout stops the sub-workflow too.",
+      "ask": "Ask me (retry, continue or cancel)"
     },
     "condition": {
       "check": "Check",
@@ -735,7 +767,11 @@
     },
     "sourceHint": {
       "meetingEnded": "Starts when you press a “Meeting ended (manual)” key. DeckPilot never detects the end of a meeting by itself and never controls a call."
-    }
+    },
+    "addHostEvent": "Add event",
+    "sourceSelect": "Event of trigger {{index}}",
+    "unknownSource": "Nothing on this computer reports {{source}}: this trigger does not start the workflow here.",
+    "dedupe": "Same event not again for (minutes)"
   },
   "mapping": {
     "label": "Mapping",
@@ -950,7 +986,8 @@
       "confirm": "Confirmation",
       "choice": "Choice",
       "text": "Text",
-      "number": "Number"
+      "number": "Number",
+      "dateTime": "Date or time"
     },
     "itemCount_one": "{{count}} item",
     "itemCount_other": "{{count}} items",
@@ -960,7 +997,8 @@
       "count": "Number chosen",
       "label": "Answer label",
       "checked": "Items ticked",
-      "total": "Items shown"
+      "total": "Items shown",
+      "skipped": "Skipped"
     },
     "placeholdersHint": "May contain {{ … }} placeholders, filled in when the run gets here.",
     "moveUp": "Move up",
@@ -1042,5 +1080,339 @@
       "title": "{{workflow}} waits for you",
       "message": "Answer it in Workflows, Pending tasks."
     }
+  },
+  "condition": {
+    "type": {
+      "compare": "Compares two values",
+      "isEmpty": "A value is empty",
+      "all": "All of these hold",
+      "any": "Any of these holds",
+      "not": "This does not hold"
+    },
+    "op": {
+      "label": "Comparison",
+      "eq": "equals",
+      "ne": "does not equal",
+      "lt": "is less than",
+      "le": "is at most",
+      "gt": "is greater than",
+      "ge": "is at least",
+      "contains": "contains",
+      "startsWith": "starts with",
+      "in": "is one of"
+    },
+    "left": "Value",
+    "right": "Compared with",
+    "operand": "Value",
+    "operandKind": "Kind of {{side}}",
+    "reference": "Variable",
+    "value": "Fixed value",
+    "numericHint": "Both sides are read as numbers; a value that is not a number stops the run with a clear message.",
+    "inHint": "A comma-separated list of values.",
+    "addPart": "Add condition",
+    "removePart": "Remove"
+  },
+  "decision": {
+    "defaults": {
+      "prompt": "Which one?"
+    },
+    "outputs": {
+      "value": "Chosen value",
+      "label": "Chosen label",
+      "description": "Description",
+      "group": "Group",
+      "values": "Chosen values",
+      "count": "Number chosen",
+      "exitCode": "Exit code",
+      "stdout": "Output",
+      "stderr": "Error output",
+      "truncated": "Output cut short",
+      "timedOut": "Timed out",
+      "durationMs": "Duration (ms)",
+      "url": "URL",
+      "eventId": "Event id",
+      "source": "Event"
+    },
+    "source": {
+      "from": "Options from",
+      "output": "An earlier step's output",
+      "variable": "A variable",
+      "step": "Step output",
+      "stepHint": "A command, an action or a web request before this node.",
+      "variableLabel": "Variable",
+      "variableHint": "For example a project variable holding JSON.",
+      "showsSensitive": "Show values from this output as options",
+      "showsSensitiveHint": "The output may hold secrets. Turn this on only if what it lists is fine to show; the raw output is never stored.",
+      "format": "Read as",
+      "json": "JSON",
+      "lines": "Lines with columns",
+      "items": "Items at (JSON pointer)",
+      "itemsHint": "Where the list is, e.g. /tasks; empty for the whole document.",
+      "delimiterLabel": "Columns separated by",
+      "delimiter": {
+        "tab": "Tab",
+        "pipe": "| (pipe)",
+        "comma": ", (comma)",
+        "whitespace": "Spaces"
+      },
+      "skipLines": "Skip first lines",
+      "columns": "Column names",
+      "columnsHint": "Separated by commas, at most {{max}}; the last column takes the rest of the line.",
+      "pointerHint": "Each item's fields are JSON pointers into the item, e.g. /key or /fields/summary.",
+      "columnHint": "Each item's fields name a column, e.g. /key.",
+      "problems": "Check these fields: {{fields}}"
+    },
+    "map": {
+      "value": "Value (what the run gets)",
+      "label": "Label (what you see)",
+      "description": "Description (optional)",
+      "group": "Group (optional)"
+    },
+    "preview": {
+      "title": "Preview",
+      "sample": "Sample of the source",
+      "sampleHint": "Paste what the step prints to see the options. Kept in this window only.",
+      "count_one": "{{count}} option",
+      "count_other": "{{count}} options",
+      "options": "Options in the preview",
+      "takesError": "The run takes Failed.",
+      "takesEmpty": "The run takes No options.",
+      "error": {
+        "tooLarge": "The source is larger than 256 KiB.",
+        "invalidJson": "The source is not valid JSON.",
+        "notArray": "There is no list at the items pointer.",
+        "missingField": "Item {{item}} has no {{field}}.",
+        "duplicate": "The value of item {{item}} appears more than once.",
+        "tooMany": "There are more than {{max}} options.",
+        "invalidValue": "The value of item {{item}} is empty, too long or has a line break.",
+        "empty": "There are no options."
+      }
+    },
+    "choice": {
+      "fromOutput": "from {{node}}.{{output}}",
+      "fromVariable": "from {{reference}}",
+      "ports": "No options takes No options; an unreadable source takes Failed (with its errorCode).",
+      "neverAuto": "The run always waits for a choice, even with one option."
+    },
+    "command": {
+      "noProgram": "No program yet",
+      "mode": "Program from",
+      "modeLines": "Lines (program, then each argument)",
+      "modeVariable": "A command variable",
+      "variable": "Command variable",
+      "variableHint": "A project variable of type command, e.g. projects.current.command.",
+      "argv": "Program and arguments",
+      "argvHint": "One item per line: the program first, then each argument. No shell is used and nothing is split on spaces.",
+      "cwd": "Working folder (optional)",
+      "cwdHint": "A folder path or a folder variable.",
+      "timeout": "Time limit (seconds)",
+      "timeoutHint": "At most {{max}}.",
+      "output": "Output kept (KiB)",
+      "outputHint": "Per stream, at most {{max}}.",
+      "exitCodes": "Exit codes that count as success",
+      "exitCodesHint": "Separated by commas; 0 when empty.",
+      "onFailure": "When it fails",
+      "onError": {
+        "stop": "Stop the workflow",
+        "continue": "Continue through Failed",
+        "ask": "Ask me (retry, continue or cancel)"
+      },
+      "permission": "The program runs only if it is on this computer's allowed executables; otherwise the run asks you first. Every start is logged without its arguments or output.",
+      "outputs": "Its output and error output are treated as secrets: they never appear in the history."
+    },
+    "confirm": {
+      "label": "Ask before running",
+      "hint": "The run waits for your confirmation and shows what it is about to do.",
+      "prompt": "Question",
+      "actionDefault": "Run {{action}}?",
+      "commandDefault": "Run this command?"
+    },
+    "dateTime": {
+      "mode": "Kind",
+      "date": "Date",
+      "time": "Time",
+      "dateTime": "Date and time",
+      "min": "Earliest",
+      "max": "Latest"
+    },
+    "question": {
+      "pattern": "Pattern (regular expression)",
+      "patternHint": "The whole answer must match it.",
+      "step": "Step",
+      "required": "An answer is required",
+      "requiredHint": "Off: the question can be skipped; it then continues through Skipped.",
+      "default": "Pre-filled answer",
+      "defaultHint": "Shown in the form; you still confirm it.",
+      "visibleWhen": "Ask only when",
+      "visibleWhenHint": "Otherwise it is skipped (Skipped, or the last port)."
+    },
+    "checklist": {
+      "fromData": "Items from data",
+      "fromDataHint": "Adds up to 32 items from an earlier output or a variable, after the fixed ones.",
+      "deadline": "Deadline (minutes)",
+      "deadlineHint": "After it, Overdue fires once (if connected); the checklist keeps waiting. At most {{max}}."
+    },
+    "event": {
+      "source": "Event",
+      "chooseSource": "Choose an event",
+      "noSources": "This agent reports no events yet. A workflow can still be started by hand or from a key.",
+      "unknownOption": "{{source}} (not reported here)",
+      "unknownSource": "Nothing on this computer reports {{source}}: the run would wait until its time limit, or until you cancel it.",
+      "noSource": "No event chosen",
+      "match": "Only when these fields match",
+      "matchRow": "Field {{number}}",
+      "field": "Field",
+      "value": "Value",
+      "addMatch": "Add field",
+      "removeMatch": "Remove field",
+      "timeout": "Give up after (minutes)",
+      "timeoutHint": "Optional, at most {{max}}; then Timed out.",
+      "ports": "The event continues through Next; a time limit that passes takes Timed out."
+    },
+    "stop": {
+      "outcome": "Ends the run as",
+      "succeeded": "Succeeded",
+      "failed": "Failed",
+      "message": "Message (optional)",
+      "succeededDetail": "Ends: succeeded",
+      "failedDetail": "Ends: failed"
+    },
+    "transition": {
+      "detail": "to {{state}}",
+      "noState": "No state chosen"
+    },
+    "url": {
+      "detail": "Encoded URL",
+      "base": "Base URL",
+      "baseHint": "Use a configured variable, e.g. {{example}}. The URL never leaves this base's origin.",
+      "literalBase": "The base is a fixed URL. A variable keeps hosts out of the workflow.",
+      "path": "Path segments",
+      "segment": "Segment {{number}}",
+      "addSegment": "Add segment",
+      "removeSegment": "Remove segment {{number}}",
+      "query": "Query parameters",
+      "queryName": "Name of parameter {{number}}",
+      "queryValue": "Value of parameter {{number}}",
+      "addQuery": "Add parameter",
+      "removeQuery": "Remove parameter {{number}}",
+      "fragment": "Fragment (optional)",
+      "allowHttp": "Allow http://",
+      "allowHttpHint": "Off: only https:// URLs.",
+      "preview": "Preview",
+      "sampleFor": "Sample value of {{reference}}",
+      "previewHint": "Each part is encoded, so values cannot add a slash, a host or a query.",
+      "error": {
+        "base": "The base is not an absolute URL with a host (and without a user name or password).",
+        "scheme": "The base uses a scheme that is not allowed.",
+        "origin": "The URL would leave the base's origin.",
+        "tooLong": "The URL is longer than 4096 characters.",
+        "segment": "A path segment is . or .., which is not allowed."
+      }
+    },
+    "waitUser": {
+      "detail": "Until you continue",
+      "hint": "The run waits until you continue it in Pending tasks."
+    }
+  },
+  "file": {
+    "export": "Export workflow…",
+    "exported": "{{name}} exported",
+    "exportFailed": "The workflow was not exported",
+    "saveFirst": "Save the workflow first",
+    "import": "Import workflow…",
+    "imported": "{{name}} imported as a draft",
+    "importedHint": "Publish it from its Revisions when it is ready.",
+    "importFailed": "The workflow was not imported"
+  },
+  "revisions": {
+    "title": "Revisions",
+    "description": "Every save publishes a new revision; new runs start on it and runs keep the one they started with. Published revisions never change.",
+    "list": "Revisions",
+    "item": "Revision {{revision}}",
+    "draftItem": "Draft (revision {{revision}})",
+    "revision": "Revision {{revision}}",
+    "draft": "Draft",
+    "head": "Current",
+    "activeRuns_one": "{{count}} run on it",
+    "activeRuns_other": "{{count}} runs on it",
+    "olderRuns_one": "{{count}} run is still on an older revision.",
+    "olderRuns_other": "{{count}} runs are still on older revisions.",
+    "savedAt": "Saved {{date}}",
+    "publishedAt": "Published {{date}}",
+    "saveDraft": "Save as draft",
+    "draftSaved": "Draft saved (revision {{revision}})",
+    "draftFailed": "The draft was not saved",
+    "editDraft": "Edit draft",
+    "publish": "Publish",
+    "published": "Revision {{revision}} published",
+    "publishFailed": "The draft was not published",
+    "discard": "Discard",
+    "discardTitle": "Discard the draft?",
+    "discardDescription": "The published revisions and their runs stay as they are.",
+    "discarded": "Draft discarded",
+    "view": "View",
+    "restore": "Restore",
+    "restoreTitle": "Restore revision {{revision}}?",
+    "restoreDescription": "A copy of revision {{revision}} is published as the next revision. Nothing is deleted; runs keep their revision.",
+    "restored": "Revision {{revision}} restored as revision {{next}}",
+    "openFailed": "The revision was not opened",
+    "loadFailed": "The revisions could not be read: {{reason}}",
+    "editingDraft": "Editing the draft (revision {{revision}})",
+    "editingDraftHint": "Save as draft keeps your changes apart; Save publishes them.",
+    "viewing": "Viewing revision {{revision}}",
+    "viewingHint": "Saving publishes it as a new revision.",
+    "backToHead": "Back to the current revision"
+  },
+  "states": {
+    "title": "Business states",
+    "description": "Where a run of this workflow stands, e.g. open → in progress → done. Transition nodes move it; read it as {{reference}}.",
+    "enable": "Use business states",
+    "list": "States",
+    "state": "State {{label}}",
+    "key": "Key",
+    "label": "Name",
+    "terminal": "Final state",
+    "remove": "Remove {{label}}",
+    "add": "Add state",
+    "duplicate": "A key is used more than once: {{keys}}",
+    "initial": "Starts in",
+    "transitions": "Allowed transitions",
+    "transition": "From {{from}} to {{to}}",
+    "from": "From",
+    "to": "To",
+    "reopen": "Allowed to leave the final state",
+    "removeTransition": "Remove transition",
+    "addTransition": "Add transition",
+    "when": "Only when its condition holds.",
+    "defaults": {
+      "open": "Open",
+      "inProgress": "In progress",
+      "done": "Done"
+    },
+    "noStates": "This workflow has no business states. Turn them on in the workflow's settings.",
+    "target": "Move the run to",
+    "chooseTarget": "Choose a state",
+    "unknownState": "{{state}} (not a state of this workflow)",
+    "reachedFrom": "Allowed from: {{states}}",
+    "noTransition": "No transition leads to this state: the run would take Failed.",
+    "ports": "An allowed transition continues through Next; any other takes Failed."
+  },
+  "problemCode": {
+    "action-unsupported": "The action's plugin is missing, turned off or needs a newer DeckPilot.",
+    "branch-unconnected": "Connect this output, or the run stops there.",
+    "choice-sensitive-source": "The options come from a sensitive output: turn on “Show values from this output as options” if that is intended.",
+    "command-denied-class": "This program never runs from a workflow (it acts as another user or runs containers).",
+    "command-secret": "A secret cannot be passed to a command.",
+    "command-shell-interpolation": "A shell or interpreter cannot get values from variables: pass the program directly.",
+    "condition-invalid": "The condition is not valid.",
+    "graph-version-unsupported": "This workflow needs a newer DeckPilot.",
+    "pointer-invalid": "A JSON pointer is not valid.",
+    "reference-undefined": "A variable this uses is not defined.",
+    "state-unknown": "A state this uses is not one of the workflow's states.",
+    "transition-invalid": "A transition is not valid.",
+    "url-base-invalid": "The base URL is not valid.",
+    "permission-commands-off": "Running commands is turned off on this computer (Settings › Modules › System).",
+    "permission-consent-needed": "The program is not allowed yet: the run will ask you first.",
+    "revision-incompatible": "A paused run is on a revision this DeckPilot cannot run."
   }
 }

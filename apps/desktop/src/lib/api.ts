@@ -86,6 +86,10 @@ import type {
   VariableDefinition,
   VariableValue,
   Workflow,
+  WorkflowImport,
+  WorkflowRevision,
+  WorkflowRevisions,
+  EventSource,
   WorkflowDeleteConfirmation,
   WorkflowReport,
   WorkSessionSettings,
@@ -364,6 +368,48 @@ export const api = {
     }),
   validateWorkflowGraph: (profileId: string, workflow: Workflow) =>
     invoke<GraphIssue[]>("validate_workflow_graph", { profileId, workflow }),
+  // Workflow revisions (protocol 26, docs/workflow-graphs.md "Revisions"):
+  // Save publishes a new revision (as `saveWorkflow` always did); a draft
+  // is kept apart and never runs from a key or a trigger. Published
+  // revisions never change; restoring one publishes a copy of it.
+  listWorkflowRevisions: (profileId: string, workflowId: string) =>
+    invoke<WorkflowRevisions>("list_workflow_revisions", { profileId, workflowId }),
+  /** The definition of one revision (the draft too). */
+  getWorkflowRevision: (profileId: string, workflowId: string, revision: number) =>
+    invoke<Workflow>("get_workflow_revision", { profileId, workflowId, revision }),
+  /** Keeps `workflow` as the workflow's draft; nothing that runs changes. */
+  saveWorkflowDraft: (profileId: string, workflow: Workflow) =>
+    invoke<WorkflowRevision>("save_workflow_draft", { profileId, workflow }),
+  /** Publishes the draft as the next revision; new runs start on it. */
+  publishWorkflowDraft: (profileId: string, workflowId: string, note?: string) =>
+    invoke<Saved<WorkflowRevision>>("publish_workflow_draft", {
+      profileId,
+      workflowId,
+      note: note ?? null,
+    }),
+  discardWorkflowDraft: (profileId: string, workflowId: string) =>
+    invoke<null>("discard_workflow_draft", { profileId, workflowId }),
+  /** Publishes a copy of `revision` as the next one (history is never rewritten). */
+  restoreWorkflowRevision: (profileId: string, workflowId: string, revision: number) =>
+    invoke<Saved<WorkflowRevision>>("restore_workflow_revision", {
+      profileId,
+      workflowId,
+      revision,
+    }),
+  /** A disabled workflow does not start; its paused runs can still be answered. */
+  setWorkflowEnabled: (profileId: string, workflowId: string, enabled: boolean) =>
+    invoke<Saved<Workflow>>("set_workflow_enabled", { profileId, workflowId, enabled }),
+  /** Writes the workflow (its head) as a `deckpilot.workflow` file at `path`. */
+  exportWorkflowFile: (profileId: string, workflowId: string, path: string) =>
+    invoke<null>("export_workflow_file", { profileId, workflowId, path }),
+  /**
+   * Reads a `deckpilot.workflow` file into a draft (never published, its
+   * triggers paused); `replace`: the workflow of the same id gets the draft.
+   */
+  importWorkflowFile: (profileId: string, path: string, replace: boolean) =>
+    invoke<WorkflowImport>("import_workflow_file", { profileId, path, replace }),
+  /** The events the agent can report, for Wait for Event and event triggers. */
+  listEventSources: () => invoke<EventSource[]>("list_event_sources"),
   convertWorkflow: (profileId: string, workflow: Workflow) =>
     invoke<Conversion>("convert_workflow", { profileId, workflow }),
   startWorkflow: (profileId: string, workflowId: string) =>

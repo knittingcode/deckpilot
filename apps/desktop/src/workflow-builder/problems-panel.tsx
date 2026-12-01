@@ -77,6 +77,9 @@ export function ProblemsPanel({
                   <span className="min-w-0">
                     {place && <span className="font-medium">{place}: </span>}
                     {problem.message}
+                    {problem.hint && (
+                      <span className="block text-muted-foreground">{problem.hint}</span>
+                    )}
                   </span>
                 </>
               )

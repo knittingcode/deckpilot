@@ -1,4 +1,24 @@
-import { GitBranch, Merge, OctagonX, Plus, Repeat, Search, Split, Timer } from "lucide-react"
+import {
+  ArrowRightLeft,
+  BellRing,
+  CircleHelp,
+  GitBranch,
+  Hourglass,
+  Link,
+  ListChecks,
+  ListFilter,
+  LogOut,
+  Merge,
+  OctagonX,
+  Plus,
+  Repeat,
+  Search,
+  Split,
+  SquareTerminal,
+  Timer,
+  Variable,
+  Workflow as WorkflowIcon,
+} from "lucide-react"
 import { useState } from "react"
 
 import { ActionIcon } from "@/components/action-icon"
@@ -17,6 +37,17 @@ const FLOW_ICONS: Record<string, typeof GitBranch> = {
   loop: Repeat,
   delay: Timer,
   stop: OctagonX,
+  call: WorkflowIcon,
+  output: LogOut,
+  setVariable: Variable,
+  question: CircleHelp,
+  checklist: ListChecks,
+  wait: Hourglass,
+  dynamicChoice: ListFilter,
+  command: SquareTerminal,
+  buildUrl: Link,
+  waitEvent: BellRing,
+  transition: ArrowRightLeft,
 }
 
 function EntryIcon({ entry }: { entry: CatalogEntry }) {

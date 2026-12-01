@@ -1,4 +1,4 @@
-import { ListOrdered, Plus, Workflow as WorkflowIcon } from "lucide-react"
+import { FileUp, ListOrdered, Plus, Workflow as WorkflowIcon } from "lucide-react"
 import { useMemo, useState } from "react"
 import { toast } from "sonner"
 
@@ -27,6 +27,9 @@ import { StepEditor } from "@/pages/workflow-steps"
 import { emptyGraph } from "@/workflow-builder/graph"
 import { PendingTasksEntry } from "@/workflow-builder/pending-tasks"
 import { WorkflowRun } from "@/workflow-builder/workflow-run"
+import { ActionIcon } from "@/components/action-icon"
+import { useDecisionWorkflows } from "@/workflow-builder/decision-support"
+import { chooseImportPath } from "@/workflow-builder/workflow-file"
 
 export function WorkflowsPage() {
   const { t } = useTranslation()
@@ -90,7 +93,11 @@ function WorkflowSwitcher({
       <SelectContent>
         {workflows.map((w) => (
           <SelectItem key={w.id} value={w.id}>
+            {w.icon && <ActionIcon name={w.icon} className="size-3.5" />}
             {w.name}
+            {w.enabled === false && (
+              <span className="text-muted-foreground">{t("workflows:page.disabledMark")}</span>
+            )}
             {!w.graph && (
               <span className="text-muted-foreground">{t("workflows:page.stepsMark")}</span>
             )}
@@ -117,6 +124,7 @@ function WorkflowsView({
 }) {
   const { t } = useTranslation()
   const { refresh } = useAppContext()
+  const decisions = useDecisionWorkflows()
   // Built-in modules and, in builds with plugins, the installed plugins,
   // whose types are the ones available now.
   const modules = useActionModules()
@@ -159,6 +167,41 @@ function WorkflowsView({
           select(NEW)
         },
       },
+      // A workflow file (protocol 26) lands as a draft: never published
+      // and its triggers paused until the user publishes it.
+      ...(decisions
+        ? [
+            {
+              id: "workflows.import",
+              label: t("workflows:file.import"),
+              icon: FileUp,
+              placement: "overflow" as const,
+              order: 12,
+              onSelect: () => {
+                void chooseImportPath().then((path) => {
+                  if (!path) return
+                  api.importWorkflowFile(profileId, path, false).then(
+                    (imported) => {
+                      toast.success(
+                        t("workflows:file.imported", { name: path.split(/[\\/]/).pop() ?? path }),
+                        {
+                          description: [t("workflows:file.importedHint"), ...imported.notes].join(
+                            "\n",
+                          ),
+                        },
+                      )
+                      changed(imported.workflow)
+                    },
+                    (e: unknown) =>
+                      toast.error(t("workflows:file.importFailed"), {
+                        description: errorMessage(e),
+                      }),
+                  )
+                })
+              },
+            },
+          ]
+        : []),
       {
         id: "workflows.new-steps",
         label: t("workflows:page.newSteps"),

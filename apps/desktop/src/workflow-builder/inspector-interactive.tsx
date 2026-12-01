@@ -37,6 +37,9 @@ import { Field, Section } from "./inspector-fields"
 import type { InspectorProps } from "./inspector"
 import { outputOptions } from "./mapping"
 import { PredicateFields, defaultPredicate } from "./predicate-fields"
+import { ReferenceInput } from "@/components/variable-picker/reference-input"
+import { DynamicSourceFields } from "./inspector-decision"
+import { useDecisionWorkflows } from "./decision-support"
 
 /** Output keys the node uses itself (`RESERVED_OUTPUTS` and `checked`). */
 const RESERVED = new Set(["answer", "count", "label", "total", "checked"])
@@ -67,6 +70,13 @@ const ANSWER_TYPES: { value: AnswerSpec["type"]; label: TranslationKey }[] = [
   { value: "choice", label: "workflows:interactive.answerType.choice" },
   { value: "text", label: "workflows:interactive.answerType.text" },
   { value: "number", label: "workflows:interactive.answerType.number" },
+  { value: "dateTime", label: "workflows:interactive.answerType.dateTime" },
+]
+
+const DATE_MODES: { value: "date" | "time" | "dateTime"; label: TranslationKey }[] = [
+  { value: "date", label: "workflows:decision.dateTime.date" },
+  { value: "time", label: "workflows:decision.dateTime.time" },
+  { value: "dateTime", label: "workflows:decision.dateTime.dateTime" },
 ]
 
 /** A new answer of `type`, keeping the options a choice already had. */
@@ -85,7 +95,11 @@ export function answerOfType(type: AnswerSpec["type"], previous: AnswerSpec): An
       }
     case "text":
       return { type, minLength: 1 }
-    default:
+    case "dateTime":
+      return { type, mode: "date" }
+    case "yesNo":
+    case "confirm":
+    case "number":
       return { type }
   }
 }
@@ -111,8 +125,10 @@ function optionalNumber(text: string): number | undefined {
   return Number.isFinite(value) ? value : undefined
 }
 
-function QuestionEditor({ node, onChange, onGraphChange }: InspectorProps) {
+function QuestionEditor(props: InspectorProps) {
+  const { node, onChange, onGraphChange } = props
   const { t } = useTranslation()
+  const decisions = useDecisionWorkflows()
   if (node.type !== "question") return null
   const answer = node.answer
   const setAnswer = (change: (answer: AnswerSpec) => AnswerSpec) => {
@@ -125,12 +141,12 @@ function QuestionEditor({ node, onChange, onGraphChange }: InspectorProps) {
         htmlFor="question-prompt"
         hint={t("workflows:interactive.placeholdersHint")}
       >
-        <Input
+        <ReferenceInput
           id="question-prompt"
           value={node.prompt}
           maxLength={500}
-          onChange={(e) => {
-            const prompt = e.target.value
+          fieldLabel={t("workflows:interactive.question.prompt")}
+          onChange={(prompt) => {
             onChange((n) => (n.type === "question" ? { ...n, prompt } : n))
           }}
         />
@@ -159,7 +175,9 @@ function QuestionEditor({ node, onChange, onGraphChange }: InspectorProps) {
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {ANSWER_TYPES.map((a) => (
+            {ANSWER_TYPES.filter(
+              (a) => a.value !== "dateTime" || decisions || answer.type === "dateTime",
+            ).map((a) => (
               <SelectItem key={a.value} value={a.value}>
                 {t(a.label)}
               </SelectItem>
@@ -232,6 +250,85 @@ function QuestionEditor({ node, onChange, onGraphChange }: InspectorProps) {
               )
             }}
           />
+          {(decisions || answer.pattern !== undefined) && (
+            <Field
+              label={t("workflows:decision.question.pattern")}
+              htmlFor="text-pattern"
+              hint={t("workflows:decision.question.patternHint")}
+            >
+              <Input
+                id="text-pattern"
+                className="font-mono"
+                maxLength={256}
+                value={answer.pattern ?? ""}
+                placeholder="^BP-[0-9]+$"
+                onChange={(e) => {
+                  const pattern = e.target.value
+                  setAnswer((a) =>
+                    a.type === "text" ? { ...a, pattern: pattern || undefined } : a,
+                  )
+                }}
+              />
+            </Field>
+          )}
+        </>
+      )}
+      {answer.type === "dateTime" && (
+        <>
+          <Field label={t("workflows:decision.dateTime.mode")} htmlFor="date-mode">
+            <Select
+              value={answer.mode}
+              onValueChange={(mode) => {
+                setAnswer((a) =>
+                  a.type === "dateTime"
+                    ? { type: "dateTime", mode: mode as "date" | "time" | "dateTime" }
+                    : a,
+                )
+              }}
+            >
+              <SelectTrigger id="date-mode" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {DATE_MODES.map((m) => (
+                  <SelectItem key={m.value} value={m.value}>
+                    {t(m.label)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+          <div className="grid grid-cols-2 gap-2">
+            {(["min", "max"] as const).map((bound) => (
+              <Field
+                key={bound}
+                label={
+                  bound === "min"
+                    ? t("workflows:decision.dateTime.min")
+                    : t("workflows:decision.dateTime.max")
+                }
+                htmlFor={`date-${bound}`}
+              >
+                <Input
+                  id={`date-${bound}`}
+                  type={
+                    answer.mode === "date"
+                      ? "date"
+                      : answer.mode === "time"
+                        ? "time"
+                        : "datetime-local"
+                  }
+                  value={answer[bound] ?? ""}
+                  onChange={(e) => {
+                    const value = e.target.value
+                    setAnswer((a) =>
+                      a.type === "dateTime" ? { ...a, [bound]: value || undefined } : a,
+                    )
+                  }}
+                />
+              </Field>
+            ))}
+          </div>
         </>
       )}
       {answer.type === "number" && (
@@ -258,13 +355,115 @@ function QuestionEditor({ node, onChange, onGraphChange }: InspectorProps) {
               }}
             />
           </Field>
+          {(decisions || answer.step !== undefined) && (
+            <Field label={t("workflows:decision.question.step")} htmlFor="number-step">
+              <Input
+                id="number-step"
+                type="number"
+                min={1}
+                value={answer.step ?? ""}
+                onChange={(e) => {
+                  const step = optionalNumber(e.target.value)
+                  setAnswer((a) => (a.type === "number" ? { ...a, step } : a))
+                }}
+              />
+            </Field>
+          )}
         </div>
       )}
+      {(decisions ||
+        node.required === false ||
+        node.default !== undefined ||
+        node.visibleWhen !== undefined) && <QuestionExtensions {...props} />}
     </Section>
   )
 }
 
-function Toggle({
+/**
+ * Graph format 2 additions of a question: optional (Skip), a default the
+ * form starts with (never answered for the user) and the condition under
+ * which it is asked at all; a skipped question takes `skipped`.
+ */
+function QuestionExtensions({ node, onChange, graph, lookup, projects }: InspectorProps) {
+  const { t } = useTranslation()
+  if (node.type !== "question") return null
+  const set = (change: Partial<GraphNode & { type: "question" }>) => {
+    onChange((n) => (n.type === "question" ? { ...n, ...change } : n))
+  }
+  const defaultText =
+    node.default?.type === "template"
+      ? node.default.template
+      : node.default?.type === "output"
+        ? `{{ steps.${node.default.reference.node}.output.${node.default.reference.output} }}`
+        : node.default?.type === "variable"
+          ? `{{ ${node.default.reference} }}`
+          : ""
+  const firstCondition =
+    (["equals", "succeeded", "notEmpty", "activeProject"] as const)
+      .map((type) =>
+        defaultPredicate(
+          type,
+          outputOptions(graph, node.id, lookup),
+          upstream(graph, node.id),
+          projects,
+        ),
+      )
+      .find((p) => p !== null) ?? undefined
+  return (
+    <>
+      <Toggle
+        id="question-required"
+        label={t("workflows:decision.question.required")}
+        hint={t("workflows:decision.question.requiredHint")}
+        checked={node.required !== false}
+        onChange={(required) => {
+          set({ required: required ? undefined : false })
+        }}
+      />
+      {node.answer.type !== "confirm" && (
+        <Field
+          label={t("workflows:decision.question.default")}
+          htmlFor="question-default"
+          hint={t("workflows:decision.question.defaultHint")}
+        >
+          <ReferenceInput
+            id="question-default"
+            value={defaultText}
+            fieldLabel={t("workflows:decision.question.default")}
+            onChange={(text) => {
+              set({ default: text ? { type: "template", template: text } : undefined })
+            }}
+          />
+        </Field>
+      )}
+      <Toggle
+        id="question-visible"
+        label={t("workflows:decision.question.visibleWhen")}
+        hint={t("workflows:decision.question.visibleWhenHint")}
+        checked={node.visibleWhen !== undefined}
+        disabled={node.visibleWhen === undefined && firstCondition === undefined}
+        onChange={(on) => {
+          set({ visibleWhen: on ? firstCondition : undefined })
+        }}
+      />
+      {node.visibleWhen && (
+        <PredicateFields
+          idPrefix="question-visible"
+          graph={graph}
+          nodeId={node.id}
+          lookup={lookup}
+          projects={projects}
+          predicate={node.visibleWhen}
+          onChange={(visibleWhen) => {
+            set({ visibleWhen })
+          }}
+        />
+      )}
+    </>
+  )
+}
+
+export function Toggle({
   id,
   label,
   hint,
@@ -500,6 +699,7 @@ const COMPLETIONS: { value: ChecklistCompletion["type"]; label: TranslationKey }
 
 function ChecklistEditor(props: InspectorProps) {
   const { t } = useTranslation()
+  const decisions = useDecisionWorkflows()
   const { node, onChange, graph, lookup, projects } = props
   if (node.type !== "checklist") return null
   const items = node.items
@@ -674,6 +874,61 @@ function ChecklistEditor(props: InspectorProps) {
           />
         </Field>
       )}
+      {(decisions || node.itemsFrom !== undefined || node.deadlineMinutes !== undefined) && (
+        <>
+          <Toggle
+            id="checklist-from-data"
+            label={t("workflows:decision.checklist.fromData")}
+            hint={t("workflows:decision.checklist.fromDataHint")}
+            checked={node.itemsFrom !== undefined}
+            onChange={(on) => {
+              set((n) => ({
+                ...n,
+                itemsFrom: on
+                  ? {
+                      source: { type: "variable", reference: "" },
+                      format: { type: "json", items: "" },
+                      map: { value: "/key", label: "/label" },
+                    }
+                  : undefined,
+              }))
+            }}
+          />
+          {node.itemsFrom && (
+            <DynamicSourceFields
+              id="checklist-source"
+              props={props}
+              source={node.itemsFrom}
+              onChange={(itemsFrom) => {
+                set((n) => ({ ...n, itemsFrom }))
+              }}
+            />
+          )}
+          <Field
+            label={t("workflows:decision.checklist.deadline")}
+            htmlFor="checklist-deadline"
+            hint={t("workflows:decision.checklist.deadlineHint", { max: MAX_WAIT_MINUTES })}
+          >
+            <Input
+              id="checklist-deadline"
+              type="number"
+              min={1}
+              max={MAX_WAIT_MINUTES}
+              value={node.deadlineMinutes ?? ""}
+              onChange={(e) => {
+                const minutes = optionalNumber(e.target.value)
+                set((n) => ({
+                  ...n,
+                  deadlineMinutes:
+                    minutes === undefined
+                      ? undefined
+                      : Math.max(1, Math.min(MAX_WAIT_MINUTES, minutes)),
+                }))
+              }}
+            />
+          </Field>
+        </>
+      )}
       <Toggle
         id="checklist-auto"
         label={t("workflows:interactive.checklist.autoContinue")}
@@ -693,6 +948,13 @@ function ChecklistEditor(props: InspectorProps) {
 function WaitEditor({ node, onChange }: InspectorProps) {
   const { t } = useTranslation()
   if (node.type !== "wait") return null
+  if (node.minutes === undefined) {
+    return (
+      <Section title={t("workflows:node.title.waitUser")}>
+        <p className="text-xs text-muted-foreground">{t("workflows:decision.waitUser.hint")}</p>
+      </Section>
+    )
+  }
   return (
     <Section title={t("workflows:node.title.wait")}>
       <Field

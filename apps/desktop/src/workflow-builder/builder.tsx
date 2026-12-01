@@ -18,6 +18,8 @@ import {
 } from "@xyflow/react"
 import {
   Copy,
+  FileClock,
+  FileDown,
   LayoutGrid,
   PanelLeft,
   PanelRight,
@@ -44,6 +46,7 @@ import { useTranslation } from "@/i18n"
 import { api, errorMessage } from "@/lib/api"
 import { toastSaved } from "@/lib/agent-reload"
 import type {
+  StateMachine,
   ActionType,
   GraphEdge,
   GraphIssue,
@@ -66,6 +69,7 @@ import { CatalogPanel } from "./catalog-panel"
 import { type Lookup, describeNode } from "./describe"
 import { type Panels, loadPanels, loadViewport, savePanels, saveViewport } from "./view-state"
 import { commit, history, redo, replace, settle, undo } from "@/lib/history"
+import { withRequiredVersion } from "./graph"
 
 import {
   type Clipboard,
@@ -99,6 +103,12 @@ import { ProjectScopeSetting } from "./project-scope"
 import { effectiveProjectScope, selectsProjects } from "./project-scope-model"
 import { type FlowNode, type NodeRun, NodeView } from "./node-view"
 import { useInteractiveWorkflows } from "./pending-tasks"
+import { useDecisionWorkflows } from "./decision-support"
+import { RevisionsPanel } from "./revisions-panel"
+import { StatesEditor } from "./states-editor"
+import { chooseExportPath } from "./workflow-file"
+import { IconPicker } from "@/components/icon-picker"
+import { Switch } from "@/components/ui/switch"
 import { TriggersEditor } from "./triggers-editor"
 import { VariablesEditor } from "./variables-editor"
 import { WorkflowInterfaceEditor } from "./workflow-interface"
@@ -147,14 +157,41 @@ export interface BuilderProps {
   onSaved: (id: string) => void
   onDeleted: () => void
   onActionsChanged: () => Promise<unknown>
+  /** Set by `WorkflowBuilder`: the revision shown instead of the head. */
+  opened?: OpenedRevision | null
+  onOpenRevision?: (opened: OpenedRevision) => void
+  onCloseRevision?: () => void
 }
 
 export function WorkflowBuilder(props: BuilderProps) {
+  // A revision opened from the Revisions panel (the draft to edit, or an
+  // older one to look at) replaces what the editor shows until it is saved
+  // or closed; the editor starts afresh for it.
+  const [opened, setOpened] = useState<OpenedRevision | null>(null)
+  const initial = opened?.workflow ?? props.initial
   return (
-    <ReactFlowProvider>
-      <Builder {...props} />
+    <ReactFlowProvider
+      key={opened ? `${String(opened.revision)}:${opened.draft ? "draft" : "rev"}` : "head"}
+    >
+      <Builder
+        {...props}
+        initial={initial}
+        graph={opened?.workflow.graph ?? props.graph}
+        opened={opened}
+        onOpenRevision={setOpened}
+        onCloseRevision={() => {
+          setOpened(null)
+        }}
+      />
     </ReactFlowProvider>
   )
+}
+
+/** A revision shown in the editor instead of the head (`RevisionsPanel`). */
+interface OpenedRevision {
+  workflow: Workflow
+  revision: number
+  draft: boolean
 }
 
 /**
@@ -231,6 +268,9 @@ function Builder({
   onSaved,
   onDeleted,
   onActionsChanged,
+  opened = null,
+  onOpenRevision,
+  onCloseRevision,
 }: BuilderProps) {
   const { t } = useTranslation()
   const flow = useReactFlow<FlowNode>()
@@ -241,6 +281,10 @@ function Builder({
   const [variables, setVariables] = useState<WorkflowVariable[]>(initial.variables ?? [])
   const [triggers, setTriggers] = useState<WorkflowTrigger[]>(initial.triggers ?? [])
   const [triggersPaused, setTriggersPaused] = useState(Boolean(initial.triggersPaused))
+  const [icon, setIcon] = useState<string | undefined>(initial.icon)
+  const [states, setStates] = useState<StateMachine | undefined>(initial.states)
+  const [enabled, setEnabled] = useState(initial.enabled !== false)
+  const decisions = useDecisionWorkflows()
   const [state, setState] = useState(() => history(initialGraph))
   const graph = state.present
   const [selected, setSelected] = useState<string[]>([])
@@ -289,6 +333,7 @@ function Builder({
       variables,
       triggers,
       triggersPaused,
+      states,
     }),
     [
       actions,
@@ -301,6 +346,7 @@ function Builder({
       variables,
       triggers,
       triggersPaused,
+      states,
     ],
   )
   const loopTargets = view.profile.workflows
@@ -313,12 +359,12 @@ function Builder({
       {
         id: "flow",
         title: t("workflows:builder.flowGroup"),
-        entries: flowEntries(loopTarget, interactive),
+        entries: flowEntries(loopTarget, interactive, decisions),
         types: [],
       },
       ...moduleGroups(modules, actions),
     ],
-    [modules, actions, loopTarget, interactive, t],
+    [modules, actions, loopTarget, interactive, decisions, t],
   )
 
   const workflow: Workflow = useMemo(
@@ -326,13 +372,18 @@ function Builder({
       ...initial,
       name: name.trim(),
       description: description.trim(),
-      graph,
+      // Format 1 unless a node needs 2 (`required_version`), so untouched
+      // workflows stay readable by older versions.
+      graph: withRequiredVersion(graph),
       projectScope,
       inputs: inputs.length ? inputs : undefined,
       outputs: outputs.length ? outputs : undefined,
       variables: variables.length ? variables : undefined,
       triggers: triggers.length ? triggers : undefined,
       triggersPaused: triggersPaused || undefined,
+      icon: icon || undefined,
+      states,
+      enabled: enabled ? undefined : false,
     }),
     [
       initial,
@@ -345,6 +396,9 @@ function Builder({
       variables,
       triggers,
       triggersPaused,
+      icon,
+      states,
+      enabled,
     ],
   )
   const dirty =
@@ -360,6 +414,8 @@ function Builder({
       v: variables,
       t: triggers,
       p: triggersPaused,
+      c: icon ?? "",
+      b: states ?? null,
     }) !==
       JSON.stringify({
         n: initial.name,
@@ -371,6 +427,8 @@ function Builder({
         v: initial.variables ?? [],
         t: initial.triggers ?? [],
         p: Boolean(initial.triggersPaused),
+        c: initial.icon ?? "",
+        b: initial.states ?? null,
       })
 
   // The engine's validation, shown on the nodes.
@@ -413,6 +471,7 @@ function Builder({
       .saveWorkflow(profileId, workflow)
       .then((saved) => {
         toastSaved(t("workflows:builder.toast.saved"), saved.agentReload)
+        onCloseRevision?.()
         onSaved(saved.id)
       })
       .catch((e: unknown) =>
@@ -421,7 +480,26 @@ function Builder({
       .finally(() => {
         setSaving(false)
       })
-  }, [canSave, profileId, workflow, onSaved, t])
+  }, [canSave, profileId, workflow, onSaved, onCloseRevision, t])
+
+  const [revisionsVersion, setRevisionsVersion] = useState(0)
+  /** Keeps the editor's state as the workflow's draft (protocol 26): nothing that runs changes. */
+  const saveDraft = useCallback(() => {
+    if (saving || isNew) return
+    setSaving(true)
+    api
+      .saveWorkflowDraft(profileId, workflow)
+      .then((draft) => {
+        toast.success(t("workflows:revisions.draftSaved", { revision: draft.revision }))
+        setRevisionsVersion((v) => v + 1)
+      })
+      .catch((e: unknown) =>
+        toast.error(t("workflows:revisions.draftFailed"), { description: errorMessage(e) }),
+      )
+      .finally(() => {
+        setSaving(false)
+      })
+  }, [saving, isNew, profileId, workflow, t])
 
   const selectOnly = (ids: string[]) => {
     setSelected(ids)
@@ -610,6 +688,42 @@ function Builder({
               : (runBlocked ?? t("workflows:builder.run.hint")),
         onSelect: running ? onCancelRun : onRun,
       },
+      // A draft is kept apart from what runs (protocol 26); a new workflow
+      // is published first.
+      ...(decisions && !isNew
+        ? [
+            {
+              id: "workflows.save-draft",
+              label: t("workflows:revisions.saveDraft"),
+              icon: FileClock,
+              placement: "overflow" as const,
+              order: 3,
+              disabled: !dirty || saving || workflow.name.length === 0,
+              onSelect: saveDraft,
+            },
+            {
+              id: "workflows.export",
+              label: t("workflows:file.export"),
+              icon: FileDown,
+              placement: "overflow" as const,
+              order: 4,
+              disabled: dirty,
+              hint: dirty ? t("workflows:file.saveFirst") : undefined,
+              onSelect: () => {
+                void chooseExportPath(initial.name).then((path) => {
+                  if (!path) return
+                  api.exportWorkflowFile(profileId, initial.id, path).then(
+                    () => toast.success(t("workflows:file.exported", { name: initial.name })),
+                    (e: unknown) =>
+                      toast.error(t("workflows:file.exportFailed"), {
+                        description: errorMessage(e),
+                      }),
+                  )
+                })
+              },
+            },
+          ]
+        : []),
     ],
   })
 
@@ -1020,6 +1134,85 @@ function Builder({
                         }}
                       />
                     </div>
+                    {(decisions || icon) && (
+                      <div className="grid gap-1.5">
+                        <Label htmlFor="workflow-icon" className="text-xs">
+                          {t("workflows:builder.panel.icon")}
+                        </Label>
+                        <IconPicker
+                          id="workflow-icon"
+                          value={icon ?? null}
+                          onChange={(next) => {
+                            setIcon(next ?? undefined)
+                          }}
+                        />
+                      </div>
+                    )}
+                    {(decisions || !enabled) && (
+                      <div className="grid gap-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <Label htmlFor="workflow-enabled" className="text-xs">
+                            {t("workflows:builder.panel.enabled")}
+                          </Label>
+                          <Switch
+                            id="workflow-enabled"
+                            checked={enabled}
+                            onCheckedChange={(next) => {
+                              if (isNew) {
+                                setEnabled(next)
+                                return
+                              }
+                              // Takes effect at once: no new revision.
+                              api.setWorkflowEnabled(profileId, initial.id, next).then(
+                                (saved) => {
+                                  setEnabled(next)
+                                  toastSaved(
+                                    next
+                                      ? t("workflows:builder.toast.enabled")
+                                      : t("workflows:builder.toast.disabled"),
+                                    saved.agentReload,
+                                  )
+                                },
+                                (e: unknown) =>
+                                  toast.error(t("workflows:builder.toast.enableFailed"), {
+                                    description: errorMessage(e),
+                                  }),
+                              )
+                            }}
+                          />
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                          {enabled
+                            ? t("workflows:builder.panel.enabledHint")
+                            : t("workflows:builder.panel.disabledHint")}
+                        </p>
+                      </div>
+                    )}
+                    {opened && (
+                      <div
+                        className="grid gap-1 rounded-md border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs"
+                        role="status"
+                      >
+                        <p className="font-medium">
+                          {opened.draft
+                            ? t("workflows:revisions.editingDraft", { revision: opened.revision })
+                            : t("workflows:revisions.viewing", { revision: opened.revision })}
+                        </p>
+                        <p className="text-muted-foreground">
+                          {opened.draft
+                            ? t("workflows:revisions.editingDraftHint")
+                            : t("workflows:revisions.viewingHint")}
+                        </p>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="justify-self-start"
+                          onClick={() => onCloseRevision?.()}
+                        >
+                          {t("workflows:revisions.backToHead")}
+                        </Button>
+                      </div>
+                    )}
                     <ProjectScopeSetting
                       scope={projectScope}
                       selectsProjects={selectsProjects(graph, actions, types)}
@@ -1110,6 +1303,21 @@ function Builder({
                     onTriggers={setTriggers}
                     onPaused={setTriggersPaused}
                   />
+                  {(decisions || states) && <StatesEditor states={states} onChange={setStates} />}
+                  {decisions && !isNew && (
+                    <RevisionsPanel
+                      profileId={profileId}
+                      workflowId={initial.id}
+                      version={`${JSON.stringify(initial.graph?.version ?? 0)}:${String(revisionsVersion)}:${initial.name}`}
+                      onOpen={(opened, revision, draft) => {
+                        onOpenRevision?.({ workflow: opened, revision, draft })
+                      }}
+                      onPublished={() => {
+                        onCloseRevision?.()
+                        onSaved(initial.id)
+                      }}
+                    />
+                  )}
                   {workflowPanel}
                 </div>
               )}

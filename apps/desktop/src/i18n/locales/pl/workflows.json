@@ -10,7 +10,8 @@
     "stepsIntro": "Przepływ krokowy wykonuje swoje akcje po kolei. Można go później otworzyć w edytorze grafu.",
     "stepsHint": "Ten przepływ pracy wykonuje swoje kroki po kolei. Otwórz go w edytorze grafu, aby dodać rozgałęzienia, kroki równoległe i pętle; kroki zostaną zachowane.",
     "convertFailed": "Nie można otworzyć przepływu pracy w edytorze grafu",
-    "openInGraph": "Otwórz w edytorze grafu"
+    "openInGraph": "Otwórz w edytorze grafu",
+    "disabledMark": " (wyłączony)"
   },
   "steps": {
     "condition": {
@@ -262,7 +263,10 @@
       "actionFailedHint": "{{error}} Możesz ją zamiast tego utworzyć w Bibliotece akcji.",
       "duplicated": "Powielono przepływ pracy",
       "duplicateFailed": "Nie powielono przepływu pracy",
-      "deleted": "Usunięto przepływ pracy"
+      "deleted": "Usunięto przepływ pracy",
+      "enabled": "Przepływ włączony",
+      "disabled": "Przepływ wyłączony",
+      "enableFailed": "Przepływ nie został zmieniony"
     },
     "save": {
       "label": "Zapisz",
@@ -316,7 +320,11 @@
       "copyName": "{{name}} (kopia)",
       "duplicate": "Powiel",
       "deleteTitle": "Usunąć „{{name}}”?",
-      "deleteDescription": "Przepływ pracy i jego graf zostaną usunięte z tego profilu."
+      "deleteDescription": "Przepływ pracy i jego graf zostaną usunięte z tego profilu.",
+      "icon": "Ikona",
+      "enabled": "Włączony",
+      "enabledHint": "Uruchamia się z klawiszy, wyzwalaczy i aplikacji.",
+      "disabledHint": "Nie uruchamia się z klawiszy, wyzwalaczy ani aplikacji. Na wstrzymane przebiegi nadal można odpowiedzieć lub je anulować."
     }
   },
   "catalog": {
@@ -343,7 +351,13 @@
       "stop": "Zatrzymaj",
       "question": "Pytanie",
       "checklist": "Lista kontrolna",
-      "wait": "Czekaj"
+      "wait": "Czekaj",
+      "dynamicChoice": "Wybór dynamiczny",
+      "command": "Uruchom polecenie",
+      "buildUrl": "Zbuduj URL",
+      "waitEvent": "Czekaj na zdarzenie",
+      "transition": "Zmiana stanu",
+      "waitUser": "Czekaj na użytkownika"
     },
     "description": {
       "trigger": "Miejsce, w którym zaczyna się przepływ pracy.",
@@ -359,13 +373,23 @@
       "stop": "Kończy przepływ pracy pomyślnie.",
       "question": "Pyta Cię i czeka na odpowiedź; w tym czasie przebieg jest wstrzymany.",
       "checklist": "Punkty do odhaczenia; przebieg idzie dalej, gdy lista jest ukończona.",
-      "wait": "Wstrzymuje przebieg na od 1 minuty do 7 dni, także po ponownym uruchomieniu."
+      "wait": "Wstrzymuje przebieg na od 1 minuty do 7 dni, także po ponownym uruchomieniu.",
+      "dynamicChoice": "Prosi o wybór z opcji, które wypisuje wcześniejszy krok lub zmienna.",
+      "command": "Uruchamia program i zachowuje jego wyjście, kod wyjścia i czas trwania.",
+      "buildUrl": "Buduje URL ze skonfigurowanej bazy i zakodowanych części.",
+      "waitEvent": "Wstrzymuje do zdarzenia (lub upływu limitu czasu).",
+      "transition": "Przenosi przebieg do innego stanu biznesowego przepływu.",
+      "waitUser": "Wstrzymuje, dopóki nie kontynuujesz przebiegu."
     },
     "port": {
       "out": "Dalej",
       "error": "Przy błędzie",
       "true": "Tak",
-      "false": "Nie"
+      "false": "Nie",
+      "empty": "Brak opcji",
+      "timeout": "Przekroczony czas",
+      "overdue": "Po terminie",
+      "skipped": "Pominięte"
     },
     "missingAction": "Brakująca akcja",
     "actionGone": "Akcja już nie istnieje",
@@ -378,7 +402,18 @@
       "equals": "{{output}} = „{{value}}”",
       "notEmpty": "{{output}} jest ustawione",
       "succeeded": "{{node}} zakończył się powodzeniem",
-      "activeProject": "projekt to {{key}}"
+      "activeProject": "projekt to {{key}}",
+      "compare": "{{left}} {{op}} {{right}}",
+      "isEmpty": "{{operand}} jest puste",
+      "all_one": "wszystkie z {{count}} warunku",
+      "all_few": "wszystkie z {{count}} warunków",
+      "all_many": "wszystkie z {{count}} warunków",
+      "all_other": "wszystkie z {{count}} warunków",
+      "any_one": "którykolwiek z {{count}} warunku",
+      "any_few": "którykolwiek z {{count}} warunków",
+      "any_many": "którykolwiek z {{count}} warunków",
+      "any_other": "którykolwiek z {{count}} warunków",
+      "not": "nie ({{inner}})"
     },
     "duration": {
       "ms": "{{value}} ms",
@@ -444,7 +479,8 @@
       "timeout": "Limit czasu (sekundy)",
       "timeoutCancellable": "Domyślnie {{duration}}. Zatrzymuje się natychmiast po anulowaniu uruchomienia lub upływie czasu.",
       "timeoutNotCancellable": "Domyślnie {{duration}}. Nie można przerwać: kończy działanie, zanim anulowanie lub limit czasu zacznie obowiązywać, a spóźniony wynik jest odrzucany.",
-      "callTimeoutHint": "Domyślnie {{duration}}. Anulowanie uruchomienia lub upływ limitu czasu zatrzymuje również podprzepływ."
+      "callTimeoutHint": "Domyślnie {{duration}}. Anulowanie uruchomienia lub upływ limitu czasu zatrzymuje również podprzepływ.",
+      "ask": "Zapytaj mnie (ponów, kontynuuj lub anuluj)"
     },
     "condition": {
       "check": "Sprawdź",
@@ -765,7 +801,11 @@
     },
     "sourceHint": {
       "meetingEnded": "Uruchamia się po naciśnięciu klawisza „Spotkanie zakończone (ręcznie)”. DeckPilot nigdy sam nie wykrywa końca spotkania i nigdy nie steruje rozmową."
-    }
+    },
+    "addHostEvent": "Dodaj zdarzenie",
+    "sourceSelect": "Zdarzenie wyzwalacza {{index}}",
+    "unknownSource": "Nic na tym komputerze nie zgłasza {{source}}: ten wyzwalacz nie uruchamia tu przepływu.",
+    "dedupe": "To samo zdarzenie nie ponownie przez (minuty)"
   },
   "mapping": {
     "label": "Mapowanie",
@@ -988,7 +1028,8 @@
       "confirm": "Potwierdzenie",
       "choice": "Wybór",
       "text": "Tekst",
-      "number": "Liczba"
+      "number": "Liczba",
+      "dateTime": "Data lub godzina"
     },
     "itemCount_one": "{{count}} punkt",
     "itemCount_few": "{{count}} punkty",
@@ -1000,7 +1041,8 @@
       "count": "Liczba wybranych",
       "label": "Etykieta odpowiedzi",
       "checked": "Odhaczone punkty",
-      "total": "Pokazane punkty"
+      "total": "Pokazane punkty",
+      "skipped": "Pominięte"
     },
     "placeholdersHint": "Może zawierać symbole {{ … }}, wypełniane, gdy przebieg tu dotrze.",
     "moveUp": "Przesuń w górę",
@@ -1084,5 +1126,345 @@
       "title": "{{workflow}} czeka na Ciebie",
       "message": "Odpowiedz w Przepływach pracy, w zadaniach oczekujących."
     }
+  },
+  "condition": {
+    "type": {
+      "compare": "Porównuje dwie wartości",
+      "isEmpty": "Wartość jest pusta",
+      "all": "Spełnione są wszystkie",
+      "any": "Spełniony jest którykolwiek",
+      "not": "To nie jest spełnione"
+    },
+    "op": {
+      "label": "Porównanie",
+      "eq": "równa się",
+      "ne": "nie równa się",
+      "lt": "jest mniejsze niż",
+      "le": "jest co najwyżej",
+      "gt": "jest większe niż",
+      "ge": "jest co najmniej",
+      "contains": "zawiera",
+      "startsWith": "zaczyna się od",
+      "in": "jest jednym z"
+    },
+    "left": "Wartość",
+    "right": "Porównywana z",
+    "operand": "Wartość",
+    "operandKind": "Rodzaj: {{side}}",
+    "reference": "Zmienna",
+    "value": "Stała wartość",
+    "numericHint": "Obie strony są czytane jako liczby; wartość, która nie jest liczbą, zatrzymuje przebieg z jasnym komunikatem.",
+    "inHint": "Lista wartości rozdzielonych przecinkami.",
+    "addPart": "Dodaj warunek",
+    "removePart": "Usuń"
+  },
+  "decision": {
+    "defaults": {
+      "prompt": "Który?"
+    },
+    "outputs": {
+      "value": "Wybrana wartość",
+      "label": "Wybrana etykieta",
+      "description": "Opis",
+      "group": "Grupa",
+      "values": "Wybrane wartości",
+      "count": "Liczba wybranych",
+      "exitCode": "Kod wyjścia",
+      "stdout": "Wyjście",
+      "stderr": "Wyjście błędów",
+      "truncated": "Wyjście ucięte",
+      "timedOut": "Przekroczony czas",
+      "durationMs": "Czas trwania (ms)",
+      "url": "URL",
+      "eventId": "Id zdarzenia",
+      "source": "Zdarzenie"
+    },
+    "source": {
+      "from": "Opcje z",
+      "output": "Wyjście wcześniejszego kroku",
+      "variable": "Zmienna",
+      "step": "Wyjście kroku",
+      "stepHint": "Polecenie, akcja lub zapytanie sieciowe przed tym węzłem.",
+      "variableLabel": "Zmienna",
+      "variableHint": "Na przykład zmienna projektu z JSON-em.",
+      "showsSensitive": "Pokaż wartości z tego wyjścia jako opcje",
+      "showsSensitiveHint": "Wyjście może zawierać sekrety. Włącz to tylko, jeśli to, co wypisuje, można pokazać; surowe wyjście nigdy nie jest zapisywane.",
+      "format": "Czytaj jako",
+      "json": "JSON",
+      "lines": "Wiersze z kolumnami",
+      "items": "Elementy pod (wskaźnik JSON)",
+      "itemsHint": "Gdzie jest lista, np. /tasks; pusto dla całego dokumentu.",
+      "delimiterLabel": "Kolumny rozdzielone przez",
+      "delimiter": {
+        "tab": "Tabulator",
+        "pipe": "| (kreska)",
+        "comma": ", (przecinek)",
+        "whitespace": "Spacje"
+      },
+      "skipLines": "Pomiń pierwsze wiersze",
+      "columns": "Nazwy kolumn",
+      "columnsHint": "Rozdzielone przecinkami, najwyżej {{max}}; ostatnia kolumna bierze resztę wiersza.",
+      "pointerHint": "Pola każdego elementu to wskaźniki JSON w elemencie, np. /key lub /fields/summary.",
+      "columnHint": "Pola każdego elementu wskazują kolumnę, np. /key.",
+      "problems": "Sprawdź te pola: {{fields}}"
+    },
+    "map": {
+      "value": "Wartość (to dostaje przebieg)",
+      "label": "Etykieta (to widzisz)",
+      "description": "Opis (opcjonalnie)",
+      "group": "Grupa (opcjonalnie)"
+    },
+    "preview": {
+      "title": "Podgląd",
+      "sample": "Próbka źródła",
+      "sampleHint": "Wklej to, co wypisuje krok, aby zobaczyć opcje. Zostaje tylko w tym oknie.",
+      "count_one": "{{count}} opcja",
+      "count_few": "{{count}} opcje",
+      "count_many": "{{count}} opcji",
+      "count_other": "{{count}} opcji",
+      "options": "Opcje w podglądzie",
+      "takesError": "Przebieg pójdzie wyjściem Niepowodzenie.",
+      "takesEmpty": "Przebieg pójdzie wyjściem Brak opcji.",
+      "error": {
+        "tooLarge": "Źródło jest większe niż 256 KiB.",
+        "invalidJson": "Źródło nie jest poprawnym JSON-em.",
+        "notArray": "Pod wskaźnikiem elementów nie ma listy.",
+        "missingField": "Element {{item}} nie ma pola {{field}}.",
+        "duplicate": "Wartość elementu {{item}} występuje więcej niż raz.",
+        "tooMany": "Jest więcej niż {{max}} opcji.",
+        "invalidValue": "Wartość elementu {{item}} jest pusta, za długa lub zawiera podział wiersza.",
+        "empty": "Nie ma żadnych opcji."
+      }
+    },
+    "choice": {
+      "fromOutput": "z {{node}}.{{output}}",
+      "fromVariable": "z {{reference}}",
+      "ports": "Brak opcji idzie wyjściem Brak opcji; nieczytelne źródło idzie wyjściem Niepowodzenie (z errorCode).",
+      "neverAuto": "Przebieg zawsze czeka na wybór, nawet przy jednej opcji."
+    },
+    "command": {
+      "noProgram": "Brak programu",
+      "mode": "Program z",
+      "modeLines": "Wierszy (program, potem każdy argument)",
+      "modeVariable": "Zmiennej polecenia",
+      "variable": "Zmienna polecenia",
+      "variableHint": "Zmienna projektu typu polecenie, np. projects.current.command.",
+      "argv": "Program i argumenty",
+      "argvHint": "Jeden element w wierszu: najpierw program, potem każdy argument. Nie jest używana powłoka i nic nie jest dzielone na spacjach.",
+      "cwd": "Folder roboczy (opcjonalnie)",
+      "cwdHint": "Ścieżka folderu lub zmienna folderu.",
+      "timeout": "Limit czasu (sekundy)",
+      "timeoutHint": "Najwyżej {{max}}.",
+      "output": "Zachowane wyjście (KiB)",
+      "outputHint": "Na strumień, najwyżej {{max}}.",
+      "exitCodes": "Kody wyjścia oznaczające sukces",
+      "exitCodesHint": "Rozdzielone przecinkami; 0, gdy puste.",
+      "onFailure": "Gdy się nie powiedzie",
+      "onError": {
+        "stop": "Zatrzymaj przepływ",
+        "continue": "Kontynuuj wyjściem Niepowodzenie",
+        "ask": "Zapytaj mnie (ponów, kontynuuj lub anuluj)"
+      },
+      "permission": "Program uruchamia się tylko, jeśli jest na liście dozwolonych programów tego komputera; inaczej przebieg najpierw pyta. Każde uruchomienie jest zapisywane w dzienniku bez argumentów i wyjścia.",
+      "outputs": "Wyjście i wyjście błędów są traktowane jak sekrety: nigdy nie trafiają do historii."
+    },
+    "confirm": {
+      "label": "Zapytaj przed uruchomieniem",
+      "hint": "Przebieg czeka na Twoje potwierdzenie i pokazuje, co zamierza zrobić.",
+      "prompt": "Pytanie",
+      "actionDefault": "Uruchomić {{action}}?",
+      "commandDefault": "Uruchomić to polecenie?"
+    },
+    "dateTime": {
+      "mode": "Rodzaj",
+      "date": "Data",
+      "time": "Godzina",
+      "dateTime": "Data i godzina",
+      "min": "Najwcześniej",
+      "max": "Najpóźniej"
+    },
+    "question": {
+      "pattern": "Wzorzec (wyrażenie regularne)",
+      "patternHint": "Cała odpowiedź musi do niego pasować.",
+      "step": "Krok",
+      "required": "Odpowiedź jest wymagana",
+      "requiredHint": "Wyłączone: pytanie można pominąć; wtedy idzie wyjściem Pominięte.",
+      "default": "Wstępnie wypełniona odpowiedź",
+      "defaultHint": "Widoczna w formularzu; nadal ją potwierdzasz.",
+      "visibleWhen": "Pytaj tylko, gdy",
+      "visibleWhenHint": "Inaczej jest pomijane (Pominięte lub ostatnie wyjście)."
+    },
+    "checklist": {
+      "fromData": "Elementy z danych",
+      "fromDataHint": "Dodaje do 32 elementów z wcześniejszego wyjścia lub zmiennej, po stałych.",
+      "deadline": "Termin (minuty)",
+      "deadlineHint": "Po nim raz uruchamia się Po terminie (jeśli podłączone); lista nadal czeka. Najwyżej {{max}}."
+    },
+    "event": {
+      "source": "Zdarzenie",
+      "chooseSource": "Wybierz zdarzenie",
+      "noSources": "Ten agent nie zgłasza jeszcze żadnych zdarzeń. Przepływ nadal można uruchomić ręcznie lub klawiszem.",
+      "unknownOption": "{{source}} (niezgłaszane tutaj)",
+      "unknownSource": "Nic na tym komputerze nie zgłasza {{source}}: przebieg czekałby do limitu czasu albo do anulowania.",
+      "noSource": "Nie wybrano zdarzenia",
+      "match": "Tylko gdy te pola się zgadzają",
+      "matchRow": "Pole {{number}}",
+      "field": "Pole",
+      "value": "Wartość",
+      "addMatch": "Dodaj pole",
+      "removeMatch": "Usuń pole",
+      "timeout": "Zrezygnuj po (minuty)",
+      "timeoutHint": "Opcjonalnie, najwyżej {{max}}; potem Przekroczony czas.",
+      "ports": "Zdarzenie kontynuuje wyjściem Dalej; upływ limitu czasu idzie wyjściem Przekroczony czas."
+    },
+    "stop": {
+      "outcome": "Kończy przebieg jako",
+      "succeeded": "Powodzenie",
+      "failed": "Niepowodzenie",
+      "message": "Komunikat (opcjonalnie)",
+      "succeededDetail": "Koniec: powodzenie",
+      "failedDetail": "Koniec: niepowodzenie"
+    },
+    "transition": {
+      "detail": "do {{state}}",
+      "noState": "Nie wybrano stanu"
+    },
+    "url": {
+      "detail": "Zakodowany URL",
+      "base": "Bazowy URL",
+      "baseHint": "Użyj skonfigurowanej zmiennej, np. {{example}}. URL nigdy nie wychodzi poza źródło tej bazy.",
+      "literalBase": "Baza jest stałym URL-em. Zmienna trzyma nazwy hostów poza przepływem.",
+      "path": "Segmenty ścieżki",
+      "segment": "Segment {{number}}",
+      "addSegment": "Dodaj segment",
+      "removeSegment": "Usuń segment {{number}}",
+      "query": "Parametry zapytania",
+      "queryName": "Nazwa parametru {{number}}",
+      "queryValue": "Wartość parametru {{number}}",
+      "addQuery": "Dodaj parametr",
+      "removeQuery": "Usuń parametr {{number}}",
+      "fragment": "Fragment (opcjonalnie)",
+      "allowHttp": "Zezwalaj na http://",
+      "allowHttpHint": "Wyłączone: tylko adresy https://.",
+      "preview": "Podgląd",
+      "sampleFor": "Przykładowa wartość {{reference}}",
+      "previewHint": "Każda część jest kodowana, więc wartości nie dodadzą ukośnika, hosta ani zapytania.",
+      "error": {
+        "base": "Baza nie jest bezwzględnym URL-em z hostem (bez nazwy użytkownika i hasła).",
+        "scheme": "Baza używa niedozwolonego schematu.",
+        "origin": "URL wyszedłby poza źródło bazy.",
+        "tooLong": "URL jest dłuższy niż 4096 znaków.",
+        "segment": "Segment ścieżki to . lub .., co jest niedozwolone."
+      }
+    },
+    "waitUser": {
+      "detail": "Dopóki nie kontynuujesz",
+      "hint": "Przebieg czeka, aż kontynuujesz go w Zadaniach oczekujących."
+    }
+  },
+  "file": {
+    "export": "Eksportuj przepływ…",
+    "exported": "Wyeksportowano {{name}}",
+    "exportFailed": "Przepływ nie został wyeksportowany",
+    "saveFirst": "Najpierw zapisz przepływ",
+    "import": "Importuj przepływ…",
+    "imported": "Zaimportowano {{name}} jako szkic",
+    "importedHint": "Opublikuj go w Wersjach, gdy będzie gotowy.",
+    "importFailed": "Przepływ nie został zaimportowany"
+  },
+  "revisions": {
+    "title": "Wersje",
+    "description": "Każdy zapis publikuje nową wersję; nowe przebiegi startują na niej, a przebiegi zachowują wersję, na której wystartowały. Opublikowane wersje nigdy się nie zmieniają.",
+    "list": "Wersje",
+    "item": "Wersja {{revision}}",
+    "draftItem": "Szkic (wersja {{revision}})",
+    "revision": "Wersja {{revision}}",
+    "draft": "Szkic",
+    "head": "Bieżąca",
+    "activeRuns_one": "{{count}} przebieg na niej",
+    "activeRuns_few": "{{count}} przebiegi na niej",
+    "activeRuns_many": "{{count}} przebiegów na niej",
+    "activeRuns_other": "{{count}} przebiegu na niej",
+    "olderRuns_one": "{{count}} przebieg nadal działa na starszej wersji.",
+    "olderRuns_few": "{{count}} przebiegi nadal działają na starszych wersjach.",
+    "olderRuns_many": "{{count}} przebiegów nadal działa na starszych wersjach.",
+    "olderRuns_other": "{{count}} przebiegu nadal działa na starszych wersjach.",
+    "savedAt": "Zapisano {{date}}",
+    "publishedAt": "Opublikowano {{date}}",
+    "saveDraft": "Zapisz jako szkic",
+    "draftSaved": "Zapisano szkic (wersja {{revision}})",
+    "draftFailed": "Szkic nie został zapisany",
+    "editDraft": "Edytuj szkic",
+    "publish": "Opublikuj",
+    "published": "Opublikowano wersję {{revision}}",
+    "publishFailed": "Szkic nie został opublikowany",
+    "discard": "Odrzuć",
+    "discardTitle": "Odrzucić szkic?",
+    "discardDescription": "Opublikowane wersje i ich przebiegi pozostają bez zmian.",
+    "discarded": "Szkic odrzucony",
+    "view": "Pokaż",
+    "restore": "Przywróć",
+    "restoreTitle": "Przywrócić wersję {{revision}}?",
+    "restoreDescription": "Kopia wersji {{revision}} zostanie opublikowana jako następna wersja. Nic nie jest usuwane; przebiegi zachowują swoją wersję.",
+    "restored": "Przywrócono wersję {{revision}} jako wersję {{next}}",
+    "openFailed": "Wersja nie została otwarta",
+    "loadFailed": "Nie udało się odczytać wersji: {{reason}}",
+    "editingDraft": "Edytujesz szkic (wersja {{revision}})",
+    "editingDraftHint": "Zapisz jako szkic zachowuje zmiany osobno; Zapisz je publikuje.",
+    "viewing": "Oglądasz wersję {{revision}}",
+    "viewingHint": "Zapisanie opublikuje ją jako nową wersję.",
+    "backToHead": "Wróć do bieżącej wersji"
+  },
+  "states": {
+    "title": "Stany biznesowe",
+    "description": "Na jakim etapie jest przebieg tego przepływu, np. otwarte → w toku → gotowe. Przenoszą go węzły Zmiana stanu; odczytasz go jako {{reference}}.",
+    "enable": "Używaj stanów biznesowych",
+    "list": "Stany",
+    "state": "Stan {{label}}",
+    "key": "Klucz",
+    "label": "Nazwa",
+    "terminal": "Stan końcowy",
+    "remove": "Usuń {{label}}",
+    "add": "Dodaj stan",
+    "duplicate": "Klucz występuje więcej niż raz: {{keys}}",
+    "initial": "Zaczyna w",
+    "transitions": "Dozwolone przejścia",
+    "transition": "Z {{from}} do {{to}}",
+    "from": "Z",
+    "to": "Do",
+    "reopen": "Można opuścić stan końcowy",
+    "removeTransition": "Usuń przejście",
+    "addTransition": "Dodaj przejście",
+    "when": "Tylko gdy spełniony jest jego warunek.",
+    "defaults": {
+      "open": "Otwarte",
+      "inProgress": "W toku",
+      "done": "Gotowe"
+    },
+    "noStates": "Ten przepływ nie ma stanów biznesowych. Włącz je w ustawieniach przepływu.",
+    "target": "Przenieś przebieg do",
+    "chooseTarget": "Wybierz stan",
+    "unknownState": "{{state}} (nie jest stanem tego przepływu)",
+    "reachedFrom": "Dozwolone z: {{states}}",
+    "noTransition": "Żadne przejście nie prowadzi do tego stanu: przebieg pójdzie wyjściem Niepowodzenie.",
+    "ports": "Dozwolone przejście kontynuuje wyjściem Dalej; każde inne idzie wyjściem Niepowodzenie."
+  },
+  "problemCode": {
+    "action-unsupported": "Wtyczki tej akcji brakuje, jest wyłączona lub wymaga nowszego DeckPilota.",
+    "branch-unconnected": "Podłącz to wyjście, inaczej przebieg się tam zatrzyma.",
+    "choice-sensitive-source": "Opcje pochodzą z wrażliwego wyjścia: włącz „Pokaż wartości z tego wyjścia jako opcje”, jeśli to zamierzone.",
+    "command-denied-class": "Ten program nigdy nie uruchamia się z przepływu (działa jako inny użytkownik lub uruchamia kontenery).",
+    "command-secret": "Sekretu nie można przekazać do polecenia.",
+    "command-shell-interpolation": "Powłoka ani interpreter nie mogą dostać wartości ze zmiennych: przekaż program bezpośrednio.",
+    "condition-invalid": "Warunek jest nieprawidłowy.",
+    "graph-version-unsupported": "Ten przepływ wymaga nowszego DeckPilota.",
+    "pointer-invalid": "Wskaźnik JSON jest nieprawidłowy.",
+    "reference-undefined": "Zmienna, której używa, nie jest zdefiniowana.",
+    "state-unknown": "Stan, którego używa, nie należy do stanów przepływu.",
+    "transition-invalid": "Przejście jest nieprawidłowe.",
+    "url-base-invalid": "Bazowy URL jest nieprawidłowy.",
+    "permission-commands-off": "Uruchamianie poleceń jest wyłączone na tym komputerze (Ustawienia › Moduły › System).",
+    "permission-consent-needed": "Program nie jest jeszcze dozwolony: przebieg najpierw zapyta.",
+    "revision-incompatible": "Wstrzymany przebieg jest na wersji, której ten DeckPilot nie może uruchomić."
   }
 }

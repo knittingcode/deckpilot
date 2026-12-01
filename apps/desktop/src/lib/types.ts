@@ -194,6 +194,87 @@ export interface Workflow {
   triggers?: WorkflowTrigger[]
   /** None of the triggers starts the workflow. */
   triggersPaused?: boolean
+  /** An icon name of the UI icon set (`lib/workflow-icons.ts`). */
+  icon?: string
+  /**
+   * `false`: the workflow does not start, from a key, a trigger or the app
+   * (`workflowDisabled`); its paused runs can still be answered or
+   * cancelled. Left out: enabled.
+   */
+  enabled?: boolean
+  /** The business states of a run and the transitions between them. */
+  states?: StateMachine
+}
+
+/**
+ * One revision of a workflow (protocol 26, `ListWorkflowRevisions`).
+ * Published revisions never change; at most one draft per workflow.
+ */
+export interface WorkflowRevision {
+  revision: number
+  state: "published" | "draft"
+  /** SHA-256 of the definition (`definition_version`). */
+  definitionVersion: string
+  /** Milliseconds since the Unix epoch. */
+  createdAt: number
+  publishedAt?: number
+  note?: string
+  /** Runs paused or running on this revision now. */
+  activeRuns?: number
+}
+
+/** A workflow's revisions, newest first, and which one is the head. */
+export interface WorkflowRevisions {
+  workflow: string
+  /** The published revision new runs start on. */
+  head: number
+  revisions: WorkflowRevision[]
+}
+
+/** What importing a workflow file did (`deckpilot.workflow` format 1). */
+export interface WorkflowImport {
+  /** The workflow the draft belongs to (new, or the one replaced). */
+  workflow: string
+  /** The draft revision made from the file; never published by the import. */
+  revision: number
+  /** Things to do before it runs: programs to bind, actions not installed, … */
+  notes: string[]
+}
+
+/** An event source the agent can report (`EVENT_SOURCES`), for Wait for Event and triggers. */
+export interface EventSource {
+  source: string
+  label: string
+  /** Fields of the event a trigger input or a match can read. */
+  fields: string[]
+}
+
+/** A business state of a run (`deckpilot_core::graph::states::BusinessState`). */
+export interface BusinessState {
+  key: string
+  label: string
+  /** Leaving it needs a transition marked `reopen`. */
+  terminal?: boolean
+}
+
+/** A transition a Transition node may take. */
+export interface StateTransition {
+  from: string
+  to: string
+  /** It may be taken only when this holds. */
+  when?: GraphPredicate
+  /** Leaves a terminal state. */
+  reopen?: boolean
+}
+
+/** A workflow's business states (`StateMachine`), per run (`workflow.state`). */
+export interface StateMachine {
+  initial: string
+  states: BusinessState[]
+  transitions?: StateTransition[]
+  /** A non-interactive workflow run when a state is entered, by state key. */
+  onEnter?: Record<string, string>
+  onExit?: Record<string, string>
 }
 
 export type Weekday = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun"
@@ -280,18 +361,46 @@ export type ProjectOutcome =
  * An output port. `option<n>`: the option at index `n` of a branching
  * choice question (`deckpilot_core::graph::Port::Option`).
  */
-export type GraphPort = "out" | "error" | "true" | "false" | `option${number}`
+export type GraphPort =
+  | "out"
+  | "error"
+  | "true"
+  | "false"
+  | `option${number}`
+  /** Graph format 2: a Dynamic Choice without options. */
+  | "empty"
+  /** Graph format 2: a Wait for Event whose time ran out. */
+  | "timeout"
+  /** Graph format 2: a checklist past its deadline (fires once, it keeps waiting). */
+  | "overdue"
+  /** Graph format 2: an optional or hidden question that was not answered. */
+  | "skipped"
 
 export interface GraphReference {
   node: string
   output: string
 }
 
+/**
+ * One side of a comparison (`Operand`): a reference of any root
+ * (`steps.…`, `workflow.vars.…`, `projects.current.…`, `shared.…`,
+ * `system.…`) or a literal value.
+ */
+export type GraphOperand = { reference: string } | { value: string }
+
+export type CompareOp = "eq" | "ne" | "lt" | "le" | "gt" | "ge" | "contains" | "startsWith" | "in"
+
 export type GraphPredicate =
   | { type: "equals"; reference: GraphReference; value: string }
   | { type: "notEmpty"; reference: GraphReference }
   | { type: "succeeded"; node: string }
   | { type: "activeProject"; key: string }
+  /* Graph format 2 (`Predicate::Compare` …): at most 4 deep, 16 leaves. */
+  | { type: "compare"; left: GraphOperand; op: CompareOp; right: GraphOperand }
+  | { type: "isEmpty"; operand: GraphOperand }
+  | { type: "all"; of: GraphPredicate[] }
+  | { type: "any"; of: GraphPredicate[] }
+  | { type: "not"; of: GraphPredicate }
 
 export type GraphMapping =
   | { type: "output"; reference: GraphReference; default?: string }
@@ -301,7 +410,8 @@ export type GraphMapping =
   | { type: "variable"; reference: string; default?: VariableValue }
 
 export interface ErrorPolicy {
-  onError: "stop" | "continue"
+  /** `ask` (graph format 2): the run pauses and the user retries, continues or cancels. */
+  onError: "stop" | "continue" | "ask"
   retry: { attempts: number; backoffMs: number }
   timeoutMs?: number
 }
@@ -314,6 +424,8 @@ export type GraphNodeKind =
       overrides?: ActionParameters
       mappings?: Record<string, GraphMapping>
       policy: ErrorPolicy
+      /** Graph format 2: the run asks before the action runs (Open URL: shows the URL). */
+      confirm?: ConfirmSpec
     }
   | { type: "condition"; predicate: GraphPredicate }
   | { type: "parallel" }
@@ -331,8 +443,98 @@ export type GraphNodeKind =
   | { type: "delay"; ms: number }
   | ({ type: "question" } & GraphQuestion)
   | ({ type: "checklist" } & GraphChecklist)
-  | { type: "wait"; minutes: number }
-  | { type: "stop" }
+  /** Without `minutes` (graph format 2): until the user continues (Wait for User). */
+  | { type: "wait"; minutes?: number }
+  | { type: "stop"; outcome?: "succeeded" | "failed"; message?: string }
+  | ({ type: "dynamicChoice" } & DynamicChoice)
+  | ({ type: "command" } & CommandNode)
+  | ({ type: "buildUrl" } & BuildUrl)
+  | {
+      type: "waitEvent"
+      /** The event's name (`calls.meetingEnded`). */
+      source: string
+      /** Event fields that must have these values. */
+      match?: Record<string, string>
+      /** Without: waits until the event or a cancel (at most 7 days). */
+      timeoutMinutes?: number
+    }
+  | { type: "transition"; to: string }
+
+/** A question before a side effect (`ConfirmSpec`). */
+export interface ConfirmSpec {
+  prompt: string
+}
+
+/** Where a Dynamic Choice or a dynamic checklist reads its items (`ChoiceSource`). */
+export type ChoiceSource =
+  { type: "output"; reference: GraphReference } | { type: "variable"; reference: string }
+
+export type ChoiceDelimiter = "tab" | "pipe" | "comma" | "whitespace"
+
+/** How the source text is read (`ChoiceFormat`). */
+export type ChoiceFormat =
+  /** `items`: an RFC 6901 pointer to the array (`""`: the whole document). */
+  | { type: "json"; items?: string }
+  | { type: "lines"; skipLines?: number; delimiter: ChoiceDelimiter; columns: string[] }
+
+/** Where each item's fields are: JSON pointers, `/<column>` for lines (`ChoiceMap`). */
+export interface ChoiceMap {
+  value: string
+  label: string
+  description?: string
+  group?: string
+  metadata?: Record<string, string>
+}
+
+/** Items from data (`DynamicSource`). */
+export interface DynamicSource {
+  source: ChoiceSource
+  format: ChoiceFormat
+  map: ChoiceMap
+}
+
+/** A choice whose options come from an earlier step or a variable. */
+export interface DynamicChoice extends DynamicSource {
+  prompt: string
+  description?: string
+  multiple?: boolean
+  min?: number
+  max?: number
+  /** Shows values derived from a sensitive output as options (an explicit choice). */
+  showsSensitiveSource?: boolean
+}
+
+/** Runs a program and captures its output (`CommandNode`). */
+export interface CommandNode {
+  /** The program and its arguments, one item per line; item 0 is the program. */
+  command: GraphMapping
+  /** A folder (path or folder variable). */
+  workingDirectory?: GraphMapping
+  /** At most 600; default 60. */
+  timeoutSeconds?: number
+  /** At most 256; default 64. */
+  maxOutputKib?: number
+  /** Exit codes that count as success; default `[0]`. */
+  acceptExitCodes?: number[]
+  confirm?: ConfirmSpec
+  policy: ErrorPolicy
+}
+
+export interface QueryParameter {
+  name: string
+  value: GraphMapping
+}
+
+/** Builds a URL from a base and encoded parts (`BuildUrl`). */
+export interface BuildUrl {
+  /** An absolute http(s) URL, from a variable or a literal. */
+  base: GraphMapping
+  path?: GraphMapping[]
+  query?: QueryParameter[]
+  fragment?: GraphMapping
+  /** `http://` too (`https://` only otherwise). */
+  allowHttp?: boolean
+}
 
 /** An option of a choice question; `label` may hold `{{ … }}` placeholders. */
 export interface ChoiceOption {
@@ -361,13 +563,23 @@ export type AnswerSpec =
       maxLength?: number
       multiline?: boolean
       sensitive?: boolean
+      /** Graph format 2: a regular expression the whole answer is checked against. */
+      pattern?: string
     }
-  | { type: "number"; min?: number; max?: number }
+  | { type: "number"; min?: number; max?: number; step?: number }
+  /** Graph format 2: `YYYY-MM-DD`, `HH:MM` or `YYYY-MM-DDTHH:MM`, local. */
+  | { type: "dateTime"; mode: "date" | "time" | "dateTime"; min?: string; max?: string }
 
 export interface GraphQuestion {
   prompt: string
   description?: string
   answer: AnswerSpec
+  /** Graph format 2: `false` offers Skip (output `skipped`). Left out: required. */
+  required?: boolean
+  /** Graph format 2: pre-filled, never answered for the user. */
+  default?: GraphMapping
+  /** Graph format 2: asked only when this holds; otherwise skipped. */
+  visibleWhen?: GraphPredicate
 }
 
 export interface ChecklistItem {
@@ -387,6 +599,10 @@ export interface GraphChecklist {
   completion?: ChecklistCompletion
   /** Continue as soon as complete (default `true`). */
   autoContinue?: boolean
+  /** Graph format 2: items from data (at most 32), after the fixed ones. */
+  itemsFrom?: DynamicSource
+  /** Graph format 2: `overdue` fires once after this; the checklist keeps waiting. */
+  deadlineMinutes?: number
 }
 
 export type GraphNode = GraphNodeKind & {
@@ -415,11 +631,33 @@ export interface GraphIssue {
   /**
    * `configuration-incomplete`: a required parameter of the node has no
    * value yet (`parameter`). The workflow can be saved but does not run
-   * until it is filled in (`lib/action-completeness.ts`).
+   * until it is filled in (`lib/action-completeness.ts`). The other codes
+   * (graph format 2, `GraphIssueCode`) say what is wrong in a stable way.
    */
-  code?: "configuration-incomplete"
+  code?: GraphIssueCode
   parameter?: string
 }
+
+/** Stable codes of graph issues (`crates/deckpilot-core/src/graph/validate.rs`). */
+export type GraphIssueCode =
+  | "configuration-incomplete"
+  | "action-unsupported"
+  | "branch-unconnected"
+  | "choice-sensitive-source"
+  | "command-denied-class"
+  | "command-secret"
+  | "command-shell-interpolation"
+  | "condition-invalid"
+  | "graph-version-unsupported"
+  | "pointer-invalid"
+  | "reference-undefined"
+  | "state-unknown"
+  | "transition-invalid"
+  | "url-base-invalid"
+  | "permission-commands-off"
+  | "permission-consent-needed"
+  | "revision-incompatible"
+  | (string & Record<never, never>)
 
 /** The graph form of a step workflow, with notes where it behaves differently. */
 export interface Conversion {
@@ -1174,6 +1412,12 @@ export interface ExecutionSummary {
   initialProject?: string
   projectScope?: ProjectScope
   project?: ProjectOutcome
+  /** The workflow revision the run started on (protocol 26). */
+  revision?: number
+  /** The run's business state when it ended or paused (its label). */
+  businessState?: string
+  /** A test run (protocol 26): never from a key or a trigger. */
+  test?: boolean
 }
 
 export interface ExecutionRecord extends ExecutionSummary {
@@ -1766,6 +2010,11 @@ export type AgentCapability =
   | "terminal"
   /** Paused runs, answers and checklist ticks (protocol 24). */
   | "interactiveWorkflows"
+  /**
+   * Decision workflows (protocol 26): graph format 2, workflow revisions,
+   * enable/disable, workflow files and test runs.
+   */
+  | "decisionWorkflows"
 
 /**
  * Calls as the agent reports it (protocol 19, `deckpilot_ipc::calls`):
