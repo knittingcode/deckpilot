@@ -94,6 +94,18 @@ impl MockHost {
                 CallResult::Ok(serde_json::json!({"projects": []}))
             }
             CapabilityRequest::ProfileRead(_) => CallResult::Ok(serde_json::json!({})),
+            // Plugin API 1.13: the repository asked for, opened with the
+            // system's handler.
+            CapabilityRequest::RepositoryOpen(r) => CallResult::Ok(serde_json::json!({
+                "projectId": r.project_id.as_deref().unwrap_or("00000000-0000-4000-8000-000000000000"),
+                "projectKey": "PROJECT",
+                "projectName": "Project",
+                "repositoryId": r.repository_id.as_deref()
+                    .unwrap_or("00000000-0000-4000-8000-000000000001"),
+                "repositoryKey": r.repository.as_deref().unwrap_or("repository"),
+                "repositoryName": r.repository.as_deref().unwrap_or("Repository"),
+                "ide": "system",
+            })),
             // Plugin API 1.16: no call, and an action confirmed.
             CapabilityRequest::CallState(_) => {
                 CallResult::Ok(serde_json::json!({"state": "idle", "connected": true}))

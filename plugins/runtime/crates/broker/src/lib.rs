@@ -34,7 +34,7 @@ pub use deckpilot_plugin_abi::capability::RunContext;
 use deckpilot_plugin_abi::capability::{Header, HttpAuth, HttpFetch, LogLevel, NotifySeverity};
 use deckpilot_plugin_abi::dialog::DialogRequest;
 use deckpilot_plugin_abi::privileged::{
-    OpenUrlParam, ProjectCycle, ResourceOpen, ResourceResolve, ToolAccess, ToolRun,
+    OpenUrlParam, ProjectCycle, RepositoryOpen, ResourceOpen, ResourceResolve, ToolAccess, ToolRun,
 };
 pub use deckpilot_plugin_abi::scripts::ScriptScope;
 use deckpilot_plugin_abi::{CallErrorCode, CapabilityRequest, HttpMethod, NetworkErrorKind};
@@ -365,6 +365,13 @@ pub enum Allowed {
     ResourceOpen {
         request: ResourceOpen,
     },
+    /// `repository.open` (plugin API 1.13): `resources:open` of a manifest
+    /// of `^1.13` or later, in a run the user started, within the rate of
+    /// `resource.open`. The executor finds the project and the repository
+    /// and opens its folder with the user's IDE settings.
+    RepositoryOpen {
+        request: RepositoryOpen,
+    },
     /// `tool.run` (X3): granted for its tool and for `access`, within the
     /// run-origin rule. The executor checks the argument array against
     /// its policy before it runs anything.
@@ -429,7 +436,7 @@ pub enum Allowed {
     Sleep {
         ms: u32,
     },
-    /// A Scripts bridge operation (plugin API 1.13) of `deckpilot.scripts`
+    /// A Scripts bridge operation (plugin API 1.14) of `deckpilot.scripts`
     /// within its `scripts` ceiling. The agent's executor checks it again
     /// against the script's own grants (read at the call), the run's
     /// origin and the limits before anything happens.
@@ -620,7 +627,7 @@ impl Broker {
         self.grants(plugin)?.tool(tool)
     }
 
-    /// The plugin's `scripts` ceiling now (plugin API 1.13), for a
+    /// The plugin's `scripts` ceiling now (plugin API 1.14), for a
     /// running process's watcher: `None` once it is revoked.
     pub fn scripts_grant(&self, plugin: &PluginId) -> Option<ScriptsGrant> {
         self.grants(plugin)?.scripts
@@ -1157,6 +1164,7 @@ impl Session {
             }
             CapabilityRequest::ResourceResolve(_)
             | CapabilityRequest::ResourceOpen(_)
+            | CapabilityRequest::RepositoryOpen(_)
             | CapabilityRequest::ToolRun(_)
             | CapabilityRequest::OpenUrlParam(_)
             | CapabilityRequest::ProjectCurrent(_)
@@ -1215,7 +1223,7 @@ impl Session {
         }
     }
 
-    /// The Scripts bridge (plugin API 1.13, `docs/scripts-bridge.md`):
+    /// The Scripts bridge (plugin API 1.14, `docs/scripts-bridge.md`):
     /// only `deckpilot.scripts`, only with the `scripts` permission, and
     /// only the operations of the sub-ceilings it holds (`fs`, `process`,
     /// `shell`; the run's own operations and the projects with any). The
@@ -1287,6 +1295,18 @@ impl Session {
                     deny(DenyReason::RateLimited)
                 } else {
                     Decision::Allow(Allowed::ResourceOpen { request: o.clone() })
+                }
+            }
+            // Plugin API 1.13: as `resource.open`, sharing its rate.
+            CapabilityRequest::RepositoryOpen(o) => {
+                if !grants.resources.is_some_and(|r| r.open && r.repositories) {
+                    deny(DenyReason::NotGranted)
+                } else if !user {
+                    deny(DenyReason::PrivilegedNotUserInitiated)
+                } else if !b.take(&self.plugin, RateClass::ResourceOpen) {
+                    deny(DenyReason::RateLimited)
+                } else {
+                    Decision::Allow(Allowed::RepositoryOpen { request: o.clone() })
                 }
             }
             CapabilityRequest::ToolRun(run) => {

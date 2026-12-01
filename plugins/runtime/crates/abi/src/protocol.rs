@@ -144,7 +144,7 @@ pub struct GuestLimits {
     pub table_elements: u64,
     /// `host_call`s per invocation, in place of
     /// [`MAX_HOST_CALLS_PER_INVOCATION`](crate::limits::MAX_HOST_CALLS_PER_INVOCATION)
-    /// (plugin API 1.13, the privileged `runtime.hostCalls` of
+    /// (plugin API 1.14, the privileged `runtime.hostCalls` of
     /// `deckpilot.scripts`), at most
     /// [`MAX_SCRIPT_HOST_CALLS`](crate::limits::MAX_SCRIPT_HOST_CALLS).
     /// Absent (every other plugin): the default. A compatible addition

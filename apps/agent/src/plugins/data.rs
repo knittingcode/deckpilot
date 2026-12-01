@@ -40,7 +40,7 @@ fn core_value(spec: &ParameterSpec, value: &Value) -> Result<ParameterValue, Str
         (ParameterKind::Project, Value::String(s)) => {
             ParameterValue::Project(s.parse::<ProjectId>().map_err(|_| wrong("a project id"))?)
         }
-        // The Scripts plugin's `script` parameter (plugin API 1.13): a
+        // The Scripts plugin's `script` parameter (plugin API 1.14): a
         // script id of the profile, never a source.
         (ParameterKind::Script, Value::String(s)) => {
             s.parse::<deckpilot_core::ScriptId>()

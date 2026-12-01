@@ -109,7 +109,7 @@ pub struct RateLimits {
     /// `project.select` and `project.cycle` (X6): 2 per second without a
     /// burst, so a second switch within 500 ms is throttled.
     pub project_switch: Rate,
-    /// The Scripts bridge (plugin API 1.13), in place of `any`: a run
+    /// The Scripts bridge (plugin API 1.14), in place of `any`: a run
     /// polls and logs often, and the host bounds each run to 4,096 calls
     /// and 8,192 polls anyway.
     pub scripts: Rate,

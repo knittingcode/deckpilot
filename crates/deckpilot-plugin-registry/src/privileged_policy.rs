@@ -638,6 +638,12 @@ mod tests {
     fn reviewed_manifest(plugin: &ReviewedPlugin) -> Vec<u8> {
         let version = plugin.version.to_string();
         let name = plugin.id.as_str().strip_prefix("deckpilot.").unwrap();
+        if (name, version.as_str()) == ("projects", "0.3.0") {
+            // Reviewed before its release: its files but the module, from
+            // the plugin repository, in `publisher/reviewed/`.
+            return include_bytes!("../publisher/reviewed/deckpilot.projects-0.3.0/manifest.json")
+                .to_vec();
+        }
         if (name, version.as_str()) != ("projects", "0.1.1") {
             return at_version(name, &version);
         }
@@ -787,8 +793,10 @@ mod tests {
             .iter()
             .map(|p| (p.id.as_str(), p.version.to_string()))
             .collect();
-        // The bundled 0.1.1 of each, and Projects 0.2.0 (plugin API 1.12,
-        // the typed repository variables), reviewed before its release.
+        // The bundled 0.1.1 of each, Projects 0.2.0 (plugin API 1.12, the
+        // typed repository variables) and Projects 0.3.0 (plugin API 1.13,
+        // `repository.open` with `resources.open`), reviewed before its
+        // release.
         assert_eq!(
             entries,
             [
@@ -796,6 +804,7 @@ mod tests {
                 ("deckpilot.git", "0.1.1".to_owned()),
                 ("deckpilot.projects", "0.1.1".to_owned()),
                 ("deckpilot.projects", "0.2.0".to_owned()),
+                ("deckpilot.projects", "0.3.0".to_owned()),
                 ("deckpilot.workflows", "0.1.1".to_owned()),
                 ("deckpilot.workspace", "0.1.1".to_owned()),
             ]

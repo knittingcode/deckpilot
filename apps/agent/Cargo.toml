@@ -104,7 +104,7 @@ tray-icon.workspace = true
 # Installed plugin icons as data URLs (`PluginDetails.icon`).
 base64 = { workspace = true, optional = true }
 # The Scripts bridge's file system operations, beneath an opened scope
-# root (plugin API 1.13, plugins/executor/scripts/fs).
+# root (plugin API 1.14, plugins/executor/scripts/fs).
 cap-fs-ext = { workspace = true, optional = true }
 cap-std = { workspace = true, optional = true }
 deckpilot-plugin-abi = { workspace = true, optional = true }

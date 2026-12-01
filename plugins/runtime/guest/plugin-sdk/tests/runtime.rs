@@ -159,6 +159,10 @@ fn versions_are_exposed() {
         "1.9"
     );
     assert_eq!(
+        deckpilot_plugin_sdk::REPOSITORY_OPEN_API_LEVEL.to_string(),
+        "1.13"
+    );
+    assert_eq!(
         deckpilot_plugin_sdk::LOCALIZATION_API_LEVEL.to_string(),
         "1.6"
     );

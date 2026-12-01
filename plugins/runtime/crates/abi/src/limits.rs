@@ -29,7 +29,7 @@ pub const MAX_HOST_CALLS_PER_INVOCATION: u32 = 256;
 /// The most `host_call`s one invocation may be given through
 /// [`GuestLimits::host_calls`](crate::protocol::GuestLimits::host_calls):
 /// the Scripts plugin's per-run budget (`runtime.hostCalls`, plugin API
-/// 1.13). Every other plugin keeps [`MAX_HOST_CALLS_PER_INVOCATION`].
+/// 1.14). Every other plugin keeps [`MAX_HOST_CALLS_PER_INVOCATION`].
 pub const MAX_SCRIPT_HOST_CALLS: u32 = 4096;
 /// The most `script.poll` calls one invocation may be given through
 /// [`GuestLimits::polls`](crate::protocol::GuestLimits::polls), counted

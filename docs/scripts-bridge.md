@@ -1,4 +1,4 @@
-# The Scripts host bridge (plugin API 1.13)
+# The Scripts host bridge (plugin API 1.14)
 
 The Scripts plugin (`deckpilot.scripts`, `knittingcode/deckpilot-plugins`
 `official/scripts`) runs a user's JavaScript in QuickJS, inside its wasm
@@ -14,7 +14,7 @@ Status:
 - in place: the ABI and the host engine; the `scripts` permission in the
   broker; the agent's executor for the run's own operations, the
   projects, the file system and processes; the manifest's kinds at
-  plugin API 1.13 (validator, store grant, supervisor limits);
+  plugin API 1.14 (validator, store grant, supervisor limits);
 - in place (P7, part 1): the script store (schema 16) with its
   machine-local trust and grants, and the trust lifecycle
   (`docs/data-model.md`, "Scripts");
@@ -46,14 +46,19 @@ Status:
   entries, one per script, each placing an action that names the script
   by id;
 - next: running from the page (it needs the bundled plugin), the agent's
-  `PLUGIN_API` 1.13 and the bundled plugin (P8). What that still needs
-  is listed under [Raising the host to 1.13](#raising-the-host-to-plugin-api-113-what-remains).
+  `PLUGIN_API` 1.14 and the bundled plugin (P8). What that still needs
+  is listed under [Raising the host to 1.14](#raising-the-host-to-plugin-api-114-what-remains).
 
-## Raising the host to plugin API 1.13: what remains
+## Raising the host to plugin API 1.14: what remains
 
 Recorded 2026-11-30, against DeckPilot `main` and deckpilot-plugins
-`e6ef152`. Levels are raised one at a time, so 1.12 (Projects, #557)
-goes first. `PLUGIN_API` moves to 1.13 only when every item below is
+`e6ef152`; renumbered 2026-12-01. Levels are raised one at a time, so
+1.12 (Projects, #557) and 1.13 (`repository.open`, the Projects
+acceptance; [compatibility.md](compatibility.md)) go first: the Scripts
+constructs were defined at 1.13 until then and moved to 1.14 unchanged,
+beside connections, which 1.14 also brings (so raising the host to 1.14
+needs this list and the connections' host side alike). `PLUGIN_API`
+moves to 1.14 only when every item below is
 done. The terminal lane's later integration of Scripts with terminal
 sessions is a separate seam and is not part of this list.
 
@@ -105,16 +110,16 @@ sessions is a separate seam and is not part of this list.
    `plugins/runtime/crates/abi/tests/fixtures/script-requests.json`
    equals the plugin's copy.
 5. **Compatibility tests**, as #557 has them for 1.12, with the test-only
-   `DECKPILOT_TEST_PLUGIN_API=1.13` (feature `test-hooks`). Against the
+   `DECKPILOT_TEST_PLUGIN_API=1.14` (feature `test-hooks`). Against the
    real agent and host:
-   - Scripts 0.1.0, staged as reviewed, installs and enables at 1.13.
+   - Scripts 0.1.0, staged as reviewed, installs and enables at 1.14.
    - A trusted script run from a key reads inside its grant and is
      refused outside it.
    - An allow-listed program runs, and anything else is refused.
    - A confirmation round, Stop and the time limit end the run as this
      page says, and the call and poll budgets hold.
    - An untrusted script is refused.
-   - An agent of 1.12 reports the copy `incompatible` and does not seed
+   - An agent of 1.13 reports the copy `incompatible` and does not seed
      it.
 6. **The app:** running a script from the Scripts page (P7, it needs
    the bundled plugin).
@@ -270,7 +275,7 @@ polls are counted apart, the budgets are per invocation and clamped).
 
 ## The broker: the `scripts` permission (the ceiling)
 
-`ApprovedPermission::Scripts {fs, process, shell}` (plugin API 1.13,
+`ApprovedPermission::Scripts {fs, process, shell}` (plugin API 1.14,
 bundled first-party only through the manifest) becomes the plugin's
 ceiling. The broker allows a bridge operation only for `deckpilot.scripts`,
 only with the permission, and only within the sub-ceiling it needs: `fs`
@@ -587,7 +592,7 @@ tools in a temporary `bin`, `sh` for the shell; never docker compose,
 never git pull, never a real repository):
 `apps/agent/src/plugins/executor/scripts/process/tests.rs`.
 
-## The manifest (plugin API 1.13)
+## The manifest (plugin API 1.14)
 
 `crates/deckpilot-plugin-manifest/src/scripts.rs` and both schema copies:
 
@@ -595,12 +600,12 @@ never git pull, never a real repository):
 | --- | --- | --- |
 | permission `scripts` | `{kind, fs?, process?, shell?, justification}` | `deckpilot.scripts` only, privileged, high tier, at least one of the three; no `network`, `credentials` or `openUrl` beside it |
 | parameter kind `script` | `{type: "script"}` | privileged, needs the `scripts` permission; never a setting |
-| `code` language `javascript` | `{type: "code", language: "javascript"}` | `^1.13`, open to every plugin |
+| `code` language `javascript` | `{type: "code", language: "javascript"}` | `^1.14`, open to every plugin |
 | view kind `scripts` | `{kind: "scripts"}` | a host view (`hostViews`), privileged |
 | `runtime.limits.continuousMs` | 250 to 10,000 | `deckpilot.scripts` only, privileged |
 | `runtime.hostCalls` | 1 to 4,096 | `deckpilot.scripts` only, privileged |
 
-Each needs `^1.13`. The store records the permission as the grant
+Each needs `^1.14`. The store records the permission as the grant
 `scripts` (`GrantScope::Scripts`, high tier, consented once), which the
 agent passes to the broker as `ApprovedPermission::Scripts`. The
 supervisor gives `deckpilot.scripts` its `continuousMs` as `deadline_ms`

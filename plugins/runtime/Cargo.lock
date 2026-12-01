@@ -441,6 +441,15 @@ name = "deckpilot-plugin-test-fixtures"
 version = "0.1.0"
 
 [[package]]
+name = "deckpilot-projects-open-fixture"
+version = "0.1.0"
+dependencies = [
+ "deckpilot-plugin-sdk",
+ "jsonschema",
+ "serde_json",
+]
+
+[[package]]
 name = "deckpilot-sdk-test-guest"
 version = "0.1.0"
 dependencies = [

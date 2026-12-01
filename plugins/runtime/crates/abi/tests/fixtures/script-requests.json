@@ -1,5 +1,5 @@
 {
-  "about": "Every request of the Scripts host bridge (plugin API 1.13), in the canonical form the deckpilot.scripts guest sends. Shared by knittingcode/deckpilot (plugins/runtime/crates/abi) and knittingcode/deckpilot-plugins (official/scripts): both parse every `valid` request, check that it serializes back to the same JSON, and refuse every `invalid` one. Change both repositories together.",
+  "about": "Every request of the Scripts host bridge (plugin API 1.14), in the canonical form the deckpilot.scripts guest sends. Shared by knittingcode/deckpilot (plugins/runtime/crates/abi) and knittingcode/deckpilot-plugins (official/scripts): both parse every `valid` request, check that it serializes back to the same JSON, and refuse every `invalid` one. Change both repositories together.",
   "version": 2,
   "valid": [
     {

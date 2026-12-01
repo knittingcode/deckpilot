@@ -1124,7 +1124,7 @@ mod tests {
 
     /// Plugin API 1.11: `contexts` become the action type's (advisory, as
     /// for the built-ins); without them the legacy default, all five.
-    /// Plugin API 1.13: `run`'s `script` parameter is the core's script
+    /// Plugin API 1.14: `run`'s `script` parameter is the core's script
     /// kind (an id, never a source), for the Scripts plugin only;
     /// `check`'s `javascript` code is the core's text `code`.
     #[test]

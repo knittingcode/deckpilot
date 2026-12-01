@@ -122,10 +122,11 @@ pub use deckpilot_plugin_abi::connections::{ConnectionInfo, ConnectionStatus, De
 pub use deckpilot_plugin_abi::describe::{ParamKind, PluginDescriptor};
 /// The types of plugin API 1.9's operations ([`Context::resource_param`],
 /// [`Context::run_tool`], [`Context::current_project`],
-/// [`Context::profile`]…).
+/// [`Context::profile`]…) and of 1.13's [`Context::open_repository`].
 pub use deckpilot_plugin_abi::privileged::{
-    CycleDirection, EditorPlan, Position, ProfileInfo, ProjectInfo, ResourceHandle, ResourceKind,
-    ResourceOpen, ResourceResolve, Tool, ToolOutput,
+    CycleDirection, EditorPlan, IdeKind, Position, ProfileInfo, ProjectInfo, RepositoryOpen,
+    RepositoryOpened, ResourceHandle, ResourceKind, ResourceOpen, ResourceResolve, Tool,
+    ToolOutput,
 };
 pub use deckpilot_plugin_abi::state::{
     KeyState, StateAccent as Accent, StateFailure, StateGlyph as Glyph,
@@ -180,10 +181,12 @@ pub const API_LEVEL: ApiLevel = ApiLevel { major: 1, minor: 0 };
 /// plugins ([`Context::run_tool`], [`Context::resource_param`],
 /// [`Context::current_project`]…) and [`Context::profile`], 1.10 nothing
 /// for the guest (the manifest's `contributes.gesturePresets`), 1.11 the
-/// contexts an action declares ([`Action::contexts`]), 1.12 and 1.13
-/// nothing in this SDK yet (each arrives with its own release), and
-/// 1.14 connections ([`Context::connection`], [`Request::connection`],
-/// [`Context::report_connection_status`], [`Context::sleep`]).
+/// contexts an action declares ([`Action::contexts`]), 1.12 nothing for
+/// the guest (the manifest's repository variables), 1.13
+/// [`Context::open_repository`], and 1.14 connections
+/// ([`Context::connection`], [`Request::connection`],
+/// [`Context::report_connection_status`], [`Context::sleep`]) and the
+/// Scripts plugin's constructs (manifest and its own bridge).
 pub const LATEST_API_LEVEL: ApiLevel = ApiLevel {
     major: 1,
     minor: 14,
@@ -214,6 +217,15 @@ pub const GESTURE_PRESETS_API_LEVEL: ApiLevel = ApiLevel {
 pub const CONNECTIONS_API_LEVEL: ApiLevel = ApiLevel {
     major: 1,
     minor: 14,
+};
+
+/// The plugin API level that introduced [`Context::open_repository`]: a
+/// plugin that uses it needs it. It needs the `resources` permission with
+/// `open`, which only DeckPilot's own plugins shipped inside the app can
+/// declare.
+pub const REPOSITORY_OPEN_API_LEVEL: ApiLevel = ApiLevel {
+    major: 1,
+    minor: 13,
 };
 
 /// The plugin API level that introduced [`Context::resource_param`],

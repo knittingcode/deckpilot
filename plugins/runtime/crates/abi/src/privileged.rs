@@ -4,7 +4,8 @@
 //! (`tool.run`), the URL of the invocation's own parameter
 //! (`url.openParam`), the project context (`project.current`,
 //! `project.list`, `project.select`, `project.cycle`) and the profile read
-//! (`profile.read`).
+//! (`profile.read`); and plugin API 1.13's `repository.open`, which opens
+//! a repository of a project in its IDE.
 //!
 //! Only first-party plugins shipped inside the app may be granted the
 //! first four (the publisher gate, X12); `profile.read` is the existing
@@ -47,6 +48,9 @@ pub const MAX_URL_PARAM_INDEX: u32 = 9;
 /// Longest relative `path` of `resource.open`, in bytes (the built-in
 /// workspace module's `path` parameter).
 pub const MAX_OPEN_PATH: usize = 1024;
+
+/// Longest repository key (the core's `^[a-z][a-z0-9_]{0,31}$`).
+pub const MAX_REPOSITORY_KEY: usize = 32;
 
 /// The kinds of machine resource (the manifest's `resource.kinds`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -136,6 +140,63 @@ pub struct ResourceOpen {
     pub position: Option<Position>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub editor: Option<EditorPlan>,
+}
+
+/// `repository.open` (plugin API 1.13): opens a repository of a project
+/// in the IDE the user chose for it (the repository's, else the
+/// project's default, else the system's handler for folders). Exactly one
+/// of `repository` (a key, looked up in that project only, never in
+/// another) and `repositoryId`. The project is `projectId` (a project of
+/// the active profile), else the run's project, else the active one. The
+/// guest names no path, no program and no argument: the folder is the
+/// repository's machine binding, the program and its arguments the
+/// user's IDE settings. Needs `resources:open` and a run the user
+/// started, like `resource.open`. The answer is [`RepositoryOpened`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RepositoryOpen {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    /// The repository's key in the project (`www`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository: Option<String>,
+    /// The repository's stable id (a UUID).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository_id: Option<String>,
+    /// A folder inside the repository's, relative to it, in place of the
+    /// repository's working directory: `/`-separated names, never
+    /// absolute, never `..`. The agent opens it only when it exists and,
+    /// by name and by where links lead, stays inside the repository.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+}
+
+/// The kind of IDE a repository opened in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum IdeKind {
+    Phpstorm,
+    Vscode,
+    /// The system's default handler for folders.
+    System,
+    /// A kind a newer agent knows and this guest does not.
+    #[serde(other)]
+    Other,
+}
+
+/// The `ok` value of `repository.open`: which project and repository
+/// opened, and in which kind of IDE. Never a path or a program. Unknown
+/// fields are **ignored** (host to guest only).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepositoryOpened {
+    pub project_id: String,
+    pub project_key: String,
+    pub project_name: String,
+    pub repository_id: String,
+    pub repository_key: String,
+    pub repository_name: String,
+    pub ide: IdeKind,
 }
 
 /// The executables of `tool.run`.
@@ -399,6 +460,52 @@ impl ResourceOpen {
     }
 }
 
+/// A repository key as the core stores it: a lowercase letter, then
+/// lowercase letters, digits and `_`, at most [`MAX_REPOSITORY_KEY`].
+pub fn is_repository_key(key: &str) -> bool {
+    let mut chars = key.chars();
+    key.len() <= MAX_REPOSITORY_KEY
+        && chars.next().is_some_and(|c| c.is_ascii_lowercase())
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// A UUID in its hyphenated form (`8-4-4-4-12` hex digits).
+fn is_uuid(id: &str) -> bool {
+    id.len() == 36
+        && id.char_indices().all(|(i, c)| match i {
+            8 | 13 | 18 | 23 => c == '-',
+            _ => c.is_ascii_hexdigit(),
+        })
+}
+
+impl RepositoryOpen {
+    pub(crate) fn validate(&self) -> Result<(), RequestError> {
+        match (&self.repository, &self.repository_id) {
+            (Some(key), None) if is_repository_key(key) => {}
+            (None, Some(id)) if is_uuid(id) => {}
+            (Some(_), None) => return Err(RequestError::Invalid("repository")),
+            (None, Some(_)) => return Err(RequestError::Invalid("repositoryId")),
+            _ => return Err(RequestError::Invalid("repository or repositoryId")),
+        }
+        if self
+            .project_id
+            .as_deref()
+            .is_some_and(|id| !is_project_id(id))
+        {
+            return Err(RequestError::Invalid("projectId"));
+        }
+        if let Some(path) = &self.path {
+            if path.len() > MAX_OPEN_PATH {
+                return Err(RequestError::TooLarge("path"));
+            }
+            if !is_relative_path(path) {
+                return Err(RequestError::Invalid("path"));
+            }
+        }
+        Ok(())
+    }
+}
+
 impl ToolRun {
     pub(crate) fn validate(&self) -> Result<(), RequestError> {
         if self.args.is_empty() || self.args.len() > MAX_TOOL_ARGS {
@@ -505,6 +612,14 @@ mod tests {
                 r#"{"op":"project.cycle","args":{"direction":"previous","wrap":false}}"#.to_owned(),
             ),
             ("profile.read", r#"{"op":"profile.read","args":{}}"#.to_owned()),
+            (
+                "repository.open",
+                r#"{"op":"repository.open","args":{"repository":"www"}}"#.to_owned(),
+            ),
+            (
+                "repository.open",
+                r#"{"op":"repository.open","args":{"projectId":"7d9e2b1c-0000-4000-8000-000000000001","repositoryId":"0f3a6c2e-91b4-4d7e-8a55-2c1d9e4b7f60","path":"web/app"}}"#.to_owned(),
+            ),
         ];
         for (op, json) in cases {
             let request = parse(&json).unwrap_or_else(|e| panic!("{op}: {e}"));
@@ -533,6 +648,11 @@ mod tests {
             r#"{"op":"project.select","args":{"id":"a","plugin":"other.plugin"}}"#.to_owned(),
             r#"{"op":"project.current","args":{"profile":"other"}}"#.to_owned(),
             r#"{"op":"process.exec","args":{"argv":["git"]}}"#.to_owned(),
+            r#"{"op":"repository.open","args":{"repository":"www","folder":"/etc"}}"#.to_owned(),
+            r#"{"op":"repository.open","args":{"repository":"www","program":"/bin/sh"}}"#.to_owned(),
+            r#"{"op":"repository.open","args":{"repository":"www","args":["--x"]}}"#.to_owned(),
+            r#"{"op":"repository.open","args":{"repository":"www","ide":"vscode"}}"#.to_owned(),
+            r#"{"op":"repository.open","args":{"repository":"www","plugin":"other.plugin"}}"#.to_owned(),
         ] {
             assert!(parse(&json).is_err(), "{json}");
         }
@@ -673,6 +793,81 @@ mod tests {
             .is_err()
         );
 
+        let repository = |key: Option<&str>, id: Option<&str>, project: Option<&str>| {
+            CapabilityRequest::RepositoryOpen(RepositoryOpen {
+                project_id: project.map(str::to_owned),
+                repository: key.map(str::to_owned),
+                repository_id: id.map(str::to_owned),
+                path: None,
+            })
+            .validate()
+        };
+        const ID: &str = "0f3a6c2e-91b4-4d7e-8a55-2c1d9e4b7f60";
+        for key in [
+            "www",
+            "cms",
+            "scripts",
+            "a",
+            "web_2",
+            &"a".repeat(MAX_REPOSITORY_KEY),
+        ] {
+            assert!(repository(Some(key), None, None).is_ok(), "{key}");
+        }
+        for key in [
+            "",
+            "WWW",
+            "2www",
+            "_www",
+            "w-w",
+            "w w",
+            "../www",
+            "www/x",
+            &"a".repeat(MAX_REPOSITORY_KEY + 1),
+        ] {
+            assert!(repository(Some(key), None, None).is_err(), "{key:?}");
+        }
+        assert!(repository(None, Some(ID), None).is_ok());
+        assert!(repository(None, Some(&ID.to_uppercase()), Some("p-1")).is_ok());
+        for id in [
+            "",
+            "www",
+            "0f3a6c2e91b44d7e8a552c1d9e4b7f60",
+            "0f3a6c2e-91b4-4d7e-8a55-2c1d9e4b7f6g",
+            "0f3a6c2e-91b4-4d7e-8a55-2c1d9e4b7f600",
+        ] {
+            assert!(repository(None, Some(id), None).is_err(), "{id:?}");
+        }
+        // Exactly one of the two.
+        assert!(repository(None, None, None).is_err());
+        assert!(repository(Some("www"), Some(ID), None).is_err());
+        assert!(repository(Some("www"), None, Some("a/b")).is_err());
+        assert!(repository(Some("www"), None, Some(&"a".repeat(MAX_PROJECT_ID + 1))).is_err());
+        let repository_path = |path: &str| {
+            CapabilityRequest::RepositoryOpen(RepositoryOpen {
+                project_id: None,
+                repository: Some("www".into()),
+                repository_id: None,
+                path: Some(path.into()),
+            })
+            .validate()
+        };
+        assert!(repository_path("web/app").is_ok());
+        assert!(repository_path("Projekty źródła/WWW").is_ok());
+        for outside in [
+            "",
+            "/etc",
+            "../x",
+            "a/../../b",
+            "./a",
+            "a//b",
+            "C:/x",
+            "a\\b",
+            "a\nb",
+        ] {
+            assert!(repository_path(outside).is_err(), "{outside:?}");
+        }
+        assert!(repository_path(&"a".repeat(MAX_OPEN_PATH + 1)).is_err());
+
         let param = |index| {
             CapabilityRequest::OpenUrlParam(OpenUrlParam {
                 param: "urls".into(),
@@ -751,5 +946,21 @@ mod tests {
         )
         .unwrap();
         assert_eq!(list.projects[0].key, "SHOP");
+        let opened: RepositoryOpened = serde_json::from_str(
+            r#"{"projectId":"p","projectKey":"PLG","projectName":"PLG","repositoryId":"r",
+                "repositoryKey":"www","repositoryName":"WWW","ide":"phpstorm","later":1}"#,
+        )
+        .unwrap();
+        assert_eq!(opened.ide, IdeKind::Phpstorm);
+        let opened: RepositoryOpened = serde_json::from_str(
+            r#"{"projectId":"p","projectKey":"PLG","projectName":"PLG","repositoryId":"r",
+                "repositoryKey":"www","repositoryName":"WWW","ide":"zed"}"#,
+        )
+        .unwrap();
+        assert_eq!(opened.ide, IdeKind::Other);
+        assert_eq!(
+            serde_json::to_value(IdeKind::Vscode).unwrap(),
+            serde_json::json!("vscode")
+        );
     }
 }

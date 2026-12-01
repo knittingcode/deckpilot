@@ -301,7 +301,7 @@ pub(crate) fn usages(m: &Manifest) -> Vec<(String, String)> {
         for (p, parameter) in action.parameters.iter().enumerate() {
             let what = match parameter.kind {
                 ParameterKind::Resource { .. } => "a `resource` parameter",
-                // Plugin API 1.13 (`scripts.rs`).
+                // Plugin API 1.14 (`scripts.rs`).
                 ParameterKind::Script {} => "a `script` parameter",
                 _ => continue,
             };
@@ -327,7 +327,7 @@ pub(crate) fn usages(m: &Manifest) -> Vec<(String, String)> {
             ));
         }
     }
-    // Plugin API 1.13 (`scripts.rs`): the Scripts plugin's runtime.
+    // Plugin API 1.14 (`scripts.rs`): the Scripts plugin's runtime.
     if let Some(runtime) = &m.runtime {
         if runtime.limits.is_some() {
             found.push(("runtime.limits".into(), "`runtime.limits`".into()));
