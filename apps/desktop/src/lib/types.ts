@@ -491,8 +491,14 @@ export interface Project {
   defaultIde?: IdeSettings
 }
 
-/** The IDEs a repository can open in (`deckpilot_core::ide::IdeKind`). */
-export type IdeKind = "phpstorm" | "vscode" | "system"
+/** The IDEs this version knows (`deckpilot_core::ide::IdeKind`). */
+export type KnownIdeKind = "phpstorm" | "vscode" | "system"
+
+/**
+ * An IDE kind as stored: a known one, or a name a newer DeckPilot wrote,
+ * kept as it is and opened like `system` (`IdeKind::Unknown`).
+ */
+export type IdeKind = KnownIdeKind | (string & Record<never, never>)
 
 /** Which IDE opens a repository, and how (docs/data-model.md, "Repositories"). */
 export interface IdeSettings {
@@ -1272,7 +1278,7 @@ export interface InstalledApp {
 }
 
 /** Where an IDE is installed on this computer, `null` when it was not found (`detect_ides`). */
-export type DetectedIdes = Record<Exclude<IdeKind, "system">, string | null>
+export type DetectedIdes = Record<Exclude<KnownIdeKind, "system">, string | null>
 
 /** What `open_repository` opened, and with which IDE. */
 export interface OpenedRepository {

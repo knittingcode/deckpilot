@@ -589,6 +589,76 @@ describe("Repository folders and opening in the IDE", { timeout: 20_000 }, () =>
     })
   })
 
+  it("keeps an IDE kind this version does not know, shown as the system default", async () => {
+    const fleet = { kind: "fleet", args: ["--project"] }
+    const newer = {
+      ...plg,
+      defaultIde: fleet,
+      repositories: (plg.repositories ?? []).map((r) =>
+        r.key === "www" ? { ...r, ide: fleet } : r,
+      ),
+    }
+    api.getProfile.mockResolvedValue(profileView({ projects: [newer] }))
+    api.checkResources.mockResolvedValue(checks)
+    const { user } = renderWithApp(<ProjectsPage />, { modules: [TERMINAL] })
+    await user.click(await screen.findByRole("button", { name: "Edit PLG" }))
+    const form = await screen.findByRole("dialog", { name: "Edit PLG" })
+    const www = row(form, "WWW")
+    expect(within(www).getByRole("combobox", { name: "IDE" })).toHaveTextContent("System default")
+    expect(within(www).getByRole("note")).toHaveTextContent(
+      "Saved as “fleet”, which this version does not know",
+    )
+    expect(within(www).getByRole("button", { name: "Open WWW in System default" })).toBeEnabled()
+    // Another edit saves the unknown settings back unchanged.
+    await user.type(within(www).getByRole("textbox", { name: "Repository name" }), "!")
+    await user.click(within(form).getByRole("button", { name: "Save" }))
+    await waitFor(() => {
+      expect(api.updateProject).toHaveBeenCalled()
+    })
+    const input = api.updateProject.mock.calls[0]?.[2]
+    expect(input?.defaultIde).toEqual(fleet)
+    expect(input?.repositories?.find((r) => r.key === "www")?.ide).toEqual(fleet)
+  })
+
+  it("resets an unknown IDE kind when any IDE is chosen, System default too", async () => {
+    const newer = {
+      ...plg,
+      // Refused on save as it is (`invalidKind`): the user has to choose.
+      defaultIde: { kind: "x".repeat(65) },
+      repositories: (plg.repositories ?? []).map((r) =>
+        r.key === "www" ? { ...r, ide: { kind: "fleet" } } : r,
+      ),
+    }
+    api.getProfile.mockResolvedValue(profileView({ projects: [newer] }))
+    api.checkResources.mockResolvedValue(checks)
+    const { user } = renderWithApp(<ProjectsPage />, { modules: [TERMINAL] })
+    await user.click(await screen.findByRole("button", { name: "Edit PLG" }))
+    const form = await screen.findByRole("dialog", { name: "Edit PLG" })
+    const save = within(form).getByRole("button", { name: "Save" })
+    expect(
+      within(form).getByText("This IDE setting cannot be saved as it is: choose an IDE."),
+    ).toBeVisible()
+    expect(save).toBeDisabled()
+    const projectIde = within(form).getAllByRole("combobox", { name: "IDE" })[0] as HTMLElement
+    expect(projectIde).toHaveTextContent("System default")
+    await user.click(projectIde)
+    await user.click(await screen.findByRole("option", { name: "PhpStorm" }))
+    expect(save).toBeEnabled()
+
+    const www = within(row(form, "WWW")).getByRole("combobox", { name: "IDE" })
+    expect(www).toHaveTextContent("System default")
+    await user.click(www)
+    await user.click(await screen.findByRole("option", { name: "System default" }))
+    expect(within(row(form, "WWW")).queryByRole("note")).toBeNull()
+    await user.click(save)
+    await waitFor(() => {
+      expect(api.updateProject).toHaveBeenCalled()
+    })
+    const input = api.updateProject.mock.calls[0]?.[2]
+    expect(input?.defaultIde).toEqual({ kind: "phpstorm" })
+    expect(input?.repositories?.find((r) => r.key === "www")?.ide).toEqual({ kind: "system" })
+  })
+
   it("saves the project's default IDE", async () => {
     const { form, user } = await openPlg()
     const ide = within(form).getAllByRole("combobox", { name: "IDE" })[0] as HTMLElement

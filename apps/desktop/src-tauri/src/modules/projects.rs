@@ -517,7 +517,7 @@ pub async fn detect_ides(state: State<'_, AppState>) -> CommandResult<DetectedId
     state.require_feature(PROJECTS_PLUGIN)?;
     // Detection reads folders (bounded); off the main thread.
     let found = tauri::async_runtime::spawn_blocking(|| {
-        let path = |kind| ide::detect(kind).map(|p| p.to_string_lossy().into_owned());
+        let path = |kind| ide::detect(&kind).map(|p| p.to_string_lossy().into_owned());
         DetectedIdes {
             phpstorm: path(IdeKind::PhpStorm),
             vscode: path(IdeKind::VsCode),
@@ -613,10 +613,11 @@ fn ide_error(name: &str, error: &IdeError) -> CommandError {
     let message = format!("{name}: {error}");
     let name = || ("name", name.to_owned().into());
     let shown = |path: &std::path::Path| ("path", path.to_string_lossy().into_owned().into());
-    let ide_name = |kind: IdeKind| match kind {
+    let ide_name = |kind: &IdeKind| match kind {
         IdeKind::PhpStorm => "PhpStorm",
         IdeKind::VsCode => "VS Code",
-        IdeKind::System => "the system default",
+        // An unknown kind opens like the system's (never looked up).
+        IdeKind::System | IdeKind::Unknown(_) => "the system default",
     };
     match error {
         IdeError::Unbound => CommandError::invalid_with("repositoryUnbound", message, [name()]),
@@ -635,10 +636,10 @@ fn ide_error(name: &str, error: &IdeError) -> CommandError {
         } => CommandError::invalid_with(
             "ideExecutableNotFound",
             message,
-            [("ide", ide_name(*kind).into()), shown(path)],
+            [("ide", ide_name(kind).into()), shown(path)],
         ),
         IdeError::IdeNotFound { kind, .. } => {
-            CommandError::invalid_with("ideNotFound", message, [("ide", ide_name(*kind).into())])
+            CommandError::invalid_with("ideNotFound", message, [("ide", ide_name(kind).into())])
         }
         IdeError::RefusedExecutable(_) | IdeError::InvalidArguments(_) => {
             CommandError::invalid_with("ideSettingsInvalid", message, [name()])
@@ -1053,6 +1054,29 @@ mod tests {
                 folder.join("public").to_string_lossy().into_owned()
             ]
         );
+    }
+
+    #[test]
+    fn an_ide_kind_this_build_does_not_know_opens_like_the_system_default() {
+        use deckpilot_core::launch::RecordingLauncher;
+        let (_dir, folder, _program) = scratch();
+        let project = Project::new(ProjectKey::new("PLG").unwrap(), "Polska");
+        let mut www = repository("www", "plg.www");
+        www.ide = Some(serde_json::from_value(serde_json::json!({ "kind": "fleet" })).unwrap());
+        let launcher = RecordingLauncher::new();
+        let environment = IdeEnvironment::empty(deckpilot_core::Os::Linux);
+        let opened = open_in_ide(
+            &project,
+            &www,
+            Some(&folder.to_string_lossy()),
+            &environment,
+            &launcher,
+        )
+        .unwrap();
+        // Answered with its name as stored; opened with the system's handler.
+        assert_eq!(serde_json::to_value(&opened).unwrap()["ide"], "fleet");
+        assert_eq!(launcher.plans()[0].program, "xdg-open");
+        assert_eq!(launcher.plans()[0].args, [folder.to_string_lossy()]);
     }
 
     #[test]

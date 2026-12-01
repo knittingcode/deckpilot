@@ -3,7 +3,14 @@
 
 import type { TranslationKey } from "@/i18n"
 import type { RepositoryInput } from "@/lib/api"
-import type { IdeKind, IdeSettings, Project, Repository, RepositoryCommand } from "@/lib/types"
+import type {
+  IdeKind,
+  IdeSettings,
+  KnownIdeKind,
+  Project,
+  Repository,
+  RepositoryCommand,
+} from "@/lib/types"
 
 /** The repository key grammar (`^[a-z][a-z0-9_]{0,31}$`), as the backend checks it. */
 export const REPOSITORY_KEY = /^[a-z][a-z0-9_]{0,31}$/
@@ -30,10 +37,16 @@ export interface RepositoryRow {
 
 /** An IDE choice as the form edits it; `project`: the project's default IDE. */
 export interface IdeRow {
-  kind: IdeKind | "project"
+  kind: KnownIdeKind | "project"
   executable: string
   /** One argument per line. */
   args: string
+  /**
+   * Settings of a kind this version does not know, as stored: shown as
+   * the system default (which is how they open) and saved back unchanged
+   * until another IDE is chosen.
+   */
+  unknown?: IdeSettings
 }
 
 /** One command as the form edits it. */
@@ -70,9 +83,21 @@ export function typedRemote(repository: Repository): string {
   return remote?.remoteUrl ? shown(remote.remoteUrl) : ""
 }
 
+export function isKnownIde(kind: IdeKind): kind is KnownIdeKind {
+  return kind === "system" || kind === "phpstorm" || kind === "vscode"
+}
+
+/** The kind as the page treats it: an unknown one opens like the system default. */
+export function knownIde(kind: IdeKind): KnownIdeKind {
+  return isKnownIde(kind) ? kind : "system"
+}
+
 export function ideRow(settings: IdeSettings | undefined, inherit: boolean): IdeRow {
+  if (settings && !isKnownIde(settings.kind)) {
+    return { kind: "system", executable: "", args: "", unknown: settings }
+  }
   return {
-    kind: settings?.kind ?? (inherit ? "project" : "system"),
+    kind: settings ? knownIde(settings.kind) : inherit ? "project" : "system",
     executable: settings?.executable ?? "",
     args: (settings?.args ?? []).join("\n"),
   }
@@ -89,6 +114,7 @@ export function lines(text: string): string[] {
 /** The settings an IDE row saves; `undefined` for the project's default (or the system's). */
 export function ideSettings(row: IdeRow): IdeSettings | undefined {
   if (row.kind === "project") return undefined
+  if (row.kind === "system" && row.unknown) return row.unknown
   const executable = row.kind === "system" ? "" : row.executable.trim()
   const args = row.kind === "system" ? [] : lines(row.args)
   return {
@@ -232,7 +258,8 @@ export type PathProblem = "absolute" | "parent" | "invalid" | "tooLong"
 /**
  * Why `value` is not a working directory, or `null`: relative to the
  * repository folder, `/` between folders, no `..`, `.` or empty parts, no
- * `\`, `:` or control characters (`ide::check_working_directory`).
+ * part ending in `.` or a space, no `\`, `:` or control characters
+ * (`ide::check_working_directory`).
  */
 export function workingDirectoryProblem(value: string): PathProblem | null {
   if (value === "") return null
@@ -240,7 +267,11 @@ export function workingDirectoryProblem(value: string): PathProblem | null {
   if (isAbsolutePath(value) || /^[A-Za-z]:/.test(value)) return "absolute"
   const parts = value.split("/")
   if (parts.includes("..")) return "parent"
-  if (/[\\:]/.test(value) || CONTROL.test(value) || parts.some((p) => p === "" || p === ".")) {
+  if (
+    /[\\:]/.test(value) ||
+    CONTROL.test(value) ||
+    parts.some((p) => p === "" || p.endsWith(".") || p.endsWith(" "))
+  ) {
     return "invalid"
   }
   return null
@@ -266,11 +297,21 @@ export function executableProblem(value: string): "relative" | "script" | "inval
 }
 
 export interface IdeProblems {
+  /** An unknown kind that cannot be saved back (`IdeSettingsError::InvalidKind`). */
+  kind?: "invalid"
   executable?: ReturnType<typeof executableProblem> & string
   args?: ReturnType<typeof argsProblem> & string
 }
 
+/** Longest unknown IDE kind name the core saves (`MAX_IDE_KIND_CHARS`). */
+const MAX_IDE_KIND = 64
+
 export function ideProblems(ide: IdeRow): IdeProblems {
+  if (ide.unknown) {
+    const name = ide.unknown.kind
+    const length = Array.from(name).length
+    return length === 0 || length > MAX_IDE_KIND || CONTROL.test(name) ? { kind: "invalid" } : {}
+  }
   if (ide.kind === "project" || ide.kind === "system") return {}
   const problems: IdeProblems = {}
   const executable = executableProblem(ide.executable.trim())
@@ -346,10 +387,15 @@ export function rowsValid(rows: RepositoryRow[]): boolean {
   return rows.every((_, index) => Object.keys(rowProblems(rows, index)).length === 0)
 }
 
-export const IDE_LABEL: Record<IdeKind, TranslationKey> = {
+export const IDE_LABEL: Record<KnownIdeKind, TranslationKey> = {
   system: "workspace:projects.ide.system",
   phpstorm: "workspace:projects.ide.phpstorm",
   vscode: "workspace:projects.ide.vscode",
+}
+
+/** The label of `kind`; an unknown kind is labelled as what it opens like. */
+export function ideLabel(kind: IdeKind): TranslationKey {
+  return IDE_LABEL[knownIde(kind)]
 }
 
 const PATH_PROBLEM: Record<PathProblem, TranslationKey> = {

@@ -62,7 +62,7 @@ import { connectionsAvailable } from "@/plugins/connections/availability"
 import { LinkRemoteDialog } from "@/plugins/connections/link-remote-dialog"
 
 import {
-  IDE_LABEL,
+  ideLabel,
   MAX_REPOSITORY_NAME,
   type RepositoryRow,
   newRow,
@@ -648,7 +648,7 @@ function RepositoryItem({
           onChange({ ide })
         }}
         detected={detected}
-        inherit={t(IDE_LABEL[place.projectIde])}
+        inherit={t(ideLabel(place.projectIde))}
       />
       <div className="grid gap-1">
         <Label htmlFor={`${ids}-cwd`}>{t("workspace:projects.workingDirectory.label")}</Label>

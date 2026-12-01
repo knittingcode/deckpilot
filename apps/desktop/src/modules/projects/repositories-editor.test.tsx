@@ -700,7 +700,7 @@ describe("repository helpers", () => {
     expect(workingDirectoryProblem("/src")).toBe("absolute")
     expect(workingDirectoryProblem("C:\\src")).toBe("absolute")
     expect(workingDirectoryProblem("src/../..")).toBe("parent")
-    for (const bad of ["./src", "src/", "src//app", "src\\app", "src/a:b"]) {
+    for (const bad of ["./src", "src/", "src//app", "src\\app", "src/a:b", "src./app", "app /x"]) {
       expect(workingDirectoryProblem(bad)).toBe("invalid")
     }
     expect(executableProblem("/Applications/PhpStorm.app")).toBeNull()

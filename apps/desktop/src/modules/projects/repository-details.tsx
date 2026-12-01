@@ -39,12 +39,17 @@ import {
   type IdeRow,
   MAX_COMMANDS,
   IDE_LABEL,
+  ideLabel,
+  shown,
   commandOf,
   commandProblems,
   ideProblems,
   joined,
   pathProblemText,
 } from "./repositories"
+
+/** The select's value for settings of an IDE kind this version does not know. */
+const UNKNOWN = "unknown"
 
 /**
  * The IDE choice: a select, whether the IDE was found on this computer,
@@ -86,6 +91,7 @@ export function IdeFields({
         : problems.executable === "invalid"
           ? t("workspace:projects.ide.executableInvalid")
           : null
+  const kindError = problems.kind ? t("workspace:projects.ide.kindInvalid") : null
   const argsError =
     problems.args === "tooMany"
       ? t("workspace:projects.ide.argsTooMany", { max: 16 })
@@ -98,12 +104,25 @@ export function IdeFields({
         <Label htmlFor={`${id}-kind`}>{t("workspace:projects.ide.label")}</Label>
         <div className="flex flex-wrap items-center gap-2">
           <Select
-            value={value.kind}
+            // An unknown kind has an option of its own, so that choosing
+            // any IDE, System default too, replaces it.
+            value={value.unknown ? UNKNOWN : value.kind}
             onValueChange={(kind) => {
-              onChange({ ...value, kind: kind as IdeRow["kind"] })
+              if (kind === UNKNOWN) return
+              onChange({
+                kind: kind as IdeRow["kind"],
+                executable: value.executable,
+                args: value.args,
+              })
             }}
           >
-            <SelectTrigger id={`${id}-kind`} size="sm" className="w-56">
+            <SelectTrigger
+              id={`${id}-kind`}
+              size="sm"
+              className="w-56"
+              aria-invalid={kindError ? true : undefined}
+              aria-describedby={kindError ? `${id}-kind-error` : undefined}
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -111,6 +130,9 @@ export function IdeFields({
                 <SelectItem value="project">
                   {t("workspace:projects.ide.inherit", { ide: inherit })}
                 </SelectItem>
+              )}
+              {value.unknown && (
+                <SelectItem value={UNKNOWN}>{t("workspace:projects.ide.asSaved")}</SelectItem>
               )}
               {(["system", "phpstorm", "vscode"] as const).map((kind) => (
                 <SelectItem key={kind} value={kind}>
@@ -126,7 +148,13 @@ export function IdeFields({
                 : t("workspace:projects.ide.notFound", { ide: t(IDE_LABEL[own]) })}
             </span>
           )}
+          {value.kind === "system" && value.unknown && (
+            <span className="text-xs text-muted-foreground" role="note">
+              {t("workspace:projects.ide.unknown", { kind: shown(value.unknown.kind) })}
+            </span>
+          )}
         </div>
+        <FieldError id={`${id}-kind-error`} message={kindError} />
       </div>
       {own && (
         <>
@@ -543,7 +571,7 @@ export function OpenInIdeButton({
       className={className}
       disabled={!ready || busy}
       title={ready ? undefined : t("workspace:projects.open.needsSave")}
-      aria-label={t("workspace:projects.open.label", { name, ide: t(IDE_LABEL[ide]) })}
+      aria-label={t("workspace:projects.open.label", { name, ide: t(ideLabel(ide)) })}
       onClick={() => {
         if (projectId === null) return
         setBusy(true)
@@ -554,7 +582,7 @@ export function OpenInIdeButton({
               toast.success(
                 t("workspace:projects.open.done", {
                   name: opened.repositoryName,
-                  ide: t(IDE_LABEL[opened.ide]),
+                  ide: t(ideLabel(opened.ide)),
                 }),
               )
             },

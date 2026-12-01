@@ -315,7 +315,7 @@
       "installedAt": "Zainstalowano w {{path}}",
       "notFound": "Nie znaleziono {{ide}} na tym komputerze. Wybierz program poniżej.",
       "executable": "Program",
-      "executableHint": "Zostaw puste, aby użyć programu znalezionego na tym komputerze. Ustawiane tylko na tym komputerze; nigdy nie jest eksportowane.",
+      "executableHint": "Program i jego argumenty są ustawiane tylko na tym komputerze i nigdy nie są eksportowane. Zostaw program pusty, aby użyć znalezionego na tym komputerze.",
       "chooseProgram": "Wybierz…",
       "chooseProgramFor": "Wybierz program {{ide}}",
       "pickFailed": "Nie udało się wybrać programu",
@@ -325,7 +325,10 @@
       "args": "Argumenty (jeden w wierszu, przed folderem)",
       "argsTooMany": "Użyj najwyżej {{max}} argumentów.",
       "projectTitle": "Domyślne IDE",
-      "projectDescription": "Repozytoria otwierają się w tym IDE, chyba że wskazują własne."
+      "projectDescription": "Repozytoria otwierają się w tym IDE, chyba że wskazują własne.",
+      "unknown": "Zapisane jako „{{kind}}”, którego ta wersja nie zna: otwiera się jak domyślna aplikacja systemu i zostaje, dopóki nie wybierzesz IDE.",
+      "asSaved": "Domyślna aplikacja systemu (jak zapisano)",
+      "kindInvalid": "Tego ustawienia IDE nie można zapisać bez zmian: wybierz IDE."
     },
     "args": {
       "invalid": "Każdy argument może mieć najwyżej 1024 znaki i nie może zawierać znaków sterujących."
@@ -335,7 +338,7 @@
       "hint": "Względem folderu repozytorium, z / między folderami. Tam startują jego IDE i polecenia.",
       "absolute": "Wpisz ścieżkę wewnątrz folderu repozytorium, nie pełną ścieżkę.",
       "parent": "Folder roboczy nie może wychodzić poza folder repozytorium (..).",
-      "invalid": "Używaj nazw folderów z jednym / między nimi, bez \\, :, części . i znaków sterujących.",
+      "invalid": "Używaj nazw folderów z jednym / między nimi, bez \\, :, znaków sterujących oraz nazw, które są . lub kończą się kropką albo spacją.",
       "tooLong": "Użyj najwyżej 1024 znaków."
     },
     "commands": {

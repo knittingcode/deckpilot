@@ -305,7 +305,7 @@
       "installedAt": "Installed at {{path}}",
       "notFound": "{{ide}} was not found on this computer. Choose its program below.",
       "executable": "Program",
-      "executableHint": "Leave empty to use the one found on this computer. Set on this computer only; never exported.",
+      "executableHint": "The program and its arguments are set on this computer only and are never exported. Leave the program empty to use the one found on this computer.",
       "chooseProgram": "Choose…",
       "chooseProgramFor": "Choose the {{ide}} program",
       "pickFailed": "The program could not be chosen",
@@ -315,7 +315,10 @@
       "args": "Arguments (one per line, before the folder)",
       "argsTooMany": "Use at most {{max}} arguments.",
       "projectTitle": "Default IDE",
-      "projectDescription": "Repositories open in this IDE unless they name their own."
+      "projectDescription": "Repositories open in this IDE unless they name their own.",
+      "unknown": "Saved as “{{kind}}”, which this version does not know: it opens like System default and is kept until you choose an IDE.",
+      "asSaved": "System default (as saved)",
+      "kindInvalid": "This IDE setting cannot be saved as it is: choose an IDE."
     },
     "args": {
       "invalid": "Each argument can have at most 1024 characters and no control characters."
@@ -325,7 +328,7 @@
       "hint": "Relative to the repository's folder, with / between folders. Its IDE and commands start there.",
       "absolute": "Enter a path inside the repository's folder, not a full path.",
       "parent": "The working folder cannot leave the repository's folder (..).",
-      "invalid": "Use folder names with one / between them, without \\, :, . parts or control characters.",
+      "invalid": "Use folder names with one / between them, without \\, :, control characters, or names that are . or end in a dot or space.",
       "tooLong": "Use at most 1024 characters."
     },
     "commands": {
