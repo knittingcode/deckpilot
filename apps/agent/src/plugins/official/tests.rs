@@ -1842,18 +1842,11 @@ fn the_compiled_gate_refuses_every_registry_delivery_of_a_privileged_plugin() {
     assert_eq!(official.gate, compiled_gate());
     for name in ["git", "docker", "projects", "workflows", "workspace"] {
         let plugin = format!("deckpilot.{name}");
-        // The contract of Projects is the bundled 0.2.0; its reviewed 0.1.1
-        // had neither variable of plugin API 1.12's host sources.
+        // The contract of Projects is the bundled 0.3.0; its reviewed 0.1.1
+        // is that without what 0.2.0 and 0.3.0 added.
         let package = raw_package(&real_files(name, "0.1.1", |manifest| {
-            if let Some(variables) = manifest["contributes"]["variables"].as_array_mut() {
-                variables.retain(|v| {
-                    !matches!(
-                        v["source"].as_str(),
-                        Some("host:project.repositories" | "host:project.repository")
-                    )
-                });
-                manifest["engines"]["pluginApi"] = "^1.9".into();
-                manifest["engines"]["deckpilot"] = ">=0.10.0 <1.0.0".into();
+            if name == "projects" {
+                projects_as_of(manifest, "0.1.1");
             }
         }));
         let expected = expected_as(&plugin, &package, "0.1.1");
@@ -2363,4 +2356,49 @@ fn community_with_privileged_constructs_is_refused(community: &str) {
         manager.install(&bundled, &registry_source(), &Consent::of(vec![], "user")),
         Err(deckpilot_plugin_store::StoreError::SourceNotAllowed { .. })
     ));
+}
+
+/// The Projects manifest of an earlier reviewed version, from the contract
+/// of the bundled 0.3.0: 0.2.0 had neither `open-repository` (plugin API
+/// 1.13) nor its error codes, and `resources` without `open`; 0.1.1 had
+/// neither variable of plugin API 1.12's host sources either.
+fn projects_as_of(manifest: &mut serde_json::Value, version: &str) {
+    if !matches!(version, "0.1.1" | "0.2.0") {
+        return;
+    }
+    if let Some(actions) = manifest["contributes"]["actions"].as_array_mut() {
+        actions.retain(|a| a["id"] != "open-repository");
+    }
+    if let Some(codes) = manifest["contributes"]["errorCodes"].as_object_mut() {
+        for code in [
+            "ide-not-found",
+            "invalid-path",
+            "not-found",
+            "repository-not-in-project",
+            "repository-unbound",
+        ] {
+            codes.remove(code);
+        }
+    }
+    if let Some(permissions) = manifest["permissions"].as_array_mut() {
+        for permission in permissions.iter_mut().filter(|p| p["kind"] == "resources") {
+            if let Some(resources) = permission.as_object_mut() {
+                resources.remove("open");
+                resources.insert("justification".into(), "t:permissions.resources".into());
+            }
+        }
+    }
+    manifest["engines"]["pluginApi"] = "^1.12".into();
+    if version == "0.1.1" {
+        if let Some(variables) = manifest["contributes"]["variables"].as_array_mut() {
+            variables.retain(|v| {
+                !matches!(
+                    v["source"].as_str(),
+                    Some("host:project.repositories" | "host:project.repository")
+                )
+            });
+        }
+        manifest["engines"]["pluginApi"] = "^1.9".into();
+        manifest["engines"]["deckpilot"] = ">=0.10.0 <1.0.0".into();
+    }
 }

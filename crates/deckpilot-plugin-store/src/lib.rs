@@ -123,8 +123,8 @@ pub use failpoint::{CrashOnce, Failpoint, Failpoints, NoFailpoints, Operation};
 pub use grants::{
     Broadened, CALLS_CONTROL_KEY, Consent, DeclaredGrant, GrantKey, GrantScope, GrantSet,
     GrantSource, GrantStatus, OPEN_URL_CONNECTIONS_KEY, PRIVATE_NETWORK_KEY, PermissionDiff,
-    StoredGrant, Tier, host_covers, missing_grants, missing_optional_grants, privileged_constructs,
-    variable_covers,
+    StoredGrant, Tier, WIDENING_PENDING, host_covers, is_pending_widening, missing_grants,
+    missing_optional_grants, privileged_constructs, variable_covers, widened_from,
 };
 pub use layout::{DATABASE_FILE, Layout, PLUGINS_DIR};
 pub use manager::{

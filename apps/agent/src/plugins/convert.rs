@@ -133,9 +133,18 @@ pub fn unavailable(record: &PluginRecord) -> Option<String> {
 pub fn unavailable_with(record: &PluginRecord, stored: &[StoredGrant]) -> Option<String> {
     unavailable(record).or_else(|| {
         let manifest = &record.active()?.manifest;
+        // A widened scope a bundled update left for the user's approval
+        // does not stop the plugin: it runs with the narrower grant.
         permissions(manifest, stored)
             .into_iter()
-            .find(|p| !p.optional && p.status != ipc::PermissionStatus::Granted)
+            .find(|p| {
+                !p.optional
+                    && p.status != ipc::PermissionStatus::Granted
+                    && !p
+                        .key
+                        .parse::<GrantKey>()
+                        .is_ok_and(|key| deckpilot_plugin_store::is_pending_widening(stored, &key))
+            })
             .map(|p| format!("the permission `{}` is not granted", p.key))
     })
 }

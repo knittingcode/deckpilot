@@ -83,20 +83,9 @@ impl PluginDir {
         let mut manifest: Value =
             serde_json::from_slice(&std::fs::read(source.join("manifest.json")).unwrap()).unwrap();
         manifest["version"] = version.into();
-        if (name, version) == ("projects", "0.1.1") {
-            // The contract is the bundled 0.2.0; its 0.1.1 had neither of
-            // the two variables of plugin API 1.12's host sources.
-            manifest["contributes"]["variables"]
-                .as_array_mut()
-                .unwrap()
-                .retain(|v| {
-                    !matches!(
-                        v["source"].as_str(),
-                        Some("host:project.repositories" | "host:project.repository")
-                    )
-                });
-            manifest["engines"]["pluginApi"] = "^1.9".into();
-            manifest["engines"]["deckpilot"] = ">=0.10.0 <1.0.0".into();
+        if name == "projects" {
+            // The contract is the bundled 0.3.0.
+            projects_as_of(&mut manifest, version);
         }
         edit(&mut manifest);
         std::fs::write(
@@ -1158,4 +1147,49 @@ fn rust_files(dir: &Path) -> Vec<PathBuf> {
         }
     }
     out
+}
+
+/// The Projects manifest of an earlier reviewed version, from the contract
+/// of the bundled 0.3.0: 0.2.0 had neither `open-repository` (plugin API
+/// 1.13) nor its error codes, and `resources` without `open`; 0.1.1 had
+/// neither variable of plugin API 1.12's host sources either.
+fn projects_as_of(manifest: &mut Value, version: &str) {
+    if !matches!(version, "0.1.1" | "0.2.0") {
+        return;
+    }
+    if let Some(actions) = manifest["contributes"]["actions"].as_array_mut() {
+        actions.retain(|a| a["id"] != "open-repository");
+    }
+    if let Some(codes) = manifest["contributes"]["errorCodes"].as_object_mut() {
+        for code in [
+            "ide-not-found",
+            "invalid-path",
+            "not-found",
+            "repository-not-in-project",
+            "repository-unbound",
+        ] {
+            codes.remove(code);
+        }
+    }
+    if let Some(permissions) = manifest["permissions"].as_array_mut() {
+        for permission in permissions.iter_mut().filter(|p| p["kind"] == "resources") {
+            if let Some(resources) = permission.as_object_mut() {
+                resources.remove("open");
+                resources.insert("justification".into(), "t:permissions.resources".into());
+            }
+        }
+    }
+    manifest["engines"]["pluginApi"] = "^1.12".into();
+    if version == "0.1.1" {
+        if let Some(variables) = manifest["contributes"]["variables"].as_array_mut() {
+            variables.retain(|v| {
+                !matches!(
+                    v["source"].as_str(),
+                    Some("host:project.repositories" | "host:project.repository")
+                )
+            });
+        }
+        manifest["engines"]["pluginApi"] = "^1.9".into();
+        manifest["engines"]["deckpilot"] = ">=0.10.0 <1.0.0".into();
+    }
 }

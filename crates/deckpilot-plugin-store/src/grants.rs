@@ -1053,11 +1053,38 @@ impl PermissionDiff {
 
 /// The declared keys that are not granted with at least the declared scope:
 /// what blocks enabling. An optional key ([`GrantSet::is_optional`]) never
-/// does: [`missing_optional_grants`] lists those.
+/// does: [`missing_optional_grants`] lists those. Nor does a widened scope a
+/// bundled update brought and the user has not approved yet
+/// ([`is_pending_widening`]): the plugin runs with the narrower grant it
+/// had, and the broker refuses what needs the wider one.
 pub fn missing_grants(stored: &[StoredGrant], declared: &GrantSet) -> Vec<GrantKey> {
     not_granted(stored, declared)
-        .filter(|key| !declared.is_optional(key))
+        .filter(|key| !declared.is_optional(key) && !is_pending_widening(stored, key))
         .collect()
+}
+
+/// `decided_by` of the not-granted row a bundled update writes for a scope
+/// it widened (`PluginManager::apply_bundled_update_unchanged`): never a
+/// grant, only the record that the update, not the user, left it open.
+pub const WIDENING_PENDING: &str = "bundled-update:widening-pending";
+
+/// Whether `key` is a widened scope a bundled update left for the user's
+/// approval: its row is not granted and was written by that update. The
+/// user's grant replaces the row; nothing else does.
+pub fn is_pending_widening(stored: &[StoredGrant], key: &GrantKey) -> bool {
+    stored.iter().any(|row| {
+        row.key == *key && row.status == GrantStatus::Revoked && row.decided_by == WIDENING_PENDING
+    })
+}
+
+/// The key a sub-grant widens (`resources:open` → `resources`,
+/// `tools:git:network` → `tools:git`); `None` for a key of a whole kind.
+pub fn widened_from(key: &GrantKey) -> Option<GrantKey> {
+    if key.key.is_empty() {
+        return None;
+    }
+    let parent = key.key.rsplit_once(':').map_or("", |(parent, _)| parent);
+    Some(GrantKey::new(key.kind, parent))
 }
 
 /// The optional keys of `declared` that are not granted with at least the
@@ -1134,6 +1161,43 @@ mod tests {
             decided_at: 0,
             granted_for_version: "1.0.0".into(),
         }
+    }
+
+    /// A widened scope a bundled update left pending does not block
+    /// enabling; the same key revoked by the user (or never written) does.
+    #[test]
+    fn a_pending_widening_does_not_block_enabling() {
+        let key = |text: &str| text.parse::<GrantKey>().unwrap();
+        assert_eq!(widened_from(&key("resources:open")), Some(key("resources")));
+        assert_eq!(
+            widened_from(&key("tools:git:network")),
+            Some(key("tools:git"))
+        );
+        assert_eq!(widened_from(&key("resources")), None);
+        let declared = set(&[
+            ("resources", GrantScope::Resources),
+            ("resources:open", GrantScope::ResourceOpen),
+        ]);
+        let base = row("resources", GrantScope::Resources, GrantStatus::Granted);
+        assert_eq!(
+            missing_grants(std::slice::from_ref(&base), &declared),
+            [key("resources:open")]
+        );
+        let mut by_user = row(
+            "resources:open",
+            GrantScope::ResourceOpen,
+            GrantStatus::Revoked,
+        );
+        assert_eq!(
+            missing_grants(&[base.clone(), by_user.clone()], &declared),
+            [key("resources:open")]
+        );
+        by_user.decided_by = WIDENING_PENDING.into();
+        assert!(is_pending_widening(
+            &[by_user.clone()],
+            &key("resources:open")
+        ));
+        assert_eq!(missing_grants(&[base, by_user], &declared), []);
     }
 
     fn set(items: &[(&str, GrantScope)]) -> GrantSet {
