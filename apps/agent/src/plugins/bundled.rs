@@ -30,7 +30,10 @@
 //!   any bundled plugin from the catalog ([`install_by_user`],
 //!   `installBundledPlugin`), which the class never prevents. An installed
 //!   bundled copy of either class is updated here to the pinned version
-//!   ([`refresh`]), unless the user removed or disabled it.
+//!   ([`refresh`]), unless the user removed it or turned it off (its
+//!   tombstone); a copy that is off for another reason (waiting for
+//!   consent, or turned off by the agent) is updated too and stays off,
+//!   with its grants.
 
 use std::path::{Path, PathBuf};
 
@@ -215,8 +218,9 @@ fn seed_one(manager: &mut PluginManager, bundle: &Bundle, pin: &Pin) -> Seeded {
         None => install(manager, bundle, pin),
         // An installed bundled copy of either class follows the app's
         // bundle forward (`refresh`: never backwards, never over another
-        // source, the user's disable and grants kept, anything new beyond
-        // the low tier waits for consent). Without it a `migration`-class
+        // source, its enabled or disabled state and its grants kept,
+        // anything new beyond the low tier waits for consent; a copy the
+        // user removed or turned off was skipped above by its tombstone). Without it a `migration`-class
         // copy the user installed, or one whose migration never cut over,
         // would be left at a version this agent no longer pins.
         Some(record) => refresh(manager, bundle, pin, &record),
