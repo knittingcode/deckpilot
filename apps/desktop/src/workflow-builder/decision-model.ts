@@ -16,8 +16,10 @@ import type {
   GraphPredicate,
   BusinessState,
   StateMachine,
-  WorkflowRevisions,
+  WorkflowRevision,
 } from "@/lib/types"
+
+import { translatedLabels } from "./variable-reference"
 
 export const MAX_SOURCE_BYTES = 256 * 1024
 export const MAX_DYNAMIC_OPTIONS = 200
@@ -365,11 +367,16 @@ export function duplicateStateKeys(states: BusinessState[]): string[] {
   return [...new Set(keys.filter((k, i) => keys.indexOf(k) !== i))]
 }
 
-/** Runs still on revisions older than the head (paused or running). */
-export function runsOnOlderRevisions(revisions: WorkflowRevisions): number {
-  return revisions.revisions
-    .filter((r) => r.state === "published" && r.revision !== revisions.head)
-    .reduce((sum, r) => sum + (r.activeRuns ?? 0), 0)
+/** Runs still paused on revisions older than the head. */
+export function runsOnOlderRevisions(revisions: WorkflowRevision[]): number {
+  return revisions
+    .filter((r) => r.state === "published" && !r.head)
+    .reduce((sum, r) => sum + (r.pausedRuns ?? 0), 0)
+}
+
+/** The published revision new runs start on. */
+export function headRevision(revisions: WorkflowRevision[]): WorkflowRevision | undefined {
+  return revisions.find((r) => r.head) ?? revisions.find((r) => r.state === "published")
 }
 
 /** The comparisons, with their words (`CompareOp`). */
@@ -429,3 +436,15 @@ export function choiceErrorText(preview: Extract<ChoicePreview, { error: string 
     max: MAX_DYNAMIC_OPTIONS,
   })
 }
+
+/**
+ * The events a Wait for Event can wait for: the event sources this build
+ * reports (`EVENT_SOURCES` in crates/deckpilot-core/src/trigger.rs, the
+ * same list the trigger editor offers since #549). Only these are offered;
+ * one the workflow names that is not here is shown as not reported.
+ */
+export const WAIT_EVENT_SOURCE_LABEL = translatedLabels<"calls.meetingEnded">({
+  "calls.meetingEnded": "workflows:decision.event.sourceName.meetingEnded",
+})
+
+export const WAIT_EVENT_SOURCES: string[] = Object.keys(WAIT_EVENT_SOURCE_LABEL)

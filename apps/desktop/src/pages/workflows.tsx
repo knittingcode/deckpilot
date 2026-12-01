@@ -29,7 +29,7 @@ import { PendingTasksEntry } from "@/workflow-builder/pending-tasks"
 import { WorkflowRun } from "@/workflow-builder/workflow-run"
 import { ActionIcon } from "@/components/action-icon"
 import { useDecisionWorkflows } from "@/workflow-builder/decision-support"
-import { chooseImportPath } from "@/workflow-builder/workflow-file"
+import { chooseImportPath, workflowFilesAvailable } from "@/workflow-builder/workflow-file"
 
 export function WorkflowsPage() {
   const { t } = useTranslation()
@@ -169,7 +169,7 @@ function WorkflowsView({
       },
       // A workflow file (protocol 26) lands as a draft: never published
       // and its triggers paused until the user publishes it.
-      ...(decisions
+      ...(decisions && workflowFilesAvailable()
         ? [
             {
               id: "workflows.import",

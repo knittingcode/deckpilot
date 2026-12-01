@@ -207,7 +207,8 @@ export interface Workflow {
 }
 
 /**
- * One revision of a workflow (protocol 26, `ListWorkflowRevisions`).
+ * One revision of a workflow (protocol 26, `deckpilot_ipc::workflows::
+ * WorkflowRevisionInfo`), newest first in a list.
  * Published revisions never change; at most one draft per workflow.
  */
 export interface WorkflowRevision {
@@ -219,16 +220,16 @@ export interface WorkflowRevision {
   createdAt: number
   publishedAt?: number
   note?: string
-  /** Runs paused or running on this revision now. */
-  activeRuns?: number
+  /** The published revision new runs start on. */
+  head?: boolean
+  /** Runs paused on this revision now. */
+  pausedRuns?: number
 }
 
-/** A workflow's revisions, newest first, and which one is the head. */
-export interface WorkflowRevisions {
-  workflow: string
-  /** The published revision new runs start on. */
-  head: number
-  revisions: WorkflowRevision[]
+/** One revision with its definition (`getWorkflowRevision`). */
+export interface WorkflowRevisionDetail {
+  info: WorkflowRevision
+  workflow: Workflow
 }
 
 /** What importing a workflow file did (`deckpilot.workflow` format 1). */
@@ -239,14 +240,6 @@ export interface WorkflowImport {
   revision: number
   /** Things to do before it runs: programs to bind, actions not installed, … */
   notes: string[]
-}
-
-/** An event source the agent can report (`EVENT_SOURCES`), for Wait for Event and triggers. */
-export interface EventSource {
-  source: string
-  label: string
-  /** Fields of the event a trigger input or a match can read. */
-  fields: string[]
 }
 
 /** A business state of a run (`deckpilot_core::graph::states::BusinessState`). */

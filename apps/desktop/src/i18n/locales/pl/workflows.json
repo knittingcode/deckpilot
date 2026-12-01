@@ -801,11 +801,7 @@
     },
     "sourceHint": {
       "meetingEnded": "Uruchamia się po naciśnięciu klawisza „Spotkanie zakończone (ręcznie)”. DeckPilot nigdy sam nie wykrywa końca spotkania i nigdy nie steruje rozmową."
-    },
-    "addHostEvent": "Zgłaszane zdarzenie",
-    "sourceSelect": "Zdarzenie wyzwalacza {{index}}",
-    "unknownSource": "Nic na tym komputerze nie zgłasza {{source}}: ten wyzwalacz nie uruchamia tu przepływu.",
-    "dedupe": "To samo zdarzenie nie ponownie przez (minuty)"
+    }
   },
   "mapping": {
     "label": "Mapowanie",
@@ -1303,9 +1299,8 @@
     "event": {
       "source": "Zdarzenie",
       "chooseSource": "Wybierz zdarzenie",
-      "noSources": "Ten agent nie zgłasza jeszcze żadnych zdarzeń. Przepływ nadal można uruchomić ręcznie lub klawiszem.",
       "unknownOption": "{{source}} (niezgłaszane tutaj)",
-      "unknownSource": "Nic na tym komputerze nie zgłasza {{source}}: przebieg czekałby do limitu czasu albo do anulowania.",
+      "unknownSource": "Ta wersja nie zgłasza tego zdarzenia; przebieg czeka do upływu limitu czasu albo do anulowania.",
       "noSource": "Nie wybrano zdarzenia",
       "match": "Tylko gdy te pola się zgadzają",
       "matchRow": "Pole {{number}}",
@@ -1315,7 +1310,13 @@
       "removeMatch": "Usuń pole",
       "timeout": "Zrezygnuj po (minuty)",
       "timeoutHint": "Opcjonalnie, najwyżej {{max}}; potem Przekroczony czas.",
-      "ports": "Zdarzenie kontynuuje wyjściem Dalej; upływ limitu czasu idzie wyjściem Przekroczony czas."
+      "ports": "Zdarzenie kontynuuje wyjściem Dalej; upływ limitu czasu idzie wyjściem Przekroczony czas.",
+      "sourceName": {
+        "meetingEnded": "Spotkanie zakończone (klawisz ręczny)"
+      },
+      "sourceHint": {
+        "meetingEnded": "Kontynuuje, gdy naciśniesz klawisz „Spotkanie zakończone (ręcznie)”. DeckPilot nigdy sam nie wykrywa końca spotkania i nigdy nie steruje rozmową."
+      }
     },
     "stop": {
       "outcome": "Kończy przebieg jako",

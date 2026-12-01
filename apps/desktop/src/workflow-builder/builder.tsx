@@ -106,7 +106,7 @@ import { useInteractiveWorkflows } from "./pending-tasks"
 import { useDecisionWorkflows } from "./decision-support"
 import { RevisionsPanel } from "./revisions-panel"
 import { StatesEditor } from "./states-editor"
-import { chooseExportPath } from "./workflow-file"
+import { chooseExportPath, workflowFilesAvailable } from "./workflow-file"
 import { IconPicker } from "@/components/icon-picker"
 import { Switch } from "@/components/ui/switch"
 import { TriggersEditor } from "./triggers-editor"
@@ -489,8 +489,9 @@ function Builder({
     setSaving(true)
     api
       .saveWorkflowDraft(profileId, workflow)
-      .then((draft) => {
-        toast.success(t("workflows:revisions.draftSaved", { revision: draft.revision }))
+      .then((revisions) => {
+        const draft = revisions.find((r) => r.state === "draft")
+        toast.success(t("workflows:revisions.draftSaved", { revision: draft?.revision ?? 0 }))
         setRevisionsVersion((v) => v + 1)
       })
       .catch((e: unknown) =>
@@ -701,6 +702,10 @@ function Builder({
               disabled: !dirty || saving || workflow.name.length === 0,
               onSelect: saveDraft,
             },
+          ]
+        : []),
+      ...(decisions && !isNew && workflowFilesAvailable()
+        ? [
             {
               id: "workflows.export",
               label: t("workflows:file.export"),
@@ -1164,13 +1169,12 @@ function Builder({
                               }
                               // Takes effect at once: no new revision.
                               api.setWorkflowEnabled(profileId, initial.id, next).then(
-                                (saved) => {
+                                () => {
                                   setEnabled(next)
-                                  toastSaved(
+                                  toast.success(
                                     next
                                       ? t("workflows:builder.toast.enabled")
                                       : t("workflows:builder.toast.disabled"),
-                                    saved.agentReload,
                                   )
                                 },
                                 (e: unknown) =>

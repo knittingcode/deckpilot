@@ -13,7 +13,6 @@ import {
 import { Switch } from "@/components/ui/switch"
 import { useTranslation } from "@/i18n"
 import type {
-  EventSource,
   EventField,
   LifecycleEvent,
   Schedule,
@@ -23,7 +22,6 @@ import type {
 } from "@/lib/types"
 import { PROJECTS_PLUGIN, useIsPluginActive } from "@/lib/plugin-features"
 import { cn } from "@/lib/utils"
-import { useEventSources } from "./decision-support"
 
 import {
   EVENT_FIELDS,
@@ -245,77 +243,6 @@ function ScheduleFields({
 }
 
 /**
- * An event trigger: which reported event starts the workflow, and how long
- * the same occurrence is not started again (dedupe, kept across restarts).
- * A source this agent does not report is kept and said so.
- */
-function EventTriggerFields({
-  trigger,
-  index,
-  sources,
-  onChange,
-}: {
-  trigger: Extract<WorkflowTrigger, { type: "event" }>
-  index: number
-  sources: EventSource[]
-  onChange: (trigger: WorkflowTrigger) => void
-}) {
-  const { t } = useTranslation()
-  const known = sources.some((s) => s.source === trigger.source)
-  return (
-    <div className="grid gap-1.5">
-      <Select
-        value={trigger.source}
-        onValueChange={(source) => {
-          onChange({ ...trigger, source })
-        }}
-      >
-        <SelectTrigger
-          className="h-7 text-xs"
-          aria-label={t("workflows:triggers.sourceSelect", { index: index + 1 })}
-        >
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {!known && (
-            <SelectItem value={trigger.source}>
-              {t("workflows:decision.event.unknownOption", { source: trigger.source })}
-            </SelectItem>
-          )}
-          {sources.map((s) => (
-            <SelectItem key={s.source} value={s.source}>
-              {s.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      {!known && (
-        <p className="text-xs text-amber-700 dark:text-amber-400" role="alert">
-          {t("workflows:triggers.unknownSource", { source: trigger.source })}
-        </p>
-      )}
-      <div className="flex items-center gap-2">
-        <Label htmlFor={`trigger-dedupe-${String(index)}`} className="text-xs font-normal">
-          {t("workflows:triggers.dedupe")}
-        </Label>
-        <Input
-          id={`trigger-dedupe-${String(index)}`}
-          type="number"
-          min={0}
-          max={1440}
-          className="h-7 w-20 text-xs"
-          value={trigger.dedupeMinutes ?? 10}
-          onChange={(e) => {
-            const minutes = Math.max(0, Math.min(1440, Math.trunc(Number(e.target.value)) || 0))
-            onChange({ ...trigger, dedupeMinutes: minutes })
-          }}
-        />
-      </div>
-    </div>
-  )
-}
-
-/**
  * The open workflow's triggers: schedules and lifecycle events that start
  * it in the agent, with values for its inputs, and a pause switch.
  */
@@ -334,8 +261,6 @@ export function TriggersEditor({
 }) {
   const { t } = useTranslation()
   const projectsActive = useIsPluginActive(PROJECTS_PLUGIN)
-  // Events the agent reports (protocol 26); none from an older agent.
-  const sources = useEventSources()
   const set = (index: number, trigger: WorkflowTrigger) => {
     onTriggers(triggers.map((other, i) => (i === index ? trigger : other)))
   }
@@ -500,24 +425,6 @@ export function TriggersEditor({
         >
           <Plus /> {t("workflows:triggers.addEvent")}
         </Button>
-        {sources && sources.length > 0 && (
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={full}
-            onClick={() => {
-              const first = sources[0]
-              if (first) {
-                onTriggers([
-                  ...triggers,
-                  { type: "event", source: first.source, dedupeMinutes: 10 },
-                ])
-              }
-            }}
-          >
-            <Plus /> {t("workflows:triggers.addHostEvent")}
-          </Button>
-        )}
       </div>
     </section>
   )

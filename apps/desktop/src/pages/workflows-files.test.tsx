@@ -37,11 +37,16 @@ const graph = {
 
 beforeAll(installDomStubs)
 beforeEach(() => {
+  // Workflow files are built in only where the agent provides them.
+  vi.stubEnv("VITE_DECKPILOT_WORKFLOW_FILES", "1")
   resetApi()
   resetToasts()
   dialog.open.mockReset()
 })
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.unstubAllEnvs()
+})
 
 function renderPage(capabilities: string[]) {
   api.getProfile.mockResolvedValue(
@@ -86,6 +91,15 @@ describe("workflow files and the list", () => {
         },
       )
     })
+  })
+
+  it("offers no import in a build without workflow files", async () => {
+    vi.stubEnv("VITE_DECKPILOT_WORKFLOW_FILES", "")
+    const { titlebarAction } = renderPage(["interactiveWorkflows", "decisionWorkflows"])
+    await screen.findByRole("combobox", { name: "Workflow" })
+    await expect(titlebarAction("workflows.import")).rejects.toThrow(
+      "No titlebar action workflows.import",
+    )
   })
 
   it("offers no import with an agent that cannot read workflow files", async () => {

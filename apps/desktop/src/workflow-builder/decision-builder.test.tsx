@@ -11,7 +11,7 @@ import "@testing-library/jest-dom/vitest"
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react"
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
-import type { Workflow, WorkflowGraph, WorkflowRevisions } from "@/lib/types"
+import type { Workflow, WorkflowGraph, WorkflowRevision } from "@/lib/types"
 import { api, resetApi } from "@/test/api-mock"
 import { agentConnection, builtInModules, profileView } from "@/test/fixtures"
 import { type AppRender, renderWithApp } from "@/test/render"
@@ -56,7 +56,6 @@ beforeEach(() => {
     JSON.stringify({ catalog: true, inspector: true }),
   )
   api.validateWorkflowGraph.mockResolvedValue([])
-  api.listEventSources.mockResolvedValue([])
   api.saveWorkflow.mockImplementation((_profile, workflow) =>
     Promise.resolve({ ...workflow, agentReload: { type: "reloaded" } } as never),
   )
@@ -331,38 +330,31 @@ describe("Scenario C: a Planning branch becomes revision 2", { timeout: 60_000 }
   }
 
   it("publishes the new branch as a new revision; the run on revision 1 is shown", async () => {
-    let revisions: WorkflowRevisions = {
-      workflow: published.id,
-      head: 1,
-      revisions: [
-        {
-          revision: 1,
-          state: "published",
-          definitionVersion: "a",
-          createdAt: 0,
-          publishedAt: 0,
-          activeRuns: 1,
-        },
-      ],
-    }
+    let revisions: WorkflowRevision[] = [
+      {
+        revision: 1,
+        state: "published",
+        definitionVersion: "a",
+        createdAt: 0,
+        publishedAt: 0,
+        head: true,
+        pausedRuns: 1,
+      },
+    ]
     api.listWorkflowRevisions.mockImplementation(() => Promise.resolve(revisions))
     api.saveWorkflow.mockImplementation((_profile, workflow) => {
       // Save publishes revision 2; the paused run stays on revision 1.
-      revisions = {
-        ...revisions,
-        head: 2,
-        revisions: [
-          {
-            revision: 2,
-            state: "published",
-            definitionVersion: "b",
-            createdAt: 1,
-            publishedAt: 1,
-            activeRuns: 0,
-          },
-          ...revisions.revisions,
-        ],
-      }
+      revisions = [
+        {
+          revision: 2,
+          state: "published",
+          definitionVersion: "b",
+          createdAt: 1,
+          publishedAt: 1,
+          head: true,
+        },
+        ...revisions.map((r) => ({ ...r, head: false })),
+      ]
       return Promise.resolve({ ...workflow, agentReload: { type: "reloaded" } } as never)
     })
     const graph = published.graph as WorkflowGraph
@@ -399,36 +391,39 @@ describe("Scenario C: a Planning branch becomes revision 2", { timeout: 60_000 }
   })
 
   it("saves a draft apart, and restores revision 1 as a new revision", async () => {
-    api.listWorkflowRevisions.mockResolvedValue({
-      workflow: published.id,
-      head: 2,
-      revisions: [
-        { revision: 3, state: "draft", definitionVersion: "c", createdAt: 2 },
-        { revision: 2, state: "published", definitionVersion: "b", createdAt: 1, publishedAt: 1 },
-        {
-          revision: 1,
-          state: "published",
-          definitionVersion: "a",
-          createdAt: 0,
-          publishedAt: 0,
-          activeRuns: 2,
-        },
-      ],
-    })
-    api.saveWorkflowDraft.mockResolvedValue({
-      revision: 3,
-      state: "draft",
-      definitionVersion: "c",
-      createdAt: 2,
-    })
-    api.restoreWorkflowRevision.mockResolvedValue({
-      revision: 4,
-      state: "published",
-      definitionVersion: "a",
-      createdAt: 3,
-      publishedAt: 3,
-      agentReload: { type: "reloaded" },
-    } as never)
+    const before: WorkflowRevision[] = [
+      { revision: 3, state: "draft", definitionVersion: "c", createdAt: 2 },
+      {
+        revision: 2,
+        state: "published",
+        definitionVersion: "b",
+        createdAt: 1,
+        publishedAt: 1,
+        head: true,
+      },
+      {
+        revision: 1,
+        state: "published",
+        definitionVersion: "a",
+        createdAt: 0,
+        publishedAt: 0,
+        pausedRuns: 2,
+      },
+    ]
+    api.listWorkflowRevisions.mockResolvedValue(before)
+    api.saveWorkflowDraft.mockResolvedValue(before)
+    // Restoring publishes a copy of revision 1 as revision 4, the new head.
+    api.restoreWorkflowRevision.mockResolvedValue([
+      {
+        revision: 4,
+        state: "published",
+        definitionVersion: "a",
+        createdAt: 3,
+        publishedAt: 3,
+        head: true,
+      },
+      ...before.map((r) => ({ ...r, head: false })),
+    ])
     const { user, titlebar } = renderBuilder(published, published.graph as WorkflowGraph, false)
     const panel = await screen.findByRole("region", { name: "Revisions" })
     expect(
@@ -476,16 +471,9 @@ describe("the workflow panel", { timeout: 60_000 }, () => {
     graph: emptyGraph(),
   }
 
-  it("turns the workflow off at once, and edits event triggers the agent reports", async () => {
-    api.listWorkflowRevisions.mockResolvedValue({ workflow: workflow.id, head: 1, revisions: [] })
-    api.listEventSources.mockResolvedValue([
-      { source: "calls.meetingEnded", label: "Meeting ended", fields: ["eventId"] },
-    ])
-    api.setWorkflowEnabled.mockResolvedValue({
-      ...workflow,
-      enabled: false,
-      agentReload: { type: "reloaded" },
-    } as never)
+  it("turns the workflow off at once", async () => {
+    api.listWorkflowRevisions.mockResolvedValue([])
+    api.setWorkflowEnabled.mockResolvedValue([])
     const { user } = renderBuilder(workflow, workflow.graph as WorkflowGraph, false)
     await user.click(await screen.findByRole("switch", { name: "Enabled" }))
     await waitFor(() => {
@@ -494,16 +482,5 @@ describe("the workflow panel", { timeout: 60_000 }, () => {
     expect(
       await screen.findByText(/Does not start from keys, triggers or the app/),
     ).toBeInTheDocument()
-
-    const triggers = screen.getByRole("region", { name: "Triggers" })
-    await user.click(await within(triggers).findByRole("button", { name: "Reported event" }))
-    expect(
-      within(triggers).getByRole("combobox", { name: "Event of trigger 1" }),
-    ).toHaveTextContent("Meeting ended")
-    await waitFor(() => {
-      expect(latest().triggers).toEqual([
-        { type: "event", source: "calls.meetingEnded", dedupeMinutes: 10 },
-      ])
-    })
   })
 })

@@ -767,11 +767,7 @@
     },
     "sourceHint": {
       "meetingEnded": "Starts when you press a “Meeting ended (manual)” key. DeckPilot never detects the end of a meeting by itself and never controls a call."
-    },
-    "addHostEvent": "Reported event",
-    "sourceSelect": "Event of trigger {{index}}",
-    "unknownSource": "Nothing on this computer reports {{source}}: this trigger does not start the workflow here.",
-    "dedupe": "Same event not again for (minutes)"
+    }
   },
   "mapping": {
     "label": "Mapping",
@@ -1255,9 +1251,8 @@
     "event": {
       "source": "Event",
       "chooseSource": "Choose an event",
-      "noSources": "This agent reports no events yet. A workflow can still be started by hand or from a key.",
       "unknownOption": "{{source}} (not reported here)",
-      "unknownSource": "Nothing on this computer reports {{source}}: the run would wait until its time limit, or until you cancel it.",
+      "unknownSource": "This build does not report this event; the run waits until its time limit passes, or until it is cancelled.",
       "noSource": "No event chosen",
       "match": "Only when these fields match",
       "matchRow": "Field {{number}}",
@@ -1267,7 +1262,13 @@
       "removeMatch": "Remove field",
       "timeout": "Give up after (minutes)",
       "timeoutHint": "Optional, at most {{max}}; then Timed out.",
-      "ports": "The event continues through Next; a time limit that passes takes Timed out."
+      "ports": "The event continues through Next; a time limit that passes takes Timed out.",
+      "sourceName": {
+        "meetingEnded": "Meeting ended (manual key)"
+      },
+      "sourceHint": {
+        "meetingEnded": "Continues when you press a “Meeting ended (manual)” key. DeckPilot never detects the end of a meeting by itself and never controls a call."
+      }
     },
     "stop": {
       "outcome": "Ends the run as",

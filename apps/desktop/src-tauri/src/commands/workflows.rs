@@ -626,3 +626,184 @@ mod tests {
         );
     }
 }
+
+// --- Revisions and enabling (protocol 26, docs/workflow-graphs.md
+// "Revisions"). The agent keeps the revisions of the active profile's
+// workflows; every request names a workflow of that profile.
+
+use deckpilot_ipc::workflows::WorkflowRevisionInfo;
+use deckpilot_ipc::{ClientError, Request, Response};
+use deckpilot_storage::ConfigStore as _;
+
+use crate::agent;
+
+/// Revisions belong to the active profile, which is what the agent runs.
+fn require_active(state: &AppState, profile_id: ProfileId) -> CommandResult<()> {
+    state.require_feature(WORKFLOWS_PLUGIN)?;
+    if state.store()?.active_profile()? == Some(profile_id) {
+        Ok(())
+    } else {
+        Err(CommandError::invalid(
+            "profileNotActive",
+            "the profile is not active",
+        ))
+    }
+}
+
+/// Sends a revisions request; the agent answers with the workflow's
+/// revisions as they are afterwards.
+async fn revisions_request(
+    state: &AppState,
+    request: Request,
+) -> CommandResult<Vec<WorkflowRevisionInfo>> {
+    match agent::request(&state.paths, request).await {
+        Ok(Response::WorkflowRevisions { revisions }) => Ok(revisions),
+        Ok(other) => Err(super::agent::unexpected(&other)),
+        Err(ClientError::NotRunning) => Err(CommandError::invalid(
+            "workflowRevisionsAgentNotRunning",
+            "start the DeckPilot agent to use workflow revisions",
+        )),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// The workflow's revisions, newest first, its draft included.
+#[tauri::command]
+pub async fn list_workflow_revisions(
+    state: State<'_, AppState>,
+    profile_id: ProfileId,
+    workflow_id: WorkflowId,
+) -> CommandResult<Vec<WorkflowRevisionInfo>> {
+    require_active(&state, profile_id)?;
+    revisions_request(
+        &state,
+        Request::ListWorkflowRevisions {
+            workflow: workflow_id,
+        },
+    )
+    .await
+}
+
+/// One revision (or the draft) with its definition.
+#[derive(Debug, Serialize)]
+pub struct RevisionWithWorkflow {
+    info: WorkflowRevisionInfo,
+    workflow: Workflow,
+}
+
+#[tauri::command]
+pub async fn get_workflow_revision(
+    state: State<'_, AppState>,
+    profile_id: ProfileId,
+    workflow_id: WorkflowId,
+    revision: u32,
+) -> CommandResult<RevisionWithWorkflow> {
+    require_active(&state, profile_id)?;
+    match agent::request(
+        &state.paths,
+        Request::GetWorkflowRevision {
+            workflow: workflow_id,
+            revision,
+        },
+    )
+    .await
+    {
+        Ok(Response::WorkflowRevision { info, workflow }) => Ok(RevisionWithWorkflow {
+            info,
+            workflow: *workflow,
+        }),
+        Ok(other) => Err(super::agent::unexpected(&other)),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Keeps `workflow` as its draft; nothing that runs changes.
+#[tauri::command]
+pub async fn save_workflow_draft(
+    state: State<'_, AppState>,
+    profile_id: ProfileId,
+    workflow: Workflow,
+) -> CommandResult<Vec<WorkflowRevisionInfo>> {
+    require_active(&state, profile_id)?;
+    revisions_request(
+        &state,
+        Request::SaveWorkflowDraft {
+            workflow: Box::new(workflow),
+            note: None,
+        },
+    )
+    .await
+}
+
+/// Publishes the draft as the next revision.
+#[tauri::command]
+pub async fn publish_workflow_draft(
+    state: State<'_, AppState>,
+    profile_id: ProfileId,
+    workflow_id: WorkflowId,
+    note: Option<String>,
+) -> CommandResult<Vec<WorkflowRevisionInfo>> {
+    require_active(&state, profile_id)?;
+    revisions_request(
+        &state,
+        Request::PublishWorkflowDraft {
+            workflow: workflow_id,
+            note,
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn discard_workflow_draft(
+    state: State<'_, AppState>,
+    profile_id: ProfileId,
+    workflow_id: WorkflowId,
+) -> CommandResult<Vec<WorkflowRevisionInfo>> {
+    require_active(&state, profile_id)?;
+    revisions_request(
+        &state,
+        Request::DiscardWorkflowDraft {
+            workflow: workflow_id,
+        },
+    )
+    .await
+}
+
+/// Publishes a copy of `revision` as the next revision.
+#[tauri::command]
+pub async fn restore_workflow_revision(
+    state: State<'_, AppState>,
+    profile_id: ProfileId,
+    workflow_id: WorkflowId,
+    revision: u32,
+) -> CommandResult<Vec<WorkflowRevisionInfo>> {
+    require_active(&state, profile_id)?;
+    revisions_request(
+        &state,
+        Request::RestoreWorkflowRevision {
+            workflow: workflow_id,
+            revision,
+        },
+    )
+    .await
+}
+
+/// Turns a workflow on or off at once (no new revision).
+#[tauri::command]
+pub async fn set_workflow_enabled(
+    state: State<'_, AppState>,
+    profile_id: ProfileId,
+    workflow_id: WorkflowId,
+    enabled: bool,
+) -> CommandResult<Vec<WorkflowRevisionInfo>> {
+    require_active(&state, profile_id)?;
+    revisions_request(
+        &state,
+        Request::SetWorkflowEnabled {
+            workflow: workflow_id,
+            enabled,
+        },
+    )
+    .await
+}

@@ -23,11 +23,17 @@ import { type TranslationKey, useTranslation } from "@/i18n"
 import type { ChoiceDelimiter, ChoiceFormat, DynamicSource, GraphNode } from "@/lib/types"
 
 import { MAX_WAIT_MINUTES } from "./graph"
-import { useEventSources } from "./decision-support"
 import { Field, Section } from "./inspector-fields"
 import { Toggle } from "./inspector-interactive"
 import type { InspectorProps } from "./inspector"
-import { MAX_COLUMNS, choiceErrorText, previewOptions, sourceProblems } from "./decision-model"
+import {
+  MAX_COLUMNS,
+  WAIT_EVENT_SOURCES,
+  WAIT_EVENT_SOURCE_LABEL,
+  choiceErrorText,
+  previewOptions,
+  sourceProblems,
+} from "./decision-model"
 import { outputOptions } from "./mapping"
 import { OutputSelect } from "./mapping-editor"
 
@@ -436,12 +442,11 @@ export function DynamicChoiceEditor(props: InspectorProps) {
 export function WaitEventEditor(props: InspectorProps) {
   const { t } = useTranslation()
   const { node, onChange } = props
-  const sources = useEventSources()
   if (node.type !== "waitEvent") return null
   const set = (change: Partial<GraphNode & { type: "waitEvent" }>) => {
     onChange((n) => (n.type === "waitEvent" ? { ...n, ...change } : n))
   }
-  const known = sources?.find((s) => s.source === node.source)
+  const known = WAIT_EVENT_SOURCES.includes(node.source)
   const match = Object.entries(node.match ?? {})
   const setMatch = (entries: [string, string][]) => {
     set({ match: entries.length > 0 ? Object.fromEntries(entries) : undefined })
@@ -454,7 +459,6 @@ export function WaitEventEditor(props: InspectorProps) {
           onValueChange={(source) => {
             set({ source })
           }}
-          disabled={sources !== null && sources.length === 0 && !node.source}
         >
           <SelectTrigger id="event-source" className="w-full">
             <SelectValue placeholder={t("workflows:decision.event.chooseSource")} />
@@ -465,24 +469,24 @@ export function WaitEventEditor(props: InspectorProps) {
                 {t("workflows:decision.event.unknownOption", { source: node.source })}
               </SelectItem>
             )}
-            {(sources ?? []).map((s) => (
-              <SelectItem key={s.source} value={s.source}>
-                {s.label}
+            {WAIT_EVENT_SOURCES.map((source) => (
+              <SelectItem key={source} value={source}>
+                {(WAIT_EVENT_SOURCE_LABEL as Record<string, string>)[source]}
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
       </Field>
-      {sources !== null && sources.length === 0 && (
-        <p className="text-xs text-muted-foreground" role="note">
-          {t("workflows:decision.event.noSources")}
+      {node.source === "calls.meetingEnded" && (
+        <p className="text-xs text-muted-foreground">
+          {t("workflows:decision.event.sourceHint.meetingEnded")}
         </p>
       )}
-      {node.source && sources !== null && !known && (
-        // Honest about a source nothing on this computer reports: the run
-        // would wait until its time runs out (or forever without one).
+      {node.source && !known && (
+        // Honest about a source this build does not report (wording as the
+        // trigger editor's since #549): the run waits until its time limit.
         <p className="text-xs text-amber-700 dark:text-amber-400" role="alert">
-          {t("workflows:decision.event.unknownSource", { source: node.source })}
+          {t("workflows:decision.event.unknownSource")}
         </p>
       )}
       <div className="grid gap-1.5">
@@ -497,7 +501,6 @@ export function WaitEventEditor(props: InspectorProps) {
             <Input
               aria-label={t("workflows:decision.event.field")}
               value={key}
-              list={known ? `event-fields-${node.id}` : undefined}
               onChange={(e) => {
                 setMatch(match.map((m, i) => (i === index ? [e.target.value, m[1]] : m)))
               }}
@@ -522,19 +525,12 @@ export function WaitEventEditor(props: InspectorProps) {
             </Button>
           </div>
         ))}
-        {known && (
-          <datalist id={`event-fields-${node.id}`}>
-            {known.fields.map((f) => (
-              <option key={f} value={f} />
-            ))}
-          </datalist>
-        )}
         <Button
           variant="outline"
           size="sm"
           className="justify-self-start"
           onClick={() => {
-            setMatch([...match, [known?.fields[0] ?? "", ""]])
+            setMatch([...match, ["", ""]])
           }}
         >
           <Plus /> {t("workflows:decision.event.addMatch")}

@@ -15,9 +15,9 @@ import { useTranslation } from "@/i18n"
 import { formatDateTime } from "@/i18n/format"
 import { currentLanguage } from "@/i18n"
 import { api, errorMessage } from "@/lib/api"
-import type { Workflow, WorkflowRevisions } from "@/lib/types"
+import type { Workflow, WorkflowRevision } from "@/lib/types"
 
-import { runsOnOlderRevisions } from "./decision-model"
+import { headRevision, runsOnOlderRevisions } from "./decision-model"
 
 export function RevisionsPanel({
   profileId,
@@ -36,7 +36,7 @@ export function RevisionsPanel({
   onPublished: () => void
 }) {
   const { t } = useTranslation()
-  const [revisions, setRevisions] = useState<WorkflowRevisions | null>(null)
+  const [revisions, setRevisions] = useState<WorkflowRevision[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const load = useCallback(() => {
     api.listWorkflowRevisions(profileId, workflowId).then(
@@ -55,8 +55,8 @@ export function RevisionsPanel({
 
   const open = (revision: number, draft: boolean) => {
     api.getWorkflowRevision(profileId, workflowId, revision).then(
-      (workflow) => {
-        onOpen(workflow, revision, draft)
+      (detail) => {
+        onOpen(detail.workflow, revision, draft)
       },
       (e: unknown) =>
         toast.error(t("workflows:revisions.openFailed"), { description: errorMessage(e) }),
@@ -83,8 +83,8 @@ export function RevisionsPanel({
       )}
       {revisions && (
         <ol className="grid gap-1.5" aria-label={t("workflows:revisions.list")}>
-          {revisions.revisions.map((r) => {
-            const head = r.state === "published" && r.revision === revisions.head
+          {revisions.map((r) => {
+            const head = r.state === "published" && r.revision === headRevision(revisions)?.revision
             const draft = r.state === "draft"
             return (
               <li
@@ -110,9 +110,9 @@ export function RevisionsPanel({
                   {head && (
                     <InlineStatus tone="positive">{t("workflows:revisions.head")}</InlineStatus>
                   )}
-                  {(r.activeRuns ?? 0) > 0 && (
+                  {(r.pausedRuns ?? 0) > 0 && (
                     <InlineStatus tone={head ? "neutral" : "warning"}>
-                      {t("workflows:revisions.activeRuns", { count: r.activeRuns ?? 0 })}
+                      {t("workflows:revisions.activeRuns", { count: r.pausedRuns ?? 0 })}
                     </InlineStatus>
                   )}
                 </div>
@@ -141,14 +141,14 @@ export function RevisionsPanel({
                         size="sm"
                         onClick={() => {
                           api.publishWorkflowDraft(profileId, workflowId).then(
-                            (published) => {
+                            (list) => {
                               toast.success(
                                 t("workflows:revisions.published", {
-                                  revision: published.revision,
+                                  revision: headRevision(list)?.revision ?? 0,
                                 }),
                               )
                               onPublished()
-                              load()
+                              setRevisions(list)
                             },
                             (e: unknown) =>
                               toast.error(t("workflows:revisions.publishFailed"), {
@@ -168,9 +168,8 @@ export function RevisionsPanel({
                         title={t("workflows:revisions.discardTitle")}
                         description={t("workflows:revisions.discardDescription")}
                         onConfirm={async () => {
-                          await api.discardWorkflowDraft(profileId, workflowId)
+                          setRevisions(await api.discardWorkflowDraft(profileId, workflowId))
                           toast.success(t("workflows:revisions.discarded"))
-                          load()
                         }}
                         describeError={(e) => errorMessage(e)}
                       />
@@ -210,11 +209,11 @@ export function RevisionsPanel({
                             toast.success(
                               t("workflows:revisions.restored", {
                                 revision: r.revision,
-                                next: restored.revision,
+                                next: headRevision(restored)?.revision ?? 0,
                               }),
                             )
                             onPublished()
-                            load()
+                            setRevisions(restored)
                           }}
                           describeError={(e) => errorMessage(e)}
                         />

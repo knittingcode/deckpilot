@@ -6,6 +6,16 @@
 
 import { open, save } from "@tauri-apps/plugin-dialog"
 
+/**
+ * Whether this build offers workflow files: the agent reads and writes
+ * them with the portability crate (lane L2, still to land), so until then
+ * Export and Import are not offered (`VITE_DECKPILOT_WORKFLOW_FILES=1`
+ * turns them on for builds that have it).
+ */
+export function workflowFilesAvailable(): boolean {
+  return import.meta.env.VITE_DECKPILOT_WORKFLOW_FILES === "1"
+}
+
 /** The extension of workflow files. */
 export const WORKFLOW_FILE_EXTENSION = "deckpilot-workflow.json"
 

@@ -36,7 +36,6 @@ beforeAll(installDomStubs)
 beforeEach(() => {
   resetApi()
   resetToasts()
-  api.listEventSources.mockResolvedValue([])
   api.listVariables.mockResolvedValue([])
   api.previewReferences.mockResolvedValue([])
 })
@@ -171,31 +170,23 @@ describe("Wait for Event", () => {
     position: at,
   }
 
-  it("says when the agent reports no events instead of offering one", async () => {
-    inspect(wait)
-    expect(
-      await screen.findByText(/This agent reports no events yet\. A workflow can still be started/),
-    ).toBeInTheDocument()
+  it("offers the sources this build reports and is honest about one it does not", async () => {
     expect(outputPorts(wait)).toEqual(["out", "timeout"])
-  })
-
-  it("offers the reported sources and is honest about one nothing reports here", async () => {
-    api.listEventSources.mockResolvedValue([
-      { source: "calls.meetingEnded", label: "Meeting ended", fields: ["eventId", "meeting"] },
-    ])
     const { user, onNode } = inspect({ ...wait, source: "calls.callEnded" })
     expect(
       await screen.findByText(
-        "Nothing on this computer reports calls.callEnded: the run would wait until its time limit, or until you cancel it.",
+        "This build does not report this event; the run waits until its time limit passes, or until it is cancelled.",
       ),
     ).toBeInTheDocument()
     await user.click(screen.getByRole("combobox", { name: "Event" }))
-    await user.click(await screen.findByRole("option", { name: "Meeting ended" }))
+    await user.click(await screen.findByRole("option", { name: "Meeting ended (manual key)" }))
     expect(onNode).toHaveBeenLastCalledWith(
       expect.objectContaining({ source: "calls.meetingEnded" }),
     )
-    expect(screen.queryByText(/Nothing on this computer reports/)).toBeNull()
+    expect(screen.queryByText(/This build does not report this event/)).toBeNull()
+    expect(screen.getByText(/never detects the end of a meeting by itself/)).toBeInTheDocument()
     await user.click(screen.getByRole("button", { name: "Add field" }))
+    await user.type(screen.getByRole("textbox", { name: "Field" }), "eventId")
     await user.type(screen.getByRole("textbox", { name: "Value" }), "standup")
     expect(onNode).toHaveBeenLastCalledWith(
       expect.objectContaining({ match: { eventId: "standup" } }),

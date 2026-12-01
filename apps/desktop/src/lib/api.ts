@@ -88,8 +88,7 @@ import type {
   Workflow,
   WorkflowImport,
   WorkflowRevision,
-  WorkflowRevisions,
-  EventSource,
+  WorkflowRevisionDetail,
   WorkflowDeleteConfirmation,
   WorkflowReport,
   WorkSessionSettings,
@@ -372,33 +371,35 @@ export const api = {
   // Save publishes a new revision (as `saveWorkflow` always did); a draft
   // is kept apart and never runs from a key or a trigger. Published
   // revisions never change; restoring one publishes a copy of it.
+  // Each answers the workflow's revisions as they are afterwards, newest
+  // first (the active profile's workflows only).
   listWorkflowRevisions: (profileId: string, workflowId: string) =>
-    invoke<WorkflowRevisions>("list_workflow_revisions", { profileId, workflowId }),
-  /** The definition of one revision (the draft too). */
+    invoke<WorkflowRevision[]>("list_workflow_revisions", { profileId, workflowId }),
+  /** One revision (the draft too) with its definition. */
   getWorkflowRevision: (profileId: string, workflowId: string, revision: number) =>
-    invoke<Workflow>("get_workflow_revision", { profileId, workflowId, revision }),
+    invoke<WorkflowRevisionDetail>("get_workflow_revision", { profileId, workflowId, revision }),
   /** Keeps `workflow` as the workflow's draft; nothing that runs changes. */
   saveWorkflowDraft: (profileId: string, workflow: Workflow) =>
-    invoke<WorkflowRevision>("save_workflow_draft", { profileId, workflow }),
+    invoke<WorkflowRevision[]>("save_workflow_draft", { profileId, workflow }),
   /** Publishes the draft as the next revision; new runs start on it. */
   publishWorkflowDraft: (profileId: string, workflowId: string, note?: string) =>
-    invoke<Saved<WorkflowRevision>>("publish_workflow_draft", {
+    invoke<WorkflowRevision[]>("publish_workflow_draft", {
       profileId,
       workflowId,
       note: note ?? null,
     }),
   discardWorkflowDraft: (profileId: string, workflowId: string) =>
-    invoke<null>("discard_workflow_draft", { profileId, workflowId }),
+    invoke<WorkflowRevision[]>("discard_workflow_draft", { profileId, workflowId }),
   /** Publishes a copy of `revision` as the next one (history is never rewritten). */
   restoreWorkflowRevision: (profileId: string, workflowId: string, revision: number) =>
-    invoke<Saved<WorkflowRevision>>("restore_workflow_revision", {
+    invoke<WorkflowRevision[]>("restore_workflow_revision", {
       profileId,
       workflowId,
       revision,
     }),
   /** A disabled workflow does not start; its paused runs can still be answered. */
   setWorkflowEnabled: (profileId: string, workflowId: string, enabled: boolean) =>
-    invoke<Saved<Workflow>>("set_workflow_enabled", { profileId, workflowId, enabled }),
+    invoke<WorkflowRevision[]>("set_workflow_enabled", { profileId, workflowId, enabled }),
   /** Writes the workflow (its head) as a `deckpilot.workflow` file at `path`. */
   exportWorkflowFile: (profileId: string, workflowId: string, path: string) =>
     invoke<null>("export_workflow_file", { profileId, workflowId, path }),
@@ -408,8 +409,6 @@ export const api = {
    */
   importWorkflowFile: (profileId: string, path: string, replace: boolean) =>
     invoke<WorkflowImport>("import_workflow_file", { profileId, path, replace }),
-  /** The events the agent can report, for Wait for Event and event triggers. */
-  listEventSources: () => invoke<EventSource[]>("list_event_sources"),
   convertWorkflow: (profileId: string, workflow: Workflow) =>
     invoke<Conversion>("convert_workflow", { profileId, workflow }),
   startWorkflow: (profileId: string, workflowId: string) =>
