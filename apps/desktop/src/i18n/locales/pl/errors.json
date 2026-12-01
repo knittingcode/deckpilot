@@ -305,5 +305,20 @@
     "invalidCommand": "polecenie {{number}} repozytorium `{{key}}` jest nieprawidłowe ({{field}})",
     "notFound": "repozytorium nie istnieje w tym projekcie",
     "lastWithRole": "nie można usunąć ostatniego repozytorium, dopóki projekt ma rolę repozytorium; najpierw usuń tę rolę"
+  },
+  "projectVariables": {
+    "invalidKey": "`{{key}}` nie jest prawidłowym kluczem zmiennej: użyj małej litery, a po niej do 31 małych liter, cyfr lub `_`",
+    "reservedKey": "`{{key}}` jest zarezerwowany; wybierz inny klucz",
+    "duplicateKey": "zmienna `{{key}}` już istnieje",
+    "tooMany": "może być najwyżej {{max}} zmiennych projektu",
+    "invalidType": "nie można zmienić typu `{{key}}`",
+    "invalidLabel": "etykieta `{{key}}` musi mieć od 1 do 64 znaków",
+    "invalidDescription": "opis `{{key}}` jest dłuższy niż 512 znaków",
+    "invalidDefault": "wartość domyślna `{{key}}` jest nieprawidłowa ({{reason}})",
+    "invalidValidation": "walidacja `{{key}}` jest nieprawidłowa ({{reason}})",
+    "invalidValue": "wartość `{{key}}` jest nieprawidłowa ({{reason}})",
+    "builtin": "`{{key}}` jest wbudowana i nie można jej usunąć ani zmienić jej nazwy",
+    "unknownVariable": "nie zdefiniowano zmiennej projektu `{{key}}`; zdefiniuj ją w Projekty › Zmienne",
+    "unknownProject": "projekt nie należy do tego profilu"
   }
 }

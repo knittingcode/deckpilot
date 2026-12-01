@@ -22,7 +22,7 @@ page says what happens then and how it is tested.
 | Release 0.16.0 | 0.16.0 | 22 | 16 |
 | Release 0.17.0 | 0.17.0 | 24 | 17 |
 | Release 0.18.0 | 0.18.0 | 24 | 18 |
-| Current main | see `Cargo.toml` | 24 | 18 |
+| Current main | see `Cargo.toml` | 24 | 19 |
 
 Besides these, 0.10.0 provides plugin API 1.9 (0.9.0 provides 1.4): the
 permissions `tools`, `resources`, `projectContext` and `hostViews`, an
@@ -507,6 +507,25 @@ unreadable. Tested by
 `an_import_drops_executables_arguments_and_commands_a_file_carries`
 (`deckpilot-portability`) and `an_unknown_ide_kind_keeps_the_profile_readable`. The IPC protocol and the plugin API are
 unchanged.
+
+Schema **19**, after 18: project variables
+(`crates/deckpilot-storage/src/project_variables.rs`; data-model.md,
+"Project variables"). The migration is additive: two new tables
+(`project_variables`, `project_variable_values`) and one row, the built-in
+`environment` definition; no existing row is read or rewritten. It runs
+after an encrypted backup (`backups/deckpilot-schema18-*.db`, or the
+older schema's when several steps run in one upgrade). **Older builds
+refuse a schema 19 database** with `UnsupportedSchema` and change nothing.
+**Rollback** is the pre-migration backup; it holds no project variables.
+Exports with project variables are **payload version 7** (an export
+without them keeps its version; 6 and older still import); a release that
+reads at most 6 refuses a version 7 file instead of dropping them. `argv`
+values and defaults never leave the computer. Tested by
+`existing_projects_data_survives_the_upgrade_to_19`,
+`project_variables_roundtrip`,
+`override_presence_is_the_switch_and_clearing_restores_the_default`
+(`project_variables.rs`), the upgrade tests (every released fixture to 19)
+and `crates/deckpilot-portability/tests/project_variables.rs`.
 
 IPC protocol 22 (0.16.0): tray status (capability `trayStatus`,
 DP-TRAY-01). `AgentStatus.tray` says whether the agent's tray icon is

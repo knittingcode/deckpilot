@@ -402,6 +402,18 @@ are declared by Projects 0.2.0 (`^1.12`) with the host sources
 `host:project.repositories` and `host:project.repository`; until it is
 bundled they resolve as unavailable with the plugin.
 
+### 2.9 Project variables
+
+User-defined values per project (`docs/data-model.md`, "Project
+variables"): definitions are database-wide, each project overrides the
+default with its own value, and a reference reads the effective value of
+the context's project: `{{ projects.current.<key> }}` (inserted by the
+picker), or the long spelling
+`{{ plugins.deckpilot.projects.current.<key> }}`. Types: `string`,
+`integer`, `boolean`, `argv` (a program and its arguments, machine-local)
+and `secretRef` (a credential's name). The built-in `environment` is
+`{{ projects.current.environment }}`.
+
 ## 3. Variables in key titles
 
 Key titles are **display templates**: plain text with references in the

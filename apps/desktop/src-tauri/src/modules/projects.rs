@@ -13,6 +13,10 @@ use tauri::State;
 
 use deckpilot_core::ide::{self, IdeEnvironment, IdeError};
 use deckpilot_core::launch::{Launcher, SystemLauncher};
+use deckpilot_core::variables::VariableValue;
+use deckpilot_core::variables::project_variables::{
+    self, EffectiveValue, ProjectVariableDefinition, ProjectVariableError, ProjectVariableKey,
+};
 use deckpilot_core::{
     ActiveProjectContext, CycleDirection, IdeKind, IdeSettings, MachineResourceBinding, ProfileId,
     Project, ProjectCatalog, ProjectId, ProjectKey, ProjectSwitcher, Repository, RepositoryCommand,
@@ -358,9 +362,112 @@ pub fn update_project(
     modify_projects(&state, profile_id, |profile| {
         let mut project = project;
         let stored = profile.project(project_id).cloned();
+        // The project's own values of project variables are not part of
+        // this input: kept as stored (`set_project_variable_value`).
+        project.variables = stored
+            .as_ref()
+            .map(|p| p.variables.clone())
+            .unwrap_or_default();
         apply_repositories(&mut project, stored.as_ref(), repositories, default, &taken)?;
         profile.update_project(project.clone())?;
         Ok(project)
+    })
+}
+
+/// The project variables' definitions (`docs/variables.md`, "Project
+/// variables"), database-wide, in order, with the built-in `environment`.
+#[tauri::command]
+pub fn list_project_variables(
+    state: State<'_, AppState>,
+) -> CommandResult<Vec<ProjectVariableDefinition>> {
+    state.require_feature(PROJECTS_PLUGIN)?;
+    Ok(state.store()?.project_variable_definitions()?)
+}
+
+/// Replaces the project variables' definitions with `definitions`, in
+/// their order: checked as a whole (keys, reserved names, types, defaults,
+/// validation; the built-in one kept). A definition left out is deleted
+/// with every project's value of it. The agent reloads.
+#[tauri::command]
+pub fn save_project_variables(
+    state: State<'_, AppState>,
+    definitions: Vec<ProjectVariableDefinition>,
+) -> CommandResult<Vec<ProjectVariableDefinition>> {
+    state.require_feature(PROJECTS_PLUGIN)?;
+    let saved = state
+        .store()?
+        .save_project_variable_definitions(definitions)?;
+    agent::notify_reload(&state.paths);
+    Ok(saved)
+}
+
+/// Every project variable's value in one project: overridden, inherited,
+/// missing or invalid, with the effective value (a `secretRef` is the
+/// credential's name, never the secret).
+#[tauri::command]
+pub fn project_variable_values(
+    state: State<'_, AppState>,
+    profile_id: ProfileId,
+    project_id: ProjectId,
+) -> CommandResult<Vec<EffectiveValue>> {
+    state.require_feature(PROJECTS_PLUGIN)?;
+    let store = state.store()?;
+    let definitions = store.project_variable_definitions()?;
+    let profile = load_profile(&store, profile_id)?;
+    let project = profile
+        .project(project_id)
+        .ok_or(ProjectVariableError::UnknownProject)?;
+    Ok(definitions
+        .iter()
+        .map(|definition| project_variables::effective(definition, &project.variables))
+        .collect())
+}
+
+/// Sets one project's own value of `key` (an override; an empty string is
+/// a value), or removes it (`null`), so the project inherits the default
+/// again. The value is checked against the definition. Returns the
+/// variable's state in the project afterwards.
+#[tauri::command]
+pub fn set_project_variable_value(
+    state: State<'_, AppState>,
+    profile_id: ProfileId,
+    project_id: ProjectId,
+    key: ProjectVariableKey,
+    value: Option<VariableValue>,
+) -> CommandResult<EffectiveValue> {
+    state.require_feature(PROJECTS_PLUGIN)?;
+    let definitions = state.store()?.project_variable_definitions()?;
+    let definition = definitions
+        .iter()
+        .find(|d| d.key == key)
+        .cloned()
+        .ok_or_else(|| ProjectVariableError::UnknownVariable(key.to_string()))?;
+    if let Some(value) = &value {
+        definition
+            .check_value(value)
+            .map_err(|reason| ProjectVariableError::InvalidValue {
+                key: key.to_string(),
+                reason,
+            })?;
+    }
+    modify_projects(&state, profile_id, |profile| {
+        let project = profile
+            .projects
+            .iter_mut()
+            .find(|p| p.id == project_id)
+            .ok_or(ProjectVariableError::UnknownProject)?;
+        match value {
+            Some(value) => {
+                project.variables.insert(key.clone(), value);
+            }
+            None => {
+                project.variables.remove(&key);
+            }
+        }
+        Ok(project_variables::effective(
+            &definition,
+            &project.variables,
+        ))
     })
 }
 

@@ -63,7 +63,7 @@ const V0_8_1: Fixture = Fixture {
 };
 const FIXTURES: [Fixture; 4] = [V0_5_0, V0_6_0, SCHEMA_8, V0_8_1];
 /// The schema this build upgrades to.
-const CURRENT: u32 = 18;
+const CURRENT: u32 = 19;
 /// The tables schema 10 adds (shared layouts). `device_layouts` starts
 /// empty; the others hold what the profile documents held.
 const SCHEMA_10_TABLES: [&str; 9] = [
@@ -274,6 +274,7 @@ fn every_row_of_every_table_is_kept_and_reopening_changes_nothing() {
     }
 }
 
+#[allow(clippy::too_many_lines)] // One upgrade, every table checked.
 fn every_row_is_kept(fixture: Fixture) {
     let copy = copy(fixture);
     let original = dump(&raw(&copy.database(), &copy.key));
@@ -349,6 +350,8 @@ fn every_row_is_kept(fixture: Fixture) {
     expected.extend(["script_trust", "scripts"]);
     // Migration 17: paused workflow runs, empty.
     expected.insert("workflow_waiting_runs");
+    // Migration 19: project variables (the built-in `environment` only).
+    expected.extend(["project_variable_values", "project_variables"]);
     if fixture.version < 9 {
         expected.extend(SCHEMA_9_TABLES);
     }
@@ -369,9 +372,15 @@ fn every_row_is_kept(fixture: Fixture) {
     for table in expected
         .iter()
         .filter(|table| !SCHEMA_10_TABLES.contains(table) || **table == "device_layouts")
+        .filter(|table| **table != "project_variables")
     {
         assert!(upgraded.tables[*table].1.is_empty(), "{table}");
     }
+    assert_eq!(
+        upgraded.tables["project_variables"].1.len(),
+        1,
+        "only the built-in environment"
+    );
     for table in [
         "layouts",
         "profile_layouts",

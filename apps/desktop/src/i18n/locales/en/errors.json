@@ -289,5 +289,20 @@
     "invalidCommand": "command {{number}} of repository `{{key}}` is not valid ({{field}})",
     "notFound": "the repository does not exist in this project",
     "lastWithRole": "the last repository cannot be removed while the project has the repository role; remove the role first"
+  },
+  "projectVariables": {
+    "invalidKey": "`{{key}}` is not a valid variable key: use a lowercase letter, then up to 31 lowercase letters, digits or `_`",
+    "reservedKey": "`{{key}}` is reserved; choose another key",
+    "duplicateKey": "a variable `{{key}}` already exists",
+    "tooMany": "there can be at most {{max}} project variables",
+    "invalidType": "the type of `{{key}}` cannot be changed",
+    "invalidLabel": "the label of `{{key}}` must be 1 to 64 characters",
+    "invalidDescription": "the description of `{{key}}` is longer than 512 characters",
+    "invalidDefault": "the default of `{{key}}` is not valid ({{reason}})",
+    "invalidValidation": "the validation of `{{key}}` is not valid ({{reason}})",
+    "invalidValue": "the value of `{{key}}` is not valid ({{reason}})",
+    "builtin": "`{{key}}` is built in and cannot be removed or renamed",
+    "unknownVariable": "no project variable `{{key}}` is defined; define it in Projects › Variables",
+    "unknownProject": "the project is not in this profile"
   }
 }

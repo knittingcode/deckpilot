@@ -30,6 +30,7 @@ mod legacy;
 pub mod managed_layouts;
 pub mod policy;
 mod project_actions;
+pub mod project_variables;
 pub mod provenance;
 pub mod references;
 mod repositories;
@@ -145,6 +146,10 @@ pub enum StorageError {
     /// A value was refused, e.g. an empty secret.
     #[error("{0}")]
     Invalid(String),
+    /// Project variable definitions or values were refused
+    /// (`projectVariables.<code>`).
+    #[error("{0}")]
+    ProjectVariable(Box<deckpilot_core::variables::project_variables::ProjectVariableError>),
     #[error(transparent)]
     KeyStore(#[from] deckpilot_keystore::KeyStoreError),
     /// The key file shows that a configuration was set up here, but its
