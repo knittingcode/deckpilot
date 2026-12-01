@@ -289,6 +289,7 @@ yourself; nothing here needs administrator rights.
 | 17 | Any | A workflow with a Wait of 1 minute, on a key | Press the key; press it again while it waits; quit DeckPilot from the tray for 2 minutes, then start it | The second press is refused (the workflow is paused); after the restart the overdue wait continues by itself |
 | 18 | Any | A paused run | Edit the workflow, then look at Pending tasks; cancel the run from the run history | Pending tasks says the run continues with the version it started with; Cancel ends it and it leaves Pending tasks |
 | 19 | Any, upgrade | 0.16.0 with Projects 0.1.1 turned on and a project with two repositories | Install 0.17.0; open Marketplace › Installed; put `{{ projects.current.repository.name }}` and `{{ projects.current.repositories.<key>.remote.defaultBranch }}` in key titles | Projects is 0.2.0, still on, no permission review; the keys show the default repository's name and the branch; a title with `.path` or `.remote.url` never shows the folder or the URL |
+| 20 | Any, upgrade | 0.16.0 whose Projects migration installed Projects 0.1.1 but was not cut over: its consent declined in Settings › Logs & Diagnostics | Install 0.17.0 and start it | Projects is 0.2.0 after the start; the migration still waits for consent in Settings › Logs & Diagnostics (Retry); nothing was granted or cut over without it |
 
 Record the OS version, package and result of each check in the release's
 validation notes. Check 12 can only run after publication; every other

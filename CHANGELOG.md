@@ -75,7 +75,6 @@ actions, workflows and plugins are kept by the upgrade; nothing is reset
   this version provides; an earlier DeckPilot never installs it.
 - Plugins: DeckPilot provides plugin API 1.12, typed repository variables
   for DeckPilot's own Projects plugin (other plugins cannot use them).
-
 - Workflows can ask and wait: a **Question** (yes/no, a confirmation,
   one or several of a list of options, which can be the profile's
   projects, a text or a whole number), a **Checklist** (1 to 32 items,
@@ -127,7 +126,10 @@ actions, workflows and plugins are kept by the upgrade; nothing is reset
   the agent is in Settings › Background Agent, logs and a pending
   migration in Settings › Logs & Diagnostics, and a plugin's settings are
   also in Marketplace › Installed › Configure. Messages from the
-  background agent name Marketplace › Installed as well. The action editor
+  background agent no longer name Settings › Plugins either: a plugin to
+  turn on is in Marketplace › Installed, a missing permission in Settings
+  › Permissions, and a plugin migration waiting for your consent (or
+  declined, with Retry) in Settings › Logs & Diagnostics. The action editor
   says why a plugin's action cannot run in the window's language (for
   example "Wtyczka jest wyłączona (Hello Weather)") instead of the agent's
   English words. In Polish, a place named after a preposition is declined
@@ -165,13 +167,11 @@ actions, workflows and plugins are kept by the upgrade; nothing is reset
 - Windows installers and Linux packages are not code-signed: Windows
   SmartScreen warns when an installer starts. The release's *Code
   signing* table lists what each build carries.
-
 - Interactive workflows are checked by automated tests of the core, the
   agent and the app, including the Daily Scrum example, a paused run
   that continues after an agent restart, the limits and expiry, and the
   upgrade to schema 17 from every released database fixture. Pausing
   across a computer restart has not yet been tried by hand.
-
 - Projects 0.2.0 is the signed release, verified with both pinned
   publisher keys when DeckPilot is built. Automated tests run it in the
   real agent at plugin API 1.12 and check that an agent of 1.11 never
