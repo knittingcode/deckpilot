@@ -40,7 +40,7 @@ fn graph_workflow(name: &str, middle: Option<NodeKind>) -> Workflow {
         });
         last = "middle";
     }
-    nodes.push(node("end", NodeKind::Stop));
+    nodes.push(node("end", NodeKind::stop()));
     edges.push(crate::graph::Edge {
         from: n(last),
         port: Port::Out,
@@ -791,6 +791,7 @@ fn a_node_mapping_that_names_a_workflow_is_a_reference() {
     profile.workflows.push(graph_workflow(
         "Picker",
         Some(NodeKind::Action {
+            confirm: None,
             action: random_id,
             overrides: ActionParameters::new(),
             mappings,
@@ -837,6 +838,7 @@ fn a_draft_graph_still_refers_and_is_blocked_like_the_engine_blocks_it() {
     graph.nodes.push(node(
         "draft",
         NodeKind::Action {
+            confirm: None,
             action: draft_id,
             overrides: ActionParameters::new(),
             mappings: BTreeMap::new(),

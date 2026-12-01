@@ -115,6 +115,7 @@ impl Fixture {
                     variables_without_paths: None,
                     device: None,
                     execution: Some(execution),
+                    ..RunServices::default()
                 },
                 &CancellationToken::new(),
                 &|_| {},
@@ -166,7 +167,9 @@ fn stored_graphs_load_run_and_store_unchanged() {
     let second = f.probe("unused", &[]);
     let stored = legacy_json(first, second);
     let graph: WorkflowGraph = serde_json::from_str(&stored).unwrap();
-    assert_eq!(graph.version, GRAPH_VERSION);
+    // Version 1: a graph without version 2 constructs stays version 1.
+    assert_eq!(graph.version, GRAPH_VERSION_1);
+    assert_eq!(graph.required_version(), GRAPH_VERSION_1);
     // Stored again, it is the same document.
     assert_eq!(
         serde_json::to_value(&graph).unwrap(),

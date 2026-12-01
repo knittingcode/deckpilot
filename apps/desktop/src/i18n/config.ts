@@ -18,6 +18,7 @@ export const NAMESPACES = [
   "editor",
   "actions",
   "workflows",
+  "runs",
   "workspace",
   "marketplace",
   "plugins",

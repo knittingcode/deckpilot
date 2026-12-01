@@ -530,8 +530,9 @@ impl Workflow {
 }
 
 /// Occurrences of events already seen, so the same occurrence starts a
-/// workflow once. Kept in memory by the agent: an occurrence reported again
-/// after the agent restarted counts as new.
+/// workflow once. The agent's memory while its database is locked; it
+/// otherwise keeps them in the database (`workflow_trigger_events`), across
+/// restarts.
 #[derive(Debug, Clone, Default)]
 pub struct EventDedupe {
     /// `(scope, occurrence id)` → when it was first seen (ms since epoch).

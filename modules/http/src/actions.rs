@@ -250,10 +250,10 @@ fn request_definition() -> ActionType {
                 out("ok", "Successful (2xx)", ValueKind::Boolean),
                 out("contentType", "Content type", ValueKind::Text),
                 out("headers", "Headers", ValueKind::Text),
-                out("body", "Body", ValueKind::Text).sensitive(),
+                out("body", "Body", ValueKind::Text).private_data(),
                 out("value", "Extracted value", ValueKind::Text)
                     .optional()
-                    .sensitive(),
+                    .private_data(),
                 out("size", "Body size (bytes)", ValueKind::Integer),
                 out("truncated", "Body truncated", ValueKind::Boolean),
                 out("url", "Final URL (without query)", ValueKind::Url),

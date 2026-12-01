@@ -1,0 +1,152 @@
+{
+  "testBadge": "Przebieg testowy",
+  "view": {
+    "title": "Bieżący przebieg",
+    "currentStep": "Bieżący krok: {{step}}",
+    "step": "krok {{step}}",
+    "progress_one": "Ukończono {{completed}} z {{count}} kroku",
+    "progress_few": "Ukończono {{completed}} z {{count}} kroków",
+    "progress_many": "Ukończono {{completed}} z {{count}} kroków",
+    "progress_other": "Ukończono {{completed}} z {{count}} kroku",
+    "businessState": "Stan: {{state}}",
+    "unsupported": "Niektóre kroki tego przebiegu wymagają nowszej wersji DeckPilot. Nadal możesz go anulować.",
+    "waitingElsewhere": "Ten przebieg czeka na Ciebie. Odpowiedz w Zadaniach oczekujących.",
+    "runningNow": "Teraz działa",
+    "running": "Działa: {{step}}",
+    "result": "Wynik",
+    "ended": "{{workflow}}: {{state}}",
+    "openTerminal": "Otwórz terminal",
+    "openTerminalNumber": "Otwórz terminal {{number}}"
+  },
+  "revision": {
+    "same": "Wersja {{revision}}",
+    "older": "Działa na wersji {{revision}}; bieżąca to {{current}}",
+    "changed": "Działa na wersji {{revision}}; przepływ pracy zmienił się od tego czasu"
+  },
+  "transcript": {
+    "title": "Wcześniejsze odpowiedzi",
+    "masked": "Ukryto: poufna odpowiedź",
+    "problem": "Nie udało się odczytać wcześniejszych odpowiedzi: {{problem}}"
+  },
+  "back": {
+    "label": "Wstecz",
+    "to": "Wróć do: {{step}}",
+    "none": "Powrót niedostępny: nie ma wcześniejszego pytania.",
+    "blocked": "Powrót niedostępny: krok „{{step}}” od tego czasu coś otworzył lub zmienił, a powrót powtórzyłby to.",
+    "refused": "Powrót niedostępny: {{reason}}"
+  },
+  "question": {
+    "skip": "Pomiń",
+    "step": "Liczba musi być wielokrotnością {{step}}.",
+    "dateTime": "Wpisz pełną datę lub godzinę.",
+    "required": "Odpowiedź jest wymagana.",
+    "minLength_one": "Odpowiedź musi mieć co najmniej {{count}} znak.",
+    "minLength_few": "Odpowiedź musi mieć co najmniej {{count}} znaki.",
+    "minLength_many": "Odpowiedź musi mieć co najmniej {{count}} znaków.",
+    "minLength_other": "Odpowiedź musi mieć co najmniej {{count}} znaku.",
+    "maxLength_one": "Odpowiedź może mieć najwyżej {{count}} znak.",
+    "maxLength_few": "Odpowiedź może mieć najwyżej {{count}} znaki.",
+    "maxLength_many": "Odpowiedź może mieć najwyżej {{count}} znaków.",
+    "maxLength_other": "Odpowiedź może mieć najwyżej {{count}} znaku."
+  },
+  "choice": {
+    "search": "Szukaj w opcjach",
+    "noMatch": "Żadna opcja nie pasuje do „{{query}}”.",
+    "empty": "Nie ma nic do wyboru.",
+    "between": "Wybierz od {{min}} do {{max}} (wybrano: {{selected}}).",
+    "submit": "Wybierz"
+  },
+  "consent": {
+    "title": "Zezwolić na uruchomienie tego programu?",
+    "program": "Program",
+    "folder": "Folder",
+    "explanation": "Przepływ pracy chce uruchomić ten program. Zezwolenie dodaje dokładnie ten plik do programów dozwolonych na tym komputerze (dozwolone programy terminala), więc następnym razem uruchomi się bez pytania. Jego argumenty nie są tu pokazywane.",
+    "allow": "Zezwól i zapamiętaj",
+    "deny": "Odmów"
+  },
+  "confirm": {
+    "default": "Kontynuować ten krok?",
+    "approve": "Kontynuuj",
+    "decline": "Nie kontynuuj"
+  },
+  "failure": {
+    "title": "Krok się nie powiódł",
+    "hint": "Ponów uruchamia krok jeszcze raz. Kontynuuj idzie dalej tak, jakby krok się nie powiódł. Anuluj kończy przebieg.",
+    "retry": "Ponów",
+    "continue": "Kontynuuj mimo to"
+  },
+  "interrupted": {
+    "title": "Ten krok został przerwany",
+    "explanation": "DeckPilot zatrzymał się w trakcie tego kroku. Krok mógł wykonać się w całości, częściowo albo wcale, dlatego nie zostanie uruchomiony ponownie sam z siebie.",
+    "effectOpens": "Ten krok coś otwiera, na przykład stronę lub aplikację.",
+    "effectModifies": "Ten krok coś zmienia, na przykład uruchamiając program.",
+    "effectReadOnly": "Ten krok tylko odczytuje.",
+    "retry": "Uruchom ponownie",
+    "markDone": "Zakończył się: kontynuuj"
+  },
+  "event": {
+    "waiting": "Oczekiwanie na „{{source}}”",
+    "match": "Tylko gdy {{fields}}",
+    "until": "Jeśli nie nastąpi do {{time}}, przebieg będzie kontynuowany bez tego.",
+    "timeout_one": "Jeśli nie nastąpi w ciągu {{count}} minuty, przebieg będzie kontynuowany bez tego.",
+    "timeout_few": "Jeśli nie nastąpi w ciągu {{count}} minut, przebieg będzie kontynuowany bez tego.",
+    "timeout_many": "Jeśli nie nastąpi w ciągu {{count}} minut, przebieg będzie kontynuowany bez tego.",
+    "timeout_other": "Jeśli nie nastąpi w ciągu {{count}} minuty, przebieg będzie kontynuowany bez tego.",
+    "noTimeout": "Przebieg czeka, aż to nastąpi lub go anulujesz."
+  },
+  "waitForUser": {
+    "default": "Przepływ pracy czeka, aż klikniesz Kontynuuj.",
+    "continue": "Kontynuuj"
+  },
+  "test": {
+    "title": "Przebieg testowy",
+    "setUp": "Przygotuj",
+    "hide": "Ukryj",
+    "description": "Uruchamia ten przepływ pracy z wynikami pozorowanymi zamiast uruchamiać polecenia i akcje, które coś otwierają lub zmieniają. Pytania są zadawane jak w każdym przebiegu.",
+    "source": "Uruchom",
+    "sourceHead": "Bieżącą wersję ({{revision}})",
+    "sourceHeadUnknown": "Bieżącą wersję",
+    "sourceDraft": "Szkic",
+    "inputs": "Dane wejściowe",
+    "mocks": "Wyniki pozorowane",
+    "noMocks": "Ten przepływ pracy nie ma poleceń ani akcji do pozorowania.",
+    "mockNode": "Użyj wyniku pozorowanego dla: {{step}}",
+    "effect": {
+      "command": "uruchamia program",
+      "readOnly": "tylko odczytuje",
+      "opens": "coś otwiera",
+      "modifies": "coś zmienia"
+    },
+    "runsForReal": "Tylko odczytuje: działa naprawdę.",
+    "skippedWithoutMock": "Bez wyniku pozorowanego jest pomijany, chyba że prawdziwe skutki są dozwolone.",
+    "exitCode": "Kod wyjścia",
+    "output": "Wynik „{{output}}”",
+    "fail": "Zakończ błędem o kodzie",
+    "failPlaceholder": "Zostaw puste, aby się powiódł",
+    "sideEffects": "Zezwól na prawdziwe skutki",
+    "sideEffectsHint": "Wyłączone: kroki, które coś otwierają lub zmieniają i nie mają wyniku pozorowanego, są pomijane. Włączone: działają naprawdę, tylko w tym przebiegu testowym.",
+    "sideEffectsOn": "Kroki bez wyniku pozorowanego naprawdę coś otworzą lub zmienią.",
+    "start": "Uruchom przebieg testowy",
+    "startFailed": "Nie udało się uruchomić przebiegu testowego: {{problem}}",
+    "path": "Przebyta ścieżka",
+    "noSteps": "Żaden krok jeszcze nie zadziałał.",
+    "status": {
+      "mocked": "pozorowany",
+      "skipped": "pominięty (test)",
+      "ran": "wykonany",
+      "failed": "nieudany",
+      "other": "zatrzymany"
+    },
+    "noSource": "Nie udało się odczytać wersji przepływu pracy; uruchom test ponownie, gdy agent działa."
+  },
+  "terminal": {
+    "title": "Program działa w terminalu",
+    "explanation": "Otwórz terminal, aby go zobaczyć i odpowiedzieć. Gdy sesja się zakończy, przebieg pójdzie dalej sam. Kontynuuj idzie dalej od razu, bez czekania; krok nie ma wtedy kodu wyjścia.",
+    "continue": "Kontynuuj bez czekania",
+    "explanationNoTerminal": "Gdy sesja się zakończy, przebieg pójdzie dalej sam. Kontynuuj idzie dalej od razu, bez czekania; krok nie ma wtedy kodu wyjścia."
+  },
+  "checklist": {
+    "due": "Termin: {{time}}",
+    "overdue": "Po terminie od {{time}}"
+  }
+}

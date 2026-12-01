@@ -437,7 +437,7 @@ async fn a_running_run_keeps_what_it_started_with() {
 
 /// Criterion 9: a run paused at a question keeps the values it started
 /// with across a switch, an edit and an agent restart; the snapshot holds
-/// them (version 2), a secret reference only as its name.
+/// them (version 2 and later), a secret reference only as its name.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_paused_run_keeps_its_values_across_an_agent_restart() {
     let mut profile = scenario();
@@ -478,10 +478,15 @@ async fn a_paused_run_keeps_its_values_across_an_agent_restart() {
     .await;
     agent.stop().await;
 
-    // The stored snapshot is version 2 and holds FRG's values as they were.
+    // The stored snapshot (version 3, which keeps version 2's captured
+    // context) holds FRG's values as they were.
     let store = support::open_store(&f.env.paths, &f.env.key);
     let waiting = store.waiting_run(execution).unwrap().unwrap();
-    assert_eq!(waiting.snapshot.version, 2);
+    assert_eq!(
+        waiting.snapshot.version,
+        deckpilot_core::graph::interactive::SNAPSHOT_VERSION
+    );
+    assert!(waiting.snapshot.version >= 2);
     let captured = waiting.snapshot.captured.as_ref().expect("captured");
     assert_eq!(
         captured.projects[&f.project("FRG")].variables[&key("environment")],
@@ -511,6 +516,81 @@ async fn a_paused_run_keeps_its_values_across_an_agent_restart() {
     // Today's values for a new run of the active project.
     let run = agent.finished(start(&agent, workflow).await).await;
     assert_eq!(run.summary.state, ExecutionState::Waiting);
+    agent.stop().await;
+}
+
+/// A run paused by the previous release (snapshot version 2, with its
+/// captured context and none of version 3's fields) continues under
+/// version 3 with the values it captured.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_version_2_snapshot_resumes_under_version_3() {
+    let mut profile = scenario();
+    let workflow = logging_workflow(
+        &mut profile,
+        "Ask first",
+        Some((
+            json!({
+                "id": "first", "type": "question", "label": "Go?",
+                "prompt": "Go on?", "answer": {"type": "yesNo"},
+            }),
+            "true",
+        )),
+    );
+    let f = fixture("project-variables-v2", profile);
+    let agent = started(&f).await;
+    let execution = start(&agent, workflow).await;
+    assert_eq!(
+        agent.finished(execution).await.summary.state,
+        ExecutionState::Waiting
+    );
+    agent.stop().await;
+
+    // As version 0.18 stored it: version 2, captured context, no
+    // revision, business state, checkpoints, in-flight nodes or test.
+    let store = support::open_store(&f.env.paths, &f.env.key);
+    let mut waiting = store.waiting_run(execution).unwrap().unwrap();
+    let mut json = serde_json::to_value(&waiting.snapshot).unwrap();
+    json["version"] = json!(2);
+    for field in [
+        "revision",
+        "businessState",
+        "checkpoints",
+        "inFlight",
+        "test",
+    ] {
+        json.as_object_mut().unwrap().remove(field);
+    }
+    assert!(json.get("captured").is_some(), "{json:#}");
+    waiting.snapshot = serde_json::from_value(json).unwrap();
+    assert_eq!(waiting.snapshot.version, 2);
+    store.save_waiting_run(&waiting).unwrap();
+    // Today's FRG differs from when it paused.
+    let mut today = store.load_profile(f.profile.id).unwrap().unwrap();
+    today.projects[1]
+        .variables
+        .insert(key("environment"), text("frg-today"));
+    store.save_profile(&today).unwrap();
+    drop(store);
+
+    let agent = f.env.start().await;
+    agent
+        .wait_state(deckpilot_ipc::plugins::PluginState::Enabled)
+        .await;
+    agent.client().await;
+    let mut app =
+        deckpilot_ipc::AgentClient::connect(&f.env.paths, deckpilot_ipc::ClientKind::Desktop)
+            .await
+            .unwrap();
+    app.request(Request::AnswerInteraction {
+        execution,
+        node: n("first"),
+        answer: Answer::YesNo { value: true },
+    })
+    .await
+    .unwrap();
+    let run = agent.finished(execution).await;
+    // The captured values, not today's.
+    assert_eq!(message(&run, "log").1, "frg|", "{run:#?}");
     agent.stop().await;
 }
 

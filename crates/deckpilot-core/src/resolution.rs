@@ -60,6 +60,11 @@ pub struct Invocation {
     /// node. `None` for a run from the app or a plugin's Test run, which is
     /// never checked.
     pub context: Option<crate::ActionContext>,
+    /// The workflow revision the run started on (`workflow.revision`).
+    pub revision: Option<u32>,
+    /// A test run's mocks and settings ([`crate::graph::test_mode`]):
+    /// nodes that act are mocked or skipped.
+    pub test: Option<crate::graph::test_mode::TestMode>,
 }
 
 impl Invocation {
@@ -119,6 +124,8 @@ impl Invocation {
             workflow: self.workflow,
             execution: self.execution,
             phase: ResolutionPhase::Execution,
+            business_state: None,
+            revision: None,
         }
     }
 }
@@ -210,6 +217,16 @@ pub fn system_value(
             _ if preview => Resolution::UnavailableUntilRuntime,
             Some(execution) => value(VariableValue::String(execution.to_string())),
             None => Resolution::Missing(MissingReason::NoExecution),
+        },
+        SystemVariable::WorkflowState => match &context.business_state {
+            _ if preview => Resolution::UnavailableUntilRuntime,
+            Some(state) => value(VariableValue::String(state.clone())),
+            None => Resolution::Missing(MissingReason::NoValue),
+        },
+        SystemVariable::WorkflowRevision => match context.revision {
+            _ if preview => Resolution::UnavailableUntilRuntime,
+            Some(revision) => value(VariableValue::Integer(i64::from(revision))),
+            None => Resolution::Missing(MissingReason::NoValue),
         },
         SystemVariable::WorkSessionId
         | SystemVariable::WorkSessionState

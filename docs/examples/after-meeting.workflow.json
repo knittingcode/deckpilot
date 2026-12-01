@@ -1,0 +1,71 @@
+{
+  "id": "4c1e6a0b-2f3d-4e8a-9b57-6d0f1a2b3c4d",
+  "name": "After Meeting",
+  "description": "Lists your tasks with the bonprix tool, asks which one the meeting was about and how long it took, and builds the task's JIRA link from the project's base URL.",
+  "steps": [],
+  "projectScope": "execution",
+  "icon": "clipboard-check",
+  "graph": {
+    "version": 2,
+    "nodes": [
+      { "id": "start", "type": "trigger", "position": { "x": 0, "y": 0 } },
+      {
+        "id": "list_tasks",
+        "type": "command",
+        "label": "List my tasks",
+        "command": { "type": "template", "template": "bonprix\ntasks\nlist" },
+        "timeoutSeconds": 30,
+        "position": { "x": 240, "y": 0 }
+      },
+      {
+        "id": "task",
+        "type": "dynamicChoice",
+        "label": "Task",
+        "prompt": "Which task was the meeting about?",
+        "source": { "type": "output", "reference": { "node": "list_tasks", "output": "stdout" } },
+        "format": { "type": "json", "items": "/tasks" },
+        "map": { "value": "/key", "label": "/summary" },
+        "showsSensitiveSource": true,
+        "position": { "x": 480, "y": 0 }
+      },
+      {
+        "id": "minutes",
+        "type": "question",
+        "label": "Time spent",
+        "prompt": "How many minutes did {{ steps.task.output.value }} take?",
+        "answer": { "type": "number", "min": 0, "max": 600 },
+        "position": { "x": 720, "y": 0 }
+      },
+      {
+        "id": "url",
+        "type": "buildUrl",
+        "label": "JIRA link",
+        "base": { "type": "template", "template": "{{ projects.current.jira_base_url }}" },
+        "path": [
+          { "type": "template", "template": "browse" },
+          { "type": "output", "reference": { "node": "task", "output": "value" } }
+        ],
+        "position": { "x": 960, "y": 0 }
+      },
+      { "id": "no_tasks", "type": "stop", "label": "No tasks", "position": { "x": 720, "y": 160 } },
+      {
+        "id": "unreadable",
+        "type": "stop",
+        "label": "Task list unreadable",
+        "outcome": "failed",
+        "message": "the task list could not be read",
+        "position": { "x": 720, "y": 320 }
+      },
+      { "id": "done", "type": "stop", "label": "Done", "position": { "x": 1200, "y": 0 } }
+    ],
+    "edges": [
+      { "from": "start", "port": "out", "to": "list_tasks" },
+      { "from": "list_tasks", "port": "out", "to": "task" },
+      { "from": "task", "port": "out", "to": "minutes" },
+      { "from": "task", "port": "empty", "to": "no_tasks" },
+      { "from": "task", "port": "error", "to": "unreadable" },
+      { "from": "minutes", "port": "out", "to": "url" },
+      { "from": "url", "port": "out", "to": "done" }
+    ]
+  }
+}

@@ -235,6 +235,7 @@ impl Wait {
                     kind: deckpilot_core::graph::ValueKind::Integer,
                     always: true,
                     sensitive: false,
+                    sensitivity: deckpilot_core::graph::Sensitivity::Secret,
                 }],
                 // The longest wait plus a margin.
                 timeout_ms: u32::try_from(MAX_WAIT_SECONDS * 1000 + 10_000).unwrap_or(u32::MAX),
@@ -340,6 +341,7 @@ impl Delay {
                     kind: deckpilot_core::graph::ValueKind::Integer,
                     always: true,
                     sensitive: false,
+                    sensitivity: deckpilot_core::graph::Sensitivity::Secret,
                 }],
                 // The longest delay plus a margin.
                 timeout_ms: u32::try_from(MAX_DELAY_MS + 10_000).unwrap_or(u32::MAX),

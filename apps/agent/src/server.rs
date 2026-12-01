@@ -707,6 +707,18 @@ async fn handle_message(
         Request::ListPendingInteractions
             | Request::AnswerInteraction { .. }
             | Request::SetChecklistItem { .. }
+            | Request::ListWorkflowRevisions { .. }
+            | Request::GetWorkflowRevision { .. }
+            | Request::SaveWorkflowDraft { .. }
+            | Request::PublishWorkflowDraft { .. }
+            | Request::DiscardWorkflowDraft { .. }
+            | Request::RestoreWorkflowRevision { .. }
+            | Request::SetWorkflowEnabled { .. }
+            | Request::StartWorkflowTest { .. }
+            | Request::RewindInteraction { .. }
+            | Request::GetRunTranscript { .. }
+            | Request::ExportWorkflowFile { .. }
+            | Request::ImportWorkflowFile { .. }
     ) && client != ClientKind::Desktop
     {
         // What a paused workflow asks and what the user answers are for

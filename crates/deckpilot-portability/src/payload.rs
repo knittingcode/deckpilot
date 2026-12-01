@@ -40,7 +40,18 @@ use crate::{PortabilityError, archive};
 /// ([`Payload::project_variables`], or a project's own values,
 /// `Project::variables`): a release that reads at most 6 refuses it
 /// instead of dropping them. An export without them keeps its version.
-pub const PAYLOAD_VERSION: u32 = 7;
+/// Version 8 marks an export with decision workflows (a graph of format 2,
+/// business states, an icon, or a disabled workflow; see
+/// [`uses_decision_workflows`]): a release that reads at most 7 refuses it
+/// instead of importing workflows it cannot run. An export without them
+/// keeps its version. Revisions, drafts, paused runs and this computer's
+/// command settings (the allow-list, *Allow running commands*) are never
+/// exported.
+pub const PAYLOAD_VERSION: u32 = 8;
+
+/// The version of an export with project variables and no decision
+/// workflows.
+pub const PAYLOAD_VERSION_WITH_PROJECT_VARIABLES: u32 = 7;
 
 /// The version of an export with scripts and no project variables.
 pub const PAYLOAD_VERSION_WITH_SCRIPTS: u32 = 6;
@@ -60,6 +71,26 @@ pub const PAYLOAD_VERSION_WITH_LIBRARY: u32 = 3;
 /// The version of an export without key labels whose
 /// [`Payload::library`] is empty.
 pub const PAYLOAD_VERSION_WITHOUT_LIBRARY: u32 = 2;
+
+/// Whether a workflow of `profiles` needs payload version 8: a graph of
+/// format 2 or newer (decision nodes), business states, an icon, or a
+/// disabled workflow.
+pub fn uses_decision_workflows(profiles: &[Profile]) -> bool {
+    profiles
+        .iter()
+        .flat_map(|profile| &profile.workflows)
+        .any(|workflow| {
+            has_decision_graph(workflow) || workflow.icon.is_some() || !workflow.enabled
+        })
+}
+
+/// Whether `workflow` runs decision nodes (a graph that needs format 2 or
+/// newer) or has business states.
+pub fn has_decision_graph(workflow: &deckpilot_core::Workflow) -> bool {
+    workflow.graph.as_ref().is_some_and(|graph| {
+        graph.version.max(graph.required_version()) >= deckpilot_core::graph::GRAPH_VERSION
+    }) || workflow.states.is_some()
+}
 
 /// The version an export is written as: the oldest that holds it.
 pub fn payload_version(
@@ -92,8 +123,10 @@ pub fn payload_version(
             .iter()
             .flat_map(|profile| &profile.projects)
             .any(|project| !project.variables.is_empty());
-    if with_project_variables {
+    if uses_decision_workflows(profiles) {
         PAYLOAD_VERSION
+    } else if with_project_variables {
+        PAYLOAD_VERSION_WITH_PROJECT_VARIABLES
     } else if !scripts.is_empty() {
         PAYLOAD_VERSION_WITH_SCRIPTS
     } else if with_repositories {
@@ -426,6 +459,11 @@ pub fn export(
         }
         if let Some(mut profile) = store.load_profile(summary.id)? {
             portable_projects(&mut profile);
+            // Run Command programs and arguments are this computer's
+            // (like repository commands): never exported.
+            for workflow in &mut profile.workflows {
+                crate::workflow_file::strip_commands(workflow);
+            }
             selected.push(profile);
         }
     }

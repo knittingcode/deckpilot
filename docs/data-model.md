@@ -1317,6 +1317,11 @@ unchanged.
 - **Migration 17** adds `workflow_waiting_runs`: workflow runs paused at a
   question, checklist or wait ([workflow-graphs.md](workflow-graphs.md#interactive-nodes)).
   Additive: a new, empty table. Execution records may be `waiting`.
+- **Migration 20** adds `workflow_revisions` (revision 1 of every workflow
+  is published), `workflow_trigger_events`, and `revision`, `phase` and
+  `event_source` to `workflow_waiting_runs`
+  ([workflow-graphs.md](workflow-graphs.md)). Additive: no document is
+  rewritten.
 
 Since version 0.4 the database is encrypted with SQLCipher; see
 [security.md](security.md). Every upgrade of an existing database is
@@ -1358,7 +1363,9 @@ again. Restoring the named backup returns to the previous state.
 | `library_actions`, `profile_actions`, `layout_actions` | Action instances, what each profile shows (and has of its own), what each layout uses |
 | `library_icons`, `profile_icons`, `layout_icons` | Key icons, the same way |
 | `device_layouts` | The layout a device switched to, per profile (runtime state of this computer) |
-| `workflow_waiting_runs` | Paused workflow runs (runtime state): the definition they started with and its version, their snapshot with answers and checklist ticks, origin, when a Wait is due; deleted with the profile and when the run ends; never exported |
+| `workflow_waiting_runs` | Paused workflow runs (runtime state): the definition they started with and its version, their snapshot with answers and checklist ticks, origin, when a Wait (or a Wait for Event's timeout) is due, the revision they run, their phase (`paused`, or `running`: the checkpoint written before and after a node that acts, so a run that stopped mid-way waits again and that node asks the user), the event they wait for; deleted with the profile and when the run ends; test runs are discarded at the next start; never exported |
+| `workflow_revisions` | Every published revision of a workflow (immutable; restoring one publishes a copy) and at most one draft (revision 0); the profile document holds the published head; kept: the newest 50, the head and every revision a stored run uses; deleted with the profile; never exported |
+| `workflow_trigger_events` | Event occurrences that already started a workflow, by trigger (`<workflow>/<index>/<source>`), so a repeated or replayed occurrence starts it once, also after a restart; kept one day; never exported |
 
 Constraints keep projects inside their profile:
 

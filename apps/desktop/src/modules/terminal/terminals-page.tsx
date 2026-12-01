@@ -46,6 +46,7 @@ import {
   startOf,
   startedByKeys,
   withAllowed,
+  takeRequestedSession,
 } from "./model"
 import { TerminalView } from "./terminal-view"
 
@@ -114,7 +115,10 @@ export function TerminalsPage() {
     const previous = known.current
     known.current = sessions
     setLoad({ status: "ready", sessions })
+    const requested = takeRequestedSession(sessions)
     setSelected((current) => {
+      // Another view (a workflow run) asked for this one.
+      if (requested !== null) return requested
       // A key just started one: it is what the user wants to answer.
       const fromKey = previous ? startedByKeys(previous, sessions)[0] : undefined
       if (fromKey) return fromKey.id

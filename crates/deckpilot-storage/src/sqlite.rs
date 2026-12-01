@@ -116,6 +116,11 @@ const MIGRATIONS: &[&str] = &[
     // Schema 19: project variables (`project_variables.rs`), two new tables
     // and the built-in `environment` definition. Additive.
     crate::project_variables::SCHEMA,
+    // Schema 20: decision workflows (`workflow_revisions.rs`): workflow
+    // revisions, the stored run's revision, phase and event, and the event
+    // occurrences that started a workflow. Revision 1 of every workflow is
+    // published (`workflow_revisions::migrate`); no row is rewritten.
+    crate::workflow_revisions::SCHEMA,
 ];
 
 /// A release build does not compile while a migration place is held
@@ -445,6 +450,7 @@ impl SqliteStore {
                 13 => crate::layouts::migrate_folder_labels(&tx)?,
                 14 => crate::repositories::migrate(&tx)?,
                 19 => crate::project_variables::migrate(&tx)?,
+                20 => crate::workflow_revisions::migrate(&tx)?,
                 _ => {}
             }
             failpoint(Failpoint::Migration(version + 1))?;
@@ -1551,6 +1557,7 @@ pub(crate) fn write_profile_at(tx: &Connection, profile: &Profile, updated_at: i
     )?;
     SqliteStore::save_projects(tx, profile)?;
     crate::project_variables::save_values(tx, profile)?;
+    crate::workflow_revisions::record_profile(tx, profile, None)?;
     crate::layouts::decompose(tx, profile)?;
     crate::provenance::prune(tx, profile)?;
     Ok(())
@@ -2748,7 +2755,7 @@ mod tests {
         // Back to schema 17: the column of migration 18 is not there.
         connection
             .execute_batch(
-                "DROP TABLE project_variable_values; DROP TABLE project_variables; ALTER TABLE projects DROP COLUMN default_ide; PRAGMA user_version = 17;",
+                "DROP TABLE workflow_revisions; DROP TABLE workflow_trigger_events; ALTER TABLE workflow_waiting_runs DROP COLUMN revision; ALTER TABLE workflow_waiting_runs DROP COLUMN phase; ALTER TABLE workflow_waiting_runs DROP COLUMN event_source; DROP TABLE project_variable_values; DROP TABLE project_variables; ALTER TABLE projects DROP COLUMN default_ide; PRAGMA user_version = 17;",
             )
             .unwrap();
 
@@ -3370,6 +3377,7 @@ mod tests {
                      DROP TABLE project_variable_values; DROP TABLE project_variables; ALTER TABLE projects DROP COLUMN default_ide; ALTER TABLE projects DROP COLUMN default_repository;
                      ALTER TABLE projects DROP COLUMN repositories;
                      DROP TABLE managed_layouts; DROP TABLE workflow_waiting_runs;
+                     DROP TABLE workflow_revisions; DROP TABLE workflow_trigger_events;
                      PRAGMA user_version = 4;",
                 )
                 .unwrap();

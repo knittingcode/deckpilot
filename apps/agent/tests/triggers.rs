@@ -218,6 +218,7 @@ fn device_logger(profile: &Profile) -> Workflow {
             node(
                 "log",
                 NodeKind::Action {
+                    confirm: None,
                     action: profile.actions[0].id,
                     overrides: ActionParameters::new(),
                     mappings: [(

@@ -103,7 +103,8 @@ impl WorkflowCause {
     pub fn of(trigger: crate::ExecutionTrigger, detail: Option<&str>) -> Self {
         use crate::ExecutionTrigger as T;
         match trigger {
-            T::App | T::Device => Self::User,
+            // A test run is started by the user in the editor.
+            T::App | T::Device | T::Test => Self::User,
             T::Schedule => Self::Schedule,
             T::Lifecycle
                 if detail == Some(crate::trigger::LifecycleEvent::AgentStarted.as_str()) =>

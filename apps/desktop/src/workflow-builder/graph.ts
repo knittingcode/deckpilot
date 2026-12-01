@@ -13,10 +13,14 @@ import type {
   GraphNode,
   GraphNodeKind,
   GraphPort,
+  GraphPredicate,
   WorkflowGraph,
 } from "@/lib/types"
 
+/** The graph format written when nothing of format 2 is used (`GRAPH_VERSION_1`). */
 export const GRAPH_VERSION = 1
+/** The format of graphs that use decision nodes (`GRAPH_VERSION`, docs/workflow-graphs.md). */
+export const GRAPH_VERSION_2 = 2
 export const MAX_NODES = 200
 export const MAX_LOOP_ITERATIONS = 100
 export const MAX_RETRIES = 5
@@ -72,20 +76,102 @@ export function outputPorts(node: GraphNodeKind | NodeType): GraphPort[] {
   switch (type) {
     case "action":
     case "call":
+    case "command":
+    case "terminal":
+    case "buildUrl":
+    case "transition":
       return ["out", "error"]
     case "condition":
       return ["true", "false"]
     case "stop":
       return []
-    case "question":
-      if (kind?.type === "question" && kind.answer.type === "yesNo") return ["true", "false"]
-      if (kind?.type === "question" && branchesPerOption(kind) && kind.answer.type === "choice") {
-        return (kind.answer.options ?? []).slice(0, MAX_OPTIONS).map((_, i) => optionPort(i))
+    case "dynamicChoice":
+      return ["out", "empty", "error"]
+    case "waitEvent":
+      return ["out", "timeout"]
+    case "checklist":
+      return kind?.type === "checklist" && kind.deadlineMinutes !== undefined
+        ? ["out", "overdue"]
+        : ["out"]
+    case "question": {
+      let ports: GraphPort[] = ["out"]
+      if (kind?.type === "question" && kind.answer.type === "yesNo") ports = ["true", "false"]
+      else if (
+        kind?.type === "question" &&
+        branchesPerOption(kind) &&
+        kind.answer.type === "choice"
+      ) {
+        ports = (kind.answer.options ?? []).slice(0, MAX_OPTIONS).map((_, i) => optionPort(i))
       }
-      return ["out"]
+      // An optional or conditional question may be skipped (`question_may_skip`).
+      if (kind?.type === "question" && (kind.required === false || kind.visibleWhen)) {
+        ports = [...ports, "skipped"]
+      }
+      return ports
+    }
     default:
       return ["out"]
   }
+}
+
+/** Whether a predicate uses a construct of graph format 2 (`Predicate::is_version_2`). */
+function predicateIsVersion2(predicate: GraphPredicate): boolean {
+  return !["equals", "notEmpty", "succeeded", "activeProject"].includes(predicate.type)
+}
+
+/** Whether a node needs graph format 2 (`NodeKind::is_version_2`). */
+export function nodeIsVersion2(node: GraphNodeKind): boolean {
+  switch (node.type) {
+    case "dynamicChoice":
+    case "command":
+    case "terminal":
+    case "buildUrl":
+    case "waitEvent":
+    case "transition":
+      return true
+    case "action":
+      return node.confirm !== undefined || node.policy.onError === "ask"
+    case "call":
+      return node.policy.onError === "ask"
+    case "condition":
+      return predicateIsVersion2(node.predicate)
+    case "wait":
+      return node.minutes === undefined
+    case "stop":
+      return (node.outcome ?? "succeeded") !== "succeeded" || Boolean(node.message)
+    case "question":
+      return (
+        node.required === false ||
+        node.default !== undefined ||
+        node.visibleWhen !== undefined ||
+        node.answer.type === "dateTime" ||
+        (node.answer.type === "text" && node.answer.pattern !== undefined) ||
+        (node.answer.type === "number" && node.answer.step !== undefined)
+      )
+    case "checklist":
+      return node.itemsFrom !== undefined || node.deadlineMinutes !== undefined
+    default:
+      return false
+  }
+}
+
+const VERSION_2_PORTS = new Set<GraphPort>(["empty", "timeout", "overdue", "skipped"])
+
+/**
+ * The format `graph` is written in (`WorkflowGraph::required_version`): 1
+ * unless a node or connection needs 2, so untouched workflows and their
+ * exports stay readable by older versions.
+ */
+export function requiredVersion(graph: WorkflowGraph): number {
+  const needs2 =
+    graph.nodes.some(nodeIsVersion2) || graph.edges.some((e) => VERSION_2_PORTS.has(e.port))
+  return needs2 ? GRAPH_VERSION_2 : GRAPH_VERSION
+}
+
+/** `graph` with the format it needs (`normalize_version`). */
+export function withRequiredVersion(graph: WorkflowGraph): WorkflowGraph {
+  const version = requiredVersion(graph)
+  return graph.version === version ? graph : { ...graph, version }
 }
 
 /**
@@ -156,11 +242,18 @@ export function hasInput(type: NodeType) {
 }
 
 /** Translation keys of the output ports' labels (`t(PORT_LABEL[port])`). */
-export const PORT_LABEL: Record<"out" | "error" | "true" | "false", TranslationKey> = {
+export const PORT_LABEL: Record<
+  "out" | "error" | "true" | "false" | "empty" | "timeout" | "overdue" | "skipped",
+  TranslationKey
+> = {
   out: "workflows:node.port.out",
   error: "workflows:node.port.error",
   true: "workflows:node.port.true",
   false: "workflows:node.port.false",
+  empty: "workflows:node.port.empty",
+  timeout: "workflows:node.port.timeout",
+  overdue: "workflows:node.port.overdue",
+  skipped: "workflows:node.port.skipped",
 }
 
 export const DEFAULT_POLICY: ErrorPolicy = {
@@ -386,7 +479,16 @@ export function freePosition(
   return position
 }
 
-const FIXED_OFFSET: Record<string, number> = { out: 0, true: -0.3, false: 0.3, error: 0.4 }
+const FIXED_OFFSET: Record<string, number> = {
+  out: 0,
+  true: -0.3,
+  false: 0.3,
+  error: 0.4,
+  empty: 0.25,
+  timeout: 0.3,
+  overdue: 0.3,
+  skipped: 0.35,
+}
 
 /** Where on its source a connection leaves: Yes above No, options in order. */
 function portOffset(port: GraphPort): number {

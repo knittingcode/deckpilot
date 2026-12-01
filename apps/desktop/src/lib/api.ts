@@ -86,6 +86,9 @@ import type {
   VariableDefinition,
   VariableValue,
   Workflow,
+  WorkflowFileImport,
+  WorkflowRevision,
+  WorkflowRevisionDetail,
   WorkflowDeleteConfirmation,
   WorkflowReport,
   WorkSessionSettings,
@@ -97,6 +100,8 @@ import type {
   DeviceId,
   InteractionAnswer,
   PendingRun,
+  TranscriptEntry,
+  WorkflowTest,
 } from "./types"
 
 export interface ActionInput {
@@ -364,6 +369,62 @@ export const api = {
     }),
   validateWorkflowGraph: (profileId: string, workflow: Workflow) =>
     invoke<GraphIssue[]>("validate_workflow_graph", { profileId, workflow }),
+  // Workflow revisions (protocol 26, docs/workflow-graphs.md "Revisions"):
+  // Save publishes a new revision (as `saveWorkflow` always did); a draft
+  // is kept apart and never runs from a key or a trigger. Published
+  // revisions never change; restoring one publishes a copy of it.
+  // Each answers the workflow's revisions as they are afterwards, newest
+  // first (the active profile's workflows only).
+  listWorkflowRevisions: (profileId: string, workflowId: string) =>
+    invoke<WorkflowRevision[]>("list_workflow_revisions", { profileId, workflowId }),
+  /** One revision (the draft too) with its definition. */
+  getWorkflowRevision: (profileId: string, workflowId: string, revision: number) =>
+    invoke<WorkflowRevisionDetail>("get_workflow_revision", { profileId, workflowId, revision }),
+  /** Keeps `workflow` as the workflow's draft; nothing that runs changes. */
+  saveWorkflowDraft: (profileId: string, workflow: Workflow) =>
+    invoke<WorkflowRevision[]>("save_workflow_draft", { profileId, workflow }),
+  /** Publishes the draft as the next revision; new runs start on it. */
+  publishWorkflowDraft: (profileId: string, workflowId: string, note?: string) =>
+    invoke<WorkflowRevision[]>("publish_workflow_draft", {
+      profileId,
+      workflowId,
+      note: note ?? null,
+    }),
+  discardWorkflowDraft: (profileId: string, workflowId: string) =>
+    invoke<WorkflowRevision[]>("discard_workflow_draft", { profileId, workflowId }),
+  /** Publishes a copy of `revision` as the next one (history is never rewritten). */
+  restoreWorkflowRevision: (profileId: string, workflowId: string, revision: number) =>
+    invoke<WorkflowRevision[]>("restore_workflow_revision", {
+      profileId,
+      workflowId,
+      revision,
+    }),
+  /** A disabled workflow does not start; its paused runs can still be answered. */
+  setWorkflowEnabled: (profileId: string, workflowId: string, enabled: boolean) =>
+    invoke<WorkflowRevision[]>("set_workflow_enabled", { profileId, workflowId, enabled }),
+  /**
+   * Writes the workflow as a `deckpilot.workflow` file at `path`: its head,
+   * or `revision` (0: the draft). The file never holds a program, its
+   * arguments or a secret.
+   */
+  exportWorkflowFile: (profileId: string, workflowId: string, path: string, revision?: number) =>
+    invoke<null>("export_workflow_file", {
+      profileId,
+      workflowId,
+      revision: revision ?? null,
+      path,
+    }),
+  /**
+   * Reads a `deckpilot.workflow` file into a draft (revision 0, never
+   * published, triggers paused): of the workflow `replace`, or of a new
+   * one, which joins the profile when its draft is published.
+   */
+  importWorkflowFile: (profileId: string, path: string, replace?: string) =>
+    invoke<WorkflowFileImport>("import_workflow_file", {
+      profileId,
+      path,
+      replace: replace ?? null,
+    }),
   convertWorkflow: (profileId: string, workflow: Workflow) =>
     invoke<Conversion>("convert_workflow", { profileId, workflow }),
   startWorkflow: (profileId: string, workflowId: string) =>
@@ -383,6 +444,17 @@ export const api = {
   /** The run as it is now; `null` when the tick completed a checklist that continued. */
   setChecklistItem: (executionId: string, node: string, item: string, checked: boolean) =>
     invoke<PendingRun | null>("set_checklist_item", { executionId, node, item, checked }),
+  // Decision workflows (protocol 26, docs/workflow-graphs.md "Decision
+  // nodes"): going back in a paused run, its transcript and test runs.
+  /** Back to the earlier question `node`; refused (`rewindRefused`) after a side effect. */
+  rewindInteraction: (executionId: string, node: string) =>
+    invoke<null>("rewind_interaction", { executionId, node }),
+  /** What the run asked and the answers given; sensitive answers masked by the agent. */
+  getRunTranscript: (executionId: string) =>
+    invoke<TranscriptEntry[]>("get_run_transcript", { executionId }),
+  /** A test run: mocked side effects; never a normal run (`startWorkflow`). */
+  startWorkflowTest: (profileId: string, test: WorkflowTest) =>
+    invoke<ExecutionSummary>("start_workflow_test", { profileId, test }),
   runWorkflow: (profileId: string, workflowId: string) =>
     invoke<WorkflowReport>("run_workflow", { profileId, workflowId }),
 

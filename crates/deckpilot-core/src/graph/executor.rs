@@ -102,6 +102,16 @@ pub struct RunServices<'a> {
     pub device: Option<&'a DeviceId>,
     /// The run, shared by the sub-workflows it calls.
     pub execution: Option<ExecutionId>,
+    /// Runs the programs of Run Command nodes (the agent's, with the
+    /// terminal's allow-list, consent and audit). `None`: such nodes fail
+    /// (`command-unavailable`).
+    pub commands: Option<&'a dyn super::command::CommandRunner>,
+    /// Records nodes that act while they run (decision 11).
+    pub effects: Option<&'a dyn super::command::EffectJournal>,
+    /// A test run's mocks and settings.
+    pub test: Option<&'a super::test_mode::TestMode>,
+    /// The workflow revision the run started on.
+    pub revision: Option<u32>,
 }
 
 impl std::fmt::Debug for RunServices<'_> {
@@ -110,6 +120,9 @@ impl std::fmt::Debug for RunServices<'_> {
             .field("variables", &self.variables.is_some())
             .field("device", &self.device)
             .field("execution", &self.execution)
+            .field("commands", &self.commands.is_some())
+            .field("test", &self.test.is_some())
+            .field("revision", &self.revision)
             .finish()
     }
 }
@@ -310,6 +323,8 @@ pub(crate) struct Executor<'a> {
     /// Continue a paused run from its snapshot, with the answers that
     /// arrived since. `None`: a new run.
     pub resume: Option<Resume<'a>>,
+    /// The run's business state ([`super::states`]), shared by its nodes.
+    pub business: std::sync::Mutex<Option<String>>,
 }
 
 /// What a paused run continues with.
@@ -337,6 +352,36 @@ struct RunState {
     stopped: bool,
     /// Interactive nodes the run waits at.
     waiting: BTreeMap<NodeId, Interaction>,
+    /// Where the run was before each interactive node it reached.
+    checkpoints: Vec<super::interactive::Checkpoint>,
+    /// The first node that opened or changed something since the newest
+    /// checkpoint: it keeps the run from going back past it.
+    acted: Option<NodeId>,
+}
+
+/// How a node that paused (to confirm, for consent, after a failure, or
+/// interrupted) runs when the user answered.
+#[derive(Debug, Clone, Copy, Default)]
+struct Go {
+    /// The user confirmed (or the node runs again after a failure): no
+    /// confirmation is asked again.
+    confirmed: bool,
+    /// The user allowed the program of a Run Command node.
+    consented: bool,
+}
+
+/// What an answered pause does: run the node, or resolve it at once.
+enum Continued {
+    Run(Go),
+    Done(Box<Outcome>),
+}
+
+/// What an interactive node does when the run reaches it: wait for the
+/// user, or resolve at once (a question not shown, options that could
+/// not be read).
+enum Asked {
+    Wait(Interaction),
+    Resolved(Box<Outcome>),
 }
 
 /// A context passed along a connection, with the nodes that changed it
@@ -358,6 +403,9 @@ struct Outcome {
     context: Option<ActiveProjectContext>,
     /// Variables the node set.
     variables: BTreeMap<String, String>,
+    /// The node pauses: the run waits at it with this interaction instead
+    /// of recording it (a confirmation, consent, a failure that asks).
+    pause: Option<InteractionKind>,
 }
 
 impl Executor<'_> {
@@ -383,8 +431,21 @@ impl Executor<'_> {
                 failed: false,
                 stopped: false,
                 waiting: BTreeMap::new(),
+                checkpoints: Vec::new(),
+                acted: None,
             },
             Some(resume) => Self::restore(resume.snapshot)?,
+        };
+        *self
+            .business
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = match self.resume {
+            Some(resume) => resume.snapshot.business_state.clone(),
+            None => self
+                .profile
+                .workflow(self.workflow)
+                .and_then(|w| w.states.as_ref())
+                .map(|states| states.initial.clone()),
         };
         let start = state.start;
         self.schedule(&order, &mut state);
@@ -392,21 +453,9 @@ impl Executor<'_> {
         if !state.waiting.is_empty() {
             // Paused: nothing failed, stopped or was cancelled (those skip
             // the waiting nodes), and nothing else can run.
-            let snapshot = RunSnapshot {
-                version: SNAPSHOT_VERSION,
-                elapsed_ms: ms(start),
-                initial: state.initial.clone(),
-                taken: state.taken,
-                contexts: state.contexts,
-                variables: state.variables,
-                initial_variables: state.initial_variables,
-                outputs: state.outputs,
-                reports: state.reports.clone(),
-                waiting: state.waiting,
-                // The caller, which knows what the run started with, puts
-                // it in ([`CapturedContext`](super::interactive::CapturedContext)).
-                captured: None,
-            };
+            // The caller, which knows what the run started with, puts the
+            // captured context in ([`super::interactive::CapturedContext`]).
+            let snapshot = self.snapshot_of(&state);
             return Ok(GraphReport {
                 workflow: self.workflow,
                 status: RunStatus::Waiting,
@@ -459,6 +508,26 @@ impl Executor<'_> {
         let start = now
             .checked_sub(Duration::from_millis(snapshot.elapsed_ms))
             .unwrap_or(now);
+        let mut waiting = snapshot.waiting.clone();
+        // A node that acts was running when the run stopped (decision
+        // 11): whether it finished is unknown, so it is never run again
+        // by itself; the user decides.
+        for in_flight in snapshot
+            .in_flight
+            .iter()
+            .filter(|f| !snapshot.taken.contains_key(&f.node))
+        {
+            waiting.insert(
+                in_flight.node.clone(),
+                Interaction {
+                    node: in_flight.node.clone(),
+                    label: String::new(),
+                    kind: InteractionKind::Interrupted {
+                        effect: in_flight.effect,
+                    },
+                },
+            );
+        }
         Ok(RunState {
             start,
             initial: snapshot.initial.clone(),
@@ -470,8 +539,18 @@ impl Executor<'_> {
             reports: snapshot.reports.clone(),
             failed: false,
             stopped: false,
-            waiting: snapshot.waiting.clone(),
+            waiting,
+            checkpoints: snapshot.checkpoints.clone(),
+            acted: None,
         })
+    }
+
+    /// The run's business state now.
+    fn business_state(&self) -> Option<String> {
+        self.business
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     /// The answer that arrived for a node the run waits at.
@@ -489,6 +568,8 @@ impl Executor<'_> {
             let (done, results) = std::sync::mpsc::channel::<Outcome>();
             // Nodes running on their own thread, with what they received.
             let mut running: BTreeMap<NodeId, (Carried, Variables)> = BTreeMap::new();
+            // Acting nodes running now, journalled (decision 11).
+            let mut acting: BTreeMap<NodeId, super::interactive::InFlight> = BTreeMap::new();
             loop {
                 let ready: Vec<NodeId> = order
                     .iter()
@@ -515,6 +596,29 @@ impl Executor<'_> {
                         continue;
                     };
                     let (input, outputs, carried, variables) = prepared;
+                    // A node that paused to confirm, for consent, after a
+                    // failure or because it was interrupted: what the
+                    // answer says.
+                    let mut go = Go::default();
+                    if state.waiting.contains_key(id)
+                        && self
+                            .graph
+                            .node(id)
+                            .is_some_and(|node| !node.kind.is_interactive())
+                    {
+                        match self.continue_paused(id, state) {
+                            Some(Continued::Done(outcome)) => {
+                                self.record(*outcome, Some(carried), Some(variables), state);
+                                progressed = true;
+                                continue;
+                            }
+                            Some(Continued::Run(answered)) => go = answered,
+                            None => {
+                                progressed = true;
+                                continue;
+                            }
+                        }
+                    }
                     if self
                         .graph
                         .node(id)
@@ -528,17 +632,52 @@ impl Executor<'_> {
                         progressed = true;
                         continue;
                     }
+                    let journalled = (running.is_empty() && ready.len() == 1
+                        || running.len() < self.limits.max_parallel.max(1))
+                        && self.journalled(id);
+                    if journalled {
+                        acting.insert(
+                            id.clone(),
+                            super::interactive::InFlight {
+                                node: id.clone(),
+                                effect: self.node_effect(id),
+                                started_at_ms: unix_ms(),
+                            },
+                        );
+                        if !self.checkpoint(state, &acting) {
+                            // Fail-closed (decision 11): without its marker
+                            // on disk the node does not start; the user
+                            // retries or cancels.
+                            acting.remove(id);
+                            let outcome = paused(
+                                id,
+                                ms(state.start),
+                                InteractionKind::Failure {
+                                    code: super::command::CHECKPOINT_FAILED.to_owned(),
+                                    message: "the run's progress could not be stored before this \
+                                              step; it did not run"
+                                        .to_owned(),
+                                },
+                            );
+                            self.record(outcome, Some(carried), Some(variables), state);
+                            progressed = true;
+                            continue;
+                        }
+                    }
                     if running.is_empty() && ready.len() == 1 {
                         // Nothing can run alongside it: no thread needed.
-                        let outcome = self.node(id, &input, &outputs, state.start);
+                        let outcome = self.node(id, &input, &outputs, state.start, go);
                         self.record(outcome, Some(carried), Some(variables), state);
+                        if acting.remove(id).is_some() {
+                            let _ = self.checkpoint(state, &acting);
+                        }
                         progressed = true;
                     } else if running.len() < self.limits.max_parallel.max(1) {
                         let (done, node, start) = (done.clone(), id.clone(), state.start);
                         scope.spawn(move || {
                             let outcome =
                                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                                    self.node(&node, &input, &outputs, start)
+                                    self.node(&node, &input, &outputs, start, go)
                                 }))
                                 .unwrap_or_else(|_| {
                                     // A panicking node fails, and the run
@@ -577,10 +716,14 @@ impl Executor<'_> {
                 let Ok(outcome) = results.recv() else {
                     break;
                 };
-                let received = running.remove(&outcome.report.node);
+                let node = outcome.report.node.clone();
+                let received = running.remove(&node);
                 let (carried, variables) =
                     received.map_or((None, None), |(c, v)| (Some(c), Some(v)));
                 self.record(outcome, carried, variables, state);
+                if acting.remove(&node).is_some() {
+                    let _ = self.checkpoint(state, &acting);
+                }
             }
         });
     }
@@ -601,7 +744,12 @@ impl Executor<'_> {
                 Ok(accepted) => {
                     let mut report = done(id, started_ms, &accepted.message);
                     report.output = accepted.outputs;
-                    finished(report, vec![accepted.port])
+                    let ports = if accepted.port == Port::Skipped {
+                        self.skip_ports(id)
+                    } else {
+                        vec![accepted.port]
+                    };
+                    finished(report, ports)
                 }
                 // The caller checks answers before it resumes; one that
                 // still does not fit keeps the node waiting.
@@ -617,10 +765,30 @@ impl Executor<'_> {
         let node = self.graph.node(id)?;
         let resolution = self.resolution_context(context);
         let sources = self.sources(outputs, &resolution);
-        match self.ask(node, context, outputs, &sources) {
-            Ok(interaction) => {
+        match self.ask(node, context, outputs, &sources, started_ms) {
+            Ok(Asked::Wait(interaction)) => {
+                // Where Back returns to: the run as it is now.
+                state.checkpoints.push(super::interactive::Checkpoint {
+                    node: id.clone(),
+                    taken: state.taken.clone(),
+                    contexts: state.contexts.clone(),
+                    variables: state.variables.clone(),
+                    outputs: state.outputs.clone(),
+                    reports: state.reports.clone(),
+                    business_state: self.business_state(),
+                    blocked_by: state.acted.take(),
+                });
+                let excess = state
+                    .checkpoints
+                    .len()
+                    .saturating_sub(super::interactive::MAX_CHECKPOINTS);
+                state.checkpoints.drain(..excess);
                 state.waiting.insert(id.clone(), interaction);
                 None
+            }
+            Ok(Asked::Resolved(outcome)) => {
+                (self.on_event)(ExecutionEvent::NodeStarted { node: id.clone() });
+                Some(*outcome)
             }
             Err(error) => {
                 (self.on_event)(ExecutionEvent::NodeStarted { node: id.clone() });
@@ -643,7 +811,8 @@ impl Executor<'_> {
         context: &ActiveProjectContext,
         outputs: &Outputs,
         sources: &Sources<'_>,
-    ) -> Result<Interaction, MappingError> {
+        started_ms: u64,
+    ) -> Result<Asked, MappingError> {
         let text = |template: &str| -> Result<String, MappingError> {
             if !template.contains("{{") {
                 return Ok(template.to_owned());
@@ -662,6 +831,29 @@ impl Executor<'_> {
         };
         let kind = match &node.kind {
             NodeKind::Question(question) => {
+                // Not shown: skipped without asking.
+                if let Some(predicate) = &question.visible_when
+                    && !self.evaluate(predicate, context, outputs)?
+                {
+                    let mut report = done(&node.id, started_ms, "not shown");
+                    report.output.insert("skipped".into(), "true".into());
+                    return Ok(Asked::Resolved(Box::new(finished(
+                        report,
+                        self.skip_ports(&node.id),
+                    ))));
+                }
+                let default = match &question.default {
+                    Some(mapping) => {
+                        let (value, sensitive) = resolve_text(mapping, sources)?;
+                        if sensitive {
+                            return Err(MappingError::Text(
+                                "a sensitive value cannot be shown in a question".into(),
+                            ));
+                        }
+                        Some(value)
+                    }
+                    None => None,
+                };
                 let answer = match &question.answer {
                     AnswerSpec::Choice {
                         options,
@@ -707,15 +899,17 @@ impl Executor<'_> {
                     prompt: text(&question.prompt)?,
                     description: text(&question.description)?,
                     answer,
+                    optional: !question.required,
+                    default,
                 }
             }
             NodeKind::Checklist(checklist) => {
                 let mut items = Vec::new();
                 for item in &checklist.items {
-                    let shown = item
-                        .condition
-                        .as_ref()
-                        .is_none_or(|predicate| self.evaluate(predicate, context, outputs));
+                    let shown = match &item.condition {
+                        Some(predicate) => self.evaluate(predicate, context, outputs)?,
+                        None => true,
+                    };
                     if shown {
                         items.push(PendingItem {
                             key: item.key.clone(),
@@ -725,24 +919,91 @@ impl Executor<'_> {
                         });
                     }
                 }
+                if let Some(source) = &checklist.items_from {
+                    let text = self.source_text(&node.id, &source.source, sources)?;
+                    let read = super::decision::read_options(source, &text);
+                    for option in match read {
+                        Ok(options) => options,
+                        Err(super::decision::ChoiceError::Empty) => Vec::new(),
+                        Err(error) => {
+                            return Err(MappingError::Text(format!(
+                                "{} ({})",
+                                error,
+                                error.code()
+                            )));
+                        }
+                    } {
+                        if !super::mapping::is_value_key(&option.value)
+                            || items.iter().any(|i| i.key == option.value)
+                        {
+                            return Err(MappingError::Text(
+                                "an item read from data has a key that is not valid or repeats one (choice-invalid-value)"
+                                    .into(),
+                            ));
+                        }
+                        items.push(PendingItem {
+                            key: option.value,
+                            label: option.label,
+                            required: true,
+                            checked: false,
+                        });
+                    }
+                    if items.len() > super::interactive::MAX_CHECKLIST_ITEMS {
+                        return Err(MappingError::Text(format!(
+                            "a checklist has at most {} items (choice-too-many)",
+                            super::interactive::MAX_CHECKLIST_ITEMS
+                        )));
+                    }
+                }
                 InteractionKind::Checklist {
                     title: text(&checklist.title)?,
                     items,
                     completion: checklist.completion,
                     auto_continue: checklist.auto_continue,
+                    deadline_minutes: checklist.deadline_minutes,
+                    // The caller sets it when the run suspends.
+                    due_at: None,
                 }
             }
-            NodeKind::Wait { minutes } => InteractionKind::Wait {
+            NodeKind::DynamicChoice(choice) => {
+                match self.dynamic_options(&node.id, choice, sources, started_ms)? {
+                    Ok(options) => InteractionKind::DynamicChoice {
+                        prompt: text(&choice.prompt)?,
+                        description: text(&choice.description)?,
+                        options,
+                        multiple: choice.multiple,
+                        min: choice.min,
+                        max: choice.max,
+                    },
+                    Err(outcome) => return Ok(Asked::Resolved(Box::new(outcome))),
+                }
+            }
+            NodeKind::WaitEvent {
+                source,
+                match_fields,
+                timeout_minutes,
+            } => InteractionKind::Event {
+                source: source.clone(),
+                match_fields: match_fields.clone(),
+                timeout_minutes: *timeout_minutes,
+                due_at: None,
+            },
+            NodeKind::Wait {
+                minutes: Some(minutes),
+            } => InteractionKind::Wait {
                 minutes: *minutes,
                 due_at: None,
             },
+            NodeKind::Wait { minutes: None } => InteractionKind::WaitForUser {
+                prompt: node.label.clone(),
+            },
             _ => return Err(MappingError::Text("this node does not wait".into())),
         };
-        Ok(Interaction {
+        Ok(Asked::Wait(Interaction {
             node: node.id.clone(),
             label: node.label.clone(),
             kind,
-        })
+        }))
     }
 
     /// The run failed, stopped or was cancelled while it waited: the nodes
@@ -916,9 +1177,36 @@ impl Executor<'_> {
         variables: Option<Variables>,
         state: &mut RunState,
     ) {
+        let id = outcome.report.node.clone();
+        if let Some(kind) = outcome.pause.take() {
+            // The node waits for the user; it runs (or resolves) when
+            // answered, and is not recorded until then.
+            let label = self
+                .graph
+                .node(&id)
+                .map(|n| n.label.clone())
+                .unwrap_or_default();
+            state.waiting.insert(
+                id.clone(),
+                Interaction {
+                    node: id,
+                    label,
+                    kind,
+                },
+            );
+            return;
+        }
         state.failed |= outcome.fails_workflow;
         state.stopped |= outcome.stops_workflow;
-        let id = outcome.report.node.clone();
+        if matches!(
+            outcome.report.status,
+            NodeStatus::Succeeded | NodeStatus::Failed
+        ) && state.acted.is_none()
+            && self.node_effect(&id) != super::ActionEffect::ReadOnly
+            && !outcome.report.message.starts_with(TEST_SKIPPED)
+        {
+            state.acted = Some(id.clone());
+        }
         if matches!(
             outcome.report.status,
             NodeStatus::Succeeded | NodeStatus::Failed
@@ -941,17 +1229,30 @@ impl Executor<'_> {
             };
             state.contexts.insert(id.clone(), (Some(passed), changes));
         }
-        if outcome.report.status == NodeStatus::Succeeded {
+        // A command that failed by its exit code still gives its outputs
+        // to the error path.
+        let command = self
+            .graph
+            .node(&id)
+            .is_some_and(|n| matches!(n.kind, NodeKind::Command(_) | NodeKind::Terminal(_)));
+        if outcome.report.status == NodeStatus::Succeeded
+            || (command && !outcome.report.output.is_empty())
+        {
             state
                 .outputs
                 .insert(id.clone(), outcome.report.output.clone());
         }
         // The summary counts actions and sub-workflows: what a user thinks
         // of as steps.
-        let is_action = self
-            .graph
-            .node(&id)
-            .is_some_and(|n| matches!(n.kind, NodeKind::Action { .. } | NodeKind::Call { .. }));
+        let is_action = self.graph.node(&id).is_some_and(|n| {
+            matches!(
+                n.kind,
+                NodeKind::Action { .. }
+                    | NodeKind::Call { .. }
+                    | NodeKind::Command(_)
+                    | NodeKind::Terminal(_)
+            )
+        });
         if is_action {
             let mut summary = self
                 .summary
@@ -1084,12 +1385,14 @@ impl Executor<'_> {
         })
     }
 
+    #[allow(clippy::too_many_lines)] // One arm per kind of node.
     fn node(
         &self,
         id: &NodeId,
         context: &ActiveProjectContext,
         outputs: &Outputs,
         start: Instant,
+        go: Go,
     ) -> Outcome {
         (self.on_event)(ExecutionEvent::NodeStarted { node: id.clone() });
         let begun = Instant::now();
@@ -1107,14 +1410,52 @@ impl Executor<'_> {
             NodeKind::Parallel | NodeKind::Join => {
                 finished(done(id, started_ms, ""), vec![Port::Out])
             }
-            NodeKind::Stop => {
-                let mut outcome = finished(done(id, started_ms, "workflow stopped"), vec![]);
-                outcome.stops_workflow = true;
-                outcome
+            NodeKind::Stop { outcome, message } => {
+                let mut stopped = finished(done(id, started_ms, "workflow stopped"), vec![]);
+                stopped.stops_workflow = true;
+                if *outcome == super::StopOutcome::Failed {
+                    let mut report = idle(id, NodeStatus::Failed, started_ms);
+                    report.error = Some(StepError::new(
+                        "stopped",
+                        if message.is_empty() {
+                            "the workflow ended as failed"
+                        } else {
+                            message
+                        },
+                        false,
+                    ));
+                    stopped = finished(report, vec![]);
+                    stopped.fails_workflow = true;
+                }
+                stopped
             }
             // Handled before a node is started (`Executor::interactive`).
-            NodeKind::Question(_) | NodeKind::Checklist(_) | NodeKind::Wait { .. } => {
+            NodeKind::Question(_)
+            | NodeKind::Checklist(_)
+            | NodeKind::Wait { .. }
+            | NodeKind::DynamicChoice(_)
+            | NodeKind::WaitEvent { .. } => {
                 finished(idle(id, NodeStatus::Skipped, started_ms), vec![])
+            }
+            NodeKind::Command(command) => self.run_command(
+                id,
+                command,
+                &self.sources(outputs, &resolution),
+                started_ms,
+                (go, false),
+            ),
+            NodeKind::Terminal(command) => self.run_command(
+                id,
+                command,
+                &self.sources(outputs, &resolution),
+                started_ms,
+                (go, true),
+            ),
+            NodeKind::BuildUrl(build) => {
+                self.build_url_node(id, build, &self.sources(outputs, &resolution), started_ms)
+            }
+            NodeKind::Transition { to } => {
+                self.transition_node(id, to, context, outputs, started_ms)
             }
             NodeKind::Delay { ms: wait } => {
                 if self.cancel.wait(Duration::from_millis(u64::from(*wait))) {
@@ -1127,7 +1468,16 @@ impl Executor<'_> {
                 }
             }
             NodeKind::Condition { predicate } => {
-                let met = self.evaluate(predicate, context, outputs);
+                let met = match self.evaluate(predicate, context, outputs) {
+                    Ok(met) => met,
+                    Err(error) => {
+                        let mut report = idle(id, NodeStatus::Failed, started_ms);
+                        report.error = Some(StepError::new(error.code(), error.message(), false));
+                        let mut outcome = finished(report, vec![]);
+                        outcome.fails_workflow = true;
+                        return outcome;
+                    }
+                };
                 let port = if met { Port::True } else { Port::False };
                 finished(
                     done(
@@ -1141,6 +1491,20 @@ impl Executor<'_> {
                     ),
                     vec![port],
                 )
+            }
+            // In a test run a mock replaces the nested workflow; without
+            // one it runs as a test too (its nodes that act are skipped).
+            NodeKind::Loop { .. } | NodeKind::Call { .. }
+                if let Some(outcome) = self.test_mock(
+                    id,
+                    started_ms,
+                    match &node.kind {
+                        NodeKind::Call { policy, .. } => policy.on_error,
+                        _ => OnError::Stop,
+                    },
+                ) =>
+            {
+                outcome
             }
             NodeKind::Loop { workflow, times } => {
                 self.run_loop(id, *workflow, *times, context, started_ms)
@@ -1170,6 +1534,7 @@ impl Executor<'_> {
                 context,
                 &self.sources(outputs, &resolution),
                 started_ms,
+                go,
             ),
         };
         outcome.report.duration_ms = u64::try_from(begun.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -1184,6 +1549,7 @@ impl Executor<'_> {
         context: &ActiveProjectContext,
         sources: &Sources<'_>,
         started_ms: u64,
+        go: Go,
     ) -> Outcome {
         match kind {
             NodeKind::Action {
@@ -1191,6 +1557,7 @@ impl Executor<'_> {
                 overrides,
                 mappings,
                 policy,
+                confirm,
             } => {
                 let Some(instance) = self.profile.action(*action) else {
                     let mut report = idle(id, NodeStatus::Failed, started_ms);
@@ -1201,6 +1568,45 @@ impl Executor<'_> {
                     ));
                     return self.route_failure(report, policy.on_error, id);
                 };
+                if let Some(confirm) = confirm
+                    && !go.confirmed
+                {
+                    return match self.shown_text(&confirm.prompt, sources) {
+                        Ok(prompt) => paused(
+                            id,
+                            started_ms,
+                            InteractionKind::ConfirmAction {
+                                prompt,
+                                target: instance.name.clone(),
+                            },
+                        ),
+                        Err(error) => self.coded_failure(
+                            id,
+                            started_ms,
+                            (error.code(), error.message()),
+                            OnError::Stop,
+                        ),
+                    };
+                }
+                let Some(definition) = self.registry.definition(&instance.action_type) else {
+                    // Its plugin is unavailable now (a run that continued
+                    // after a pause, design D18): the user decides.
+                    return paused(
+                        id,
+                        started_ms,
+                        InteractionKind::Failure {
+                            code: super::ACTION_UNSUPPORTED.into(),
+                            message: format!(
+                                "{}: its action type is not available now",
+                                instance.name
+                            ),
+                        },
+                    );
+                };
+                let effect = definition.node.effect;
+                if let Some(outcome) = self.test_result(id, effect, started_ms, policy.on_error) {
+                    return outcome;
+                }
                 let invocation = Invocation {
                     instance,
                     overrides,
@@ -1213,13 +1619,17 @@ impl Executor<'_> {
         }
     }
 
+    /// Whether `predicate` holds in the node's context. A comparison side
+    /// with no value makes it false; a numeric comparison of text that is
+    /// not a number is an error (`condition-not-a-number`). Values are
+    /// never part of a message.
     fn evaluate(
         &self,
         predicate: &Predicate,
         context: &ActiveProjectContext,
         outputs: &Outputs,
-    ) -> bool {
-        match predicate {
+    ) -> Result<bool, MappingError> {
+        Ok(match predicate {
             Predicate::Equals { reference, value } => lookup(outputs, reference) == Some(value),
             Predicate::NotEmpty { reference } => {
                 lookup(outputs, reference).is_some_and(|v| !v.is_empty())
@@ -1231,6 +1641,58 @@ impl Executor<'_> {
                 .ok()
                 .flatten()
                 .is_some_and(|project| project.key.as_str() == key),
+            Predicate::Compare { left, op, right } => {
+                let (Some(left), Some(right)) = (
+                    self.operand(left, context, outputs),
+                    self.operand(right, context, outputs),
+                ) else {
+                    return Ok(false);
+                };
+                compare(&left, *op, &right)?
+            }
+            Predicate::IsEmpty { operand } => self
+                .operand(operand, context, outputs)
+                .is_none_or(|v| v.is_empty()),
+            Predicate::All { of } => {
+                for part in of {
+                    if !self.evaluate(part, context, outputs)? {
+                        return Ok(false);
+                    }
+                }
+                true
+            }
+            Predicate::Any { of } => {
+                for part in of {
+                    if self.evaluate(part, context, outputs)? {
+                        return Ok(true);
+                    }
+                }
+                false
+            }
+            Predicate::Not { of } => !self.evaluate(of, context, outputs)?,
+        })
+    }
+
+    /// The text of a comparison side: a node output, any variable through
+    /// the run's resolver (as text), or a literal. `None` without a value.
+    fn operand(
+        &self,
+        operand: &super::Operand,
+        context: &ActiveProjectContext,
+        outputs: &Outputs,
+    ) -> Option<String> {
+        match operand {
+            super::Operand::Value { value } => Some(value.clone()),
+            super::Operand::Reference {
+                reference: crate::variables::VariableRef::Step(step),
+            } => lookup(outputs, step).cloned(),
+            super::Operand::Reference { reference } => {
+                let resolution = self.resolution_context(context);
+                match self.services.variables?.resolve(reference, &resolution) {
+                    crate::variables::Resolution::Value { value, .. } => value.render_text(),
+                    _ => None,
+                }
+            }
         }
     }
 
@@ -1654,12 +2116,24 @@ impl Executor<'_> {
     /// A failed action continues through `error` if connected, through `out`
     /// with `Continue`, and otherwise fails the workflow.
     fn route_failure(&self, report: NodeReport, on_error: OnError, id: &NodeId) -> Outcome {
+        if on_error == OnError::Ask && report.status == NodeStatus::Failed {
+            // The user decides: retry (explicitly), continue or cancel.
+            let (code, message) = report.error.as_ref().map_or_else(
+                || ("action.failed".to_owned(), "the node failed".to_owned()),
+                |e| (e.code.clone(), e.message.clone()),
+            );
+            return paused(
+                id,
+                report.started_ms,
+                InteractionKind::Failure { code, message },
+            );
+        }
         if self.graph.outgoing(id).any(|e| e.port == Port::Error) {
             return finished(report, vec![Port::Error]);
         }
         match on_error {
             OnError::Continue => finished(report, vec![Port::Out]),
-            OnError::Stop => {
+            OnError::Stop | OnError::Ask => {
                 let mut outcome = finished(report, vec![]);
                 outcome.fails_workflow = true;
                 outcome
@@ -1670,10 +2144,14 @@ impl Executor<'_> {
     /// The resolution context of a node: the run's profile, the project of
     /// the node's own context (execution-local), the workflow and the run.
     fn resolution_context(&self, context: &ActiveProjectContext) -> ResolutionContext {
-        let base = ResolutionContext::preview(self.profile.id)
-            .with_project(context.project_id(), ProjectSource::Execution)
-            .with_device(self.services.device.cloned())
-            .with_workflow(self.workflow);
+        let base = ResolutionContext {
+            business_state: self.business_state(),
+            revision: self.services.revision,
+            ..ResolutionContext::preview(self.profile.id)
+                .with_project(context.project_id(), ProjectSource::Execution)
+                .with_device(self.services.device.cloned())
+                .with_workflow(self.workflow)
+        };
         match self.services.execution {
             Some(execution) => base.for_execution(execution),
             None => ResolutionContext {
@@ -1720,7 +2198,7 @@ impl Executor<'_> {
                     parameter: Some(key.clone()),
                     ..error
                 }),
-                other @ MappingError::Text(_) => other,
+                other @ (MappingError::Text(_) | MappingError::Coded(..)) => other,
             })?;
             if resolved.1 {
                 collect_sensitive(mapping, &resolved.0, sources, redactor);
@@ -1901,6 +2379,853 @@ fn expects(kind: &ParameterKind) -> &'static str {
     }
 }
 
+/// The message of a node a test run did not run (it would have acted).
+pub(crate) const TEST_SKIPPED: &str = "skipped (test)";
+
+/// A comparison of two texts (`condition-not-a-number` when a numeric
+/// comparison gets text that is not a number).
+fn compare(left: &str, op: super::CompareOp, right: &str) -> Result<bool, MappingError> {
+    use super::CompareOp as Op;
+    if op.is_numeric() {
+        let number = |text: &str| {
+            text.trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|n| n.is_finite())
+                .ok_or_else(|| {
+                    MappingError::Coded(
+                        "condition-not-a-number",
+                        "a side of the comparison is not a number".into(),
+                    )
+                })
+        };
+        let (left, right) = (number(left)?, number(right)?);
+        return Ok(match op {
+            Op::Lt => left < right,
+            Op::Le => left <= right,
+            Op::Gt => left > right,
+            _ => left >= right,
+        });
+    }
+    Ok(match op {
+        Op::Eq => left == right,
+        Op::Ne => left != right,
+        Op::Contains => left.contains(right),
+        Op::StartsWith => left.starts_with(right),
+        Op::In => right.split(',').any(|item| item.trim() == left),
+        Op::Lt | Op::Le | Op::Gt | Op::Ge => false,
+    })
+}
+
+impl Executor<'_> {
+    /// The ports a skipped question takes ([`super::interactive::skip_port`]).
+    fn skip_ports(&self, id: &NodeId) -> Vec<Port> {
+        let Some(NodeKind::Question(question)) = self.graph.node(id).map(|n| &n.kind) else {
+            return vec![Port::Out];
+        };
+        let connected: std::collections::BTreeSet<Port> =
+            self.graph.outgoing(id).map(|e| e.port).collect();
+        super::interactive::skip_port(question, &connected)
+            .into_iter()
+            .collect()
+    }
+
+    /// What a node does to the computer or elsewhere, for Back: a Run
+    /// Command node changes things; an action as its type declares; a
+    /// sub-workflow, a loop and a transition with entry or exit actions
+    /// may.
+    fn node_effect(&self, id: &NodeId) -> super::ActionEffect {
+        use super::ActionEffect;
+        match self.graph.node(id).map(|n| &n.kind) {
+            Some(
+                NodeKind::Command(_)
+                | NodeKind::Terminal(_)
+                | NodeKind::Call { .. }
+                | NodeKind::Loop { .. },
+            ) => ActionEffect::Modifies,
+            Some(NodeKind::Action { action, .. }) => self
+                .profile
+                .action(*action)
+                .and_then(|instance| self.registry.definition(&instance.action_type))
+                .map_or(ActionEffect::Modifies, |d| d.node.effect),
+            Some(NodeKind::Transition { .. }) => {
+                let actions = self
+                    .profile
+                    .workflow(self.workflow)
+                    .and_then(|w| w.states.as_ref())
+                    .is_some_and(|s| !s.on_enter.is_empty() || !s.on_exit.is_empty());
+                if actions {
+                    ActionEffect::Modifies
+                } else {
+                    ActionEffect::ReadOnly
+                }
+            }
+            _ => ActionEffect::ReadOnly,
+        }
+    }
+
+    /// Whether starting `id` is journalled: it acts, the run is not a
+    /// test, and the run can pause (only such runs are continued after a
+    /// restart).
+    fn journalled(&self, id: &NodeId) -> bool {
+        self.services.effects.is_some()
+            && self.services.test.is_none()
+            && self.graph.is_interactive()
+            && self.node_effect(id) != super::ActionEffect::ReadOnly
+    }
+
+    /// Hands the journal a snapshot of the run now, with `in_flight` the
+    /// acting nodes running.
+    fn checkpoint(
+        &self,
+        state: &RunState,
+        in_flight: &BTreeMap<NodeId, super::interactive::InFlight>,
+    ) -> bool {
+        let Some(journal) = self.services.effects else {
+            return true;
+        };
+        let mut snapshot = self.snapshot_of(state);
+        snapshot.in_flight = in_flight.values().cloned().collect();
+        journal.checkpoint(self.services.execution, &snapshot)
+    }
+
+    /// A snapshot of the run as it is now (paused or not).
+    fn snapshot_of(&self, state: &RunState) -> RunSnapshot {
+        RunSnapshot {
+            version: SNAPSHOT_VERSION,
+            elapsed_ms: ms(state.start),
+            initial: state.initial.clone(),
+            taken: state.taken.clone(),
+            contexts: state.contexts.clone(),
+            variables: state.variables.clone(),
+            initial_variables: state.initial_variables.clone(),
+            outputs: state.outputs.clone(),
+            reports: state.reports.clone(),
+            waiting: state.waiting.clone(),
+            captured: None,
+            revision: self.services.revision,
+            business_state: self.business_state(),
+            checkpoints: state.checkpoints.clone(),
+            in_flight: Vec::new(),
+            test: self
+                .services
+                .test
+                .map(|mode| super::test_mode::TestRun { mode: mode.clone() }),
+        }
+    }
+
+    /// In a test run: a node's mock, or a node that would act skipped
+    /// (decision 8). `None`: the node runs.
+    fn test_result(
+        &self,
+        id: &NodeId,
+        effect: super::ActionEffect,
+        started_ms: u64,
+        on_error: OnError,
+    ) -> Option<Outcome> {
+        let test = self.services.test?;
+        if let Some(outcome) = self.test_mock(id, started_ms, on_error) {
+            return Some(outcome);
+        }
+        if effect != super::ActionEffect::ReadOnly && !test.allow_side_effects {
+            let mut report = idle(id, NodeStatus::Skipped, started_ms);
+            TEST_SKIPPED.clone_into(&mut report.message);
+            return Some(finished(report, vec![Port::Out]));
+        }
+        None
+    }
+
+    /// The mock of `id` in a test run, as its outcome: its outputs (with
+    /// `exitCode` when it names one), or its failure.
+    fn test_mock(&self, id: &NodeId, started_ms: u64, on_error: OnError) -> Option<Outcome> {
+        let mock = self.services.test?.mocks.get(id)?;
+        if let Some(code) = &mock.fail {
+            return Some(self.coded_failure(
+                id,
+                started_ms,
+                (code, "the mock of this test run failed".into()),
+                on_error,
+            ));
+        }
+        let mut report = done(id, started_ms, "mocked (test)");
+        report.output.clone_from(&mock.outputs);
+        if let Some(exit_code) = mock.exit_code {
+            report
+                .output
+                .insert("exitCode".into(), exit_code.to_string());
+        }
+        Some(finished(report, vec![Port::Out]))
+    }
+
+    /// A failure with a stable code, also given as the `errorCode` output:
+    /// through `error` when connected, else as `on_error` says.
+    fn coded_failure(
+        &self,
+        id: &NodeId,
+        started_ms: u64,
+        (code, message): (&str, String),
+        on_error: OnError,
+    ) -> Outcome {
+        let mut report = idle(id, NodeStatus::Failed, started_ms);
+        report.output.insert("errorCode".into(), code.to_owned());
+        report.error = Some(StepError::new(code, message, false));
+        self.route_failure(report, on_error, id)
+    }
+
+    /// A text shown to the user, its placeholders filled; never a
+    /// sensitive value.
+    #[allow(clippy::unused_self)] // A method of the run, like the other texts.
+    fn shown_text(&self, template: &str, sources: &Sources<'_>) -> Result<String, MappingError> {
+        if !template.contains("{{") {
+            return Ok(template.to_owned());
+        }
+        let mapping = Mapping::Template {
+            template: template.to_owned(),
+        };
+        let (text, sensitive) = resolve_text(&mapping, sources)?;
+        if sensitive {
+            return Err(MappingError::Text(
+                "a sensitive value cannot be shown to the user".into(),
+            ));
+        }
+        Ok(text)
+    }
+
+    /// Whether an earlier node's output is kept out of history.
+    fn output_sensitive(&self, reference: &super::Reference) -> bool {
+        let key = reference.output.as_str();
+        if reference.node.as_str() == super::VARIABLES_NODE {
+            return self
+                .profile
+                .workflow(self.workflow)
+                .and_then(|w| w.variables.iter().find(|v| v.key == key))
+                .is_some_and(|v| v.sensitive);
+        }
+        match self.graph.node(&reference.node).map(|n| &n.kind) {
+            Some(NodeKind::Action { action, .. }) => self
+                .profile
+                .action(*action)
+                .and_then(|instance| self.registry.definition(&instance.action_type))
+                .and_then(|d| d.node.outputs.iter().find(|o| o.key == key))
+                .is_some_and(|o| o.sensitive),
+            Some(NodeKind::Trigger) => self
+                .profile
+                .workflow(self.workflow)
+                .and_then(|w| w.inputs.iter().find(|i| i.key == key))
+                .is_some_and(|i| i.sensitive),
+            Some(NodeKind::Call { workflow, .. }) => self
+                .profile
+                .workflow(*workflow)
+                .and_then(|w| w.outputs.iter().find(|o| o.key == key))
+                .is_some_and(|o| o.sensitive),
+            Some(kind) => super::interactive_outputs(kind)
+                .iter()
+                .find(|o| o.key == key)
+                .is_some_and(|o| o.sensitive),
+            None => false,
+        }
+    }
+
+    /// The text a source of options holds and whether it is sensitive;
+    /// `None` when it has no value (the producing node did not succeed).
+    fn source_text(
+        &self,
+        id: &NodeId,
+        source: &super::decision::ChoiceSource,
+        sources: &Sources<'_>,
+    ) -> Result<String, MappingError> {
+        self.source_value(source, sources)?
+            .map(|(text, _)| text)
+            .ok_or_else(|| {
+                MappingError::Coded(
+                    "choice-source-missing",
+                    format!("the source of `{id}` has no value"),
+                )
+            })
+    }
+
+    fn source_value(
+        &self,
+        source: &super::decision::ChoiceSource,
+        sources: &Sources<'_>,
+    ) -> Result<Option<(String, bool)>, MappingError> {
+        Ok(match source {
+            super::decision::ChoiceSource::Output { reference } => {
+                lookup(sources.outputs, reference)
+                    .map(|text| (text.clone(), self.output_sensitive(reference)))
+            }
+            super::decision::ChoiceSource::Variable { reference } => {
+                let mapping = Mapping::Variable {
+                    reference: reference.clone(),
+                    default: None,
+                };
+                match resolve_text(&mapping, sources) {
+                    Ok(value) => Some(value),
+                    Err(MappingError::Reference(error))
+                        if matches!(
+                            error.problem,
+                            crate::variables::ReferenceProblem::Missing(_)
+                        ) =>
+                    {
+                        None
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+        })
+    }
+
+    /// A Dynamic Choice's options, or what the node does instead: `empty`,
+    /// `error`, or a failure (decision 4: a sensitive source only with
+    /// the node's explicit flag).
+    fn dynamic_options(
+        &self,
+        id: &NodeId,
+        choice: &super::decision::DynamicChoice,
+        sources: &Sources<'_>,
+        started_ms: u64,
+    ) -> Result<Result<Vec<super::decision::DynamicOption>, Outcome>, MappingError> {
+        let fail = |code: &'static str, message: String| {
+            self.coded_failure(id, started_ms, (code, message), OnError::Stop)
+        };
+        let Some((text, sensitive)) = self.source_value(&choice.options.source, sources)? else {
+            return Ok(Err(fail(
+                "choice-source-missing",
+                "the source of the options has no value: the node that provides it did not succeed"
+                    .into(),
+            )));
+        };
+        // The flag admits only private data a program or service returned
+        // (a command's output, a response body); a secret (a sensitive
+        // answer, variable, input, called workflow's or plugin's output)
+        // is never shown, whatever the node allows.
+        let private_data = matches!(
+            &choice.options.source,
+            super::decision::ChoiceSource::Output { reference }
+                if super::private_data_output(self.graph, self.profile, self.registry, reference)
+        );
+        if sensitive && !(private_data && choice.shows_sensitive_source) {
+            let mut outcome = fail(
+                "choice-sensitive-source",
+                "the options come from a value kept out of history; the node does not allow showing it"
+                    .into(),
+            );
+            // Never routed: it is the workflow's configuration.
+            outcome.ports.clear();
+            outcome.fails_workflow = true;
+            return Ok(Err(outcome));
+        }
+        match super::decision::read_options(&choice.options, &text) {
+            Ok(options) => Ok(Ok(options)),
+            Err(super::decision::ChoiceError::Empty)
+                if self.graph.outgoing(id).any(|e| e.port == Port::Empty) =>
+            {
+                Ok(Err(finished(
+                    done(id, started_ms, "no options"),
+                    vec![Port::Empty],
+                )))
+            }
+            Err(error) => Ok(Err(fail(error.code(), error.to_string()))),
+        }
+    }
+
+    /// A paused node the user answered: run it (and how), or what it does
+    /// at once. `None` when the answer does not fit (it keeps waiting).
+    fn continue_paused(&self, id: &NodeId, state: &mut RunState) -> Option<Continued> {
+        let answer = self.answer(id)?;
+        let interaction = state.waiting.get(id)?;
+        let accepted = interaction.accept(answer).ok()?;
+        let kind = interaction.kind.clone();
+        state.waiting.remove(id);
+        let started_ms = ms(state.start);
+        let error_connected = self.graph.outgoing(id).any(|e| e.port == Port::Error);
+        let ended = |code: &str, message: &str| {
+            let mut report = idle(id, NodeStatus::Failed, started_ms);
+            report.output.insert("errorCode".into(), code.to_owned());
+            report.error = Some(StepError::new(code, message, false));
+            report
+        };
+        Some(match (kind, answer) {
+            (InteractionKind::ConfirmAction { .. }, _) if accepted.port == Port::Out => {
+                Continued::Run(Go {
+                    confirmed: true,
+                    consented: false,
+                })
+            }
+            // Declined: the error path when there is one; else the branch
+            // ends here, without failing the run.
+            (InteractionKind::ConfirmAction { .. }, _) => Continued::Done(Box::new(finished(
+                ended("declined", "the user declined"),
+                if error_connected {
+                    vec![Port::Error]
+                } else {
+                    vec![]
+                },
+            ))),
+            (InteractionKind::Consent { .. }, Answer::Consent { allow: true }) => {
+                Continued::Run(Go {
+                    confirmed: true,
+                    consented: true,
+                })
+            }
+            (InteractionKind::Consent { .. }, _) => {
+                let mut outcome = finished(
+                    ended("command-not-allowed", "the user did not allow the program"),
+                    vec![],
+                );
+                if error_connected {
+                    outcome.ports = vec![Port::Error];
+                } else {
+                    outcome.fails_workflow = true;
+                }
+                Continued::Done(Box::new(outcome))
+            }
+            (
+                InteractionKind::Failure { .. } | InteractionKind::Interrupted { .. },
+                Answer::Retry,
+            ) => Continued::Run(Go {
+                confirmed: true,
+                consented: false,
+            }),
+            (InteractionKind::Failure { code, message }, _) => {
+                let mut report = idle(id, NodeStatus::Failed, started_ms);
+                report.output.insert("errorCode".into(), code.clone());
+                report.error = Some(StepError::new(&code, message, false));
+                Continued::Done(Box::new(finished(
+                    report,
+                    vec![if error_connected {
+                        Port::Error
+                    } else {
+                        Port::Out
+                    }],
+                )))
+            }
+            // The terminal session ended: its exit code decides like a
+            // command's; the user continuing goes on through `out`.
+            (InteractionKind::TerminalSession { .. }, Answer::SessionEnded { exit_code }) => {
+                self.session_ended(id, *exit_code, accepted.outputs, started_ms)?
+            }
+            (InteractionKind::TerminalSession { .. }, _) => {
+                let mut report = done(id, started_ms, "continued while the session ran");
+                report.output = accepted.outputs;
+                Continued::Done(Box::new(finished(report, vec![Port::Out])))
+            }
+            (InteractionKind::Interrupted { .. }, _) => {
+                let mut report = done(id, started_ms, "marked as done after an interruption");
+                report.output = accepted.outputs;
+                Continued::Done(Box::new(finished(report, vec![Port::Out])))
+            }
+            _ => return None,
+        })
+    }
+
+    /// An Interactive Terminal's session ended: its exit code decides
+    /// like a command's.
+    fn session_ended(
+        &self,
+        id: &NodeId,
+        exit_code: i32,
+        outputs: BTreeMap<String, String>,
+        started_ms: u64,
+    ) -> Option<Continued> {
+        let Some(NodeKind::Terminal(command)) = self.graph.node(id).map(|n| &n.kind) else {
+            return None;
+        };
+        if command.accepts(exit_code) {
+            let mut report = done(id, started_ms, &format!("exited with {exit_code}"));
+            report.output = outputs;
+            return Some(Continued::Done(Box::new(finished(report, vec![Port::Out]))));
+        }
+        let mut outcome = self.coded_failure(
+            id,
+            started_ms,
+            (
+                "command-exit",
+                format!("the program exited with {exit_code}"),
+            ),
+            command.policy.on_error,
+        );
+        outcome.report.output.extend(outputs);
+        Some(Continued::Done(Box::new(outcome)))
+    }
+
+    /// A Run Command node (design D7): the argv from its mapping, checked
+    /// for what can be told here, then run by the runner, which applies
+    /// this computer's policy (commands allowed, allow-list, consent,
+    /// denied classes, audit). With `terminal` (an Interactive Terminal
+    /// node) the runner starts it as a terminal session instead and the
+    /// run waits until the session ends or the user continues.
+    #[allow(clippy::too_many_lines)] // The checks in the order they apply.
+    fn run_command(
+        &self,
+        id: &NodeId,
+        command: &super::command::CommandNode,
+        sources: &Sources<'_>,
+        started_ms: u64,
+        (go, terminal): (Go, bool),
+    ) -> Outcome {
+        use super::command::{
+            CommandOutcome, CommandRequest, MAX_COMMAND_ITEM_CHARS, MAX_COMMAND_ITEMS,
+        };
+        let on_error = command.policy.on_error;
+        let fail = |code: &str, message: String| {
+            self.coded_failure(id, started_ms, (code, message), on_error)
+        };
+        // No node output with a line break becomes extra arguments (M1),
+        // and no variable's either (OD-6).
+        if let Some(reference) = output_line_break(&command.command, sources)
+            .or_else(|| super::mapping::variable_line_break(&command.command, sources))
+        {
+            return fail(
+                "command-line-break",
+                format!("{{{{ {reference} }}}} has a line break, which would add arguments"),
+            );
+        }
+        let secret = || {
+            fail(
+                "command-secret",
+                "a secret or sensitive value cannot be part of a command".into(),
+            )
+        };
+        let resolved = match resolve_value(&command.command, sources) {
+            // A sensitive value would be readable by other programs on
+            // this computer (the process list) and by whatever the
+            // program logs.
+            Ok((_, true)) => return secret(),
+            Ok((resolved, false)) => resolved,
+            Err(error) => return fail(error.code(), error.message()),
+        };
+        let reads =
+            !matches!(&command.command, Mapping::Template { template } if !template.contains("{{"));
+        let items: Vec<String> = match resolved {
+            Resolved::Value(crate::variables::VariableValue::Argv(items)) => items,
+            Resolved::Value(crate::variables::VariableValue::SecretRef(_)) => return secret(),
+            Resolved::Value(value) => match value.render_text() {
+                Some(text) => lines(&text),
+                None => {
+                    return fail(
+                        "reference-type",
+                        format!("a {} value cannot be a command", value.value_type().name()),
+                    );
+                }
+            },
+            Resolved::Text(text) => lines(&text),
+        };
+        let Some((program, args)) = items.split_first() else {
+            return fail("command-empty", "the command names no program".into());
+        };
+        if items.len() > MAX_COMMAND_ITEMS
+            || items
+                .iter()
+                .any(|i| i.chars().count() > MAX_COMMAND_ITEM_CHARS || i.contains('\0'))
+        {
+            return fail(
+                "invalid-arguments",
+                format!(
+                    "a command has at most {MAX_COMMAND_ITEMS} items of at most {MAX_COMMAND_ITEM_CHARS} characters"
+                ),
+            );
+        }
+        let working_directory = match &command.working_directory {
+            Some(mapping) => match resolve_text(mapping, sources) {
+                Ok((_, true)) => return secret(),
+                Ok((text, false)) => Some(text),
+                Err(error) => return fail(error.code(), error.message()),
+            },
+            None => None,
+        };
+        if let Some(confirm) = &command.confirm
+            && !go.confirmed
+        {
+            return match self.shown_text(&confirm.prompt, sources) {
+                Ok(prompt) => paused(
+                    id,
+                    started_ms,
+                    InteractionKind::ConfirmAction {
+                        prompt,
+                        // The program, never its arguments.
+                        target: program.clone(),
+                    },
+                ),
+                Err(error) => fail(error.code(), error.message()),
+            };
+        }
+        // A mocked exit code outside the accepted ones fails like the
+        // command would.
+        if let Some(mock) = self.services.test.and_then(|t| t.mocks.get(id))
+            && mock.fail.is_none()
+            && let Some(exit_code) = mock.exit_code
+            && !command.accepts(exit_code)
+        {
+            let mut outcome = fail(
+                "command-exit",
+                format!("the command exited with {exit_code} (mocked)"),
+            );
+            for (key, value) in &mock.outputs {
+                outcome
+                    .report
+                    .output
+                    .entry(key.clone())
+                    .or_insert_with(|| value.clone());
+            }
+            outcome
+                .report
+                .output
+                .insert("exitCode".into(), exit_code.to_string());
+            return outcome;
+        }
+        let effect = super::ActionEffect::Modifies;
+        if let Some(outcome) = self.test_result(id, effect, started_ms, on_error) {
+            return outcome;
+        }
+        let Some(runner) = self.services.commands else {
+            return if terminal {
+                fail(
+                    crate::terminal::codes::UNAVAILABLE,
+                    "terminal sessions run only in the DeckPilot agent".into(),
+                )
+            } else {
+                fail(
+                    "command-unavailable",
+                    "commands run only in the DeckPilot agent".into(),
+                )
+            };
+        };
+        let request = CommandRequest {
+            workflow: self.workflow,
+            execution: self.services.execution,
+            node: id.clone(),
+            program: program.clone(),
+            args: args.to_vec(),
+            working_directory,
+            timeout_seconds: command.timeout_seconds(),
+            max_output_bytes: command.max_output_bytes(),
+            interpolated: reads,
+            consented: go.consented,
+        };
+        let outcome = if terminal {
+            runner.start_session(&request, self.cancel)
+        } else {
+            runner.run(&request, self.cancel)
+        };
+        match outcome {
+            CommandOutcome::SessionStarted { session } if terminal => paused(
+                id,
+                started_ms,
+                InteractionKind::TerminalSession {
+                    session,
+                    program: program.clone(),
+                },
+            ),
+            CommandOutcome::SessionStarted { .. } => fail(
+                "command-failed",
+                "the runner started a session for a command".into(),
+            ),
+            CommandOutcome::Finished {
+                exit_code,
+                stdout,
+                stderr,
+                truncated,
+                timed_out,
+                duration_ms,
+            } => {
+                let output = BTreeMap::from([
+                    ("exitCode".to_owned(), exit_code.to_string()),
+                    ("stdout".to_owned(), stdout),
+                    ("stderr".to_owned(), stderr),
+                    ("truncated".to_owned(), truncated.to_string()),
+                    ("timedOut".to_owned(), timed_out.to_string()),
+                    ("durationMs".to_owned(), duration_ms.to_string()),
+                ]);
+                if !timed_out && command.accepts(exit_code) {
+                    let mut report = done(id, started_ms, &format!("exited with {exit_code}"));
+                    report.output = output;
+                    return finished(report, vec![Port::Out]);
+                }
+                let (code, message) = if timed_out {
+                    ("timeout", "the command ran out of time".to_owned())
+                } else {
+                    (
+                        "command-exit",
+                        format!("the command exited with {exit_code}"),
+                    )
+                };
+                let mut report = idle(id, NodeStatus::Failed, started_ms);
+                report.output = output;
+                report.output.insert("errorCode".into(), code.to_owned());
+                report.error = Some(StepError::new(code, message, false));
+                self.route_failure(report, on_error, id)
+            }
+            // Also after a consent: the program found now is not the file
+            // the user allowed (it changed meanwhile), so they are asked
+            // about this one.
+            CommandOutcome::NeedsConsent {
+                executable,
+                working_directory,
+            } => paused(
+                id,
+                started_ms,
+                InteractionKind::Consent {
+                    executable,
+                    working_directory,
+                },
+            ),
+            CommandOutcome::Refused { code, message }
+            | CommandOutcome::Failed { code, message } => fail(&code, message),
+        }
+    }
+
+    /// A Build URL node (design D10).
+    fn build_url_node(
+        &self,
+        id: &NodeId,
+        build: &super::url::BuildUrl,
+        sources: &Sources<'_>,
+        started_ms: u64,
+    ) -> Outcome {
+        let fail = |code: &str, message: String| {
+            self.coded_failure(id, started_ms, (code, message), OnError::Stop)
+        };
+        let mut sensitive = false;
+        let mut text = |mapping: &Mapping| -> Result<String, MappingError> {
+            let (value, secret) = resolve_text(mapping, sources)?;
+            sensitive |= secret;
+            Ok(value)
+        };
+        let parts = (|| -> Result<_, MappingError> {
+            let base = text(&build.base)?;
+            let segments = build
+                .path
+                .iter()
+                .map(&mut text)
+                .collect::<Result<Vec<_>, _>>()?;
+            let query = build
+                .query
+                .iter()
+                .map(|q| Ok((q.name.clone(), text(&q.value)?)))
+                .collect::<Result<Vec<_>, MappingError>>()?;
+            let fragment = build.fragment.as_ref().map(&mut text).transpose()?;
+            Ok((base, segments, query, fragment))
+        })();
+        let (base, segments, query, fragment) = match parts {
+            Ok(parts) => parts,
+            Err(error) => return fail(error.code(), error.message()),
+        };
+        if sensitive {
+            return fail(
+                "url-sensitive",
+                "a URL cannot contain a value kept out of history".into(),
+            );
+        }
+        match super::url::build(
+            &base,
+            build.allow_http,
+            &segments,
+            &query,
+            fragment.as_deref(),
+        ) {
+            Ok(url) => {
+                let mut report = done(id, started_ms, "built the URL");
+                report.output.insert("url".into(), url);
+                finished(report, vec![Port::Out])
+            }
+            Err(error) => fail(error.code(), error.to_string()),
+        }
+    }
+
+    /// A State Transition node (design D12).
+    fn transition_node(
+        &self,
+        id: &NodeId,
+        to: &str,
+        context: &ActiveProjectContext,
+        outputs: &Outputs,
+        started_ms: u64,
+    ) -> Outcome {
+        let fail = |code: &str, message: String| {
+            self.coded_failure(id, started_ms, (code, message), OnError::Stop)
+        };
+        let Some(states) = self
+            .profile
+            .workflow(self.workflow)
+            .and_then(|w| w.states.as_ref())
+        else {
+            return fail(
+                "transition-not-allowed",
+                "the workflow declares no states".into(),
+            );
+        };
+        let current = self
+            .business_state()
+            .unwrap_or_else(|| states.initial.clone());
+        let mut allowed = false;
+        for transition in states.transitions_between(&current, to) {
+            let holds = match &transition.when {
+                Some(predicate) => match self.evaluate(predicate, context, outputs) {
+                    Ok(holds) => holds,
+                    Err(error) => return fail(error.code(), error.message()),
+                },
+                None => true,
+            };
+            if holds {
+                allowed = true;
+                break;
+            }
+        }
+        if !allowed {
+            return fail(
+                "transition-not-allowed",
+                format!("the workflow allows no transition from `{current}` to `{to}` now"),
+            );
+        }
+        let mut working = context.clone();
+        for action in [states.on_exit.get(&current), states.on_enter.get(to)]
+            .into_iter()
+            .flatten()
+        {
+            let run = (self.run_nested)(*action, &BTreeMap::new(), &mut working, self.cancel);
+            if !matches!(
+                run,
+                Ok(NestedRun {
+                    status: RunStatus::Succeeded,
+                    ..
+                })
+            ) {
+                return fail(
+                    "transition-action-failed",
+                    "an entry or exit action of the state did not succeed".into(),
+                );
+            }
+        }
+        *self
+            .business
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(to.to_owned());
+        let label = states.state(to).map_or(to, |s| s.label.as_str());
+        let mut report = done(id, started_ms, &format!("now {label}"));
+        report.output.insert("state".into(), to.to_owned());
+        report.output.insert("previous".into(), current);
+        finished(report, vec![Port::Out])
+    }
+}
+
+/// The items of a command written one per line: line breaks split, a
+/// trailing `\r` is dropped, blank lines are left out.
+fn lines(text: &str) -> Vec<String> {
+    text.lines()
+        .map(|line| line.strip_suffix('\r').unwrap_or(line))
+        .filter(|line| !line.trim().is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Milliseconds since the Unix epoch.
+fn unix_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
 fn ms(start: Instant) -> u64 {
     u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
@@ -1935,7 +3260,15 @@ fn finished(report: NodeReport, ports: Vec<Port>) -> Outcome {
         stops_workflow: false,
         context: None,
         variables: BTreeMap::new(),
+        pause: None,
     }
+}
+
+/// The node pauses with `kind`; it runs (or resolves) when answered.
+fn paused(id: &NodeId, started_ms: u64, kind: InteractionKind) -> Outcome {
+    let mut outcome = finished(idle(id, NodeStatus::Skipped, started_ms), vec![]);
+    outcome.pause = Some(kind);
+    outcome
 }
 
 /// The outcome of one attempt: status, error, message and outputs.

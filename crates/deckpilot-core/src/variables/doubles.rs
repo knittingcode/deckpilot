@@ -179,6 +179,16 @@ impl MemoryVariables {
                 Some(execution) => value(VariableValue::String(execution.to_string())),
                 None => Resolution::Missing(MissingReason::NoExecution),
             },
+            SystemVariable::WorkflowState => match &context.business_state {
+                _ if preview => Resolution::UnavailableUntilRuntime,
+                Some(state) => value(VariableValue::String(state.clone())),
+                None => Resolution::Missing(MissingReason::NoValue),
+            },
+            SystemVariable::WorkflowRevision => match context.revision {
+                _ if preview => Resolution::UnavailableUntilRuntime,
+                Some(revision) => value(VariableValue::Integer(i64::from(revision))),
+                None => Resolution::Missing(MissingReason::NoValue),
+            },
             // There is no work session outside the agent.
             SystemVariable::WorkSessionId
             | SystemVariable::WorkSessionState

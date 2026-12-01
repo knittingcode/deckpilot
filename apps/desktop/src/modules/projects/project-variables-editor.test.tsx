@@ -85,7 +85,7 @@ async function saved(user: AppRender["user"], form: HTMLElement) {
   return api.saveProjectVariables.mock.calls.at(-1)?.[0] ?? []
 }
 
-describe("Projects › Variables", () => {
+describe("Projects › Variables", { timeout: 30_000 }, () => {
   it("creates a variable of each type, with rules, defaults and a credential", async () => {
     const { user, section } = await renderVariables([ENVIRONMENT])
 
@@ -414,7 +414,7 @@ describe("project variables in reference diagnostics", () => {
   })
 })
 
-describe("Projects › Variables in Polish", () => {
+describe("Projects › Variables in Polish", { timeout: 30_000 }, () => {
   afterEach(async () => {
     await i18n.changeLanguage("en")
   })

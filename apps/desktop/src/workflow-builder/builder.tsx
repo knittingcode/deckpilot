@@ -18,6 +18,9 @@ import {
 } from "@xyflow/react"
 import {
   Copy,
+  FileClock,
+  FileDown,
+  FileUp,
   LayoutGrid,
   PanelLeft,
   PanelRight,
@@ -44,6 +47,8 @@ import { useTranslation } from "@/i18n"
 import { api, errorMessage } from "@/lib/api"
 import { toastSaved } from "@/lib/agent-reload"
 import type {
+  StateMachine,
+  WorkflowFileImport,
   ActionType,
   GraphEdge,
   GraphIssue,
@@ -66,6 +71,7 @@ import { CatalogPanel } from "./catalog-panel"
 import { type Lookup, describeNode } from "./describe"
 import { type Panels, loadPanels, loadViewport, savePanels, saveViewport } from "./view-state"
 import { commit, history, redo, replace, settle, undo } from "@/lib/history"
+import { withRequiredVersion } from "./graph"
 
 import {
   type Clipboard,
@@ -99,6 +105,13 @@ import { ProjectScopeSetting } from "./project-scope"
 import { effectiveProjectScope, selectsProjects } from "./project-scope-model"
 import { type FlowNode, type NodeRun, NodeView } from "./node-view"
 import { useInteractiveWorkflows } from "./pending-tasks"
+import { headRevision } from "./decision-model"
+import { useDecisionWorkflows } from "./decision-support"
+import { RevisionsPanel } from "./revisions-panel"
+import { StatesEditor } from "./states-editor"
+import { chooseExportPath, commandNode, importWorkflowFile } from "./workflow-file"
+import { IconPicker } from "@/components/icon-picker"
+import { Switch } from "@/components/ui/switch"
 import { TriggersEditor } from "./triggers-editor"
 import { VariablesEditor } from "./variables-editor"
 import { WorkflowInterfaceEditor } from "./workflow-interface"
@@ -147,14 +160,72 @@ export interface BuilderProps {
   onSaved: (id: string) => void
   onDeleted: () => void
   onActionsChanged: () => Promise<unknown>
+  /** Set by `WorkflowBuilder`: the revision shown instead of the head. */
+  opened?: OpenedRevision | null
+  onOpenRevision?: (opened: OpenedRevision) => void
+  onCloseRevision?: () => void
+  /**
+   * Set by `WorkflowBuilder`: whether the workflow is on now. It belongs to
+   * the workflow, never to a revision, and only the on/off switch changes it.
+   */
+  enabled?: boolean
+  onEnabledChange?: (enabled: boolean) => void
+  /**
+   * A workflow file just imported: the editor opens its draft and says what
+   * the file could not bring (actions, project variables, commands).
+   */
+  imported?: ImportedDraft | null
+  /** A workflow file was imported (as a draft, of this or a new workflow). */
+  onImported?: (imported: ImportedDraft) => void
+}
+
+/** A workflow file's draft (revision 0) and what the import kept. */
+export interface ImportedDraft {
+  workflow: Workflow
+  result: WorkflowFileImport
 }
 
 export function WorkflowBuilder(props: BuilderProps) {
+  // A revision opened from the Revisions panel (the draft to edit, or an
+  // older one to look at) replaces what the editor shows until it is saved
+  // or closed; the editor starts afresh for it.
+  const [opened, setOpened] = useState<OpenedRevision | null>(() =>
+    props.imported ? { workflow: props.imported.workflow, revision: 0, draft: true } : null,
+  )
+  const initial = opened?.workflow ?? props.initial
+  // On/off is the workflow's current state (the head as stored, then what
+  // the switch set), never what an opened revision or draft recorded.
+  const [enabled, setEnabled] = useState(props.initial.enabled !== false)
+  const [enabledOf, setEnabledOf] = useState(props.initial)
+  if (enabledOf !== props.initial) {
+    setEnabledOf(props.initial)
+    setEnabled(props.initial.enabled !== false)
+  }
   return (
-    <ReactFlowProvider>
-      <Builder {...props} />
+    <ReactFlowProvider
+      key={opened ? `${String(opened.revision)}:${opened.draft ? "draft" : "rev"}` : "head"}
+    >
+      <Builder
+        {...props}
+        initial={initial}
+        graph={opened?.workflow.graph ?? props.graph}
+        opened={opened}
+        enabled={enabled}
+        onEnabledChange={setEnabled}
+        onOpenRevision={setOpened}
+        onCloseRevision={() => {
+          setOpened(null)
+        }}
+      />
     </ReactFlowProvider>
   )
+}
+
+/** A revision shown in the editor instead of the head (`RevisionsPanel`). */
+interface OpenedRevision {
+  workflow: Workflow
+  revision: number
+  draft: boolean
 }
 
 /**
@@ -231,6 +302,13 @@ function Builder({
   onSaved,
   onDeleted,
   onActionsChanged,
+  opened = null,
+  onOpenRevision,
+  onCloseRevision,
+  enabled: currentEnabled,
+  onEnabledChange,
+  imported = null,
+  onImported,
 }: BuilderProps) {
   const { t } = useTranslation()
   const flow = useReactFlow<FlowNode>()
@@ -241,6 +319,12 @@ function Builder({
   const [variables, setVariables] = useState<WorkflowVariable[]>(initial.variables ?? [])
   const [triggers, setTriggers] = useState<WorkflowTrigger[]>(initial.triggers ?? [])
   const [triggersPaused, setTriggersPaused] = useState(Boolean(initial.triggersPaused))
+  const [icon, setIcon] = useState<string | undefined>(initial.icon)
+  const [states, setStates] = useState<StateMachine | undefined>(initial.states)
+  const [ownEnabled, setOwnEnabled] = useState(initial.enabled !== false)
+  const enabled = currentEnabled ?? ownEnabled
+  const setEnabled = onEnabledChange ?? setOwnEnabled
+  const decisions = useDecisionWorkflows()
   const [state, setState] = useState(() => history(initialGraph))
   const graph = state.present
   const [selected, setSelected] = useState<string[]>([])
@@ -289,6 +373,7 @@ function Builder({
       variables,
       triggers,
       triggersPaused,
+      states,
     }),
     [
       actions,
@@ -301,6 +386,7 @@ function Builder({
       variables,
       triggers,
       triggersPaused,
+      states,
     ],
   )
   const loopTargets = view.profile.workflows
@@ -313,12 +399,12 @@ function Builder({
       {
         id: "flow",
         title: t("workflows:builder.flowGroup"),
-        entries: flowEntries(loopTarget, interactive),
+        entries: flowEntries(loopTarget, interactive, decisions),
         types: [],
       },
       ...moduleGroups(modules, actions),
     ],
-    [modules, actions, loopTarget, interactive, t],
+    [modules, actions, loopTarget, interactive, decisions, t],
   )
 
   const workflow: Workflow = useMemo(
@@ -326,13 +412,18 @@ function Builder({
       ...initial,
       name: name.trim(),
       description: description.trim(),
-      graph,
+      // Format 1 unless a node needs 2 (`required_version`), so untouched
+      // workflows stay readable by older versions.
+      graph: withRequiredVersion(graph),
       projectScope,
       inputs: inputs.length ? inputs : undefined,
       outputs: outputs.length ? outputs : undefined,
       variables: variables.length ? variables : undefined,
       triggers: triggers.length ? triggers : undefined,
       triggersPaused: triggersPaused || undefined,
+      icon: icon || undefined,
+      states,
+      enabled: enabled ? undefined : false,
     }),
     [
       initial,
@@ -345,9 +436,12 @@ function Builder({
       variables,
       triggers,
       triggersPaused,
+      icon,
+      states,
+      enabled,
     ],
   )
-  const dirty =
+  const edited =
     isNew ||
     notes.length > 0 ||
     JSON.stringify({
@@ -360,6 +454,8 @@ function Builder({
       v: variables,
       t: triggers,
       p: triggersPaused,
+      c: icon ?? "",
+      b: states ?? null,
     }) !==
       JSON.stringify({
         n: initial.name,
@@ -371,7 +467,11 @@ function Builder({
         v: initial.variables ?? [],
         t: initial.triggers ?? [],
         p: Boolean(initial.triggersPaused),
+        c: initial.icon ?? "",
+        b: initial.states ?? null,
       })
+  // An opened revision or draft differs from what runs: Save publishes it.
+  const dirty = edited || opened !== null
 
   // The engine's validation, shown on the nodes.
   useEffect(() => {
@@ -406,13 +506,36 @@ function Builder({
     setState((s) => commit(s, next))
   }, [])
 
+  const editingDraft = opened?.draft === true
   const save = useCallback(() => {
     if (!canSave) return
     setSaving(true)
-    api
-      .saveWorkflow(profileId, workflow)
+    // Saving the draft being edited publishes that draft (which consumes
+    // it): no stale draft is left behind for a later Publish to bring back.
+    const published: Promise<{ id: string; toast: () => void }> = editingDraft
+      ? api
+          .saveWorkflowDraft(profileId, workflow)
+          .then(() => api.publishWorkflowDraft(profileId, workflow.id))
+          .then((revisions) => ({
+            id: workflow.id,
+            toast: () => {
+              toast.success(
+                t("workflows:revisions.published", {
+                  revision: headRevision(revisions)?.revision ?? 0,
+                }),
+              )
+            },
+          }))
+      : api.saveWorkflow(profileId, workflow).then((saved) => ({
+          id: saved.id,
+          toast: () => {
+            toastSaved(t("workflows:builder.toast.saved"), saved.agentReload)
+          },
+        }))
+    published
       .then((saved) => {
-        toastSaved(t("workflows:builder.toast.saved"), saved.agentReload)
+        saved.toast()
+        onCloseRevision?.()
         onSaved(saved.id)
       })
       .catch((e: unknown) =>
@@ -421,7 +544,26 @@ function Builder({
       .finally(() => {
         setSaving(false)
       })
-  }, [canSave, profileId, workflow, onSaved, t])
+  }, [canSave, editingDraft, profileId, workflow, onSaved, onCloseRevision, t])
+
+  const [revisionsVersion, setRevisionsVersion] = useState(0)
+  /** Keeps the editor's state as the workflow's draft (protocol 26): nothing that runs changes. */
+  const saveDraft = useCallback(() => {
+    if (saving || isNew) return
+    setSaving(true)
+    api
+      .saveWorkflowDraft(profileId, workflow)
+      .then(() => {
+        toast.success(t("workflows:revisions.draftSaved"))
+        setRevisionsVersion((v) => v + 1)
+      })
+      .catch((e: unknown) =>
+        toast.error(t("workflows:revisions.draftFailed"), { description: errorMessage(e) }),
+      )
+      .finally(() => {
+        setSaving(false)
+      })
+  }, [saving, isNew, profileId, workflow, t])
 
   const selectOnly = (ids: string[]) => {
     setSelected(ids)
@@ -440,13 +582,19 @@ function Builder({
   }
 
   /** Selects the node or connection of a problem and brings it into view. */
+  const middle = (id: string) => {
+    const node = graph.nodes.find((n) => n.id === id)
+    if (!node) return null
+    const size = sizes[id] ?? NODE_SIZE
+    return { x: node.position.x + size.width / 2, y: node.position.y + size.height / 2 }
+  }
+  /** Selects the node `id` and brings it to the middle of the canvas. */
+  const revealNode = (id: string) => {
+    selectOnly([id])
+    const at = middle(id)
+    if (at) void flow.setCenter(at.x, at.y, { zoom: flow.getZoom(), duration: 200 })
+  }
   const showProblem = (problem: CanvasProblem) => {
-    const middle = (id: string) => {
-      const node = graph.nodes.find((n) => n.id === id)
-      if (!node) return null
-      const size = sizes[id] ?? NODE_SIZE
-      return { x: node.position.x + size.width / 2, y: node.position.y + size.height / 2 }
-    }
     let at: { x: number; y: number } | null = null
     if (problem.node) {
       selectOnly([problem.node])
@@ -610,6 +758,60 @@ function Builder({
               : (runBlocked ?? t("workflows:builder.run.hint")),
         onSelect: running ? onCancelRun : onRun,
       },
+      // A draft is kept apart from what runs (protocol 26); a new workflow
+      // is published first.
+      ...(decisions && !isNew
+        ? [
+            {
+              id: "workflows.save-draft",
+              label: t("workflows:revisions.saveDraft"),
+              icon: FileClock,
+              placement: "overflow" as const,
+              order: 3,
+              disabled: !dirty || saving || workflow.name.length === 0,
+              onSelect: saveDraft,
+            },
+          ]
+        : []),
+      // One workflow as a file (protocol 26): what is shown, the head or an
+      // opened revision or draft; never a program, its arguments or a secret.
+      ...(decisions && !isNew
+        ? [
+            {
+              id: "workflows.export",
+              label: t("workflows:file.export"),
+              icon: FileDown,
+              placement: "overflow" as const,
+              order: 4,
+              disabled: edited,
+              hint: edited ? t("workflows:file.saveFirst") : undefined,
+              onSelect: () => {
+                void chooseExportPath(initial.name).then((path) => {
+                  if (!path) return
+                  api.exportWorkflowFile(profileId, initial.id, path, opened?.revision).then(
+                    () => toast.success(t("workflows:file.exported", { name: initial.name })),
+                    (e: unknown) =>
+                      toast.error(t("workflows:file.exportFailed"), {
+                        description: errorMessage(e),
+                      }),
+                  )
+                })
+              },
+            },
+            {
+              id: "workflows.import-into",
+              label: t("workflows:file.importInto"),
+              icon: FileUp,
+              placement: "overflow" as const,
+              order: 5,
+              onSelect: () => {
+                void importWorkflowFile(profileId, initial.id).then((imported) => {
+                  if (imported) onImported?.(imported)
+                })
+              },
+            },
+          ]
+        : []),
     ],
   })
 
@@ -1020,6 +1222,97 @@ function Builder({
                         }}
                       />
                     </div>
+                    {(decisions || icon) && (
+                      <div className="grid gap-1.5">
+                        <Label htmlFor="workflow-icon" className="text-xs">
+                          {t("workflows:builder.panel.icon")}
+                        </Label>
+                        <IconPicker
+                          id="workflow-icon"
+                          value={icon ?? null}
+                          onChange={(next) => {
+                            setIcon(next ?? undefined)
+                          }}
+                        />
+                      </div>
+                    )}
+                    {(decisions || !enabled) && (
+                      <div className="grid gap-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <Label htmlFor="workflow-enabled" className="text-xs">
+                            {t("workflows:builder.panel.enabled")}
+                          </Label>
+                          <Switch
+                            id="workflow-enabled"
+                            checked={enabled}
+                            onCheckedChange={(next) => {
+                              if (isNew) {
+                                setEnabled(next)
+                                return
+                              }
+                              // Takes effect at once: no new revision.
+                              api.setWorkflowEnabled(profileId, initial.id, next).then(
+                                () => {
+                                  setEnabled(next)
+                                  toast.success(
+                                    next
+                                      ? t("workflows:builder.toast.enabled")
+                                      : t("workflows:builder.toast.disabled"),
+                                  )
+                                },
+                                (e: unknown) =>
+                                  toast.error(t("workflows:builder.toast.enableFailed"), {
+                                    description: errorMessage(e),
+                                  }),
+                              )
+                            }}
+                          />
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                          {enabled
+                            ? t("workflows:builder.panel.enabledHint")
+                            : t("workflows:builder.panel.disabledHint")}
+                        </p>
+                      </div>
+                    )}
+                    {imported && imported.result.workflow === initial.id && (
+                      <ImportSummary
+                        result={imported.result}
+                        workflowId={initial.id}
+                        nodeTitle={(id) => {
+                          const node = graph.nodes.find((n) => n.id === id)
+                          return node ? describeNode(node, lookup, t).title : id
+                        }}
+                        onShowNode={revealNode}
+                      />
+                    )}
+                    {opened && (
+                      <div
+                        className="grid gap-1 rounded-md border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs"
+                        role="status"
+                      >
+                        <p className="font-medium">
+                          {opened.draft
+                            ? t("workflows:revisions.editingDraft")
+                            : t("workflows:revisions.viewing", { revision: opened.revision })}
+                        </p>
+                        <p className="text-muted-foreground">
+                          {opened.draft
+                            ? t("workflows:revisions.editingDraftHint")
+                            : t("workflows:revisions.viewingHint")}
+                        </p>
+                        {!(imported && !imported.result.existing) && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="justify-self-start"
+                            onClick={() => onCloseRevision?.()}
+                          >
+                            {t("workflows:revisions.backToHead")}
+                          </Button>
+                        )}
+                      </div>
+                    )}
                     <ProjectScopeSetting
                       scope={projectScope}
                       selectsProjects={selectsProjects(graph, actions, types)}
@@ -1110,6 +1403,21 @@ function Builder({
                     onTriggers={setTriggers}
                     onPaused={setTriggersPaused}
                   />
+                  {(decisions || states) && <StatesEditor states={states} onChange={setStates} />}
+                  {decisions && !isNew && (
+                    <RevisionsPanel
+                      profileId={profileId}
+                      workflowId={initial.id}
+                      version={`${JSON.stringify(initial.graph?.version ?? 0)}:${String(revisionsVersion)}:${initial.name}`}
+                      onOpen={(opened, revision, draft) => {
+                        onOpenRevision?.({ workflow: opened, revision, draft })
+                      }}
+                      onPublished={() => {
+                        onCloseRevision?.()
+                        onSaved(initial.id)
+                      }}
+                    />
+                  )}
                   {workflowPanel}
                 </div>
               )}
@@ -1123,5 +1431,92 @@ function Builder({
           : t("workflows:builder.noProblems")}
       </p>
     </div>
+  )
+}
+
+/**
+ * What an imported workflow file could not bring: the actions and project
+ * variables to add to this profile, and the commands to set on this
+ * computer (a file never carries a program or its arguments), each a link
+ * to its node.
+ */
+function ImportSummary({
+  result,
+  workflowId,
+  nodeTitle,
+  onShowNode,
+}: {
+  result: WorkflowFileImport
+  workflowId: string
+  nodeTitle: (id: string) => string
+  onShowNode: (id: string) => void
+}) {
+  const { t } = useTranslation()
+  const commands = (result.commandsToSet ?? []).map(commandNode)
+  const here = commands.filter((c) => c.workflow === workflowId)
+  const elsewhere = commands.length - here.length
+  const actions = result.missingActions ?? []
+  const variables = result.missingProjectVariables ?? []
+  return (
+    <section
+      className="grid gap-1.5 rounded-md border border-sky-500/40 bg-sky-500/10 p-2.5 text-xs"
+      aria-label={t("workflows:file.summary")}
+    >
+      <p className="font-medium">
+        {result.existing ? t("workflows:file.draftReplaced") : t("workflows:file.draftCreated")}
+      </p>
+      <p className="text-muted-foreground">{t("workflows:file.draftHint")}</p>
+      {actions.length > 0 && (
+        <div className="grid gap-0.5">
+          <p className="font-medium">{t("workflows:file.missingActions")}</p>
+          <ul className="list-inside list-disc text-muted-foreground">
+            {actions.map((a) => (
+              <li key={a} className="font-mono">
+                {a}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {variables.length > 0 && (
+        <div className="grid gap-0.5">
+          <p className="font-medium">{t("workflows:file.missingVariables")}</p>
+          <ul className="list-inside list-disc text-muted-foreground">
+            {variables.map((v) => (
+              <li key={v} className="font-mono">
+                projects.current.{v}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {commands.length > 0 && (
+        <div className="grid gap-0.5">
+          <p className="font-medium">{t("workflows:file.commandsToSet")}</p>
+          <p className="text-muted-foreground">{t("workflows:file.commandsToSetHint")}</p>
+          <ul className="grid gap-0.5">
+            {here.map((c) => (
+              <li key={c.node}>
+                <Button
+                  variant="link"
+                  size="sm"
+                  className="h-auto p-0 text-xs"
+                  onClick={() => {
+                    onShowNode(c.node)
+                  }}
+                >
+                  {nodeTitle(c.node)}
+                </Button>
+              </li>
+            ))}
+          </ul>
+          {elsewhere > 0 && (
+            <p className="text-muted-foreground">
+              {t("workflows:file.commandsElsewhere", { count: elsewhere })}
+            </p>
+          )}
+        </div>
+      )}
+    </section>
   )
 }

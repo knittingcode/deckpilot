@@ -36,6 +36,7 @@ pub mod references;
 mod repositories;
 pub mod scripts;
 mod sqlite;
+pub mod trigger_events;
 #[cfg(all(test, feature = "sqlcipher"))]
 mod upgrade_tests;
 pub mod variable_references;
@@ -43,6 +44,7 @@ pub mod variables;
 pub mod vault;
 pub mod waiting_runs;
 pub mod work_sessions;
+pub mod workflow_revisions;
 
 use deckpilot_core::{
     MachineConfig, ModuleId, ModuleSettings, ModuleStates, Profile, ProfileId, ProjectId,
@@ -63,8 +65,10 @@ pub use variables::{SharedVariables, StoredValue, StoredVariable, VariableOrigin
 /// stored in their own tables. Version 4 uses the generic projects action
 /// parameters (`project_id`, a resource name for `projects.resolve-resource`).
 /// Version 5 marks documents that may contain the shapes of the action
-/// architecture (references and templates in parameters, inline
-/// invocations, graph version 2) and of gestures (`click`, `doubleClick` and
+/// architecture (references and templates in parameters and graph node
+/// mappings, inline invocations; the graph format stayed version 1 then —
+/// no graph was written as version 2 until the decision nodes of
+/// `deckpilot_core::graph::GRAPH_VERSION` 2) and of gestures (`click`, `doubleClick` and
 /// `longPress` triggers, page `gestures` timings, binding `overrides`,
 /// `stateful` targets);
 /// version 4 documents decode unchanged, and a DeckPilot that reads at most

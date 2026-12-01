@@ -77,6 +77,11 @@ pub struct Engine {
     /// Runs in a context their type does not declare: warned about once,
     /// still run ([`crate::contexts::ContextGuard`]).
     contexts: crate::contexts::ContextGuard,
+    /// Runs the programs of Run Command nodes; none outside the agent.
+    commands: Option<std::sync::Arc<dyn crate::graph::command::CommandRunner>>,
+    /// Records nodes that act while they run (the agent's in-flight
+    /// marker, decision 11).
+    effects: Option<std::sync::Arc<dyn crate::graph::command::EffectJournal>>,
 }
 
 impl std::fmt::Debug for Engine {
@@ -106,6 +111,33 @@ impl Engine {
             // Devices described by the built-in catalog; no work session.
             live: std::sync::Arc::new(deckpilot_device::ModelCatalog::builtin()),
             contexts: crate::contexts::ContextGuard::default(),
+            commands: None,
+            effects: None,
+        }
+    }
+
+    /// The engine with the runner of Run Command nodes (the agent's: the
+    /// terminal's allow-list, denied classes, consent and audit).
+    #[must_use]
+    pub fn with_commands(
+        self,
+        commands: std::sync::Arc<dyn crate::graph::command::CommandRunner>,
+    ) -> Self {
+        Self {
+            commands: Some(commands),
+            ..self
+        }
+    }
+
+    /// The engine with a journal of nodes that act while they run.
+    #[must_use]
+    pub fn with_effects(
+        self,
+        effects: std::sync::Arc<dyn crate::graph::command::EffectJournal>,
+    ) -> Self {
+        Self {
+            effects: Some(effects),
+            ..self
         }
     }
 
@@ -489,11 +521,26 @@ impl Engine {
 
     /// The graph of `workflow`, if it has one, has no errors.
     fn check_graph(&self, profile: &Profile, workflow: WorkflowId) -> Result<(), EngineError> {
+        self.check_graph_for(profile, workflow, false)
+    }
+
+    /// [`Engine::check_graph`]; for a run that continues
+    /// (`resuming`), an action whose type is unavailable now does not
+    /// stop it ([`crate::graph::ACTION_UNSUPPORTED`]).
+    fn check_graph_for(
+        &self,
+        profile: &Profile,
+        workflow: WorkflowId,
+        resuming: bool,
+    ) -> Result<(), EngineError> {
         let definition = profile
             .workflow(workflow)
             .ok_or(EngineError::UnknownWorkflow(workflow))?;
         if let Some(graph) = &definition.graph {
-            let issues = graph.validate(workflow, profile, &self.registry);
+            let mut issues = graph.validate(workflow, profile, &self.registry);
+            if resuming {
+                issues.retain(|i| i.code.as_deref() != Some(crate::graph::ACTION_UNSUPPORTED));
+            }
             if !WorkflowGraph::is_runnable(&issues) {
                 let first = issues
                     .iter()
@@ -589,6 +636,7 @@ impl Engine {
                 variables_without_paths: Some(&without_paths),
                 device: invocation.device.as_ref(),
                 execution: invocation.execution,
+                ..self.run_services(&invocation)
             };
             self.run_graph_nested(
                 profile,
@@ -646,7 +694,25 @@ impl Engine {
                 "the workflow has no graph".into(),
             ));
         }
-        let invocation = invocation.clone().with_workflow(workflow);
+        let mut invocation = invocation.clone().with_workflow(workflow);
+        // A test run continues only with its own test settings, from the
+        // caller that keeps it (it is never continued after the agent
+        // restarted: its nodes that act are not journalled); a run that
+        // is not a test never continues as one.
+        match (&snapshot.test, &invocation.test) {
+            (Some(_), None) => {
+                return Err(EngineError::InvalidWorkflow(
+                    "a test run is not continued after a restart; start the test again".into(),
+                ));
+            }
+            (None, Some(_)) => {
+                return Err(EngineError::InvalidWorkflow(
+                    "a run that is not a test cannot continue as one".into(),
+                ));
+            }
+            (Some(test), Some(_)) => invocation.test = Some(test.mode.clone()),
+            (None, None) => {}
+        }
         let resolver = self.resolver(profile, machine, None);
         let without_paths = resolver.with_private_paths(false);
         let services = RunServices {
@@ -654,6 +720,7 @@ impl Engine {
             variables_without_paths: Some(&without_paths),
             device: invocation.device.as_ref(),
             execution: invocation.execution,
+            ..self.run_services(&invocation)
         };
         // The start node's outputs (the run's inputs) are in the snapshot.
         let inputs = std::collections::BTreeMap::new();
@@ -725,6 +792,11 @@ impl Engine {
                 "not run".clone_into(&mut report.message);
             } else if !run {
                 "condition not met".clone_into(&mut report.message);
+            } else if self.skipped_in_test(profile, step.action, invocation) {
+                // A test run (decision 8) acts nowhere: a step that opens
+                // or changes something is skipped like such a graph node.
+                crate::graph::executor::TEST_SKIPPED.clone_into(&mut report.message);
+                previous = Some(true);
             } else {
                 on_event(ExecutionEvent::NodeStarted { node: node.clone() });
                 let begun = std::time::Instant::now();
@@ -793,6 +865,26 @@ impl Engine {
         })
     }
 
+    /// Whether a step running `action` is skipped in `invocation`'s test
+    /// run: it opens or changes something (or its type is unknown) and
+    /// the test does not allow side effects. Mocks name graph nodes of
+    /// the started workflow only, never steps.
+    fn skipped_in_test(
+        &self,
+        profile: &Profile,
+        action: crate::ActionInstanceId,
+        invocation: &Invocation,
+    ) -> bool {
+        let Some(test) = &invocation.test else {
+            return false;
+        };
+        let effect = profile
+            .action(action)
+            .and_then(|instance| self.registry.definition(&instance.action_type))
+            .map_or(crate::graph::ActionEffect::Modifies, |d| d.node.effect);
+        effect != crate::graph::ActionEffect::ReadOnly && !test.allow_side_effects
+    }
+
     /// Runs the graph of `workflow`. The graph is validated first; a graph
     /// with errors does not run. See [`crate::graph`] for the semantics.
     pub fn run_graph(
@@ -813,6 +905,8 @@ impl Engine {
         let services = RunServices {
             variables: Some(&resolver),
             variables_without_paths: Some(&without_paths),
+            commands: self.commands.as_deref(),
+            effects: self.effects.as_deref(),
             ..RunServices::default()
         };
         self.run_graph_nested(
@@ -864,6 +958,8 @@ impl Engine {
                 execution: services.execution,
                 origin: None,
                 context: None,
+                revision: None,
+                test: None,
             },
             None,
         )
@@ -890,7 +986,9 @@ impl Engine {
             .graph
             .as_ref()
             .ok_or_else(|| EngineError::InvalidWorkflow("the workflow has no graph".into()))?;
-        self.check_graph(profile, workflow)?;
+        // A paused run whose plugin action is unavailable now continues:
+        // that node asks the user when the run reaches it (design D18).
+        self.check_graph_for(profile, workflow, resume.is_some())?;
         if depth > MAX_NESTING {
             return Err(EngineError::InvalidWorkflow(
                 "workflows are nested too deeply".into(),
@@ -917,6 +1015,24 @@ impl Engine {
                 Some(outputs),
             )
         };
+        // A nested workflow of a test run is tested too, without the
+        // mocks: they name the started workflow's nodes, and a nested
+        // node with the same id is another node (mock the Call or Loop
+        // node to replace a nested workflow).
+        let nested_invocation = Invocation {
+            test: invocation
+                .test
+                .as_ref()
+                .map(|test| crate::graph::test_mode::TestMode {
+                    mocks: std::collections::BTreeMap::new(),
+                    allow_side_effects: test.allow_side_effects,
+                }),
+            ..invocation.clone()
+        };
+        let nested_services = RunServices {
+            test: nested_invocation.test.as_ref(),
+            ..services
+        };
         // Nested workflows report their progress as part of the Loop or
         // Call node; their own nodes are not reported.
         let run_nested = |nested: WorkflowId,
@@ -936,8 +1052,8 @@ impl Engine {
                     &values,
                     token,
                     &|_| {},
-                    (depth + 1, services),
-                    &invocation.clone().with_workflow(nested),
+                    (depth + 1, nested_services),
+                    &nested_invocation.clone().with_workflow(nested),
                     None,
                 )?;
                 if report.status == RunStatus::Waiting {
@@ -966,7 +1082,7 @@ impl Engine {
                     nested,
                     token,
                     &|_| {},
-                    &invocation.clone().with_workflow(nested),
+                    &nested_invocation.clone().with_workflow(nested),
                 )?;
                 (report, std::collections::BTreeMap::new())
             };
@@ -1003,9 +1119,22 @@ impl Engine {
                 ..crate::RunSummary::default()
             }),
             started: std::time::Instant::now(),
+            business: std::sync::Mutex::new(None),
             resume,
         }
         .run(context)
+    }
+
+    /// The engine's services of a run (`invocation`'s test settings and
+    /// revision), without the resolvers the caller adds.
+    fn run_services<'s>(&'s self, invocation: &'s Invocation) -> RunServices<'s> {
+        RunServices {
+            commands: self.commands.as_deref(),
+            effects: self.effects.as_deref(),
+            test: invocation.test.as_ref(),
+            revision: invocation.revision,
+            ..RunServices::default()
+        }
     }
 
     /// One action through the resolution pipeline (see

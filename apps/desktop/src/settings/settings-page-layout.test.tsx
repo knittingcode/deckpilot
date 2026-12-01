@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest"
 
-import { act, cleanup, screen } from "@testing-library/react"
+import { cleanup, screen } from "@testing-library/react"
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { DialogProvider } from "@/components/dialogs/dialog-service"
@@ -54,10 +54,9 @@ async function renderPage(id: string) {
     </SecurityContext>,
     { modules: [http] },
   )
-  // The page's view is loaded lazily; its data never arrives.
-  await act(async () => {
-    await new Promise((done) => setTimeout(done, 300))
-  })
+  // The page's view is loaded lazily (its data never arrives): wait for its
+  // title instead of a fixed delay, which lost the race on a busy machine.
+  await screen.findAllByRole("heading", { level: 1 }, { timeout: 10_000 })
 }
 
 beforeAll(installDomStubs)

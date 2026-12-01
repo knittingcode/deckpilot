@@ -8,7 +8,20 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { type TranslationKey, useTranslation } from "@/i18n"
-import type { GraphPredicate, Project, WorkflowGraph } from "@/lib/types"
+import type { CompareOp, GraphOperand, GraphPredicate, Project, WorkflowGraph } from "@/lib/types"
+import { Plus, X } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { ReferenceInput } from "@/components/variable-picker/reference-input"
+import { useDecisionWorkflows } from "./decision-support"
+import {
+  MAX_PREDICATE_DEPTH,
+  MAX_PREDICATE_LEAVES,
+  OP_LABEL,
+  predicateShape,
+  TEXT_FIELD,
+} from "./decision-model"
+
+const OPS = Object.keys(OP_LABEL) as CompareOp[]
 
 import type { Lookup } from "./describe"
 import { upstream } from "./graph"
@@ -16,12 +29,77 @@ import { Field } from "./inspector-fields"
 import { type OutputOption, outputOptions } from "./mapping"
 import { OutputSelect } from "./mapping-editor"
 
-const PREDICATES: { value: GraphPredicate["type"]; label: TranslationKey }[] = [
+const PREDICATES: { value: GraphPredicate["type"]; label: TranslationKey; v2?: true }[] = [
   { value: "succeeded", label: "workflows:inspector.condition.succeeded" },
   { value: "equals", label: "workflows:inspector.condition.equals" },
   { value: "notEmpty", label: "workflows:inspector.condition.notEmpty" },
   { value: "activeProject", label: "workflows:inspector.condition.activeProject" },
+  // Graph format 2 (`Predicate::Compare` …): any variable, comparisons, and/or/not.
+  { value: "compare", label: "workflows:condition.type.compare", v2: true },
+  { value: "isEmpty", label: "workflows:condition.type.isEmpty", v2: true },
+  { value: "all", label: "workflows:condition.type.all", v2: true },
+  { value: "any", label: "workflows:condition.type.any", v2: true },
+  { value: "not", label: "workflows:condition.type.not", v2: true },
 ]
+
+/** One side of a comparison: a variable reference or a fixed value. */
+function OperandField({
+  id,
+  label,
+  operand,
+  onChange,
+}: {
+  id: string
+  label: string
+  operand: GraphOperand
+  onChange: (operand: GraphOperand) => void
+}) {
+  const { t } = useTranslation()
+  const isReference = "reference" in operand
+  return (
+    <Field label={label} htmlFor={`${id}-input`}>
+      <div className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-1">
+        <Select
+          value={isReference ? "reference" : "value"}
+          onValueChange={(mode) => {
+            onChange(mode === "reference" ? { reference: "" } : { value: "" })
+          }}
+        >
+          <SelectTrigger
+            className="w-full"
+            aria-label={t("workflows:condition.operandKind", { side: label })}
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="reference">{t("workflows:condition.reference")}</SelectItem>
+            <SelectItem value="value">{t("workflows:condition.value")}</SelectItem>
+          </SelectContent>
+        </Select>
+        {isReference ? (
+          <ReferenceInput
+            kind={TEXT_FIELD}
+            id={`${id}-input`}
+            value={operand.reference}
+            fieldLabel={label}
+            placeholder="steps.task.output.value"
+            onChange={(text) => {
+              onChange({ reference: text.replace(/^\s*\{\{\s*|\s*\}\}\s*$/g, "") })
+            }}
+          />
+        ) : (
+          <Input
+            id={`${id}-input`}
+            value={operand.value}
+            onChange={(e) => {
+              onChange({ value: e.target.value })
+            }}
+          />
+        )}
+      </div>
+    </Field>
+  )
+}
 
 /**
  * What a predicate tests (a Condition node, a conditional checklist item):
@@ -35,6 +113,7 @@ export function PredicateFields({
   projects,
   predicate,
   onChange: set,
+  depth = 1,
 }: {
   idPrefix: string
   graph: WorkflowGraph
@@ -43,15 +122,24 @@ export function PredicateFields({
   projects: Project[]
   predicate: GraphPredicate
   onChange: (predicate: GraphPredicate) => void
+  /** How deep this predicate is inside all/any/not (1: the top). */
+  depth?: number
 }) {
   const { t } = useTranslation()
   const projectsActive = useIsPluginActive(PROJECTS_PLUGIN)
+  const decisions = useDecisionWorkflows()
   const outputs = outputOptions(graph, nodeId, lookup)
   const earlier = upstream(graph, nodeId)
   // "Active project is …" comes with the Projects plugin; a predicate that
   // has it keeps it (shown) while the plugin is off.
   const predicates = PREDICATES.filter(
-    (p) => projectsActive || p.value !== "activeProject" || predicate.type === "activeProject",
+    (p) =>
+      (projectsActive || p.value !== "activeProject" || predicate.type === "activeProject") &&
+      (!p.v2 || decisions || predicate.type === p.value) &&
+      // and/or/not only while another level fits (`MAX_PREDICATE_DEPTH`).
+      (!["all", "any", "not"].includes(p.value) ||
+        depth < MAX_PREDICATE_DEPTH ||
+        predicate.type === p.value),
   )
   const defaults = (type: GraphPredicate["type"]): GraphPredicate | null =>
     defaultPredicate(type, outputs, earlier, projects)
@@ -121,6 +209,128 @@ export function PredicateFields({
           />
         </Field>
       )}
+      {predicate.type === "compare" && (
+        <>
+          <OperandField
+            id={`${idPrefix}-left`}
+            label={t("workflows:condition.left")}
+            operand={predicate.left}
+            onChange={(left) => {
+              set({ ...predicate, left })
+            }}
+          />
+          <Field label={t("workflows:condition.op.label")} htmlFor={`${idPrefix}-op`}>
+            <Select
+              value={predicate.op}
+              onValueChange={(op) => {
+                set({ ...predicate, op: op as CompareOp })
+              }}
+            >
+              <SelectTrigger id={`${idPrefix}-op`} className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {OPS.map((op) => (
+                  <SelectItem key={op} value={op}>
+                    {t(OP_LABEL[op])}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+          <OperandField
+            id={`${idPrefix}-right`}
+            label={t("workflows:condition.right")}
+            operand={predicate.right}
+            onChange={(right) => {
+              set({ ...predicate, right })
+            }}
+          />
+          {["lt", "le", "gt", "ge"].includes(predicate.op) && (
+            <p className="text-xs text-muted-foreground">{t("workflows:condition.numericHint")}</p>
+          )}
+          {predicate.op === "in" && (
+            <p className="text-xs text-muted-foreground">{t("workflows:condition.inHint")}</p>
+          )}
+        </>
+      )}
+      {predicate.type === "isEmpty" && (
+        <OperandField
+          id={`${idPrefix}-operand`}
+          label={t("workflows:condition.operand")}
+          operand={predicate.operand}
+          onChange={(operand) => {
+            set({ type: "isEmpty", operand })
+          }}
+        />
+      )}
+      {(predicate.type === "all" || predicate.type === "any") && (
+        <div
+          className="grid gap-2 border-l-2 pl-2"
+          role="group"
+          aria-label={t(`workflows:condition.type.${predicate.type}`)}
+        >
+          {predicate.of.map((inner, index) => (
+            <div key={index} className="grid gap-1.5">
+              <PredicateFields
+                idPrefix={`${idPrefix}-${String(index)}`}
+                graph={graph}
+                nodeId={nodeId}
+                lookup={lookup}
+                projects={projects}
+                predicate={inner}
+                depth={depth + 1}
+                onChange={(next) => {
+                  set({ ...predicate, of: predicate.of.map((p, i) => (i === index ? next : p)) })
+                }}
+              />
+              <Button
+                variant="ghost"
+                size="sm"
+                className="justify-self-start"
+                disabled={predicate.of.length <= 1}
+                onClick={() => {
+                  set({ ...predicate, of: predicate.of.filter((_, i) => i !== index) })
+                }}
+              >
+                <X /> {t("workflows:condition.removePart")}
+              </Button>
+            </div>
+          ))}
+          <Button
+            variant="outline"
+            size="sm"
+            className="justify-self-start"
+            disabled={predicateShape(predicate).leaves >= MAX_PREDICATE_LEAVES}
+            onClick={() => {
+              const next = defaults("succeeded")
+              if (next) set({ ...predicate, of: [...predicate.of, next] })
+            }}
+          >
+            <Plus /> {t("workflows:condition.addPart")}
+          </Button>
+        </div>
+      )}
+      {predicate.type === "not" && (
+        <div
+          className="grid gap-2 border-l-2 pl-2"
+          role="group"
+          aria-label={t("workflows:condition.type.not")}
+        >
+          <PredicateFields
+            idPrefix={`${idPrefix}-not`}
+            graph={graph}
+            nodeId={nodeId}
+            lookup={lookup}
+            projects={projects}
+            predicate={predicate.of}
+            depth={depth + 1}
+            onChange={(of) => {
+              set({ type: "not", of })
+            }}
+          />
+        </div>
+      )}
       {predicate.type === "activeProject" && (
         <Field label={t("workflows:inspector.condition.project")} htmlFor={`${idPrefix}-project`}>
           <Select
@@ -163,5 +373,26 @@ export function defaultPredicate(
       return reference ? { type, reference } : null
     case "activeProject":
       return { type, key: projects[0]?.key ?? "" }
+    case "compare":
+      return {
+        type,
+        left: {
+          reference: reference ? `steps.${reference.node}.output.${reference.output}` : "",
+        },
+        op: "eq",
+        right: { value: "" },
+      }
+    case "isEmpty":
+      return {
+        type,
+        operand: {
+          reference: reference ? `steps.${reference.node}.output.${reference.output}` : "",
+        },
+      }
+    case "all":
+    case "any":
+      return { type, of: [{ type: "succeeded", node: earlier.at(-1) ?? "start" }] }
+    case "not":
+      return { type, of: { type: "succeeded", node: earlier.at(-1) ?? "start" } }
   }
 }

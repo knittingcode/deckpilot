@@ -230,6 +230,53 @@ for an exit `endedAt`, `code` or `signal` and whether it was stopped
 (typed or secure), environment values or output. At 1 MiB the file moves
 to `terminal-audit.1.jsonl` (one older file is kept).
 
+## Run Command nodes of workflows
+
+A workflow's Run Command node (`docs/workflow-graphs.md`) runs under the
+same policy, in the agent (`apps/agent/src/service/commands.rs`):
+
+1. Nothing runs while *Allow running commands* (Settings › System,
+   `allowCommands`, this computer only) is off: `permission-commands-off`.
+2. The program resolves as above; a denied class never runs and is never
+   offered for consent (`command-denied-class`).
+3. A shell or a program that runs what it is given
+   (`deckpilot_core::script_grants`) never takes an argument that came from
+   a variable or an earlier node (`command-shell-interpolation`), judged on
+   the file it resolves to.
+4. A program not on the allow-list pauses the run with a consent question
+   that names the executable (never the arguments). Allowing it adds exactly
+   the file the question showed — the same path, size and modification
+   time — to `executableAllowList` and runs it; if the program now resolves
+   to another file (a link repointed, an update), the run asks again about
+   that one.
+5. The folder is an existing absolute folder (as for terminal sessions),
+   or the home folder (`command-invalid-folder`).
+6. It runs without a shell, with the minimal environment, its output kept
+   up to the node's limit (`truncated`), stopped at its timeout or when the
+   run is cancelled.
+
+Before a Run Command node (or another node that acts) starts, the run's
+progress is stored; if it cannot be, the node does not start and the run
+asks (retry or cancel, `checkpoint-failed`).
+
+Each start, refusal, exit, timeout (`timedOut`), cancellation
+(`cancelled`) and consent answer (`consented`, `declined`) is an audit
+record with `origin` `workflowCommand`, the `workflow`, `execution` and
+`node` ids, the executable, the folder and the exit code; never arguments
+or output. History never holds a command's output.
+`system.run-command` keeps its own rules (decision 3).
+
+An **Interactive Terminal** node starts its command as a session under the
+gates of `terminal.run`: *Allow sessions* (`allowSessions`,
+`terminal-sessions-off`), the same judge as Run Command (allow-list,
+denied classes, the shell rule, consent bound to the file shown), not on
+Windows yet (`terminal-unsupported`). The run waits for the session
+(`terminalSessionId` on the paused run); when the program exits the agent
+continues the run with its exit code (`sessionEnded`, never an answer the
+app may send, like `timedOut` and `event`). Sessions end with the agent:
+after a restart the run asks instead (retry starts a new session, or mark
+as done) and never starts one by itself.
+
 ## IPC (protocol 23)
 
 Only desktop clients use the requests (`terminal.desktopOnly` otherwise) and

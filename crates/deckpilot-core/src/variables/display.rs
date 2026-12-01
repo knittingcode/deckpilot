@@ -268,7 +268,9 @@ pub fn display_safe(
             | SystemVariable::ProjectCurrentKey
             | SystemVariable::ProjectCurrentName
             | SystemVariable::Platform => Ok(()),
-            SystemVariable::WorkflowExecutionId => Err(UnresolvedReason::RuntimeOnly),
+            SystemVariable::WorkflowExecutionId
+            | SystemVariable::WorkflowState
+            | SystemVariable::WorkflowRevision => Err(UnresolvedReason::RuntimeOnly),
             _ => Err(UnresolvedReason::NotDisplayable),
         },
         // Ids are never text for people, whoever provides them.

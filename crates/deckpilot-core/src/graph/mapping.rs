@@ -136,6 +136,9 @@ pub(crate) enum MappingError {
     Text(String),
     /// A reference that could not be resolved (`reference-*`).
     Reference(ReferenceError),
+    /// A failure with a stable code of its own (`condition-not-a-number`,
+    /// `choice-*`, `command-*`, `url-*`).
+    Coded(&'static str, String),
 }
 
 impl MappingError {
@@ -144,12 +147,13 @@ impl MappingError {
         match self {
             Self::Text(_) => "mapping",
             Self::Reference(error) => error.code(),
+            Self::Coded(code, _) => code,
         }
     }
 
     pub fn message(&self) -> String {
         match self {
-            Self::Text(message) => message.clone(),
+            Self::Text(message) | Self::Coded(_, message) => message.clone(),
             Self::Reference(error) => error.to_string(),
         }
     }

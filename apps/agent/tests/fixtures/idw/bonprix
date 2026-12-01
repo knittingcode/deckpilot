@@ -1,0 +1,28 @@
+#!/bin/sh
+# A stand-in for a team's task tool (fixture data only, never a real
+# system). Each call appends its arguments to argv.log next to the copy the
+# test runs.
+dir=$(dirname "$0")
+echo "$*" >> "$dir/argv.log"
+case "$1" in
+  tasks)
+    printf '%s\n' '{"tasks":[{"key":"BP-1255","summary":"Fix login"},{"key":"BP-1256","summary":"Export report"},{"key":"BP-1257","summary":"Update docs"}]}'
+    ;;
+  slow)
+    sleep "${2:-2}"
+    echo "slept"
+    ;;
+  flood)
+    i=0
+    while [ "$i" -lt 4000 ]; do
+      echo "0123456789012345678901234567890123456789012345678901234567890123"
+      i=$((i + 1))
+    done
+    ;;
+  garbage)
+    echo 'this is not JSON'
+    ;;
+  *)
+    echo "started $*"
+    ;;
+esac
