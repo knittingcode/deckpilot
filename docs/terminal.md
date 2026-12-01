@@ -230,6 +230,31 @@ for an exit `endedAt`, `code` or `signal` and whether it was stopped
 (typed or secure), environment values or output. At 1 MiB the file moves
 to `terminal-audit.1.jsonl` (one older file is kept).
 
+## Run Command nodes of workflows
+
+A workflow's Run Command node (`docs/workflow-graphs.md`) runs under the
+same policy, in the agent (`apps/agent/src/service/commands.rs`):
+
+1. Nothing runs while *Allow running commands* (Settings › System,
+   `allowCommands`, this computer only) is off: `permission-commands-off`.
+2. The program resolves as above; a denied class never runs and is never
+   offered for consent (`command-denied-class`).
+3. A shell or a program that runs what it is given
+   (`deckpilot_core::script_grants`) never takes an argument that came from
+   a variable or an earlier node (`command-shell-interpolation`), judged on
+   the file it resolves to.
+4. A program not on the allow-list pauses the run with a consent question
+   that names the executable (never the arguments). Allowing it adds exactly
+   that file to `executableAllowList` and runs it; it does not ask again.
+5. It runs without a shell, with the minimal environment, its output kept
+   up to the node's limit (`truncated`), stopped at its timeout or when the
+   run is cancelled.
+
+Each start, refusal and exit is an audit record with `origin`
+`workflowCommand` — the executable, the folder, the exit code; never
+arguments or output. History never holds a command's output.
+`system.run-command` keeps its own rules (decision 3).
+
 ## IPC (protocol 23)
 
 Only desktop clients use the requests (`terminal.desktopOnly` otherwise) and

@@ -22,10 +22,11 @@
 //! - **Restarts.** Paused runs survive: their rows stay. A run that was
 //!   continuing when the agent stopped waits again where it paused (the
 //!   nodes it ran since run again when it continues).
-//! - **Bounded.** A workflow has at most one paused run: while it has
-//!   one, every start of it — a key, the app, a schedule or an event — is
-//!   refused (`workflowPaused`) until that run is answered or cancelled;
-//!   nothing joins or replaces it. A profile has at most
+//! - **Bounded** (decision 2). A workflow has at most
+//!   [`MAX_PAUSED_PER_WORKFLOW`] paused runs started by hand (the app, a
+//!   key); while it has one, a schedule, an event or a work session does
+//!   not start it (`workflowPaused`), so repeated events never pile up
+//!   runs. A profile has at most
 //!   [`MAX_PAUSED_RUNS`] paused runs (`workflowPausedLimit`), and a paused
 //!   run nobody touched for [`PAUSED_RUN_LIFETIME`] is cancelled as
 //!   expired (checked when the database opens and hourly).
@@ -45,15 +46,17 @@ use deckpilot_core::{
 };
 use deckpilot_ipc::interactions::PendingRun;
 use deckpilot_ipc::{AgentEvent, ErrorCode, IpcError, Response, SecurityState};
-use deckpilot_storage::waiting_runs::{WaitingMeta, WaitingRun};
+use deckpilot_storage::waiting_runs::{RunPhase, WaitingMeta, WaitingRun};
 use tracing::{info, warn};
 
-use super::executions::{MAX_RUNNING, RunStart, Running, spawn_run};
+use super::executions::{MAX_RUNNING, RunExtras, RunStart, Running, spawn_run};
 use super::work_session::RunEnd;
 use super::{Agent, engine_error, failed, locked, storage_error};
 
 /// Paused runs a profile may have at most.
 pub(crate) const MAX_PAUSED_RUNS: usize = 64;
+/// Paused runs of one workflow started by hand (decision 2).
+pub(crate) const MAX_PAUSED_PER_WORKFLOW: usize = 4;
 /// A paused run nobody answered, ticked or continued for this long is
 /// cancelled as expired.
 pub(crate) const PAUSED_RUN_LIFETIME: std::time::Duration =
@@ -87,16 +90,27 @@ impl Agent {
             self.fail_paused(execution, run, "the workflow no longer exists");
             return;
         };
-        // A Wait's time counts from when the run reached it.
+        // A Wait's time (and a Wait for Event's timeout) counts from when
+        // the run reached it.
         for interaction in snapshot.waiting.values_mut() {
             if let InteractionKind::Wait {
                 minutes,
                 due_at: due @ None,
+            }
+            | InteractionKind::Event {
+                timeout_minutes: Some(minutes),
+                due_at: due @ None,
+                ..
             } = &mut interaction.kind
             {
                 *due = Some(now + u64::from(*minutes) * 60_000);
             }
         }
+        let event_source = snapshot.waiting.values().find_map(|i| match &i.kind {
+            InteractionKind::Event { source, .. } => Some(source.clone()),
+            _ => None,
+        });
+        run.record.summary.business_state = state_label(&run.profile, workflow, &snapshot);
         let due_at = due_of(&snapshot);
         // What the run started with goes with it (snapshot version 2).
         snapshot.captured.clone_from(&run.captured);
@@ -125,6 +139,9 @@ impl Agent {
             due_at,
             created_at,
             updated_at: now,
+            revision: run.record.summary.revision,
+            phase: RunPhase::Paused,
+            event_source,
         };
         if let Err(error) = store.save_waiting_run(&waiting) {
             warn!(%error, "cannot store a paused workflow run");
@@ -229,7 +246,7 @@ impl Agent {
         }
     }
 
-    fn announce_pending(&self, execution: Option<ExecutionId>) {
+    pub(super) fn announce_pending(&self, execution: Option<ExecutionId>) {
         let _ = self
             .handle
             .events
@@ -238,7 +255,10 @@ impl Agent {
 
     /// The paused run `execution` of the active profile, not continuing
     /// right now.
-    fn waiting_run_of_profile(&self, execution: ExecutionId) -> Result<WaitingRun, IpcError> {
+    pub(super) fn waiting_run_of_profile(
+        &self,
+        execution: ExecutionId,
+    ) -> Result<WaitingRun, IpcError> {
         if self.security != SecurityState::Unlocked {
             return Err(locked());
         }
@@ -279,7 +299,11 @@ impl Agent {
             .collect())
     }
 
-    fn pending_run(&self, run: WaitingRun, record: Option<&ExecutionRecord>) -> PendingRun {
+    pub(super) fn pending_run(
+        &self,
+        run: WaitingRun,
+        record: Option<&ExecutionRecord>,
+    ) -> PendingRun {
         let current = self
             .runtime
             .profile()
@@ -304,7 +328,7 @@ impl Agent {
                 .is_some_and(|w| definition_version(w) != run.definition_version),
             workflow_deleted: current.is_none(),
             interactions,
-            revision: record.and_then(|r| r.summary.revision),
+            revision: record.and_then(|r| r.summary.revision).or(run.revision),
             business_state: record.and_then(|r| r.summary.business_state.clone()),
             test: record.is_some_and(|r| r.summary.test),
             unsupported: false,
@@ -410,14 +434,23 @@ impl Agent {
         profile: deckpilot_core::ProfileId,
         workflow: deckpilot_core::WorkflowId,
         definition: &deckpilot_core::Workflow,
+        trigger: ExecutionTrigger,
     ) -> Option<WorkflowRefusal> {
         let store = self.store.as_ref()?;
-        if store
-            .waiting_run_of_workflow(profile, workflow)
-            .ok()
-            .flatten()
-            .is_some()
-        {
+        let paused = store
+            .paused_run_count_of_workflow(profile, workflow)
+            .unwrap_or(0);
+        // By hand: up to four paused runs; by a schedule or an event: none
+        // while one waits (decision 2).
+        let by_hand = matches!(
+            trigger,
+            ExecutionTrigger::App
+                | ExecutionTrigger::Device
+                | ExecutionTrigger::Simulated
+                | ExecutionTrigger::Test
+        );
+        let allowed = if by_hand { MAX_PAUSED_PER_WORKFLOW } else { 1 };
+        if paused >= allowed {
             return Some(WorkflowRefusal::Paused);
         }
         let interactive = definition
@@ -509,12 +542,19 @@ impl Agent {
                 .snapshot
                 .waiting
                 .values()
-                .filter(|i| {
-                    matches!(i.kind, InteractionKind::Wait { due_at: Some(at), .. } if at <= now)
+                .filter_map(|i| match i.kind {
+                    InteractionKind::Wait {
+                        due_at: Some(at), ..
+                    } if at <= now => Some((i.node.clone(), Answer::Continue)),
+                    InteractionKind::Event {
+                        due_at: Some(at), ..
+                    } if at <= now => Some((i.node.clone(), Answer::TimedOut)),
+                    _ => None,
                 })
-                .map(|i| (i.node.clone(), Answer::Continue))
                 .collect();
-            if answers.is_empty() {
+            // A run recovered mid-way waits for nothing: it continues from
+            // its checkpoint.
+            if answers.is_empty() && !run.snapshot.waiting.is_empty() {
                 continue;
             }
             let execution = run.execution;
@@ -529,13 +569,24 @@ impl Agent {
     /// Continues a paused run with `answers`, on a new thread, with the
     /// definition it started with.
     #[allow(clippy::too_many_lines)] // One arm per kind of node or answer.
-    fn continue_run(
+    pub(super) fn continue_run(
         &mut self,
         run: WaitingRun,
         answers: BTreeMap<NodeId, Answer>,
     ) -> Result<(), IpcError> {
         let execution = run.execution;
         let workflow = run.definition.id;
+        if run
+            .definition
+            .graph
+            .as_ref()
+            .is_some_and(|g| g.version > deckpilot_core::graph::GRAPH_VERSION)
+        {
+            return Err(failed(
+                "the run's revision needs a newer DeckPilot; cancel it or update DeckPilot".into(),
+            )
+            .with_reason(WorkflowRefusal::RevisionIncompatible.code()));
+        }
         if self.is_running(workflow) {
             return Err(
                 failed("this workflow is already running; answer when it finished".into())
@@ -599,6 +650,10 @@ impl Agent {
         let origin = run.meta.origin.unwrap_or(deckpilot_core::RunOrigin::App);
         let context = run.snapshot.initial_context().clone();
         let cancel = deckpilot_core::graph::CancellationToken::new();
+        let extras = RunExtras {
+            revision: run.revision.or(run.snapshot.revision),
+            test: run.snapshot.test.clone().map(|t| t.mode),
+        };
         spawn_run(
             execution,
             workflow,
@@ -613,6 +668,7 @@ impl Agent {
             origin,
             cancel.clone(),
             self.handle.commands.clone(),
+            extras,
         )
         .map_err(|error| failed(format!("cannot continue the workflow: {error}")))?;
         info!(workflow = %record.summary.workflow_name, %execution, "workflow continues");
@@ -644,14 +700,30 @@ impl Agent {
     }
 }
 
-/// When the first Wait of `snapshot` is over.
-fn due_of(snapshot: &deckpilot_core::graph::RunSnapshot) -> Option<u64> {
+/// When the first Wait of `snapshot` (or a Wait for Event's timeout) is
+/// over.
+pub(super) fn due_of(snapshot: &deckpilot_core::graph::RunSnapshot) -> Option<u64> {
     snapshot
         .waiting
         .values()
         .filter_map(|i| match i.kind {
-            InteractionKind::Wait { due_at, .. } => due_at,
+            InteractionKind::Wait { due_at, .. } | InteractionKind::Event { due_at, .. } => due_at,
             _ => None,
         })
         .min()
+}
+
+/// The label of the run's business state, if it has one.
+fn state_label(
+    profile: &deckpilot_core::Profile,
+    workflow: deckpilot_core::WorkflowId,
+    snapshot: &deckpilot_core::graph::RunSnapshot,
+) -> Option<String> {
+    let key = snapshot.business_state.as_deref()?;
+    let states = profile.workflow(workflow)?.states.as_ref()?;
+    Some(
+        states
+            .state(key)
+            .map_or_else(|| key.to_owned(), |state| state.label.clone()),
+    )
 }

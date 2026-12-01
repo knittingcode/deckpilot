@@ -22,6 +22,13 @@
 //! The commands run a fixture script (`tests/fixtures/idw/bonprix`, Unix);
 //! never a real tool, host or Teams.
 
+// Without plugins (or off Unix, without the fixture tool) some scenarios
+// and their helpers are left out.
+#![cfg_attr(
+    any(not(feature = "plugins"), not(unix)),
+    allow(dead_code, unused_imports)
+)]
+
 #[cfg(feature = "plugins")]
 #[path = "support/first_party.rs"]
 mod first_party;
@@ -184,6 +191,35 @@ fn after_meeting(tool: &Path) -> Workflow {
         .unwrap(),
     ];
     workflow
+}
+
+/// `workflow` with a question after its `url` node that shows the link
+/// (history never holds node outputs; a later node reads them).
+#[allow(clippy::needless_pass_by_value)] // Built and wrapped in one expression.
+fn shows_link(workflow: Workflow) -> Workflow {
+    let mut value = serde_json::to_value(&workflow).unwrap();
+    let graph = &mut value["graph"];
+    graph["nodes"].as_array_mut().unwrap().push(json!({
+        "id": "open", "type": "question", "prompt": "{{ steps.url.output.url }}",
+        "answer": {"type": "confirm"}
+    }));
+    let edges = graph["edges"].as_array_mut().unwrap();
+    edges.retain(|e| e["from"] != "url");
+    edges.push(json!({"from": "url", "port": "out", "to": "open"}));
+    edges.push(json!({"from": "open", "port": "out", "to": "done"}));
+    serde_json::from_value(value).unwrap()
+}
+
+/// What the run's `open` question shows: the link it built.
+fn shown_link(waiting: &PendingRun) -> String {
+    match &waiting.interactions[0].kind {
+        InteractionKind::Question { prompt, .. }
+            if waiting.interactions[0].node.as_str() == "open" =>
+        {
+            prompt.clone()
+        }
+        _ => panic!("the link question: {waiting:#?}"),
+    }
 }
 
 /// A workflow whose graph is stored in the format its nodes need.
@@ -371,14 +407,29 @@ mod with_projects {
         agent
     }
 
-    pub(super) async fn pending(agent: &first_party::Agent) -> Vec<PendingRun> {
-        match agent.ok(Request::ListPendingInteractions).await {
+    /// What the configuration app asks (the interaction requests are
+    /// desktop-only).
+    pub(super) async fn desk(env: &Env, request: Request) -> Response {
+        AgentClient::connect(&env.paths, ClientKind::Desktop)
+            .await
+            .unwrap()
+            .request(request)
+            .await
+            .unwrap()
+    }
+
+    pub(super) async fn pending(env: &Env) -> Vec<PendingRun> {
+        match desk(env, Request::ListPendingInteractions).await {
             Response::PendingInteractions { runs } => runs,
             other => panic!("unexpected {other:?}"),
         }
     }
 
-    pub(super) async fn paused(agent: &first_party::Agent, execution: ExecutionId) -> PendingRun {
+    pub(super) async fn paused(
+        agent: &first_party::Agent,
+        env: &Env,
+        execution: ExecutionId,
+    ) -> PendingRun {
         let record = agent.finished(execution).await;
         assert_eq!(
             record.summary.state,
@@ -386,26 +437,23 @@ mod with_projects {
             "{record:#?}\n{}",
             agent.log()
         );
-        pending(agent)
+        pending(env)
             .await
             .into_iter()
             .find(|r| r.execution == execution)
             .expect("the paused run is listed")
     }
 
-    pub(super) async fn answer(
-        agent: &first_party::Agent,
-        execution: ExecutionId,
-        node: &str,
-        answer: Answer,
-    ) {
-        let response = agent
-            .ok(Request::AnswerInteraction {
+    pub(super) async fn answer(env: &Env, execution: ExecutionId, node: &str, answer: Answer) {
+        let response = desk(
+            env,
+            Request::AnswerInteraction {
                 execution,
                 node: n(node),
                 answer,
-            })
-            .await;
+            },
+        )
+        .await;
         assert_eq!(response, Response::PendingRun { run: None });
     }
 
@@ -429,7 +477,7 @@ mod with_projects {
         let dir = TempDir::new("deckpilot-idw-after-meeting-tool");
         let (tool, log) = fixture(&dir);
         let mut profile = projects_profile(None);
-        let workflow = after_meeting(&tool);
+        let workflow = shows_link(after_meeting(&tool));
         profile.workflows.push(workflow.clone());
         // Commands may run; the tool is not allowed yet.
         let env = env(
@@ -441,17 +489,17 @@ mod with_projects {
         let run = start(&agent, workflow.id).await;
 
         // The first time, the program asks for consent (never its arguments).
-        let waiting = paused(&agent, run).await;
+        let waiting = paused(&agent, &env, run).await;
         assert_eq!(waiting.revision, Some(1));
         let InteractionKind::Consent { executable, .. } = &waiting.interactions[0].kind else {
             panic!("consent first: {waiting:#?}")
         };
         assert_eq!(Path::new(executable), tool);
         assert!(calls(&log).is_empty(), "nothing ran before consent");
-        answer(&agent, run, "list_tasks", Answer::Consent { allow: true }).await;
+        answer(&env, run, "list_tasks", Answer::Consent { allow: true }).await;
 
         // It ran once; the choice offers exactly the three tasks.
-        let waiting = paused(&agent, run).await;
+        let waiting = paused(&agent, &env, run).await;
         assert_eq!(calls(&log), ["tasks list"]);
         let InteractionKind::DynamicChoice { options, .. } = &waiting.interactions[0].kind else {
             panic!("the task choice: {waiting:#?}")
@@ -480,25 +528,22 @@ mod with_projects {
             .to_owned();
         assert!(list.contains(&*tool.to_string_lossy()), "{list}");
         let agent = started(&env).await;
-        paused(&agent, run).await;
-        answer(&agent, run, "task", choice("BP-1256")).await;
-        let waiting = paused(&agent, run).await;
+        paused(&agent, &env, run).await;
+        answer(&env, run, "task", choice("BP-1256")).await;
+        let waiting = paused(&agent, &env, run).await;
         assert_eq!(waiting.interactions[0].node.as_str(), "minutes");
-        answer(&agent, run, "minutes", Answer::Number { value: 30 }).await;
+        answer(&env, run, "minutes", Answer::Number { value: 30 }).await;
+        let waiting = paused(&agent, &env, run).await;
+        assert_eq!(
+            shown_link(&waiting),
+            "https://jira.example.test/browse/BP-1256"
+        );
+        answer(&env, run, "open", Answer::Confirm).await;
         let record = agent.finished(run).await;
         assert_eq!(
             record.summary.state,
             ExecutionState::Succeeded,
             "{record:#?}"
-        );
-        let url = record
-            .nodes
-            .iter()
-            .find(|n| n.node.as_str() == "url")
-            .unwrap();
-        assert_eq!(
-            url.output.get("url").map(String::as_str),
-            Some("https://jira.example.test/browse/BP-1256")
         );
         // History never holds the tool's output.
         let history = serde_json::to_string(&record).unwrap();
@@ -510,9 +555,10 @@ mod with_projects {
     /// Scenario D: options, ticks and answers survive restarts, and the
     /// run continues with the project data it started with.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[allow(clippy::too_many_lines)] // One scenario across two restarts.
     async fn paused_decision_run_survives_agent_restart() {
         let mut profile = projects_profile(None);
-        let workflow = v2(
+        let workflow = shows_link(v2(
             "Tasks",
             graph(
                 &json!([
@@ -539,15 +585,15 @@ mod with_projects {
                     {"from": "url", "to": "done"},
                 ]),
             ),
-        );
+        ));
         profile.workflows.push(workflow.clone());
         let env = env("deckpilot-idw-restart", &profile, &[]);
         let agent = started(&env).await;
         let run = start(&agent, workflow.id).await;
-        paused(&agent, run).await;
+        paused(&agent, &env, run).await;
         let tasks = r#"{"tasks":[{"key":"BP-1255","summary":"Fix login"},{"key":"BP-1256","summary":"Export report"},{"key":"BP-1257","summary":"Update docs"}]}"#;
         answer(
-            &agent,
+            &env,
             run,
             "paste",
             Answer::Text {
@@ -555,7 +601,7 @@ mod with_projects {
             },
         )
         .await;
-        let before = paused(&agent, run).await;
+        let before = paused(&agent, &env, run).await;
         agent.stop().await;
 
         // The project's base URL changes while the run waits.
@@ -568,25 +614,27 @@ mod with_projects {
         store.save_profile(&stored).unwrap();
         drop(store);
         let agent = started(&env).await;
-        let after = paused(&agent, run).await;
+        let after = paused(&agent, &env, run).await;
         assert_eq!(
             after.interactions, before.interactions,
             "the options survive"
         );
-        answer(&agent, run, "task", choice("BP-1256")).await;
-        paused(&agent, run).await;
-        let ticked = agent
-            .ok(Request::SetChecklistItem {
+        answer(&env, run, "task", choice("BP-1256")).await;
+        paused(&agent, &env, run).await;
+        let ticked = desk(
+            &env,
+            Request::SetChecklistItem {
                 execution: run,
                 node: n("after"),
                 item: "worklog".into(),
                 checked: true,
-            })
-            .await;
+            },
+        )
+        .await;
         assert!(matches!(ticked, Response::PendingRun { run: Some(_) }));
         agent.stop().await;
         let agent = started(&env).await;
-        let waiting = paused(&agent, run).await;
+        let waiting = paused(&agent, &env, run).await;
         let InteractionKind::Checklist { items, .. } = &waiting.interactions[0].kind else {
             panic!("{waiting:#?}")
         };
@@ -594,29 +642,28 @@ mod with_projects {
             items.iter().any(|i| i.key == "worklog" && i.checked),
             "the tick survives"
         );
-        agent
-            .ok(Request::SetChecklistItem {
+        desk(
+            &env,
+            Request::SetChecklistItem {
                 execution: run,
                 node: n("after"),
                 item: "summary".into(),
                 checked: true,
-            })
-            .await;
+            },
+        )
+        .await;
+        let waiting = paused(&agent, &env, run).await;
+        assert_eq!(
+            shown_link(&waiting),
+            "https://jira.example.test/browse/BP-1256",
+            "the captured base URL"
+        );
+        answer(&env, run, "open", Answer::Confirm).await;
         let record = agent.finished(run).await;
         assert_eq!(
             record.summary.state,
             ExecutionState::Succeeded,
             "{record:#?}"
-        );
-        let url = record
-            .nodes
-            .iter()
-            .find(|n| n.node.as_str() == "url")
-            .unwrap();
-        assert_eq!(
-            url.output.get("url").map(String::as_str),
-            Some("https://jira.example.test/browse/BP-1256"),
-            "the captured base URL"
         );
         agent.stop().await;
     }
@@ -653,7 +700,7 @@ mod with_projects {
         );
         let agent = started(&env).await;
         let frg = start(&agent, workflow.id).await;
-        paused(&agent, frg).await;
+        paused(&agent, &env, frg).await;
 
         // PLG becomes active and FRG's command changes meanwhile.
         agent
@@ -671,14 +718,14 @@ mod with_projects {
         drop(store);
         agent.ok(Request::ReloadConfiguration).await;
         let plg = start(&agent, workflow.id).await;
-        paused(&agent, plg).await;
-        answer(&agent, plg, "go", Answer::Confirm).await;
+        paused(&agent, &env, plg).await;
+        answer(&env, plg, "go", Answer::Confirm).await;
         assert_eq!(
             agent.finished(plg).await.summary.state,
             ExecutionState::Succeeded
         );
         assert_eq!(calls(&log), ["start --plg"]);
-        answer(&agent, frg, "go", Answer::Confirm).await;
+        answer(&env, frg, "go", Answer::Confirm).await;
         assert_eq!(
             agent.finished(frg).await.summary.state,
             ExecutionState::Succeeded
@@ -962,7 +1009,7 @@ async fn command_denied_class_never_offers_consent() {
         "{refused:?}"
     );
     assert!(pending(&agent).await.is_empty(), "no consent offered");
-    assert!(agent.runs(workflow.id).await.is_empty());
+    assert_eq!(agent.runs(workflow.id).await.len(), 0);
     agent.shutdown().await;
 }
 
@@ -1259,6 +1306,67 @@ async fn legacy_run_command_action_unchanged() {
         "{record:#?}"
     );
     assert_eq!(calls(&log), ["legacy"]);
-    assert!(pending(&agent).await.is_empty());
+    assert_eq!(pending(&agent).await, Vec::new());
+    agent.shutdown().await;
+}
+
+/// Decision 8: a test run of the draft runs with the trigger `test`; it
+/// never continues after a restart (its mocks belong to the editor that
+/// started it): it ends as cancelled, with a note.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_runs_are_discarded_after_a_restart() {
+    let dir = TempDir::new("deckpilot-idw-test-run");
+    let mut profile = Profile::new("Work");
+    let workflow = planning_workflow(&[("scrum", "Scrum")]);
+    profile.workflows.push(workflow.clone());
+    let (paths, key_) = support::data_dir(&dir, &profile, &[]);
+    let mock = MockBackend::new();
+    let agent = TestAgent::start_unlocked(&paths, &key_, &mock, None).await;
+    let mut draft = workflow.clone();
+    draft.graph = planning_workflow(&[("scrum", "Scrum"), ("planning", "Planning")]).graph;
+    agent
+        .request(Request::SaveWorkflowDraft {
+            workflow: Box::new(draft),
+            note: None,
+        })
+        .await
+        .unwrap();
+    let Response::ExecutionStarted { execution } = agent
+        .request(Request::StartWorkflowTest {
+            test: Box::new(deckpilot_ipc::workflows::WorkflowTest {
+                workflow: workflow.id,
+                source: deckpilot_ipc::workflows::TestSource::Draft,
+                inputs: std::collections::BTreeMap::new(),
+                mode: deckpilot_core::graph::test_mode::TestMode::default(),
+            }),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(execution.trigger, deckpilot_core::ExecutionTrigger::Test);
+    assert!(execution.test);
+    let waiting = paused(&agent, execution.id).await;
+    assert!(waiting.test);
+    assert!(
+        serde_json::to_string(&waiting.interactions[0])
+            .unwrap()
+            .contains("Planning")
+    );
+
+    agent.shutdown().await;
+    let agent = TestAgent::start_unlocked(&paths, &key_, &mock, None).await;
+    let record = agent.execution(execution.id).await;
+    assert_eq!(
+        record.summary.state,
+        ExecutionState::Cancelled,
+        "{record:#?}"
+    );
+    assert!(
+        record.summary.message.contains("test run discarded"),
+        "{record:#?}"
+    );
+    assert_eq!(pending(&agent).await, Vec::new());
     agent.shutdown().await;
 }

@@ -22,7 +22,7 @@ page says what happens then and how it is tested.
 | Release 0.16.0 | 0.16.0 | 22 | 16 |
 | Release 0.17.0 | 0.17.0 | 24 | 17 |
 | Release 0.18.0 | 0.18.0 | 24 | 18 |
-| Current main | see `Cargo.toml` | 25 | 19 |
+| Current main | see `Cargo.toml` | 26 | 20 |
 
 Besides these, 0.10.0 provides plugin API 1.9 (0.9.0 provides 1.4): the
 permissions `tools`, `resources`, `projectContext` and `hostViews`, an
@@ -541,6 +541,37 @@ unreadable. Tested by
 `an_import_drops_executables_arguments_and_commands_a_file_carries`
 (`deckpilot-portability`) and `an_unknown_ide_kind_keeps_the_profile_readable`. The IPC protocol and the plugin API are
 unchanged.
+
+Schema **20**, after 19: decision workflows
+(`crates/deckpilot-storage/src/workflow_revisions.rs`; data-model.md,
+"Storage schema"). Additive: the tables `workflow_revisions` (every
+published revision of a workflow, immutable — a trigger refuses an update —
+and at most one draft, revision 0) and `workflow_trigger_events` (event
+occurrences that already started a workflow, kept one day, decision 6),
+and three nullable or defaulted columns of `workflow_waiting_runs`
+(`revision`, `phase` `paused`/`running`, `event_source`). The migration
+publishes revision 1 of every workflow of every profile, the definition
+the profile holds; no profile document is rewritten. It runs after an
+encrypted backup (`backups/deckpilot-schema19-*.db`). **Older builds refuse
+a schema 20 database** with `UnsupportedSchema`. **Rollback** is the
+pre-migration backup; it holds no revisions, drafts or remembered event
+occurrences, and runs that paused on 0.19 continue as they did before
+(paused runs of before upgrade as `paused`, without a revision). Run
+snapshots are version 3 (versions 1 and 2 still continue). Exports with
+decision workflows (a graph of format 2, business states, an icon or a
+disabled workflow) are **payload version 8**; any other export keeps its
+version (7 and older still import), and a release that reads at most 7
+refuses a version 8 file. Revisions, drafts, paused runs and this
+computer's command settings (allow-list, *Allow running commands*) are
+never exported. One workflow travels as a **workflow file of format 1**
+(`kind: deckpilot.workflow`, `crates/deckpilot-portability/src/workflow_file.rs`):
+an import keeps it as a draft with its triggers paused, never published;
+a newer format is refused. Tested by
+`schema_20_seeds_revision_one_per_workflow`,
+`schema_20_upgrade_from_18_and_19`, the upgrades of the released fixtures,
+`payload_7_imports`, `payload_8_only_when_needed`,
+`workflow_file_never_names_a_program` and
+`apps/agent/tests/decision_workflows.rs`.
 
 Schema **19**, after 18: project variables
 (`crates/deckpilot-storage/src/project_variables.rs`; data-model.md,

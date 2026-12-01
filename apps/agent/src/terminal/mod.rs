@@ -57,6 +57,25 @@ use tokio::sync::broadcast;
 use tracing::{debug, info, warn};
 
 use audit::{AuditLog, Event, Record};
+
+/// What happened to a workflow's Run Command, for the audit log.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum CommandAudit<'a> {
+    Started {
+        executable: &'a str,
+        cwd: Option<&'a str>,
+    },
+    Refused {
+        executable: &'a str,
+        cwd: Option<&'a str>,
+        reason: &'a str,
+    },
+    Exited {
+        executable: &'a str,
+        cwd: Option<&'a str>,
+        code: Option<i32>,
+    },
+}
 pub use filter::EscapeFilter;
 pub use scrollback::Scrollback;
 
@@ -321,6 +340,55 @@ impl Terminals {
     /// `executableAllowList`), read with the configuration.
     pub(crate) fn set_allowed(&self, allowed: Vec<PathBuf>) {
         *lock(&self.allowed) = allowed;
+    }
+
+    /// The executables allowed now (terminal sessions and workflow
+    /// commands share them).
+    pub(crate) fn allowed(&self) -> Vec<PathBuf> {
+        lock(&self.allowed).clone()
+    }
+
+    /// Adds `executable` (the file the user consented to) to the allowed
+    /// ones; `false` when it was there.
+    pub(crate) fn allow(&self, executable: PathBuf) -> bool {
+        let mut allowed = lock(&self.allowed);
+        if allowed.contains(&executable) {
+            return false;
+        }
+        allowed.push(executable);
+        true
+    }
+
+    /// Records a workflow's Run Command in the audit log (origin
+    /// `workflowCommand`): the executable, the folder, the outcome — never
+    /// arguments or output.
+    pub(crate) fn audit_command(&self, outcome: CommandAudit<'_>) {
+        let (event, reason, code) = match outcome {
+            CommandAudit::Started { .. } => (Event::Started, None, None),
+            CommandAudit::Refused { reason, .. } => (Event::Refused, Some(reason), None),
+            CommandAudit::Exited { code, .. } => (Event::Exited, None, code),
+        };
+        let (executable, cwd) = match outcome {
+            CommandAudit::Started { executable, cwd }
+            | CommandAudit::Refused {
+                executable, cwd, ..
+            }
+            | CommandAudit::Exited {
+                executable, cwd, ..
+            } => (executable, cwd),
+        };
+        self.audit.record(
+            event,
+            &Record {
+                origin_name: Some("workflowCommand"),
+                executable: Some(executable),
+                cwd,
+                started_at: matches!(outcome, CommandAudit::Started { .. }).then(now_ms),
+                reason,
+                code,
+                ..Record::default()
+            },
+        );
     }
 
     /// Which file `program` is, and whether it may run

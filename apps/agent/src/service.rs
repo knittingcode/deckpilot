@@ -34,6 +34,7 @@ use crate::instance::{InstanceLock, LockError};
 use crate::render;
 
 pub mod calls;
+mod commands;
 mod deck;
 mod device_retry;
 mod display;
@@ -50,6 +51,7 @@ pub(crate) mod plugin_calls;
 pub(crate) mod plugin_projects;
 #[cfg(feature = "plugins")]
 pub(crate) mod plugin_scripts;
+mod revisions;
 mod security;
 mod simulate;
 mod stateful;
@@ -195,6 +197,16 @@ pub(crate) enum Command {
         source: String,
         id: String,
     },
+    /// A run's snapshot before or after a node that acts
+    /// ([`commands::Journal`]); `stored` is answered once it is stored.
+    Checkpoint {
+        execution: deckpilot_core::ExecutionId,
+        snapshot: Box<deckpilot_core::graph::RunSnapshot>,
+        stored: std::sync::mpsc::Sender<()>,
+    },
+    /// The user allowed this executable for a workflow's Run Command: it
+    /// joins the terminal allow-list in the database.
+    AllowExecutable(std::path::PathBuf),
     /// Panic in the main loop (tests: a fatal agent failure ends the
     /// process, `crash.rs`).
     #[cfg(feature = "test-hooks")]
@@ -1375,6 +1387,19 @@ impl Agent {
                 self.host_event(&source, &id);
                 Flow::Continue
             }
+            Command::Checkpoint {
+                execution,
+                snapshot,
+                stored,
+            } => {
+                self.store_checkpoint(execution, *snapshot);
+                let _ = stored.send(());
+                Flow::Continue
+            }
+            Command::AllowExecutable(executable) => {
+                self.store_allowed_executable(&executable);
+                Flow::Continue
+            }
             #[cfg(feature = "test-hooks")]
             Command::ReloadVariables => {
                 if let Err(error) = self.reload_variables() {
@@ -1809,7 +1834,7 @@ impl Agent {
                     .set_checklist_item(execution, &node, &item, checked)?
                     .map(Box::new),
             }),
-            Request::ListWorkflowRevisions { .. }
+            request @ (Request::ListWorkflowRevisions { .. }
             | Request::GetWorkflowRevision { .. }
             | Request::SaveWorkflowDraft { .. }
             | Request::PublishWorkflowDraft { .. }
@@ -1818,10 +1843,7 @@ impl Agent {
             | Request::SetWorkflowEnabled { .. }
             | Request::StartWorkflowTest { .. }
             | Request::RewindInteraction { .. }
-            | Request::GetRunTranscript { .. } => Err(IpcError::new(
-                ErrorCode::Unsupported,
-                "decision workflows are not available in this agent yet",
-            )),
+            | Request::GetRunTranscript { .. }) => self.decision_request(request),
             Request::RefreshDevices => {
                 self.refresh_devices();
                 Ok(Response::Ok)
@@ -2299,7 +2321,15 @@ impl Agent {
                 .with_live_state(self.variables.clone())
                 .with_variable_registry(Arc::new(self.modules.variables().clone()))
                 .with_projects(self.active_projects.clone())
-                .with_context_warnings(Arc::new(ContextLog)),
+                .with_context_warnings(Arc::new(ContextLog))
+                .with_commands(Arc::new(commands::WorkflowCommands {
+                    allow_commands: self.commands_allowed(),
+                    terminals: self.handle.terminals.clone(),
+                    commands: self.handle.commands.clone(),
+                }))
+                .with_effects(Arc::new(commands::Journal {
+                    commands: self.handle.commands.clone(),
+                })),
         );
         // Actions, their modules or bindings may have changed: running
         // state calls are cancelled and cached states dropped, and pending
@@ -3359,6 +3389,58 @@ pub async fn shutdown_signal() {
 }
 
 impl Agent {
+    /// *Allow running commands* (the `system` module's setting, read
+    /// whether the module is on or not): Run Command nodes may run.
+    fn commands_allowed(&self) -> bool {
+        use deckpilot_modules::system;
+        self.modules
+            .modules()
+            .into_iter()
+            .find(|m| m.manifest.id.as_str() == system::MODULE_ID)
+            .and_then(|m| m.config_values.boolean(system::ALLOW_COMMANDS))
+            .unwrap_or(false)
+    }
+
+    /// Stores `executable` in the terminal allow-list (the user consented
+    /// to it in a workflow run).
+    fn store_allowed_executable(&mut self, executable: &std::path::Path) {
+        use deckpilot_modules::terminal;
+        let Some(store) = self.store.as_ref() else {
+            return;
+        };
+        let Ok(module) = deckpilot_core::ModuleId::new(terminal::MODULE_ID) else {
+            return;
+        };
+        let mut states = match store.module_states() {
+            Ok(states) => states,
+            Err(error) => {
+                warn!(%error, "cannot store the allowed program");
+                return;
+            }
+        };
+        let mut settings = states.remove(&module).unwrap_or_default();
+        let mut list = settings
+            .config
+            .text(terminal::ALLOWED_EXECUTABLES)
+            .unwrap_or_default()
+            .to_owned();
+        let line = executable.to_string_lossy();
+        if list.lines().any(|l| l.trim() == line) {
+            return;
+        }
+        if !list.is_empty() && !list.ends_with('\n') {
+            list.push('\n');
+        }
+        list.push_str(&line);
+        settings.config = settings.config.with(
+            terminal::ALLOWED_EXECUTABLES,
+            deckpilot_core::ParameterValue::Text(list),
+        );
+        if let Err(error) = store.set_module_state(&module, &settings) {
+            warn!(%error, "cannot store the allowed program");
+        }
+    }
+
     /// The executables the user allowed for terminal sessions (the
     /// `terminal` module's setting, read whether the module is on or not).
     fn allowed_executables(&self) -> Vec<std::path::PathBuf> {

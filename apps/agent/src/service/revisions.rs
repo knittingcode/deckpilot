@@ -378,25 +378,28 @@ impl Agent {
         let mut stored = store
             .waiting_runs_in_phase(RunPhase::Paused)
             .unwrap_or_default();
-        stored.extend(store.waiting_runs_in_phase(RunPhase::Running).unwrap_or_default());
+        stored.extend(
+            store
+                .waiting_runs_in_phase(RunPhase::Running)
+                .unwrap_or_default(),
+        );
         let mut ended = Vec::new();
         for run in stored.into_iter().filter(|r| r.snapshot.test.is_some()) {
             if self.executions.get(run.execution).is_some() {
                 continue;
             }
-            let mut record = match store.execution(run.execution) {
-                Ok(Some(record)) => record,
-                _ => {
-                    let mut profile = deckpilot_core::Profile::new("");
-                    profile.id = run.profile;
-                    deckpilot_core::ExecutionRecord::start(
-                        run.execution,
-                        &run.definition,
-                        &profile,
-                        ExecutionTrigger::Test,
-                        run.created_at,
-                    )
-                }
+            let mut record = if let Ok(Some(record)) = store.execution(run.execution) {
+                record
+            } else {
+                let mut profile = deckpilot_core::Profile::new("");
+                profile.id = run.profile;
+                deckpilot_core::ExecutionRecord::start(
+                    run.execution,
+                    &run.definition,
+                    &profile,
+                    ExecutionTrigger::Test,
+                    run.created_at,
+                )
             };
             record.end(
                 deckpilot_core::ExecutionState::Cancelled,

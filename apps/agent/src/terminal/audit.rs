@@ -54,8 +54,13 @@ pub struct Record<'a> {
     pub cwd: Option<&'a str>,
     pub started_at: Option<u64>,
     pub exit: Option<&'a TerminalExit>,
-    /// Why a start was refused (`terminal.*`).
+    /// Why a start was refused (`terminal.*`, `command-*`).
     pub reason: Option<&'a str>,
+    /// Who started it, when not a terminal session: `workflowCommand` for
+    /// a workflow's Run Command node.
+    pub origin_name: Option<&'static str>,
+    /// A Run Command's exit code (its own record has no session).
+    pub code: Option<i32>,
 }
 
 /// The audit log, or none (tests of the service alone).
@@ -88,6 +93,12 @@ impl AuditLog {
                 "origin",
                 serde_json::to_value(origin).unwrap_or(Value::Null),
             );
+        }
+        if let Some(name) = record.origin_name {
+            put("origin", json!(name));
+        }
+        if let Some(code) = record.code {
+            put("code", json!(code));
         }
         if let Some(executable) = record.executable {
             put("executable", json!(executable));

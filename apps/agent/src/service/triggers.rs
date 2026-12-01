@@ -41,6 +41,12 @@ pub(crate) struct Launch {
     pub detail: Option<String>,
     /// Set for the start and verification runs of a work session.
     pub purpose: Option<super::work_session::RunPurpose>,
+    /// A test run (`startWorkflowTest`): the definition it runs (the
+    /// draft or a revision) and its mocks.
+    pub test: Option<(
+        deckpilot_core::Workflow,
+        deckpilot_core::graph::test_mode::TestMode,
+    )>,
 }
 
 /// What the agent's lifecycle looked like when last observed.
@@ -192,6 +198,9 @@ impl Agent {
     /// not paused, not already running). Only for real occurrences: a
     /// source never reports one it did not observe.
     pub(crate) fn host_event(&mut self, source: &str, id: &str) {
+        // Paused runs that wait for this event continue first (Wait for
+        // Event), whether or not triggers are active.
+        self.deliver_event(source, id);
         if !self.triggers_active() {
             return;
         }
@@ -224,16 +233,32 @@ impl Agent {
         let event = self.event_fields(&now).with(EventField::EventId, Some(id));
         for (workflow, index, minutes) in matching {
             let scope = format!("{workflow}/{index}/{source}");
-            if !self
-                .triggers
-                .events
-                .first(&scope, id, minutes, now.epoch_ms)
-            {
+            if !self.first_occurrence(&scope, id, minutes, now.epoch_ms) {
                 debug!(%source, "skipped: this occurrence already started the workflow");
                 continue;
             }
             self.fire(workflow, index, &event);
         }
+    }
+
+    /// Whether occurrence `id` is new for the trigger `scope`, which
+    /// ignores repeats for `minutes`. Remembered in the database, so a
+    /// restart does not start the workflow again (decision 6); in memory
+    /// while it is locked.
+    fn first_occurrence(&mut self, scope: &str, id: &str, minutes: u32, now_ms: u64) -> bool {
+        let window =
+            u64::from(minutes.clamp(1, deckpilot_core::trigger::MAX_DEDUPE_MINUTES)) * 60_000;
+        if let Some(store) = self.store.as_ref() {
+            match store.first_trigger_event(scope, id, window, now_ms) {
+                Ok(first) => {
+                    // Kept in memory too: the database may lock later.
+                    self.triggers.events.first(scope, id, minutes, now_ms);
+                    return first;
+                }
+                Err(error) => warn!(%error, "cannot read remembered event occurrences"),
+            }
+        }
+        self.triggers.events.first(scope, id, minutes, now_ms)
     }
 
     fn fire_lifecycle(&mut self, kind: LifecycleEvent, event: &TriggerEvent) {
@@ -295,6 +320,7 @@ impl Agent {
             inputs,
             detail: Some(detail.clone()),
             purpose: None,
+            test: None,
         };
         match self.start_execution_with(workflow, kind, launch) {
             Ok(_) => info!(workflow = %name, %detail, "workflow started by its trigger"),
