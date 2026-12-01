@@ -683,6 +683,7 @@
     "pausedSummary": "Wstrzymane · {{triggers}}",
     "hostEvent": "Zdarzenie {{source}}",
     "hostEventOnce": "To samo wystąpienie uruchamia przepływ raz w ciągu {{minutes}} min.",
+    "hostEventUnknown": "Ta wersja nie zgłasza tego zdarzenia; wyzwalacz nie uruchamia przepływu.",
     "description": "Uruchamiaj ten przepływ pracy według harmonogramu lub gdy coś się wydarzy, gdy DeckPilot jest odblokowany, a ten profil jest aktywny. Uruchomienie jest pomijane, dopóki trwa poprzednie; pominięte terminy nie są nadrabiane.",
     "group": "Wyzwalacz {{index}}: {{trigger}}",
     "remove": "Usuń wyzwalacz {{index}}",

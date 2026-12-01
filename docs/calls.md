@@ -918,8 +918,9 @@ reports an occurrence of the event `calls.meetingEnded` to the workflows'
   the microphone becoming free (dictation, a voice memo or a browser tab
   release it too), not a timer. It tells no call app anything.
 - **A press within 30 s of the press that started an occurrence is the
-  same occurrence** (id `manual-<ms since the Unix epoch>` of the first
-  press, the trigger's `eventId` input); the event trigger's
+  same occurrence** (id `manual-<ms since the Unix epoch>-<n>` of the first
+  press, `n` counting the agent's occurrences so that a clock set back
+  never repeats an id; the trigger's `eventId` input); the event trigger's
   de-duplication drops it.
 - Key and gesture only, like every deck request; in a workflow it fails
   with `not-from-a-key`.

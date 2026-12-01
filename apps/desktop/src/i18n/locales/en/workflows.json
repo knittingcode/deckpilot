@@ -657,6 +657,7 @@
     "pausedSummary": "Paused · {{triggers}}",
     "hostEvent": "Event {{source}}",
     "hostEventOnce": "The same occurrence starts the workflow once within {{minutes}} min.",
+    "hostEventUnknown": "This build does not report this event; the trigger does not start the workflow.",
     "description": "Start this workflow on a schedule or when something happens, while DeckPilot is unlocked and this profile is active. A run is skipped while the previous one still runs; missed times are not made up.",
     "group": "Trigger {{index}}: {{trigger}}",
     "remove": "Remove trigger {{index}}",

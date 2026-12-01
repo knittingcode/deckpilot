@@ -8,8 +8,9 @@
 //! - **A repeated press is the same occurrence.** A press within
 //!   [`REPEAT`] of the press that started an occurrence reports that
 //!   occurrence again, which the event trigger's de-duplication drops.
-//! - The occurrence id is `manual-<ms since the Unix epoch>` of its first
-//!   press (the trigger's `eventId` input).
+//! - The occurrence id is `manual-<ms since the Unix epoch>-<n>` of its
+//!   first press (the trigger's `eventId` input), `n` counting this agent's
+//!   occurrences, so a clock set back never repeats an id.
 
 use std::time::Duration;
 
@@ -26,6 +27,8 @@ pub(crate) const REPEAT: Duration = Duration::from_secs(30);
 pub(crate) struct ManualEnds {
     /// Its id, and when its first press was (folder clock).
     last: Option<(String, std::time::Instant)>,
+    /// Occurrences reported so far.
+    count: u64,
 }
 
 impl ManualEnds {
@@ -37,7 +40,8 @@ impl ManualEnds {
         {
             return (id.clone(), false);
         }
-        let id = format!("manual-{epoch_ms}");
+        self.count += 1;
+        let id = format!("manual-{epoch_ms}-{}", self.count);
         self.last = Some((id.clone(), now));
         (id, true)
     }
@@ -65,14 +69,26 @@ mod tests {
     fn a_press_within_30_s_is_the_same_occurrence() {
         let t0 = std::time::Instant::now();
         let mut ends = ManualEnds::default();
-        assert_eq!(ends.press(t0, 1_000), ("manual-1000".into(), true));
+        assert_eq!(ends.press(t0, 1_000), ("manual-1000-1".into(), true));
         assert_eq!(
             ends.press(t0 + Duration::from_secs(29), 30_000),
-            ("manual-1000".into(), false)
+            ("manual-1000-1".into(), false)
         );
         assert_eq!(
             ends.press(t0 + REPEAT, 31_000),
-            ("manual-31000".into(), true)
+            ("manual-31000-2".into(), true)
         );
+    }
+
+    /// A wall clock set back to the first occurrence's millisecond never
+    /// gives the same id again.
+    #[test]
+    fn a_clock_set_back_never_repeats_an_id() {
+        let t0 = std::time::Instant::now();
+        let mut ends = ManualEnds::default();
+        let (first, _) = ends.press(t0, 1_000);
+        let (again, new) = ends.press(t0 + REPEAT, 1_000);
+        assert!(new);
+        assert_ne!(first, again);
     }
 }

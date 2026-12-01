@@ -28,6 +28,7 @@ import {
   FIELD_LABEL,
   EVENT_SOURCE_LABEL,
   EVENT_SOURCES,
+  eventSourceLabel,
   LIFECYCLE_LABEL,
   MAX_INTERVAL_MINUTES,
   MAX_TRIGGERS,
@@ -357,7 +358,9 @@ export function TriggersEditor({
                   ))}
                 {trigger.type === "event" &&
                   !(EVENT_SOURCES as string[]).includes(trigger.source) && (
-                    <SelectItem value={`event:${trigger.source}`}>{trigger.source}</SelectItem>
+                    <SelectItem value={`event:${trigger.source}`}>
+                      {eventSourceLabel(trigger.source)}
+                    </SelectItem>
                   )}
                 {EVENT_SOURCES.map((source) => (
                   <SelectItem key={source} value={`event:${source}`}>
@@ -372,13 +375,18 @@ export function TriggersEditor({
               {t("workflows:triggers.sourceHint.meetingEnded")}
             </p>
           )}
-          {trigger.type === "event" && (
-            <p className="text-xs text-muted-foreground">
-              {t("workflows:triggers.hostEventOnce", {
-                minutes: trigger.dedupeMinutes ?? 10,
-              })}
-            </p>
-          )}
+          {trigger.type === "event" &&
+            ((EVENT_SOURCES as string[]).includes(trigger.source) ? (
+              <p className="text-xs text-muted-foreground">
+                {t("workflows:triggers.hostEventOnce", {
+                  minutes: trigger.dedupeMinutes ?? 10,
+                })}
+              </p>
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                {t("workflows:triggers.hostEventUnknown")}
+              </p>
+            ))}
           {inputs.map((input) => (
             <InputSource
               key={input.key}

@@ -70,7 +70,13 @@ describe("triggers editor", () => {
       />,
     )
     expect(screen.getAllByText("Event calls.callEnded").length).toBeGreaterThan(0)
-    expect(screen.getByText(/same occurrence starts the workflow once within 10 min/)).toBeTruthy()
+    // Not reported by this build: said so, and no de-duplication promised.
+    expect(
+      screen.getByText(
+        "This build does not report this event; the trigger does not start the workflow.",
+      ),
+    ).toBeTruthy()
+    expect(screen.queryByText(/same occurrence starts the workflow once/)).toBeNull()
     expect(describeTrigger(event)).toBe("Event calls.callEnded")
     expect(triggersSummary([event])).toBe("Event calls.callEnded")
     expect(fieldAvailable("eventId", event)).toBe(true)
@@ -135,6 +141,9 @@ describe("triggers editor", () => {
     ).toBeTruthy()
     const hint = screen.getByText(/never detects the end of a meeting by itself/)
     expect(hint.textContent).not.toMatch(/Teams|Zoom|microphone/)
+    // Reported by this build: the de-duplication applies.
+    expect(screen.getByText(/same occurrence starts the workflow once within 10 min/)).toBeTruthy()
+    expect(screen.queryByText(/does not report this event/)).toBeNull()
   })
 })
 
