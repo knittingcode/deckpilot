@@ -15,6 +15,106 @@ released either. 0.6.0 is the first version intended for publication.
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-01
+
+**Before you upgrade.** Upgrading to 0.18.0 migrates the configuration
+database from schema 17 to 18 (a project's default IDE). An encrypted
+backup is written first: `backups/deckpilot-schema17-*.db` next to the
+configuration database. The plugin store is not changed. The migration is
+forward-only: a 0.17.0 agent does not open the upgraded database and
+leaves it unchanged, and downgrading to 0.17.0 requires restoring that
+backup by hand. Changes made after the upgrade are not in the backup,
+including the IDEs, working folders and commands you set since. Profiles,
+projects, actions, workflows and plugins are kept by the upgrade; nothing
+is reset (`docs/compatibility.md`).
+
+### Added
+
+- Projects: each repository of a project can have an IDE (the system
+  default, PhpStorm or VS Code), a working folder inside its folder and
+  commands, and a project can have a default IDE that its repositories
+  use unless they name their own. The Projects page shows whether
+  PhpStorm and VS Code were found on this computer and where; a different
+  program and its arguments (one per line, passed as they are, never
+  through a shell) can be chosen instead. A repository's remote URL can
+  be typed by hand (`https://`, `http://`, `ssh://`, `git://` or
+  `user@host:path`, never with a password). Each repository's folder says whether it is found, missing, not set
+  on this computer or not a folder.
+- Projects page: **Open** opens a saved repository in its IDE (the
+  repository's, else the project's default, else the system's handler).
+  **Run** starts one of a repository's commands as a Terminal session in
+  its working folder (macOS and Linux), with the same **Allow and start**
+  step as Terminals › New session for a program that is not allowed yet;
+  on Windows Run is unavailable and says why.
+- Projects page: **Move up** and **Move down** change the order in which
+  the next and previous project are chosen, without dragging. Dragging
+  still works.
+- Projects plugin 0.3.0, bundled: the action **Open repository** opens a
+  repository of the active project (by its key, for example `www`) in the
+  IDE set for it, so one key opens the right folder in the right IDE for
+  whichever project is active. When the active project has no repository
+  with that key, the action fails with a message such as "WWW is not
+  configured for Shared". It needs plugin API 1.13, which this version provides; an
+  earlier DeckPilot never installs it.
+- Plugins: DeckPilot provides plugin API 1.13: `repository.open` opens a
+  project's repository in its IDE, for DeckPilot's own Projects plugin,
+  only with the `resources` permission with `open` and only in runs you
+  started (a key press, not a schedule or an event).
+
+### Changed
+
+- Projects: an installed Projects 0.2.0 follows the app update to 0.3.0
+  at the next start and keeps working with the permissions already
+  granted, also when it is turned off (it stays off). Opening
+  repositories waits until you allow "open resources" (`resources:open`)
+  in the plugin's permissions in Marketplace › Installed; nothing is
+  granted automatically, and until then **Open repository** is refused
+  while every other Projects action works.
+- Export and import: an IDE's program and arguments and a repository's
+  commands belong to this computer. They are never exported, an import
+  drops any it finds, and an import that replaces projects drops them for
+  those projects. The IDE kind and the working folder are exported. An IDE
+  kind this version does not know (from a newer DeckPilot) is kept and
+  opens like the system default.
+- Plugin developers: the Scripts constructs move from plugin API 1.13 to
+  1.14, which no release provides yet.
+
+### Verification status
+
+- Repository IDEs, working folders, commands and remote URLs typed by
+  hand are checked by automated tests of the core (IDE detection and
+  launch plans with stand-in programs in folders with spaces and
+  non-ASCII letters; no IDE is started), the storage upgrade to schema 18
+  from every released database fixture, export and import, and the
+  Projects page (a test that sets up PLG, FRG and Shared with six
+  repositories through the page).
+- The owner's scenario (PLG, FRG and Shared; next and previous; opening
+  `www` in PhpStorm for PLG and in VS Code for FRG; "not configured" for
+  Shared; the active project after a restart; the update from Projects
+  0.2.0) runs in automated tests against the real agent with the signed
+  Projects 0.3.0, recording what would be opened instead of starting an
+  IDE. **It has not yet been tried on a physical Stream Deck, and opening
+  a repository has not yet been tried with an installed PhpStorm or VS
+  Code.**
+- Projects 0.3.0 is the signed release, verified with both pinned
+  publisher keys when DeckPilot is built.
+- Windows installers and Linux packages are not code-signed: Windows
+  SmartScreen warns when an installer starts. The release's *Code
+  signing* table lists what each build carries.
+
+### Development status (not usable in this release)
+
+These parts are in the code but unavailable or hidden in this release:
+
+- **Terminal sessions on Windows**, and with them a repository's **Run**:
+  the agent refuses every start and the Terminals page is not offered.
+- **Scripts** and **Git Providers** (plugin API 1.14, with Settings ›
+  Connections, linking a repository to a remote and importing the server
+  of the old GitHub or GitLab plugin) and **Calls** remain held: their
+  bundled plugins do not ship, and their settings stay hidden.
+- **Calls**: DeckPilot does not watch the microphone, and Microsoft Teams
+  can only be detected, not controlled (`docs/calls.md`).
+
 ## [0.17.0] - 2026-12-01
 
 **Before you upgrade.** Upgrading to 0.17.0 migrates the configuration
