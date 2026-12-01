@@ -20,6 +20,7 @@ page says what happens then and how it is tested.
 | Release 0.14.0 | 0.14.0 | 17 | 13 |
 | Release 0.15.0 | 0.15.0 | 17 | 13 |
 | Release 0.16.0 | 0.16.0 | 22 | 16 |
+| Release 0.17.0 | 0.17.0 | 24 | 17 |
 | Current main | see `Cargo.toml` | 24 | 17 |
 
 Besides these, 0.10.0 provides plugin API 1.9 (0.9.0 provides 1.4): the
@@ -70,7 +71,18 @@ installed 0.15.0 `.deb` and AppImage, including the 0.15.0 agent's refusal
 of the upgraded configuration, runs in the *Packaging* workflow
 (`tools/ci/check-upgrade.sh`).
 
-After 0.16.0, without a protocol or schema change: the plugin runtime
+0.17.0 moves the configuration database from schema 16 to 17 (paused
+workflow runs, below), after its encrypted backup
+(`backups/deckpilot-schema16-*.db`); the plugin store stays at schema 7.
+IPC protocol 24 (terminal sessions at 23, interactive workflows at 24) and
+plugin API 1.12. The bundled Projects is 0.2.0 (plugin API 1.12, below);
+the other eight bundled plugins are those of 0.16.0, same versions and
+bytes. The migration is forward-only: a 0.16.x agent refuses
+the upgraded database and changes nothing, and the way back to 0.16.x is
+restoring that backup (below), which holds no runs paused after the
+upgrade.
+
+0.17.0 also adds, without a protocol or schema change, the plugin runtime
 feature `bundledCatalog` (like `storefront`, gated by the feature, not by a
 protocol). `listBundledPlugins` lists every plugin the agent pins with its
 lifecycle state on this computer (`available`, `enabled`, `disabled`,
@@ -297,7 +309,7 @@ document change; contexts stay advisory (reported on save, warned on
 run, never refused). The SDK's `LATEST_API_LEVEL` is 1.11
 (`ACTION_CONTEXTS_API_LEVEL`, `Action::contexts`).
 
-Plugin API 1.12 (unreleased; 0.16.0 does not provide it, [variables.md §2.8](variables.md#28-structured-values-and-member-access)):
+Plugin API 1.12 (0.17.0; 0.16.0 does not provide it, [variables.md §2.8](variables.md#28-structured-values-and-member-access)):
 additive. Structured variable types (`valueType` `{"type": "object",
 "shape": "repository"}` and `{"type": "map", "of": "repository"}`) and the
 host sources `host:project.repositories` and `host:project.repository`
@@ -328,7 +340,7 @@ before; text of 7 to 9 segments under a module or plugin root, which was not
 a reference, now parses as a member reference and resolves as unknown. No
 database, document or export change.
 
-IPC protocol 23 (after 0.16.0): interactive terminal sessions
+IPC protocol 23 (0.17.0): interactive terminal sessions
 (capability `terminal`, [terminal.md](terminal.md); macOS and Linux only
 for now: on Windows the agent refuses every start with
 `terminal.unavailable` and the `terminal` module is unsupported): `startTerminal`,
@@ -352,7 +364,7 @@ versions do not read. No
 schema, document or export change: sessions live in the agent's memory
 only.
 
-IPC protocol 24 (after 0.16.0): interactive workflows (capability
+IPC protocol 24 (0.17.0): interactive workflows (capability
 `interactiveWorkflows`, `docs/workflow-graphs.md` "Interactive nodes").
 New requests `listPendingInteractions`, `answerInteraction` and
 `setChecklistItem`, the event `pendingInteractionsChanged` (desktop
@@ -376,7 +388,7 @@ build cannot read a profile whose workflows use the new nodes (unknown
 node type), as for any new node type; exports holding them need a build
 that knows them.
 
-Schema **17**, after 16: workflow runs paused at an interactive node
+Schema **17** (0.17.0), after 16: workflow runs paused at an interactive node
 (`workflow_waiting_runs`, `crates/deckpilot-storage/src/waiting_runs.rs`).
 The migration is additive: one new, empty table; nothing existing is
 rewritten. A row holds the workflow definition the run started with and
@@ -473,7 +485,7 @@ and the nearest older reasons
 (`Response::for_protocol`); no request changes, so an app of 18 works with
 an agent of 17 as before (without repository variables).
 
-Plugin API 1.13 (unreleased; 0.16.0 does not provide it, [scripts-bridge.md](scripts-bridge.md)), the
+Plugin API 1.13 (unreleased; neither 0.16.0 nor 0.17.0 provides it, [scripts-bridge.md](scripts-bridge.md)), the
 Scripts host bridge, part 1 of 4: the ABI and the host engine. The
 operations `script.*`, `project.repositories`, `fs.*`, `process.run`,
 `shell.run` and `shell.available` are compatible additions within ABI 1:

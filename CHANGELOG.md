@@ -15,12 +15,187 @@ released either. 0.6.0 is the first version intended for publication.
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-01
+
+**Before you upgrade.** Upgrading to 0.17.0 migrates the configuration
+database from schema 16 to 17 (paused workflow runs). An encrypted backup
+is written first: `backups/deckpilot-schema16-*.db` next to the
+configuration database. The plugin store is not changed. The migration
+is forward-only: a 0.16.0 agent does not open the upgraded database and
+leaves it unchanged, and downgrading to 0.16.0 requires restoring that
+backup by hand. Changes made after the upgrade are not in the backup,
+including workflow runs paused since and their history. Profiles,
+actions, workflows and plugins are kept by the upgrade; nothing is reset
+(`docs/compatibility.md`).
+
+### Added
+
+- Terminals (macOS and Linux): programs DeckPilot runs in a terminal
+  session belong to the background agent and keep running when the
+  window closes. The new Terminals page lists them and shows the chosen
+  one in a terminal: what you type goes to the program, a hidden field
+  under it sends a password followed by Enter without showing it, and
+  **Interrupt** (Ctrl+C), **Stop** (after a confirmation) and, once it
+  has ended, **Remove** control the session. New session starts a program with its arguments
+  and working folder. A key starts one with *Run in terminal*, once
+  Settings › Modules › Terminal allows keys to start sessions (off by
+  default). Only programs on this computer's list of allowed executables
+  run (empty by default; when a program is not on it, New session offers
+  **Allow and start**, which adds exactly that file); programs that act as
+  another user (`sudo` and the like) and container runtimes never run,
+  and no shell is used unless you choose one as the program. Clipboard,
+  title and link sequences from the program never reach the app. Starts,
+  refusals, interrupts, stops and exits are recorded in
+  `terminal-audit.jsonl` in the log folder, never with arguments, what was
+  typed or the output; sessions are kept in memory only. An update or a
+  restart of the agent ends running sessions. Not available on Windows
+  yet (see "Development status").
+- Marketplace: DeckPilot's own bundled plugins are listed in Discover and
+  search also when they are not installed, so the Projects plugin can be
+  installed on a computer that never had it: **Install** adds DeckPilot's
+  own verified copy with its low-risk permissions only, and the usual
+  permission review opens before it is turned on. Nothing is installed
+  automatically; a plugin you removed or turned off stays so and is
+  offered as **Restore**, and a later migration of your projects keeps
+  the copy you installed.
+- Workflow editor: a list of the workflow's problems. Clicking one selects
+  its node or connection and brings it into view. Connections that break
+  the graph's rules (into the start node, a second connection from one
+  output or into one node, a cycle) are drawn as broken, with the reason.
+- Workflow editor: ⌘X cuts and ⌘D duplicates the selected nodes (Ctrl+X
+  and Ctrl+D on Windows and Linux).
+- Projects plugin 0.2.0, bundled: a project's repositories as variables,
+  `projects.current.repository` (the default repository) and
+  `projects.current.repositories` (every repository, by key), read member
+  by member, for example `{{ projects.current.repository.name }}` or
+  `{{ projects.current.repositories.cms.remote.defaultBranch }}`. A
+  folder path and a remote URL are never shown on a key. An installed
+  Projects 0.1.1 is updated to 0.2.0 at the next start and keeps its
+  permissions: 0.2.0 asks for no new one. It needs plugin API 1.12, which
+  this version provides; an earlier DeckPilot never installs it.
+- Plugins: DeckPilot provides plugin API 1.12, typed repository variables
+  for DeckPilot's own Projects plugin (other plugins cannot use them).
+
+- Workflows can ask and wait: a **Question** (yes/no, a confirmation,
+  one or several of a list of options, which can be the profile's
+  projects, a text or a whole number), a **Checklist** (1 to 32 items,
+  required or optional, items shown only under a condition, labels with
+  values from the run) and a **Wait** (1 minute to 7 days). The run pauses
+  there without blocking anything else and continues from where it
+  stopped once you answer, tick the items or the time has passed, also
+  after closing the app, restarting the agent or the computer. A paused
+  run keeps the version of the workflow it started with, even if the
+  workflow is edited or deleted meanwhile. Answer it in Workflows ›
+  Pending tasks; a notification says when a workflow waits for you.
+  Ticking an item records it in the run only and completes nothing in
+  another system. A text answer can be marked sensitive: it is never
+  shown in the history. Example: `docs/examples/daily-scrum.workflow.json`.
+- Workflow builder: Question, Checklist and Wait nodes can be configured,
+  with a separate branch for each option of a choice.
+- Workflow editor: a paused run is shown on the canvas, its nodes marked
+  "Waiting for you". A paused run can be cancelled from the run history,
+  and it no longer shows as interrupted in the status bar.
+
+### Changed
+
+- Workflows: a workflow that waits for an answer does not start again (by
+  key, app, schedule or event) until that run is answered or cancelled; a
+  key that tries says so. At most 64 runs per profile wait at a time, and
+  a paused run nobody answers for 30 days is cancelled.
+- Lists and searches follow one rule. Lists sorted by name (Marketplace
+  collections, categories and the catalog, module settings pages,
+  workflows in the Device Editor's library, variable owners, the Action
+  Library's categories) use the window's language with numbers by value,
+  as the Installed list and Settings tables already did. Every search (the
+  Device Editor's library, the action type chooser, the title variable
+  picker, choice dialogs, the Marketplace, Settings, the Action Library,
+  Settings › Layouts) finds an entry that holds every word typed, in any
+  order; some searches needed the words in the order of the name.
+- Plugins: a bundled plugin that needs a newer plugin API than this
+  DeckPilot provides is no longer installed at start-up (it stayed
+  installed and turned off), and installing, restoring or migrating to one
+  is refused the same way.
+
 ### Fixed
 
+- Settings › Connections, the **Link remote…** button of a project's
+  repositories and an empty Remotes section are hidden again. 0.16.0
+  showed them, empty, although they need plugin API 1.14, which no
+  released DeckPilot provides yet. Remotes already stored are still shown.
+- Hints that send you elsewhere name places that exist: plugins are
+  turned on in Marketplace › Installed (there is no Settings › Plugins),
+  the agent is in Settings › Background Agent, logs and a pending
+  migration in Settings › Logs & Diagnostics, and a plugin's settings are
+  also in Marketplace › Installed › Configure. Messages from the
+  background agent name Marketplace › Installed as well. The action editor
+  says why a plugin's action cannot run in the window's language (for
+  example "Wtyczka jest wyłączona (Hello Weather)") instead of the agent's
+  English words. In Polish, a place named after a preposition is declined
+  ("w Ustawieniach › Agent w tle", not "w Ustawienia › …").
+- Project options are offered only while the Projects plugin is on: the
+  workflow condition "The active project is", the trigger "Active project
+  changed" and its project fields, and in Settings › Variables the Project
+  type, the Project scope and "Project role". Without the plugin nothing
+  provides a project, so they could never match. A workflow or variable
+  that already uses one keeps it, shown, as the step editor already did.
+- Workflow editor: undoing the deletion of a node brings it back with its
+  connections in one step.
+- Windows: uninstalling DeckPilot installed with the setup program (NSIS)
+  removes the agent's start-at-login entry of that installation, which was
+  left behind and pointed at the deleted agent at every login. An update
+  keeps the entry, an entry of another installation (the MSI) is left
+  alone, and your data stays. The entry now records the agent's path in
+  quotes, so a path with spaces cannot be read as a shorter program.
 - Settings › About: "Previous version" names the version DeckPilot ran
   before the last update, also after later restarts. It showed the
   version of the last start, which after an ordinary restart was the
   current version again.
+
+### Verification status
+
+- Terminal sessions are checked by automated tests of the agent (a
+  program that asks for input and continues in the same process, hidden
+  input, the escape filter, the allowed executables, the audit log) and
+  of the Terminals page, on macOS and Linux. They have not yet been tried
+  by hand in an installed build.
+- The Windows uninstall of the start-at-login entry is checked in CI by
+  installing and uninstalling the setup program on a throwaway runner,
+  not on a user's computer. Installing Projects from the Marketplace is
+  checked against the real agent with the bundled Projects 0.2.0.
+- Windows installers and Linux packages are not code-signed: Windows
+  SmartScreen warns when an installer starts. The release's *Code
+  signing* table lists what each build carries.
+
+- Interactive workflows are checked by automated tests of the core, the
+  agent and the app, including the Daily Scrum example, a paused run
+  that continues after an agent restart, the limits and expiry, and the
+  upgrade to schema 17 from every released database fixture. Pausing
+  across a computer restart has not yet been tried by hand.
+
+- Projects 0.2.0 is the signed release, verified with both pinned
+  publisher keys when DeckPilot is built. Automated tests run it in the
+  real agent at plugin API 1.12 and check that an agent of 1.11 never
+  installs it. The repository variables have not yet been tried by hand
+  on a Stream Deck, nor the update of an installed 0.1.1 in an installed
+  build.
+
+### Development status (not usable in this release)
+
+These parts are in the code but unavailable or hidden in this release:
+
+- **Terminal sessions on Windows**: the agent refuses every start and the
+  Terminals page is not offered. On Windows the sessions do not yet work
+  reliably (ConPTY), including Ctrl+C.
+- **Scripts** (plugin API 1.13), **Git Providers** (plugin API 1.14, with
+  Settings › Connections, linking a repository to a remote and importing
+  the server of the old GitHub or GitLab plugin) and **Calls** remain
+  held: their bundled plugins do not ship, and their settings stay
+  hidden.
+- **Calls**: a source that tells whether some app records from a
+  microphone (Core Audio on macOS, PipeWire on Linux) is in the source
+  code, but neither the app nor the agent uses it yet: DeckPilot does not
+  watch the microphone. Microsoft Teams can only be detected, not
+  controlled (`docs/calls.md`).
 
 ## [0.16.0] - 2026-11-27
 
