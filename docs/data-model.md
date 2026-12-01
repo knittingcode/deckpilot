@@ -238,6 +238,30 @@ for IPC and display, not a product limit):
 | `resource` | a `ResourceKey` whose machine binding (kind `directory`) holds the folder on this computer |
 | `description` | optional, at most 500 characters |
 | `remotes` | optional, at most 8 `RepositoryRemote` (below) |
+| `ide` | optional `IdeSettings` (below); the project's `defaultIde` when absent |
+| `workingDirectory` | optional; the folder the IDE opens, relative to the repository folder: `/`-separated, no `..`, `.` or empty parts, no `\`, `:` or control characters, at most 1024 characters |
+| `commands` | optional, at most 16 `RepositoryCommand` (below) |
+
+**IDE** (`crates/deckpilot-core/src/ide.rs`). `IdeSettings` is `{ kind,
+executable?, args? }`: `kind` is `phpstorm`, `vscode` or `system`;
+`executable` an absolute path to the IDE (an `.app` bundle on macOS),
+never a relative path, a control character or a `.bat`/`.cmd` file (run
+through `cmd.exe`), machine-local and **never exported**; `args` at most
+16 arguments of 1–1024 characters without control characters, passed one
+by one before the folder. A project's `defaultIde` has the same shape.
+The IDE a repository opens in is `repository.ide ?? project.defaultIde ??
+{kind: "system"}` (`Project::effective_ide`). Opening never uses a shell:
+`ide::plan` gives the program and arguments (`open -a <bundle> <folder>
+[--args …]` for a macOS bundle, else the executable with the arguments and
+the folder last; `system` opens the folder with the system's handler).
+Without an `executable`, `ide::detect` looks in a fixed list of places
+(bounded, never a disk walk).
+
+**Commands.** A `RepositoryCommand` is `{ id (UUID), name (1–64
+characters), program (1–1024 characters), args? (at most 32, each at most
+1024 characters, no control characters), workingDirectory? (as above) }`.
+It is data only: running one goes through the terminal, whose allow-list
+and consent decide.
 
 **The folder is not part of the project.** A repository names a resource
 key; each computer binds that key to a folder (Settings › Resources,
@@ -253,11 +277,14 @@ then up to 63 letters, digits, `.`, `_`, `-`; unique per repository),
 and optionally `connectionId` (opaque, local to this computer, never
 exported), `remoteRepositoryId` (`^(gh|gl|bb):[0-9A-Za-z{}_-]{1,64}$`, a
 provider's immutable id; names such as `group/proj` are refused),
-`remoteUrl` (`https://`, `ssh://` or `user@host:path`; never a password, a
-query or a fragment, and no user name for `https`; at most 2048
-characters) and `defaultBranch` (Git's branch name grammar, at most 255
-characters). Only the app writes remotes (`Project::set_repository_remotes`,
-after the user confirms, from Git Providers); every editor save keeps them.
+`remoteUrl` (`https://`, `http://`, `ssh://`, `git://` or
+`user@host:path`; never whitespace, a password, a query or a fragment, and
+no user name for `https`/`http`; at most 2048 characters) and
+`defaultBranch` (Git's branch name grammar, at most 255 characters). A
+remote typed by hand has a `remoteUrl` and no `connectionId`
+(`RepositoryRemote::manual`). Only the app writes remotes
+(`Project::set_repository_remotes`, after the user confirms); every editor
+save keeps them.
 
 **Default repository** (decision OD-3): the repository `defaultRepository`
 names; with none named, the only repository when there is exactly one;
@@ -290,12 +317,14 @@ otherwise none. Never the first by position.
 default `[]`) and `projects.default_repository`, and stores the derived
 repository of every project that has the role (R3); nothing else is
 written. Repositories are read and written whole with their project, like
-`resources`.
+`resources`, so their `ide`, `workingDirectory` and `commands` need no
+migration. Schema 18 adds `projects.default_ide` (JSON, `NULL` when the
+project has none).
 
 **Export and import.** An export leaves out a project's repositories when
 the derived one is all it has (the importer derives it again), and is then
 written as before; otherwise it is payload version 5, with every field but
-`connectionId`. The repositories' resource keys are listed in `resources`
+`connectionId` and the IDE `executable`s. The repositories' resource keys are listed in `resources`
 with kind `directory`; unbound ones are reported as missing on import. An
 import as a copy (new project id) gives the derived repository the copy's
 derived id and the others `uuid_v5` of the new project id and their old

@@ -272,6 +272,12 @@
     "tooManyRemotes": "a repository can have at most {{max}} remotes",
     "duplicateRemote": "remote `{{name}}` is listed more than once",
     "severalPrimaryRemotes": "only one remote of a repository can be the primary one",
+    "invalidIde": "the IDE of repository `{{key}}` is not valid ({{reason}})",
+    "invalidDefaultIde": "the project's default IDE is not valid ({{reason}})",
+    "invalidWorkingDirectory": "the working directory of repository `{{key}}` must be a folder inside it, such as `public/www`",
+    "tooManyCommands": "repository `{{key}}` can have at most {{max}} commands",
+    "duplicateCommand": "a command id is used more than once in repository `{{key}}`",
+    "invalidCommand": "command {{number}} of repository `{{key}}` is not valid ({{field}})",
     "notFound": "the repository does not exist in this project",
     "lastWithRole": "the last repository cannot be removed while the project has the repository role; remove the role first"
   }
