@@ -376,3 +376,36 @@ fn a_capture_is_checked_again_when_it_is_put_back() {
         Some(&argv(&["bonprix", "start", "--frg"]))
     );
 }
+
+/// A capture never changes a binding's kind: a captured folder of a
+/// repository whose resource (`terminal.program`) is bound to a program on
+/// this computer today is not put back over it.
+#[test]
+fn a_capture_never_turns_a_program_binding_into_a_folder() {
+    let mut f = with_variables();
+    let program = crate::ResourceKey::new("terminal.program").unwrap();
+    f.profile.projects[1].repositories[0].resource = program.clone();
+    f.machine.set_binding(crate::MachineResourceBinding {
+        key: program.clone(),
+        kind: crate::ResourceKind::Directory,
+        value: "/captured/folder".into(),
+    });
+    let captured = CapturedContext::capture(&f.profile, &f.machine, 1);
+
+    let mut today = crate::MachineConfig::new(crate::Os::current());
+    today.set_binding(crate::MachineResourceBinding {
+        key: program.clone(),
+        kind: crate::ResourceKind::Application,
+        value: "/usr/local/bin/bonprix".into(),
+    });
+    let mut profile = f.profile.clone();
+    captured.apply(&mut profile, &mut today);
+    let binding = today.binding(&program).unwrap();
+    assert_eq!(binding.kind, crate::ResourceKind::Application);
+    assert_eq!(binding.value, "/usr/local/bin/bonprix");
+
+    // Unbound today, or a folder today: the captured folder comes back.
+    let mut unbound = crate::MachineConfig::new(crate::Os::current());
+    captured.apply(&mut f.profile.clone(), &mut unbound);
+    assert_eq!(unbound.binding(&program).unwrap().value, "/captured/folder");
+}

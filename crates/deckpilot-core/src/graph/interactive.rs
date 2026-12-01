@@ -723,8 +723,10 @@ impl CapturedContext {
     /// missing (`unknownVariable`); a value is checked when it resolves
     /// (`invalidValue`), as any stored value is; repositories that are not
     /// valid keep today's; and only folder bindings (`directory`) of the
-    /// captured repositories' own resources are put back, so a capture
-    /// never re-binds any other resource (a program, say).
+    /// captured repositories' own resources are put back, and only onto a
+    /// resource that is unbound or a folder today, so a capture never
+    /// re-binds any other resource or changes a binding's kind (a program,
+    /// say).
     pub fn apply(&self, profile: &mut crate::Profile, machine: &mut crate::MachineConfig) {
         if self.format > CAPTURE_FORMAT {
             return;
@@ -759,7 +761,10 @@ impl CapturedContext {
                     .repositories
                     .iter()
                     .any(|r| r.resource == binding.key);
-                if own && binding.kind == crate::ResourceKind::Directory {
+                let folder_today = machine
+                    .binding(&binding.key)
+                    .is_none_or(|today| today.kind == crate::ResourceKind::Directory);
+                if own && binding.kind == crate::ResourceKind::Directory && folder_today {
                     machine.set_binding(binding.clone());
                 }
             }

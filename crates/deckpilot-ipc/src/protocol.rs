@@ -2006,11 +2006,12 @@ impl Response {
         if protocol < deckpilot_core::variables::PROJECT_VARIABLES_PROTOCOL {
             // A project's own values of project variables (`argv` among
             // them) are not part of what an older client knows.
-            if let Self::ActiveProject {
-                project: Some(project),
-            } = &mut self
-            {
-                project.variables.clear();
+            match &mut self {
+                Self::ActiveProject {
+                    project: Some(project),
+                } => project.variables.clear(),
+                Self::Status { status } => status.without_project_variables(),
+                _ => {}
             }
             // Every step down from here is protocol-aware: `argv` and the
             // project variable reasons (25), structured values (18).
@@ -2497,9 +2498,14 @@ impl AgentEvent {
     /// and before protocol 10 the plugin variables
     /// (`plugins.<publisher>.<name>.…`) among changed keys.
     #[must_use]
-    pub fn for_protocol(self, protocol: u32) -> Option<Self> {
+    pub fn for_protocol(mut self, protocol: u32) -> Option<Self> {
         if self.since_protocol() > protocol {
             return None;
+        }
+        if protocol < deckpilot_core::variables::PROJECT_VARIABLES_PROTOCOL
+            && let Self::State { status } = &mut self
+        {
+            status.without_project_variables();
         }
         if protocol < crate::interactions::INTERACTIVE_WORKFLOWS_PROTOCOL {
             match self {
@@ -2612,6 +2618,17 @@ pub struct DeviceInfo {
     /// devices that had connected), newer ones tell by `availability`.
     #[serde(skip)]
     pub never_opened: bool,
+}
+
+impl AgentStatus {
+    /// The status as a client before protocol 25 knows it: the active
+    /// project without its own values of project variables (`argv`
+    /// among them).
+    fn without_project_variables(&mut self) {
+        if let Some(project) = &mut self.active_project {
+            project.variables.clear();
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -5052,6 +5069,7 @@ mod tests {
     /// `Project` with its own values); no other answer or event holds a
     /// `VariableValue` or a `VariableType`.
     #[test]
+    #[allow(clippy::too_many_lines)] // Every answer that can hold a value, one by one.
     fn no_answer_carries_argv_to_a_client_before_protocol_25() {
         use deckpilot_core::variables::project_variables::ProjectVariableKey;
         use deckpilot_core::variables::{
@@ -5069,6 +5087,8 @@ mod tests {
             reference: "projects.current.command".into(),
             status,
         };
+        let mut status: Box<AgentStatus> = Box::new(serde_json::from_str(PREVIOUS_STATUS).unwrap());
+        status.active_project = Some(project.clone());
         let responses = [
             Response::Variables {
                 entries: vec![CatalogEntry {
@@ -5137,7 +5157,10 @@ mod tests {
                 }],
             },
             Response::ActiveProject {
-                project: Some(project),
+                project: Some(project.clone()),
+            },
+            Response::Status {
+                status: status.clone(),
             },
         ];
         for response in responses {
@@ -5153,5 +5176,11 @@ mod tests {
             // An older client reads it.
             let _: Response = serde_json::from_str(&old).unwrap();
         }
+        // The same status in a state event.
+        let event = AgentEvent::State { status };
+        let current = serde_json::to_string(&event.clone().for_protocol(25).unwrap()).unwrap();
+        assert!(current.contains("\"argv\""), "{current}");
+        let old = serde_json::to_string(&event.for_protocol(24).unwrap()).unwrap();
+        assert!(!old.contains("\"argv\""), "{old}");
     }
 }
