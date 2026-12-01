@@ -2680,6 +2680,7 @@ const CONTEXTS: &[(&str, &[ActionContext])] = {
         ("deck.random", KEYS),
         ("deck.switch-layout", KEYS),
         ("deck.previous-layout", KEYS),
+        ("deck.meeting-ended", KEYS),
         ("deck.multi-switch", &[Key, Gesture, Display]),
         ("deck.page-indicator", &[Display]),
         ("system.open-app", ANYWHERE),

@@ -67,6 +67,7 @@ fn builtin_modules_register_with_namespaced_action_types() {
             "deck.multi-switch",
             "deck.switch-layout",
             "deck.previous-layout",
+            "deck.meeting-ended",
             "general.log",
             "general.wait",
             "general.delay",
