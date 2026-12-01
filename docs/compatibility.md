@@ -335,7 +335,7 @@ policy entry were complete; an agent of 1.11 reports a `^1.12` version
 `incompatible`). DeckPilot 0.17.0 bundles Projects 0.2.0, its signed
 release from `knittingcode/deckpilot-plugins`; an installed 0.1.1 is
 updated to it at the next start as every bundled copy is (its grants kept;
-0.2.0 declares no new permission). Later builds bundle 0.3.0 (plugin API
+0.2.0 declares no new permission). 0.18.0 bundles 0.3.0 (plugin API
 1.13, below). The
 host side: the agent's host sources build the values
 (`apps/agent/src/plugins/variables.rs`), and
