@@ -616,10 +616,13 @@ impl Agent {
         let Some(profile) = self.runtime.profile().map(|p| p.id) else {
             return;
         };
-        let Some(store) = self.store.as_ref() else {
+        let Some(runs) = self
+            .store
+            .as_ref()
+            .map(|store| store.waiting_runs(profile).unwrap_or_default())
+        else {
             return;
         };
-        let runs = store.waiting_runs(profile).unwrap_or_default();
         if !runs.iter().any(|run| {
             run.snapshot
                 .waiting
@@ -629,8 +632,19 @@ impl Agent {
             return;
         }
         let sessions = self.handle.terminals.list();
-        for run in runs {
+        for mut run in runs {
             if run.phase != RunPhase::Paused || self.executions.get(run.execution).is_some() {
+                continue;
+            }
+            // Closed (by the user) before its end was seen: no exit code,
+            // so the run asks (retry or mark as done).
+            if close_lost_sessions(&mut run, &sessions) {
+                if let Some(store) = self.store.as_ref()
+                    && let Err(error) = store.save_waiting_run(&run)
+                {
+                    warn!(%error, "cannot keep a run whose terminal session was closed");
+                }
+                self.announce_pending(Some(run.execution));
                 continue;
             }
             let answers: BTreeMap<NodeId, Answer> = run
@@ -642,7 +656,7 @@ impl Agent {
                         return None;
                     };
                     let exit = sessions.iter().find(|s| s.id == session)?.exit.as_ref()?;
-                    let exit_code = exit.code.and_then(|c| i32::try_from(c).ok()).unwrap_or(-1);
+                    let exit_code = exit.code.and_then(|c| i32::try_from(c).ok())?;
                     Some((i.node.clone(), Answer::SessionEnded { exit_code }))
                 })
                 .collect();
@@ -669,18 +683,7 @@ impl Agent {
             .waiting_runs_in_phase(RunPhase::Paused)
             .unwrap_or_default()
         {
-            let mut lost = false;
-            for interaction in run.snapshot.waiting.values_mut() {
-                if let InteractionKind::TerminalSession { session, .. } = interaction.kind
-                    && !sessions.iter().any(|s| s.id == session)
-                {
-                    interaction.kind = InteractionKind::Interrupted {
-                        effect: deckpilot_core::graph::ActionEffect::Modifies,
-                    };
-                    lost = true;
-                }
-            }
-            if lost {
+            if close_lost_sessions(&mut run, &sessions) {
                 info!(execution = %run.execution, "a run's terminal session is gone; it asks");
                 if let Err(error) = store.save_waiting_run(&run) {
                     warn!(%error, "cannot keep a run whose terminal session is gone");
@@ -743,6 +746,31 @@ impl Agent {
             }
         }
     }
+}
+
+/// Turns the waits of `run` for sessions that no longer exist, or that
+/// ended without an exit code, into questions to the user (retry or mark
+/// as done); whether any did.
+fn close_lost_sessions(
+    run: &mut WaitingRun,
+    sessions: &[deckpilot_ipc::terminal::TerminalSession],
+) -> bool {
+    let mut lost = false;
+    for interaction in run.snapshot.waiting.values_mut() {
+        // Gone, or ended without an exit code (stopped by a signal).
+        if let InteractionKind::TerminalSession { session, .. } = interaction.kind
+            && sessions
+                .iter()
+                .find(|s| s.id == session)
+                .is_none_or(|s| s.exit.as_ref().is_some_and(|e| e.code.is_none()))
+        {
+            interaction.kind = InteractionKind::Interrupted {
+                effect: deckpilot_core::graph::ActionEffect::Modifies,
+            };
+            lost = true;
+        }
+    }
+    lost
 }
 
 fn info_of(

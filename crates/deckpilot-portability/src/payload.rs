@@ -80,12 +80,16 @@ pub fn uses_decision_workflows(profiles: &[Profile]) -> bool {
         .iter()
         .flat_map(|profile| &profile.workflows)
         .any(|workflow| {
-            workflow.graph.as_ref().is_some_and(|graph| {
-                graph.version.max(graph.required_version()) >= deckpilot_core::graph::GRAPH_VERSION
-            }) || workflow.states.is_some()
-                || workflow.icon.is_some()
-                || !workflow.enabled
+            has_decision_graph(workflow) || workflow.icon.is_some() || !workflow.enabled
         })
+}
+
+/// Whether `workflow` runs decision nodes (a graph that needs format 2 or
+/// newer) or has business states.
+pub fn has_decision_graph(workflow: &deckpilot_core::Workflow) -> bool {
+    workflow.graph.as_ref().is_some_and(|graph| {
+        graph.version.max(graph.required_version()) >= deckpilot_core::graph::GRAPH_VERSION
+    }) || workflow.states.is_some()
 }
 
 /// The version an export is written as: the oldest that holds it.

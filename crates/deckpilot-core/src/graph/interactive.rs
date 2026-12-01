@@ -301,9 +301,9 @@ pub struct Checklist {
     /// [`MAX_CHECKLIST_ITEMS`] in all (graph version 2).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub items_from: Option<super::decision::DynamicSource>,
-    /// Minutes after which the checklist is overdue: the `overdue` port
-    /// fires (once, when connected) and it keeps waiting (graph version
-    /// 2).
+    /// Minutes after which the checklist is overdue: it ends through the
+    /// `overdue` port with the ticks so far (the branch ends when the port
+    /// is not connected) (graph version 2).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deadline_minutes: Option<u32>,
 }

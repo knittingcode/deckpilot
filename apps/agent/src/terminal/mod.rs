@@ -451,6 +451,11 @@ impl Terminals {
         }
     }
 
+    /// Forgets the consent questions of a run that ended.
+    pub(crate) fn forget_consents(&self, execution: &str) {
+        lock(&self.consents).retain(|(run, _), _| run != execution);
+    }
+
     /// Whether the user allowed `file`, as it is now, for `run` (the
     /// answer is used once): the same file, unchanged since it was shown.
     pub(crate) fn take_consent(&self, run: &(String, String), file: &Path) -> bool {

@@ -1933,3 +1933,51 @@ async fn an_overdue_checklist_continues_through_overdue() {
     );
     agent.shutdown().await;
 }
+
+/// D-L2: a session stopped or closed by the user while the run waits for
+/// it: the run asks at once (retry or mark as done) instead of waiting on.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_stopped_by_the_user_makes_the_run_ask() {
+    let dir = TempDir::new("deckpilot-idw-terminal-stopped");
+    let (tool, log) = fixture(&dir);
+    let mut profile = Profile::new("Work");
+    let workflow = terminal_workflow(&format!("{}\nslow\n30", tool.display()));
+    profile.workflows.push(workflow.clone());
+    let (paths, key_) = support::data_dir(&dir, &profile, &session_settings(&[&tool]));
+    let agent = TestAgent::start_unlocked(&paths, &key_, &MockBackend::new(), None).await;
+    let run = agent.start_workflow(workflow.id).await.unwrap().id;
+    let waiting = paused(&agent, run).await;
+    let session = waiting.terminal_session_id.unwrap();
+    let deadline = tokio::time::Instant::now() + support::TIMEOUT;
+    while calls(&log).is_empty() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the session did not start"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    agent
+        .request(Request::TerminateTerminal { session })
+        .await
+        .unwrap();
+    let asked = loop {
+        let runs = pending(&agent).await;
+        let run = runs.into_iter().find(|r| r.execution == run).unwrap();
+        if matches!(
+            run.interactions[0].kind,
+            InteractionKind::Interrupted { .. }
+        ) {
+            break run;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "{run:#?}");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    };
+    assert_eq!(asked.terminal_session_id, None);
+    answer(&agent, run, "term", Answer::MarkDone).await;
+    assert_eq!(
+        agent.wait_finished(run).await.summary.state,
+        ExecutionState::Succeeded
+    );
+    agent.shutdown().await;
+}

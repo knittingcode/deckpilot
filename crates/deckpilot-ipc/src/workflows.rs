@@ -62,7 +62,8 @@ pub const MAX_WORKFLOW_FILE_BYTES: usize = 48 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowFileImport {
-    /// The workflow whose draft the file became (its id in the file).
+    /// The workflow whose draft the file became: a new id, or the
+    /// workflow named by `replace`.
     pub workflow: deckpilot_core::WorkflowId,
     /// Always the draft (0): an import is never published.
     pub revision: u32,

@@ -107,6 +107,13 @@ fn is_machine_path(mapping: &Mapping) -> bool {
 /// node's program and arguments. Adds the nodes left without a command
 /// to `removed` (`<workflow id>/<node id>`).
 fn portable(workflow: &Workflow, removed: &mut BTreeSet<String>) -> Workflow {
+    portable_with(workflow, removed, true)
+}
+
+/// [`portable`]; `actions`: also an action node's program and arguments
+/// (the workflow file), else only the decision nodes' commands (a whole
+/// configuration export, where `system.run-command` keeps its own rules).
+fn portable_with(workflow: &Workflow, removed: &mut BTreeSet<String>, actions: bool) -> Workflow {
     let mut workflow = workflow.clone();
     let id = workflow.id;
     if let Some(graph) = &mut workflow.graph {
@@ -134,7 +141,7 @@ fn portable(workflow: &Workflow, removed: &mut BTreeSet<String>) -> Workflow {
                     overrides,
                     mappings,
                     ..
-                } => {
+                } if actions => {
                     let mut dropped = false;
                     for key in COMMAND_PARAMETERS {
                         dropped |= mappings.remove(*key).is_some();
@@ -161,13 +168,24 @@ fn portable(workflow: &Workflow, removed: &mut BTreeSet<String>) -> Workflow {
     workflow
 }
 
-/// Leaves out of `workflow` what names a program (Run Command commands,
-/// action nodes' program and arguments) or a folder of this computer;
-/// the nodes it left without a command.
+/// Leaves out of `workflow` what a whole configuration export never
+/// carries: the commands (program and arguments) and typed folders of Run
+/// Command and Interactive Terminal nodes; the nodes it left without a
+/// command. Actions (`system.run-command` among them) are unchanged.
 pub(crate) fn strip_commands(workflow: &mut Workflow) -> BTreeSet<String> {
     let mut removed = BTreeSet::new();
-    *workflow = portable(workflow, &mut removed);
+    *workflow = portable_with(workflow, &mut removed, false);
     removed
+}
+
+/// Whether `workflow` has a Run Command or Interactive Terminal node.
+pub(crate) fn has_command_nodes(workflow: &Workflow) -> bool {
+    workflow.graph.as_ref().is_some_and(|graph| {
+        graph
+            .nodes
+            .iter()
+            .any(|n| matches!(n.kind, NodeKind::Command(_) | NodeKind::Terminal(_)))
+    })
 }
 
 /// The workflows `workflow` calls or loops over, transitively.

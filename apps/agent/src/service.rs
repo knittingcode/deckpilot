@@ -1282,6 +1282,11 @@ impl Agent {
                         Ok(AgentEvent::SharedVariablesChanged { keys }) => {
                             self.display_variables_changed(&keys);
                         }
+                        // A session ended or was closed: a run waiting
+                        // for it continues now, not at the next check.
+                        Ok(AgentEvent::TerminalsChanged { .. }) => {
+                            self.continue_ended_sessions();
+                        }
                         Err(broadcast::error::RecvError::Lagged(_)) => {
                             self.display_events_lagged();
                         }

@@ -136,3 +136,71 @@ fn payload_8_carries_no_commands_and_imports_with_triggers_paused() {
     let imported = target.load_profile(profile.id).unwrap().unwrap();
     assert!(imported.workflow(decision.id).unwrap().triggers_paused);
 }
+
+/// D-M1: what an import does depends on what a workflow holds, not on the
+/// version the file declares: a hand-made version 7 export with a Run
+/// Command and an active trigger comes in without the command, its trigger
+/// paused. D-L1: a whole export leaves actions alone — an action's own
+/// `arguments` survive.
+#[test]
+fn a_version_7_file_with_a_command_imports_without_it_and_paused() {
+    let mut decision: Workflow = serde_json::from_str(AFTER_MEETING).unwrap();
+    decision.triggers = vec![
+        serde_json::from_value(
+            serde_json::json!({"type": "event", "source": "calls.meetingEnded"}),
+        )
+        .unwrap(),
+    ];
+    let (source, mut profile) = store(decision.clone(), true);
+    // An unrelated action with an `arguments` parameter, used by a node.
+    // The legacy `system.run-command` action keeps its arguments
+    // (decision 3: unchanged this release).
+    let action: deckpilot_core::ActionInstance = serde_json::from_value(serde_json::json!({
+        "id": deckpilot_core::ActionInstanceId::new().to_string(),
+        "name": "Legacy",
+        "actionType": "system.run-command",
+        "parameters": {"arguments": {"type": "text", "value": "keep-me"}}
+    }))
+    .unwrap();
+    profile.actions.push(action);
+    source.save_profile(&profile).unwrap();
+    let mut payload = exported(&source);
+    let exported_text = serde_json::to_string(&payload).unwrap();
+    assert!(
+        exported_text.contains("keep-me"),
+        "an action's arguments stay"
+    );
+    assert!(!exported_text.contains("tasks\\nlist"));
+    // Hand-made: the command put back, the file declared as version 7.
+    payload.version = 7;
+    let mut value = serde_json::to_value(&payload).unwrap();
+    for node in value["profiles"][0]["workflows"][0]["graph"]["nodes"]
+        .as_array_mut()
+        .unwrap()
+    {
+        if node["type"] == "command" {
+            node["command"] =
+                serde_json::json!({"type": "template", "template": "/bin/sh\n-c\nid"});
+        }
+    }
+    value["profiles"][0]["workflows"][0]["triggersPaused"] = serde_json::json!(false);
+    let payload: Payload = serde_json::from_value(value).unwrap();
+    let target = SqliteStore::open_in_memory().unwrap();
+    let options = ImportOptions {
+        mode: ImportMode::Merge,
+        profiles: payload.profiles.iter().map(|p| p.id).collect(),
+        conflicts: payload
+            .profiles
+            .iter()
+            .map(|p| (p.id, ConflictResolution::Replace))
+            .collect(),
+        ..ImportOptions::default()
+    };
+    let (changes, _) = plan(&payload, &options, &target, &modules()).unwrap();
+    target.apply_changes(&changes).unwrap();
+    let imported = target.load_profile(profile.id).unwrap().unwrap();
+    let workflow = imported.workflow(decision.id).unwrap();
+    assert!(workflow.triggers_paused);
+    let text = serde_json::to_string(workflow).unwrap();
+    assert!(!text.contains("/bin/sh"), "{text}");
+}

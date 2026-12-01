@@ -242,6 +242,10 @@ impl Agent {
 
     /// The run ended: its paused state, if any, is deleted.
     pub(super) fn forget_waiting_run(&mut self, execution: ExecutionId) {
+        // Its consent questions too (cancelled, failed or finished).
+        self.handle
+            .terminals
+            .forget_consents(&execution.to_string());
         if let Some(store) = self.store.as_ref() {
             match store.delete_waiting_run(execution) {
                 Ok(true) => self.announce_pending(Some(execution)),

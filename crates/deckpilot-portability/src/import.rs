@@ -1288,12 +1288,15 @@ pub fn plan(
     // copy, the profiles' and the layout library's, before anything else.
     let (mut payload, unbound) =
         unbind_unconfirmed_closes(payload, &options.confirmed_close_actions)?;
-    // Decision 9 for exports with decision workflows (payload 8): the
-    // imported workflows never start by a trigger until the user resumes
-    // them, and no Run Command program or argument comes in.
-    if payload.version >= crate::payload::PAYLOAD_VERSION {
-        for profile in &mut payload.profiles {
-            for workflow in &mut profile.workflows {
+    // Decision 9, by what a workflow holds whatever version the file
+    // declares: a workflow with Run Command or Interactive Terminal nodes
+    // or other decision features never starts by a trigger until the user
+    // resumes it, and no command (program, arguments) comes in.
+    for profile in &mut payload.profiles {
+        for workflow in &mut profile.workflows {
+            let decision = crate::workflow_file::has_command_nodes(workflow)
+                || crate::payload::has_decision_graph(workflow);
+            if decision {
                 crate::workflow_file::strip_commands(workflow);
                 if !workflow.triggers.is_empty() {
                     workflow.triggers_paused = true;

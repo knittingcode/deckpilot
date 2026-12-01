@@ -567,9 +567,13 @@ disabled workflow) are **payload version 8**; any other export keeps its
 version (7 and older still import), and a release that reads at most 7
 refuses a version 8 file. Revisions, drafts, paused runs, this
 computer's command settings (allow-list, *Allow running commands*) and
-Run Command programs and arguments (machine-local, like repository
-commands) are never exported; importing a version 8 file removes them
-again and pauses the triggers of the imported workflows (decision 9). One
+the commands of Run Command and Interactive Terminal nodes (program and
+arguments, machine-local like repository commands) are never exported.
+An import removes them again and pauses the triggers of every imported
+workflow that has such a node or decision nodes, whatever version the
+file declares (decision 9). The legacy `system.run-command` action is
+unchanged this release (decision 3): a whole export carries its program
+resource key and arguments as before. One
 workflow travels as a **workflow file of format 1** (`kind:
 deckpilot.workflow`, `crates/deckpilot-portability/src/workflow_file.rs`,
 IPC `exportWorkflowFile`/`importWorkflowFile`, at most 48 KiB): no
