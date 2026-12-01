@@ -37,14 +37,18 @@ pub fn arguments(text: Option<&str>) -> Result<Vec<String>, Failure> {
             format!("at most {MAX_ARGUMENTS} arguments are allowed"),
         ));
     }
-    if let Some(bad) = lines
+    if let Some(position) = lines
         .iter()
-        .find(|a| a.chars().count() > MAX_ARGUMENT_CHARS || a.contains('\0'))
+        .position(|a| a.chars().count() > MAX_ARGUMENT_CHARS || a.contains('\0'))
     {
-        let preview: String = bad.chars().take(20).collect();
+        // By its position: the value may be a secret or a variable's.
         return Err(fail(
             codes::INVALID_ARGUMENTS,
-            format!("argument “{preview}…” is too long or contains a null character"),
+            format!(
+                "item {} is longer than {MAX_ARGUMENT_CHARS} characters or contains a null \
+                 character",
+                position + 1
+            ),
         ));
     }
     Ok(lines)
@@ -103,11 +107,21 @@ pub fn command(text: Option<&str>) -> Result<(String, PathBuf, Vec<String>), Fai
     Ok((named.trim().to_owned(), path, items))
 }
 
+/// Programs that also run or write what their arguments say, besides the
+/// shells and the programs that run any program they are given
+/// (`deckpilot_core::script_grants::command_class`): `git -c
+/// core.sshCommand=…`, `tar --to-command`, `rsync -e`, `awk 'system(…)'`,
+/// interpreters and terminal multiplexers.
+pub const RUNS_WHAT_ARGUMENTS_SAY: &[&str] = &[
+    "git", "nodejs", "tar", "rsync", "scp", "awk", "gawk", "mawk", "nawk", "sed", "gsed", "expect",
+    "tmux", "screen", "script", "pypy", "pypy3", "rscript", "julia",
+];
+
 /// Whether the program `named` (as written) and found at `path` is a shell
 /// or a program that runs any other program it is given (an interpreter,
-/// `env`, `xargs`…; `deckpilot_core::script_grants::command_class`), by the
-/// name written, the path found or the file it is: values put into its
-/// arguments can make it run anything.
+/// `env`, `xargs`…; `deckpilot_core::script_grants::command_class`), or one
+/// of [`RUNS_WHAT_ARGUMENTS_SAY`], by the name written, the path found or
+/// the file it is: values put into its arguments can make it run anything.
 pub fn runs_what_it_is_given(named: &str, path: &Path) -> bool {
     use deckpilot_core::script_grants::{CommandClass, command_class};
     let file = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
@@ -121,8 +135,29 @@ pub fn runs_what_it_is_given(named: &str, path: &Path) -> bool {
         matches!(
             command_class(name),
             CommandClass::Shell | CommandClass::RunsAnyProgram
-        )
+        ) || RUNS_WHAT_ARGUMENTS_SAY.contains(&program_name(name).as_str())
     })
+}
+
+/// The file name `command` stands for, lowercase, without a program
+/// extension, and without a version suffix (`pypy3.10`, `julia-1.11`).
+fn program_name(command: &str) -> String {
+    let mut name = command
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(command)
+        .to_lowercase();
+    for ext in [".exe", ".com", ".cmd", ".bat"] {
+        if let Some(stem) = name.strip_suffix(ext) {
+            name = stem.to_owned();
+            break;
+        }
+    }
+    if RUNS_WHAT_ARGUMENTS_SAY.contains(&name.as_str()) {
+        return name;
+    }
+    name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.' || c == '-')
+        .to_owned()
 }
 
 fn find_on_path(name: &str) -> Option<PathBuf> {
@@ -160,7 +195,9 @@ mod tests {
         assert_eq!(arguments(None).unwrap(), Vec::<String>::new());
         let many = "a\n".repeat(MAX_ARGUMENTS + 1);
         assert!(arguments(Some(&many)).is_err());
-        assert!(arguments(Some("a\0b")).is_err());
+        let error = arguments(Some("first\nse\0cret")).unwrap_err();
+        assert!(error.message.contains("item 2"), "{}", error.message);
+        assert!(!error.message.contains("cret"), "{}", error.message);
     }
 
     #[test]
@@ -218,6 +255,30 @@ mod tests {
         assert!(!runs_what_it_is_given(
             "bonprix",
             &path("/opt/bonprix/bin/bonprix")
+        ));
+        for also in [
+            "git",
+            "/usr/bin/git",
+            "nodejs",
+            "tar",
+            "rsync",
+            "scp",
+            "awk",
+            "sed",
+            "expect",
+            "tmux",
+            "screen",
+            "script",
+            "pypy3.10",
+            "Rscript",
+            "julia-1.11",
+            r"C:\Program Files\Git\cmd\git.exe",
+        ] {
+            assert!(runs_what_it_is_given(also, &path(also)), "{also}");
+        }
+        assert!(!runs_what_it_is_given(
+            "gitk-viewer",
+            &path("/opt/gitk-viewer")
         ));
     }
 }

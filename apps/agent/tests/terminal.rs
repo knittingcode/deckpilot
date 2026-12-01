@@ -13,7 +13,7 @@
 mod support;
 // The Projects plugin (the project variables follow it) through the real
 // agent and host: `project_command` below.
-#[cfg(feature = "plugins")]
+#[cfg(all(unix, feature = "plugins"))]
 #[path = "support/first_party.rs"]
 mod first_party;
 
@@ -1031,7 +1031,7 @@ async fn a_node_output_with_a_line_break_never_becomes_arguments() {
 /// FRG's command is `bonprix start --frg`, PLG's `bonprix start --plg`.
 /// `bonprix` is a script of the test's own on the agent's `PATH` that
 /// prints its arguments and waits for a line; nothing else runs.
-#[cfg(feature = "plugins")]
+#[cfg(all(unix, feature = "plugins"))]
 mod project_command {
     use std::path::{Path, PathBuf};
 
@@ -1142,18 +1142,15 @@ mod project_command {
         let dir = support::TempDir::new(&format!("{name}-bin"));
         let script = bonprix(dir.path());
         let mut profile = Profile::new("Work");
-        for (code, command, extra) in [
-            ("PLG", Some(["bonprix", "start", "--plg"]), "x"),
-            ("FRG", Some(["bonprix", "start", "--frg"]), "x\ny"),
-            ("Shared", None, "x"),
+        for (code, command) in [
+            ("PLG", Some(["bonprix", "start", "--plg"])),
+            ("FRG", Some(["bonprix", "start", "--frg"])),
+            ("Shared", None),
         ] {
             let mut project = Project::new(ProjectKey::new(code).unwrap(), code);
             if let Some(command) = command {
                 project.variables.insert(key("command"), argv(&command));
             }
-            project
-                .variables
-                .insert(key("extra"), VariableValue::String(extra.into()));
             profile.projects.push(project);
         }
         let command = first_party::instance(
@@ -1185,7 +1182,7 @@ mod project_command {
                         key: ResourceKey::new("bonprix").unwrap(),
                     }),
                 ),
-                ("arguments", template("start\n{{ projects.current.extra }}")),
+                ("arguments", template("start\n{{ shared.team.notes }}")),
             ],
         );
         let workflow = support::graph_workflow(
@@ -1232,7 +1229,6 @@ mod project_command {
                 ProjectVariableDefinition::environment(),
                 command_definition,
                 shell_definition,
-                ProjectVariableDefinition::new(key("extra"), ProjectVariableType::String),
                 ProjectVariableDefinition::new(key("token"), ProjectVariableType::SecretRef),
             ])
             .unwrap();
@@ -1249,6 +1245,22 @@ mod project_command {
             value: script.to_string_lossy().into_owned(),
         });
         store.save_machine_config(&machine).unwrap();
+        // A shared variable whose text may hold a line break.
+        let notes = deckpilot_core::variables::VariableKey::new("team.notes").unwrap();
+        store
+            .save_shared_variable(&deckpilot_core::variables::VariableDefinition::new(
+                notes.clone(),
+                deckpilot_core::variables::VariableType::String,
+                &[deckpilot_core::variables::VariableScope::Global],
+            ))
+            .unwrap();
+        store
+            .set_shared_variable_value(
+                &notes,
+                &deckpilot_core::variables::ScopeKey::Global,
+                &VariableValue::String("x\n--evil".into()),
+            )
+            .unwrap();
         drop(store);
         Fixture {
             env,
@@ -1468,13 +1480,17 @@ mod project_command {
         let result = run(&agent, f.secret).await;
         assert!(!result.is_success(), "{result:?}");
         assert!(result.message.contains("token"), "{result:?}");
-        // FRG's `extra` has a line break: it never becomes two arguments.
+        // A shared variable's text with a line break never becomes two
+        // arguments (OD-6); the message names it, never the value.
         let result = run(&agent, f.line_break).await;
-        assert!(!result.is_success(), "{result:?}");
+        assert_eq!(result.code.as_deref(), Some("reference-type"), "{result:?}");
         assert!(
-            !result.message.contains("x\ny"),
-            "the value is not repeated: {result:?}"
+            result
+                .message
+                .contains("{{ shared.team.notes }} has a line break"),
+            "{result:?}"
         );
+        assert!(!result.message.contains("--evil"), "{result:?}");
 
         let mut app = app(&f).await;
         let Response::TerminalSessions { sessions } =
