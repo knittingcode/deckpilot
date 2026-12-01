@@ -536,6 +536,36 @@ connected devices):
   run it in real time zones (Berlin, New York, Santiago, Lord Howe Island).
   Intervals are not affected.
 
+**Event triggers** start a workflow when a part of DeckPilot reports an
+occurrence of a named event:
+
+```json
+{ "type": "event", "source": "calls.callEnded", "dedupeMinutes": 10,
+  "inputs": { "call": { "type": "event", "field": "eventId" } } }
+```
+
+- **Sources** are `<owner>.<event>` names registered by the part of
+  DeckPilot that observes the event (`EVENT_SOURCES` in
+  `crates/deckpilot-core/src/trigger.rs`), only once it reports real
+  occurrences — a source never reports one it guessed (a call that ended is
+  reported by the Calls engine from the operating system's call state, never
+  made up; without such a signal the workflow is started by hand). None is
+  registered yet; a trigger naming an unknown source is kept with a warning
+  and does not fire. The editor offers event triggers once a source exists.
+- **Reporting** (agent): `AgentHandle::host_event(source, id)`, or
+  `Agent::host_event` inside the agent, with an id unique per occurrence
+  (for example the call's id).
+- **De-duplication.** Each occurrence starts a trigger once: the same id
+  reported again within `dedupeMinutes` (1 minute to 1 day, default 10) is
+  ignored. The agent remembers occurrences in memory (at most 1024, for at
+  most a day); one reported again after the agent restarted counts as new.
+- **Rules** as for every trigger: the active profile only, only while the
+  configuration is unlocked (nothing reported while locked is replayed),
+  skipped while the workflow runs or its triggers are paused. Fields:
+  `firedAt`, `profileName`, `projectKey`, `projectName` and `eventId`.
+  Runs are recorded with the trigger kind `event` and the source as detail;
+  older readers see the kind as `other`.
+
 In the editor, triggers are edited in the workflow panel (nothing
 selected): add a schedule or an event, choose values for the workflow's
 inputs, pause them. The start node shows them.

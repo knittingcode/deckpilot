@@ -54,6 +54,35 @@ function Harness({
 describe("triggers editor", () => {
   afterEach(cleanup)
 
+  it("shows an event trigger read-only, with its inputs and runs", () => {
+    const event: WorkflowTrigger = {
+      type: "event",
+      source: "calls.callEnded",
+      inputs: { serial: { type: "event", field: "eventId" } },
+    }
+    let changed: WorkflowTrigger[] | undefined
+    render(
+      <Harness
+        initial={[event]}
+        onChange={(t) => {
+          changed = t
+        }}
+      />,
+    )
+    expect(screen.getAllByText("Event calls.callEnded").length).toBeGreaterThan(0)
+    expect(screen.getByText(/same occurrence starts the workflow once within 10 min/)).toBeTruthy()
+    expect(describeTrigger(event)).toBe("Event calls.callEnded")
+    expect(triggersSummary([event])).toBe("Event calls.callEnded")
+    expect(fieldAvailable("eventId", event)).toBe(true)
+    expect(fieldAvailable("deviceId", event)).toBe(false)
+    expect(fieldAvailable("eventId", { type: "lifecycle", event: "deviceConnected" })).toBe(false)
+    expect(triggerText({ trigger: "event", triggerDetail: "calls.callEnded" })).toContain(
+      "calls.callEnded",
+    )
+    // Nothing is changed by showing it.
+    expect(changed).toBeUndefined()
+  })
+
   it("adds schedules and events, edits them and pauses them", () => {
     let triggers: WorkflowTrigger[] = []
     let paused = false

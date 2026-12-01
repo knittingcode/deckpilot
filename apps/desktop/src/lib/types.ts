@@ -216,12 +216,19 @@ export type EventField =
   | "previousProjectKey"
   | "deviceId"
   | "deviceModel"
+  | "eventId"
 
 export type TriggerValue = { type: "fixed"; value: string } | { type: "event"; field: EventField }
 
 /** Something that starts a workflow by itself (crates/deckpilot-core/src/trigger.rs). */
 export type WorkflowTrigger = (
-  { type: "schedule"; schedule: Schedule } | { type: "lifecycle"; event: LifecycleEvent }
+  | { type: "schedule"; schedule: Schedule }
+  | { type: "lifecycle"; event: LifecycleEvent }
+  /**
+   * An event a part of DeckPilot reports by name (`calls.callEnded`…).
+   * Shown read-only: the editor offers none until a source exists.
+   */
+  | { type: "event"; source: string; dedupeMinutes?: number }
 ) & {
   /** Values for the workflow's inputs, by input key. */
   inputs?: Record<string, TriggerValue>
@@ -929,7 +936,9 @@ export type ReferenceSite =
   | { type: "trigger"; workflow: string; index: number }
 
 export type TriggerKind =
-  { type: "schedule"; schedule: Schedule } | { type: "lifecycle"; event: LifecycleEvent }
+  | { type: "schedule"; schedule: Schedule }
+  | { type: "lifecycle"; event: LifecycleEvent }
+  | { type: "event"; source: string; dedupeMinutes?: number }
 
 /** A use of an action, with names for display. */
 export interface ActionReference {
@@ -1038,7 +1047,8 @@ export interface NodeReport {
  */
 export type ExecutionState =
   "running" | "waiting" | "succeeded" | "failed" | "cancelled" | "interrupted"
-export type ExecutionTrigger = "app" | "device" | "schedule" | "lifecycle" | "workSession" | "other"
+export type ExecutionTrigger =
+  "app" | "device" | "schedule" | "lifecycle" | "workSession" | "event" | "other"
 
 export interface ExecutionSummary {
   id: string
@@ -2447,7 +2457,7 @@ export type VariableUse =
       type: "trigger"
       workflow: string
       index: number
-      kind: { type: "schedule"; schedule: Schedule } | { type: "lifecycle"; event: LifecycleEvent }
+      kind: TriggerKind
     }
 
 /** A use of a shared variable, with names for display. */

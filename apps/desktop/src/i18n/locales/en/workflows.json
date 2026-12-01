@@ -649,6 +649,8 @@
     "title": "Triggers",
     "paused": "Paused",
     "pausedSummary": "Paused · {{triggers}}",
+    "hostEvent": "Event {{source}}",
+    "hostEventReadOnly": "Started by this event when a part of DeckPilot reports it; the same occurrence starts the workflow once within {{minutes}} min. Not available to choose yet.",
     "description": "Start this workflow on a schedule or when something happens, while DeckPilot is unlocked and this profile is active. A run is skipped while the previous one still runs; missed times are not made up.",
     "group": "Trigger {{index}}: {{trigger}}",
     "remove": "Remove trigger {{index}}",
@@ -699,7 +701,8 @@
       "projectName": "Project name",
       "previousProjectKey": "Previous project key",
       "deviceId": "Device serial",
-      "deviceModel": "Device model"
+      "deviceModel": "Device model",
+      "eventId": "Event id"
     },
     "input": {
       "required": "required",

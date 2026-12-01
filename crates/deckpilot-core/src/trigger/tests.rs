@@ -404,3 +404,111 @@ fn run_origins_name_who_started_the_run() {
         serde_json::json!({"type": "workflow", "cause": "schedule"})
     );
 }
+
+fn on_event(source: &str, dedupe_minutes: Option<u32>) -> Workflow {
+    let mut workflow = Workflow::new("After the call");
+    workflow.triggers.push(WorkflowTrigger {
+        kind: TriggerKind::Event {
+            source: source.into(),
+            dedupe_minutes,
+        },
+        inputs: BTreeMap::new(),
+    });
+    workflow
+}
+
+#[test]
+fn event_triggers_validate_their_source_and_window() {
+    let profile = Profile::new("Work");
+    let issues = |workflow: &Workflow| workflow.trigger_issues(&profile, &registry());
+
+    // A well-formed source nothing reports yet: kept, with a warning.
+    let issues_of = issues(&on_event("calls.callEnded", None));
+    assert_eq!(issues_of.len(), 1, "{issues_of:?}");
+    assert_eq!(issues_of[0].severity, IssueSeverity::Warning);
+    assert!(issues_of[0].message.contains("does not fire"));
+
+    for bad in [
+        "callEnded",
+        "Calls.ended",
+        "calls..ended",
+        "calls.call-ended",
+        "a.b.c.d.e",
+    ] {
+        assert!(
+            issues(&on_event(bad, None))
+                .iter()
+                .any(|i| i.severity == IssueSeverity::Error),
+            "{bad}"
+        );
+    }
+    for window in [Some(0), Some(MAX_DEDUPE_MINUTES + 1)] {
+        assert!(
+            issues(&on_event("calls.callEnded", window))
+                .iter()
+                .any(|i| i.message.contains("1 minute to 1 day")),
+            "{window:?}"
+        );
+    }
+
+    // `eventId` fits event triggers only.
+    let mut workflow = on_event("calls.callEnded", Some(5));
+    workflow.inputs = vec![WorkflowInput::new("call", ValueKind::Text)];
+    workflow.triggers[0].inputs.insert(
+        "call".into(),
+        TriggerValue::Event {
+            field: EventField::EventId,
+        },
+    );
+    assert!(
+        issues(&workflow)
+            .iter()
+            .all(|i| i.severity == IssueSeverity::Warning),
+        "{:?}",
+        issues(&workflow)
+    );
+    let mut lifecycle = workflow.clone();
+    lifecycle.triggers[0].kind = TriggerKind::Lifecycle {
+        event: LifecycleEvent::DeviceConnected,
+    };
+    assert!(
+        issues(&lifecycle)
+            .iter()
+            .any(|i| i.message.contains("`eventId` is not known"))
+    );
+    let fields = TriggerEvent::default().with(EventField::EventId, Some("call-7"));
+    assert_eq!(
+        workflow
+            .trigger_inputs(&workflow.triggers[0], &fields, &profile)
+            .unwrap()["call"],
+        "call-7"
+    );
+
+    // Stored form; older readers see the run's trigger as `other`.
+    let json = serde_json::to_value(&workflow.triggers[0]).unwrap();
+    assert_eq!(json["type"], "event");
+    assert_eq!(json["source"], "calls.callEnded");
+    assert_eq!(json["dedupeMinutes"], 5);
+    assert_eq!(
+        serde_json::to_value(ExecutionTrigger::Event).unwrap(),
+        "event"
+    );
+}
+
+#[test]
+fn an_occurrence_starts_a_trigger_once_within_its_window() {
+    let mut seen = EventDedupe::default();
+    let minute = 60_000;
+    assert!(seen.first("wf/0/calls.callEnded", "a", 10, 0));
+    assert!(!seen.first("wf/0/calls.callEnded", "a", 10, 9 * minute));
+    // Another trigger sees it once too; another occurrence is new.
+    assert!(seen.first("other/0/calls.callEnded", "a", 10, 9 * minute));
+    assert!(seen.first("wf/0/calls.callEnded", "b", 10, 9 * minute));
+    // After the window the same id counts again.
+    assert!(seen.first("wf/0/calls.callEnded", "a", 10, 10 * minute));
+    // Memory is bounded.
+    for n in 0..2_000 {
+        seen.first("wf/0/x.y", &n.to_string(), 10, 11 * minute);
+    }
+    assert!(seen.seen.len() <= 1024);
+}

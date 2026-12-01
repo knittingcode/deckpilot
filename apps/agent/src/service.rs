@@ -188,6 +188,12 @@ pub(crate) enum Command {
     /// a reload does for them alone (tests: values that change in a storm).
     #[cfg(feature = "test-hooks")]
     ReloadVariables,
+    /// A part of DeckPilot observed an occurrence of a named event
+    /// ([`Agent::host_event`]).
+    HostEvent {
+        source: String,
+        id: String,
+    },
     /// Panic in the main loop (tests: a fatal agent failure ends the
     /// process, `crash.rs`).
     #[cfg(feature = "test-hooks")]
@@ -367,6 +373,17 @@ impl AgentHandle {
         let _ = self
             .events
             .send(AgentEvent::SharedVariablesChanged { keys });
+    }
+
+    /// Reports an occurrence `id` of the event `source` (e.g.
+    /// `calls.callEnded`): workflows with an event trigger for it start,
+    /// once per occurrence (`docs/workflow-graphs.md`, "Event triggers").
+    /// Only for occurrences that really happened.
+    pub fn host_event(&self, source: impl Into<String>, id: impl Into<String>) {
+        let _ = self.commands.send(Command::HostEvent {
+            source: source.into(),
+            id: id.into(),
+        });
     }
 
     /// Reads the shared variables again and announces the changed ones
@@ -1344,6 +1361,10 @@ impl Agent {
             }
             Command::ButtonState(update) => {
                 self.handle_button_state(update);
+                Flow::Continue
+            }
+            Command::HostEvent { source, id } => {
+                self.host_event(&source, &id);
                 Flow::Continue
             }
             #[cfg(feature = "test-hooks")]
