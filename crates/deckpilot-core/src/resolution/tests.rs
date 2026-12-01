@@ -72,6 +72,14 @@ impl Probe {
                     },
                 ),
                 spec("script", ParameterKind::Script),
+                spec(
+                    "args",
+                    ParameterKind::Lines {
+                        item_label: None,
+                        max_items: None,
+                        max_length: None,
+                    },
+                ),
             ],
             requires_project: false,
             deprecated: false,
@@ -103,6 +111,9 @@ impl ActionHandler for Probe {
         }
         if let Some(mode) = parameters.text("mode") {
             result = result.with_data("mode", mode);
+        }
+        if let Some(args) = parameters.text("args") {
+            result = result.with_data("args", args);
         }
         if let Some(device) = context.device() {
             result = result.with_data("device", device.to_string());
@@ -229,6 +240,16 @@ impl Fixture {
                 &key("loop.self"),
                 ScopeKey::Global,
                 VariableValue::String("{{ shared.loop.self }}".into()),
+            )
+            .define(VariableDefinition::new(
+                key("team.lines"),
+                VariableType::String,
+                &[VariableScope::Global],
+            ))
+            .set(
+                &key("team.lines"),
+                ScopeKey::Global,
+                VariableValue::String("start\n--evil".into()),
             )
             .deny(key("team.secret"))
     }
@@ -1347,4 +1368,33 @@ fn a_script_parameter_takes_only_a_chosen_script() {
     )
     .unwrap();
     assert_eq!(chosen.parameters.text("script"), Some(id.as_str()));
+}
+
+/// Decision OD-6: a value with a line break never fills a parameter that
+/// takes one item per line (it would add arguments nobody wrote), whether
+/// referenced whole or in a template; a single-line value does, and a
+/// text parameter takes the line break as before.
+#[test]
+fn line_breaks_never_reach_a_one_per_line_parameter() {
+    let mut f = Fixture::new();
+    for value in [
+        reference("shared.team.lines"),
+        template("start {{ shared.team.lines }}"),
+    ] {
+        let result = f.run(ActionParameters::new().with("args", value), Some(0));
+        assert_eq!(result.code.as_deref(), Some("reference-type"), "{result:?}");
+        assert!(result.message.contains("line break"), "{result:?}");
+        assert!(!result.message.contains("--evil"), "never the value");
+    }
+    let result = f.run(
+        ActionParameters::new().with("args", template("{{ shared.team.name }}\n--verbose")),
+        Some(0),
+    );
+    assert_eq!(
+        result.data.get("args").map(String::as_str),
+        Some("shop team\n--verbose")
+    );
+    // Not a one-per-line parameter: the rule does not apply.
+    let result = f.run(message(reference("shared.team.lines")), Some(0));
+    assert_ne!(result.code.as_deref(), Some("reference-type"), "{result:?}");
 }

@@ -60,6 +60,10 @@ pub const MAX_CHOICES: usize = 64;
 /// the `regex` crate: matching is linear in the value's length.
 const PATTERN_SIZE_LIMIT: usize = 1 << 16;
 
+/// The plugin whose availability project variables follow: they resolve
+/// only while it is enabled and may read the project context.
+pub const PROJECTS_PLUGIN: &str = "deckpilot.projects";
+
 /// The built-in variable (decision OD-1).
 pub const ENVIRONMENT_KEY: &str = "environment";
 
@@ -676,6 +680,62 @@ pub fn check_overrides(
             })?;
     }
     Ok(())
+}
+
+/// The project variable `key` of the context's project in `environment`
+/// (`projects.current.<key>`): its effective value, or why it has none.
+/// `None` when no variable `key` is defined (the reference is then
+/// unknown). The definitions are the profile's
+/// ([`crate::Profile::project_variables`], filled in by whoever runs it),
+/// so a run resolves them as they were when it started.
+pub fn resolve(
+    environment: &super::VariableEnvironment<'_>,
+    key: &str,
+) -> Option<super::Resolution> {
+    use super::{MissingReason, Resolution, ScopeKey, ValueSource};
+    let definition = environment
+        .profile
+        .project_variables
+        .iter()
+        .find(|d| d.key.as_str() == key)?;
+    let project = match environment.project() {
+        Ok(project) => project,
+        Err(resolution) => return Some(resolution),
+    };
+    let value = effective(definition, &project.variables);
+    Some(match (value.state, value.effective) {
+        (EffectiveState::Overridden, Some(value)) => Resolution::Value {
+            value,
+            source: ValueSource::Scope {
+                scope: ScopeKey::Project {
+                    profile: environment.profile.id,
+                    project: project.id,
+                },
+            },
+            sensitive: false,
+        },
+        (EffectiveState::Inherited, Some(value)) => Resolution::Value {
+            value,
+            source: ValueSource::Default,
+            sensitive: false,
+        },
+        (EffectiveState::Invalid, _) => Resolution::Missing(MissingReason::InvalidValue),
+        _ if value.required_without_value => {
+            Resolution::Missing(MissingReason::RequiredWithoutValue)
+        }
+        _ => Resolution::Missing(MissingReason::NoValue),
+    })
+}
+
+/// The key of a project variable `id` names: `projects.current.<key>` or
+/// `plugins.deckpilot.projects.current.<key>`, one segment after
+/// `current`, never a name `projects.current` already has.
+pub fn reference_key(id: &str) -> Option<&str> {
+    let key = id
+        .strip_prefix("projects.current.")
+        .or_else(|| id.strip_prefix("plugins.deckpilot.projects.current."))?;
+    let reserved = RESERVED_PROJECT_VARIABLE_KEYS.contains(&key) && key != ENVIRONMENT_KEY;
+    (!key.is_empty() && !key.contains('.') && !reserved).then_some(key)
 }
 
 #[cfg(test)]

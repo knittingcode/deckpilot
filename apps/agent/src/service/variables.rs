@@ -481,7 +481,7 @@ impl Agent {
             return Ok(profile.clone());
         }
         self.store()?
-            .load_profile(id)
+            .load_profile_with_project_variables(id)
             .map_err(|e| storage_error(&e))?
             .ok_or_else(|| IpcError::new(ErrorCode::NotFound, "profile does not exist"))
     }
@@ -496,11 +496,17 @@ impl Agent {
         let profile = self.context_profile(context.profile)?;
         let context = self.preview_context(context);
         let active = self.work_session_snapshot().session.is_some();
-        let entries = catalog(
+        let mut entries = catalog(
             self.modules.variables(),
             &self.current_variables(context.profile)?,
             &context,
             active,
+        );
+        // Project variables, as `projects.current.<key>`.
+        entries.extend(
+            self.modules
+                .variables()
+                .project_variable_catalog(&profile, &context),
         );
         // Structured variables with their shape's members and the keys of
         // the context's project's repositories; the app composes the

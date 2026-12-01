@@ -90,6 +90,9 @@ pub(super) struct Running {
     pub(super) purpose: Option<RunPurpose>,
     /// What started the run, kept when it pauses.
     pub(super) origin: deckpilot_core::RunOrigin,
+    /// The project data it started with (decision OD-5), stored with it
+    /// when it pauses so it continues with the same values.
+    pub(super) captured: Option<deckpilot_core::graph::CapturedContext>,
 }
 
 #[derive(Default)]
@@ -228,6 +231,14 @@ impl Agent {
         };
         record.summary.trigger_detail = launch.detail;
         let profile = Arc::new(profile.clone());
+        // The run holds this profile (its project variables and
+        // repositories) and this computer's folders as they are now; a
+        // pause stores them with it.
+        let captured = deckpilot_core::graph::CapturedContext::capture(
+            &profile,
+            self.runtime.machine(),
+            i64::try_from(self.now_ms()).unwrap_or(i64::MAX),
+        );
         let context = self
             .runtime
             .project_context()
@@ -268,6 +279,7 @@ impl Agent {
                 cancel_requested: None,
                 purpose,
                 origin,
+                captured: Some(captured),
             },
         ));
         // Started from a key of a folder: the folder waits for the whole

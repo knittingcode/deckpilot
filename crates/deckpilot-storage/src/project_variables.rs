@@ -259,6 +259,20 @@ fn save_project_values(
 }
 
 impl SqliteStore {
+    /// The profile `id` as a run uses it: with the project variables'
+    /// definitions (`Profile::project_variables`), which a plain
+    /// `load_profile` leaves out.
+    pub fn load_profile_with_project_variables(
+        &self,
+        id: ProfileId,
+    ) -> Result<Option<deckpilot_core::Profile>> {
+        let Some(mut profile) = crate::ConfigStore::load_profile(self, id)? else {
+            return Ok(None);
+        };
+        profile.project_variables = self.project_variable_definitions()?;
+        Ok(Some(profile))
+    }
+
     /// The project variables' definitions, in order (with the built-in
     /// `environment`).
     pub fn project_variable_definitions(&self) -> Result<Vec<ProjectVariableDefinition>> {

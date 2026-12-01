@@ -290,6 +290,14 @@ same rules as for the app apply, plus those of `system.run-command`:
   program, folder, session limit), `terminal-unavailable` (the action ran
   outside the agent), and `system.run-command`'s `invalid-path`,
   `not-found` and `invalid-arguments`.
+- **Line breaks in values** (decision OD-6): a variable's value that
+  contains a line break (or NUL) never fills `arguments`, whether it is
+  referenced whole or inside a template: the run fails with
+  `reference-type` ("… has a line break, which would add items …") instead
+  of passing arguments nobody wrote. This also applies to shared variables
+  (a behaviour change) and to every other one-item-per-line parameter. A
+  project variable of type `argv` fills `arguments` item by item; its
+  items never contain a line break. Node outputs keep their lines.
 
 ## Not yet
 

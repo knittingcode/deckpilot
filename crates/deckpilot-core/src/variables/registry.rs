@@ -703,6 +703,15 @@ pub trait VariableSource: Send + Sync {
         environment: &VariableEnvironment<'_>,
     ) -> Resolution;
 
+    /// Whether this source provides project variables
+    /// (`projects.current.<key>`, resolved by the core from the profile):
+    /// `Some(true)` while it may read the project context, `Some(false)`
+    /// while it may not (they have no value), `None` when it never does.
+    /// Only the Projects plugin's source says so.
+    fn project_variables(&self) -> Option<bool> {
+        None
+    }
+
     /// The value of the structured variable `declaration` for a read of
     /// its `member` (`cms.name`): the registry reads the member from it.
     /// A source may build only what that member needs (the one repository,
@@ -983,7 +992,9 @@ impl VariableRegistry {
             return resolution;
         }
         let Some(registered) = self.variables.get(id) else {
-            return self.unknown(id);
+            return self
+                .resolve_project_variable(id, environment)
+                .unwrap_or_else(|| self.unknown(id));
         };
         let source = match registered.owner.module() {
             None => &self.core,
@@ -1002,6 +1013,51 @@ impl VariableRegistry {
             member,
             environment,
         )
+    }
+
+    /// A project variable (`projects.current.<key>`,
+    /// [`super::project_variables`]), which the host resolves for the
+    /// Projects plugin: unavailable with the plugin (not installed,
+    /// disabled), no value while the plugin may not read the project
+    /// context, else the effective value in the context's project
+    /// (`unknownVariable` when no such variable is defined). `None`: not
+    /// a project variable's id, or the plugin's source does not provide
+    /// them.
+    fn resolve_project_variable(
+        &self,
+        id: &VariableId,
+        environment: &VariableEnvironment<'_>,
+    ) -> Option<Resolution> {
+        let key = super::project_variables::reference_key(id.as_str())?;
+        let unavailable = || Resolution::Unavailable {
+            owner: super::project_variables::PROJECTS_PLUGIN.to_owned(),
+        };
+        let module = ModuleId::new(super::project_variables::PROJECTS_PLUGIN).ok()?;
+        let Some(entry) = self.modules.get(&module) else {
+            return Some(unavailable());
+        };
+        if entry.unavailable.is_some() {
+            return Some(unavailable());
+        }
+        if entry.source.project_variables()? {
+            Some(
+                super::project_variables::resolve(environment, key)
+                    .unwrap_or(Resolution::Missing(MissingReason::UnknownVariable)),
+            )
+        } else {
+            Some(Resolution::Missing(MissingReason::NoValue))
+        }
+    }
+
+    /// Whether project variables can have a value now: the Projects plugin
+    /// is registered, enabled and may read the project context.
+    pub fn project_variables_available(&self) -> bool {
+        ModuleId::new(super::project_variables::PROJECTS_PLUGIN)
+            .ok()
+            .and_then(|module| self.modules.get(&module))
+            .is_some_and(|entry| {
+                entry.unavailable.is_none() && entry.source.project_variables() == Some(true)
+            })
     }
 
     /// An id nothing declares: missing in a namespace someone owns, else
@@ -1337,6 +1393,60 @@ impl VariableRegistry {
             });
         }
         entries
+    }
+
+    /// The catalog entries of `profile`'s project variables
+    /// ([`super::project_variables`]), as `projects.current.<key>` (the
+    /// spelling the picker inserts), metadata only: available in a context
+    /// with a project while the Projects plugin provides them, else
+    /// unavailable.
+    ///
+    /// # Panics
+    ///
+    /// Never: the Projects plugin's id is a valid module id.
+    pub fn project_variable_catalog(
+        &self,
+        profile: &crate::Profile,
+        context: &ResolutionContext,
+    ) -> Vec<CatalogEntry> {
+        let available = self.project_variables_available();
+        let module = ModuleId::new(super::project_variables::PROJECTS_PLUGIN)
+            .expect("the Projects plugin id is a valid module id");
+        profile
+            .project_variables
+            .iter()
+            .filter_map(|definition| {
+                let id = VariableId::new(format!("projects.current.{}", definition.key)).ok()?;
+                Some(CatalogEntry {
+                    reference: VariableRef::Module(id),
+                    label: definition.label.clone(),
+                    description: definition.description.clone(),
+                    group: VariableGroup::Project,
+                    value_type: definition.value_type.variable_type(),
+                    scope: None,
+                    module: Some(module.clone()),
+                    sensitive: false,
+                    dynamic: true,
+                    availability: if !available {
+                        ReferenceAvailability::Unavailable
+                    } else if context.project.is_some() {
+                        ReferenceAvailability::Available
+                    } else {
+                        ReferenceAvailability::NotInContext
+                    },
+                    owner: Some(VariableOwner::Module {
+                        module: module.clone(),
+                    }),
+                    read_only: true,
+                    deprecated: None,
+                    declared_scope: Some(DeclaredScope::Project),
+                    members: Vec::new(),
+                    map_keys: Vec::new(),
+                    members_only: false,
+                    member_of: None,
+                })
+            })
+            .collect()
     }
 }
 

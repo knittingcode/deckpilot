@@ -70,6 +70,7 @@ use super::interactive::{
 };
 use super::mapping::{
     MappingError, Outputs, Resolved, Sources, convert, lookup, resolve_text, resolve_value,
+    variable_line_break,
 };
 use super::{Mapping, NodeId, NodeKind, OnError, Port, Predicate, WorkflowGraph};
 use crate::resolution::Redactor;
@@ -402,6 +403,9 @@ impl Executor<'_> {
                 outputs: state.outputs,
                 reports: state.reports.clone(),
                 waiting: state.waiting,
+                // The caller, which knows what the run started with, puts
+                // it in ([`CapturedContext`](super::interactive::CapturedContext)).
+                captured: None,
             };
             return Ok(GraphReport {
                 workflow: self.workflow,
@@ -1725,6 +1729,20 @@ impl Executor<'_> {
                 .and_then(|d| d.parameters.iter().find(|spec| &spec.key == key))
                 .map(|spec| &spec.kind)
                 .ok_or_else(|| format!("`{key}` is not a parameter of this action"))?;
+            let one_per_line = matches!(kind, ParameterKind::Lines { .. });
+            // A variable's line break would add items nobody wrote to a
+            // one-per-line parameter (decision OD-6); node outputs are the
+            // run's own text and keep their lines.
+            let line_break = |reference: String| {
+                MappingError::Reference(ReferenceError {
+                    parameter: Some(key.clone()),
+                    reference,
+                    problem: ReferenceProblem::LineBreak,
+                })
+            };
+            if one_per_line && let Some(reference) = variable_line_break(mapping, sources) {
+                return Err(line_break(reference));
+            }
             let text = match resolved.0 {
                 Resolved::Text(text) => text,
                 Resolved::Value(value) => {

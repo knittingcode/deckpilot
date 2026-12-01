@@ -624,10 +624,117 @@ pub struct RunSnapshot {
     pub(crate) reports: Vec<super::NodeReport>,
     /// The nodes it waits at.
     pub waiting: BTreeMap<NodeId, Interaction>,
+    /// The project data the run started with (version 2): its project
+    /// variables and repositories, so it continues with them after a
+    /// restart, whatever changed meanwhile. `None` in a snapshot of
+    /// version 1: such a run continues with today's values.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub captured: Option<CapturedContext>,
 }
 
-/// Current [`RunSnapshot::version`].
-pub const SNAPSHOT_VERSION: u32 = 1;
+/// Current [`RunSnapshot::version`]: 2 adds [`RunSnapshot::captured`]. A
+/// snapshot of version 1 still resumes.
+pub const SNAPSHOT_VERSION: u32 = 2;
+
+/// What a run captured when it started (decision OD-5): the project
+/// variables' definitions and, for every project of its profile, the
+/// project's own values, its repositories (with their remotes) and the
+/// folders they are bound to on this computer. The effective value of
+/// every project variable is a function of these alone, so a run that
+/// continues with them resolves exactly what it resolved before it
+/// paused. A `secretRef` value is a credential's name, never the secret.
+/// Runtime state: stored with the paused run, never exported or shown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CapturedContext {
+    /// Format of the capture; a newer one is not applied.
+    pub format: u32,
+    /// When it was captured, milliseconds since the Unix epoch.
+    pub captured_at_ms: i64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub definitions: Vec<crate::variables::project_variables::ProjectVariableDefinition>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub projects: BTreeMap<crate::ProjectId, CapturedProject>,
+}
+
+/// One project in a [`CapturedContext`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CapturedProject {
+    /// The project's own values of project variables.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub variables: BTreeMap<
+        crate::variables::project_variables::ProjectVariableKey,
+        crate::variables::VariableValue,
+    >,
+    /// Its repositories as the run saw them (the derived one included).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repositories: Vec<crate::Repository>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_repository: Option<crate::RepositoryId>,
+    /// The bindings of their folders on this computer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<crate::MachineResourceBinding>,
+}
+
+/// Current [`CapturedContext::format`].
+pub const CAPTURE_FORMAT: u32 = 1;
+
+impl CapturedContext {
+    /// What `profile` and `machine` hold now for a run.
+    pub fn capture(profile: &crate::Profile, machine: &crate::MachineConfig, now_ms: i64) -> Self {
+        let projects = profile
+            .projects
+            .iter()
+            .map(|project| {
+                let shown = project.with_derived_repositories();
+                let folders = shown
+                    .repositories
+                    .iter()
+                    .filter_map(|r| machine.binding(&r.resource).cloned())
+                    .collect();
+                (
+                    project.id,
+                    CapturedProject {
+                        variables: project.variables.clone(),
+                        repositories: shown.repositories,
+                        default_repository: shown.default_repository,
+                        folders,
+                    },
+                )
+            })
+            .collect();
+        Self {
+            format: CAPTURE_FORMAT,
+            captured_at_ms: now_ms,
+            definitions: profile.project_variables.clone(),
+            projects,
+        }
+    }
+
+    /// Puts what was captured back into `profile` (today's) and `machine`
+    /// (this computer's now), for the run that continues: the definitions,
+    /// and for each captured project that still exists its own values,
+    /// repositories and folders. A project deleted since stays deleted.
+    /// Nothing changes for a capture of a newer format.
+    pub fn apply(&self, profile: &mut crate::Profile, machine: &mut crate::MachineConfig) {
+        if self.format > CAPTURE_FORMAT {
+            return;
+        }
+        profile.project_variables.clone_from(&self.definitions);
+        for project in &mut profile.projects {
+            let Some(captured) = self.projects.get(&project.id) else {
+                continue;
+            };
+            project.variables.clone_from(&captured.variables);
+            project.repositories.clone_from(&captured.repositories);
+            project.default_repository = captured.default_repository;
+            for binding in &captured.folders {
+                machine.set_binding(binding.clone());
+            }
+        }
+    }
+}
 
 impl RunSnapshot {
     pub fn interaction(&self, node: &NodeId) -> Option<&Interaction> {

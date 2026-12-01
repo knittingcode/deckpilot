@@ -2160,7 +2160,7 @@ impl Agent {
     fn set_active_profile(&mut self, id: ProfileId) -> Result<(), IpcError> {
         let store = self.store()?;
         let profile = store
-            .load_profile(id)
+            .load_profile_with_project_variables(id)
             .map_err(|e| storage_error(&e))?
             .ok_or_else(|| IpcError::new(ErrorCode::NotFound, "profile does not exist"))?;
         store
@@ -3210,7 +3210,9 @@ fn load_active(
     let Some(id) = store.active_profile()? else {
         return Ok((None, None));
     };
-    let profile = store.load_profile(id)?;
+    // With the project variables' definitions: what runs resolve
+    // `projects.current.<key>` with.
+    let profile = store.load_profile_with_project_variables(id)?;
     let project = store.active_project(id)?;
     Ok((profile, project))
 }

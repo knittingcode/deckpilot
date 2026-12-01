@@ -22,7 +22,7 @@ page says what happens then and how it is tested.
 | Release 0.16.0 | 0.16.0 | 22 | 16 |
 | Release 0.17.0 | 0.17.0 | 24 | 17 |
 | Release 0.18.0 | 0.18.0 | 24 | 18 |
-| Current main | see `Cargo.toml` | 24 | 19 |
+| Current main | see `Cargo.toml` | 25 | 19 |
 
 Besides these, 0.10.0 provides plugin API 1.9 (0.9.0 provides 1.4): the
 permissions `tools`, `resources`, `projectContext` and `hostViews`, an
@@ -434,6 +434,23 @@ The agent also writes `<log dir>/terminal-audit.jsonl`, which older
 versions do not read. No
 schema, document or export change: sessions live in the agent's memory
 only.
+
+IPC protocol 25: project variables (`docs/variables.md` §2.9). Catalogs
+list `projects.current.<key>`; a value or type may be `argv`; a reference
+may be missing with `requiredWithoutValue` or `invalidValue`. A client of
+protocol 24 or older receives `argv` as `json` (a value as its JSON
+array) and both reasons as `noValue` (`Response::for_protocol`); no
+request changes. Paused runs store snapshot **version 2**
+(`RunSnapshot::captured`: the project variables, repositories and folders
+the run started with); version 1 snapshots still resume (with the values
+of when they resume), and an older agent refuses a version 2 snapshot as
+"stored by a newer DeckPilot" and does not continue it. Behaviour change
+(decision OD-6): a variable's value with a line break no longer fills a
+one-item-per-line parameter (`terminal.run`'s `arguments` among them),
+shared variables included (`reference-type`). Tested by
+`older_clients_see_argv_as_json_and_the_new_reasons_as_no_value`,
+`line_breaks_never_reach_a_one_per_line_parameter` (core) and
+`apps/agent/tests/project_variables.rs`.
 
 IPC protocol 24 (0.17.0): interactive workflows (capability
 `interactiveWorkflows`, `docs/workflow-graphs.md` "Interactive nodes").

@@ -52,10 +52,10 @@ pub use registry::{
     module_variable_alias,
 };
 pub use resolution::{
-    DeviceContext, ExecutionDependencies, MissingReason, PreviewItem, ProjectResolver,
-    ProjectSource, ReferenceError, ReferencePreview, ReferenceProblem, ReferenceStatus, Resolution,
-    ResolutionContext, ResolutionPhase, ResourceResolver, ValueSource, VariableResolver, bind,
-    current_descriptor, preview, preview_reference, select_value,
+    DeviceContext, ExecutionDependencies, MissingReason, PROJECT_VARIABLES_PROTOCOL, PreviewItem,
+    ProjectResolver, ProjectSource, ReferenceError, ReferencePreview, ReferenceProblem,
+    ReferenceStatus, Resolution, ResolutionContext, ResolutionPhase, ResourceResolver, ValueSource,
+    VariableResolver, bind, current_descriptor, preview, preview_reference, select_value,
 };
 pub use shape::{
     Filesystem, FolderProbe, MapEntry, MapValue, Member, MemberPath, MemberTarget, MemberValue,
@@ -562,6 +562,8 @@ impl VariableDefinition {
     }
 }
 
+#[cfg(test)]
+mod project_variables_resolution_tests;
 #[cfg(test)]
 pub(crate) mod structured_tests;
 #[cfg(test)]

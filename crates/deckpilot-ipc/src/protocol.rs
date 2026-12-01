@@ -251,7 +251,15 @@ use crate::{connections, plugins};
 /// the requests (refused locally, and by the agent from such a
 /// connection), receives no such event, and sees `waiting` as `running`
 /// ([`Response::for_protocol`], [`AgentEvent::for_protocol`]).
-pub const PROTOCOL_VERSION: u32 = crate::interactions::INTERACTIVE_WORKFLOWS_PROTOCOL;
+///
+/// Version 25: project variables (`docs/variables.md` §2.9): catalogs list
+/// `projects.current.<key>`, values and types may be `argv` (a program and
+/// its arguments), and a reference may be missing because a required
+/// variable has no value (`requiredWithoutValue`) or the project's value
+/// no longer fits (`invalidValue`). A client of protocol 24 or older
+/// receives `argv` as `json` (a value as its JSON array) and both reasons
+/// as `noValue` ([`Response::for_protocol`]); no request changes.
+pub const PROTOCOL_VERSION: u32 = deckpilot_core::variables::PROJECT_VARIABLES_PROTOCOL;
 
 /// The protocol of Calls ([`Capability::Calls`]).
 pub const CALLS_PROTOCOL: u32 = 19;
@@ -1995,7 +2003,9 @@ impl Response {
         if protocol < DEVICE_STATES_PROTOCOL {
             self = self.without_device_states();
         }
-        if protocol < 18 {
+        if protocol < deckpilot_core::variables::PROJECT_VARIABLES_PROTOCOL {
+            // Every step down from here is protocol-aware: `argv` and the
+            // project variable reasons (25), structured values (18).
             self = self.without_structured(protocol);
         }
         if protocol < 10 {
@@ -3699,7 +3709,7 @@ mod tests {
             serde_json::to_value(Capability::VariableRegistry).unwrap(),
             "variableRegistry"
         );
-        assert_eq!(PROTOCOL_VERSION, 24);
+        assert_eq!(PROTOCOL_VERSION, 25);
         let projects = deckpilot_core::ModuleId::new("projects").unwrap();
         let legacy = CatalogEntry {
             reference: VariableRef::System(SystemVariable::ProjectCurrentKey),
