@@ -458,3 +458,76 @@ async fn a_catalog_install_follows_the_app_to_the_next_bundled_version() {
     );
     agent.stop().await;
 }
+
+/// R1's probe: Projects 0.1.1 installed from the catalog and turned off by
+/// the user; the app update bundles 0.2.0. At the next start the copy is
+/// updated to 0.2.0, still off, the user's `disabled` tombstone kept (and
+/// nothing enabled it). Turned on again, it loads at once, without another
+/// restart (before, it stayed at 0.1.1 and was refused: "pins no bundled
+/// deckpilot.projects 0.1.1").
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_copy_the_user_turned_off_is_updated_and_loads_when_turned_on() {
+    let env = fresh("plugins-bundled-catalog-off-update");
+    let released = support::official::locked_version(PROJECTS.id);
+    env.restage(BundleClass::Migration, &|_, manifest| {
+        manifest["version"] = "0.1.1".into();
+        manifest["engines"]["pluginApi"] = "^1.9".into();
+        manifest["engines"]["deckpilot"] = ">=0.10.0 <1.0.0".into();
+        if let Some(variables) = manifest["contributes"]["variables"].as_array_mut() {
+            variables.retain(|v| {
+                !matches!(
+                    v["source"].as_str(),
+                    Some("host:project.repositories" | "host:project.repository")
+                )
+            });
+        }
+    });
+    let agent = env.start().await;
+    install_and_enable(&agent).await;
+    agent.disable().await;
+    agent.stop().await;
+    let id = PluginId::parse(PROJECTS.id).unwrap();
+    let decision = |env: &Env| {
+        env.plugin_store()
+            .tombstone(&id)
+            .unwrap()
+            .map(|t| t.decision)
+    };
+    assert_eq!(
+        decision(&env),
+        Some(deckpilot_plugin_store::TombstoneDecision::Disabled)
+    );
+
+    env.restage(BundleClass::Migration, &|_, _| {});
+    let agent = env.start().await;
+    let deadline = Instant::now() + SETTLE;
+    let after = loop {
+        let details = agent.details().await;
+        if details.summary.version == released {
+            break details;
+        }
+        assert!(Instant::now() < deadline, "{details:?}\n{}", agent.log());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert_eq!(after.summary.state, PluginState::Disabled, "still off");
+    let entry = bundled(&agent).await;
+    assert_eq!(entry.status, BundledStatus::Held, "{entry:?}");
+    agent.stop().await;
+    assert_eq!(
+        decision(&env),
+        Some(deckpilot_plugin_store::TombstoneDecision::Disabled),
+        "the user's decision stays"
+    );
+
+    // Turned on again: the pinned version, loaded at once.
+    let agent = env.start().await;
+    agent.enable().await;
+    let outcome = agent.invoke("active", &serde_json::json!({})).await;
+    assert_eq!(
+        outcome.code.as_deref(),
+        Some("no-active-profile"),
+        "{outcome:?}\n{}",
+        agent.log()
+    );
+    agent.stop().await;
+}
