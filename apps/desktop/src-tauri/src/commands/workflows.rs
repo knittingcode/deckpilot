@@ -1092,6 +1092,35 @@ fn read_workflow_file(bytes: &[u8]) -> CommandResult<serde_json::Value> {
     serde_json::from_slice(bytes).map_err(|_| workflow_file_invalid("not a workflow file"))
 }
 
+/// The bytes of the chosen file: a regular file only (never a FIFO, a
+/// device or a folder, which could block or never end), read up to one
+/// byte past the limit whatever its size claims, so a file that grows or
+/// lies about its size is refused rather than read whole.
+fn read_chosen_file(path: &std::path::Path) -> CommandResult<Vec<u8>> {
+    use std::io::Read as _;
+    let regular = |metadata: std::io::Result<std::fs::Metadata>| -> CommandResult<()> {
+        let metadata = metadata.map_err(|e| CommandError::Invalid(e.to_string()))?;
+        if metadata.is_file() {
+            Ok(())
+        } else {
+            Err(workflow_file_invalid("not a workflow file"))
+        }
+    };
+    // Before opening (opening a FIFO waits for a writer), and again on the
+    // opened file (the path may have been swapped in between).
+    regular(std::fs::metadata(path))?;
+    let file = std::fs::File::open(path).map_err(|e| CommandError::Invalid(e.to_string()))?;
+    regular(file.metadata())?;
+    let mut bytes = Vec::new();
+    file.take(MAX_WORKFLOW_FILE_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| CommandError::Invalid(e.to_string()))?;
+    if bytes.len() > MAX_WORKFLOW_FILE_BYTES {
+        return Err(workflow_file_invalid("the workflow file is too large"));
+    }
+    Ok(bytes)
+}
+
 /// Writes the workflow (the head, or `revision`; 0 is the draft) to `path`
 /// as a workflow file.
 #[tauri::command]
@@ -1118,14 +1147,7 @@ pub async fn import_workflow_file(
     replace: Option<WorkflowId>,
 ) -> CommandResult<WorkflowFileImport> {
     require_active(&state, profile_id)?;
-    let size = std::fs::metadata(&path)
-        .map_err(|e| CommandError::Invalid(e.to_string()))?
-        .len();
-    if usize::try_from(size).map_or(true, |size| size > MAX_WORKFLOW_FILE_BYTES) {
-        return Err(workflow_file_invalid("the workflow file is too large"));
-    }
-    let bytes = std::fs::read(&path).map_err(|e| CommandError::Invalid(e.to_string()))?;
-    let file = read_workflow_file(&bytes)?;
+    let file = read_workflow_file(&read_chosen_file(std::path::Path::new(&path))?)?;
     import_answer(agent::request(&state.paths, Request::ImportWorkflowFile { file, replace }).await)
 }
 
@@ -1220,6 +1242,57 @@ mod file_tests {
         assert_eq!(
             code(&import_answer(Err(ClientError::NotRunning)).unwrap_err()),
             "invalid.workflowRevisionsAgentNotRunning"
+        );
+    }
+
+    #[test]
+    fn a_chosen_file_is_read_whole_only_when_regular_and_small_enough() {
+        let dir = tempfile::tempdir().unwrap();
+        let fine = dir.path().join("after-meeting.deckpilot-workflow.json");
+        std::fs::write(&fine, file_bytes(&file()).unwrap()).unwrap();
+        assert_eq!(
+            read_workflow_file(&read_chosen_file(&fine).unwrap()).unwrap(),
+            file()
+        );
+        // Exactly the limit is read; one byte more is refused.
+        let at_limit = dir.path().join("at-limit.json");
+        std::fs::write(&at_limit, vec![b' '; MAX_WORKFLOW_FILE_BYTES]).unwrap();
+        assert_eq!(
+            read_chosen_file(&at_limit).unwrap().len(),
+            MAX_WORKFLOW_FILE_BYTES
+        );
+        let oversized = dir.path().join("oversized.json");
+        std::fs::write(&oversized, vec![b' '; MAX_WORKFLOW_FILE_BYTES + 1]).unwrap();
+        assert_eq!(
+            code(&read_chosen_file(&oversized).unwrap_err()),
+            "invalid.workflowFileInvalid"
+        );
+        // A folder is not a file.
+        assert_eq!(
+            code(&read_chosen_file(dir.path()).unwrap_err()),
+            "invalid.workflowFileInvalid"
+        );
+    }
+
+    /// A FIFO would block the read until something writes to it: refused
+    /// before reading.
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_is_refused_without_reading_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = dir.path().join("workflow.fifo");
+        let status = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        // No writer: opening it would wait forever. Refused at once.
+        let refused = read_chosen_file(&fifo).unwrap_err();
+        assert_eq!(code(&refused), "invalid.workflowFileInvalid");
+        // A device is refused the same way.
+        assert_eq!(
+            code(&read_chosen_file(std::path::Path::new("/dev/zero")).unwrap_err()),
+            "invalid.workflowFileInvalid"
         );
     }
 
