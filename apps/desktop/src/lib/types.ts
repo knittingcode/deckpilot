@@ -283,7 +283,11 @@ export type ProjectOutcome =
   | { type: "applied"; project: string }
   | { type: "notApplied"; project?: string | null; reason: string }
 
-export type GraphPort = "out" | "error" | "true" | "false"
+/**
+ * An output port. `option<n>`: the option at index `n` of a branching
+ * choice question (`deckpilot_core::graph::Port::Option`).
+ */
+export type GraphPort = "out" | "error" | "true" | "false" | `option${number}`
 
 export interface GraphReference {
   node: string
@@ -332,7 +336,65 @@ export type GraphNodeKind =
   | { type: "output"; values?: Record<string, GraphMapping> }
   | { type: "setVariable"; values?: Record<string, GraphMapping> }
   | { type: "delay"; ms: number }
+  | ({ type: "question" } & GraphQuestion)
+  | ({ type: "checklist" } & GraphChecklist)
+  | { type: "wait"; minutes: number }
   | { type: "stop" }
+
+/** An option of a choice question; `label` may hold `{{ … }}` placeholders. */
+export interface ChoiceOption {
+  key: string
+  label: string
+}
+
+/** What a question asks for (`deckpilot_core::graph::interactive::AnswerSpec`). */
+export type AnswerSpec =
+  | { type: "yesNo" }
+  | { type: "confirm" }
+  | {
+      type: "choice"
+      options?: ChoiceOption[]
+      /** Options are the profile's projects; `options` are the fallback without projects. */
+      fromProjects?: boolean
+      multiple?: boolean
+      min?: number
+      max?: number
+      /** One choice: an output port per option (`option0`, …). */
+      branch?: boolean
+    }
+  | {
+      type: "text"
+      minLength?: number
+      maxLength?: number
+      multiline?: boolean
+      sensitive?: boolean
+    }
+  | { type: "number"; min?: number; max?: number }
+
+export interface GraphQuestion {
+  prompt: string
+  description?: string
+  answer: AnswerSpec
+}
+
+export interface ChecklistItem {
+  key: string
+  label: string
+  optional?: boolean
+  /** Shown only when this holds when the checklist is reached. */
+  condition?: GraphPredicate
+}
+
+export type ChecklistCompletion =
+  { type: "allRequired" } | { type: "all" } | { type: "atLeast"; count: number }
+
+export interface GraphChecklist {
+  title?: string
+  items: ChecklistItem[]
+  completion?: ChecklistCompletion
+  /** Continue as soon as complete (default `true`). */
+  autoContinue?: boolean
+}
 
 export type GraphNode = GraphNodeKind & {
   id: string
@@ -403,7 +465,8 @@ export interface ActionNotification {
    * A stable code for what the agent itself reports, e.g. a key whose
    * workflow did not start: `workflowMissing`, `workflowNotInProfile`,
    * `workflowPluginOff`, `workflowInvalid`, `workflowIncomplete`, `workflowNeedsInputs`,
-   * `workflowAlreadyRunning`, `workflowLimit`. Title and body are English.
+   * `workflowAlreadyRunning`, `workflowLimit`; a run paused for the user:
+   * `workflowWaiting`. Title and body are English.
    */
   code?: string
 }
@@ -1041,7 +1104,7 @@ export interface NodeReport {
 }
 
 /**
- * `waiting`: paused at a question, checklist or wait (agent protocol 23,
+ * `waiting`: paused at a question, checklist or wait (agent protocol 24,
  * capability `interactiveWorkflows`); it continues when answered. An older
  * agent never sends it, and shows a paused run to an older app as `running`.
  */
@@ -1099,6 +1162,51 @@ export type AgentExecutionEvent =
       total: number
     }
   | { type: "executionFinished"; execution: ExecutionSummary }
+
+/** A checklist item as a paused run shows it. */
+export interface PendingItem {
+  key: string
+  label: string
+  required: boolean
+  checked?: boolean
+}
+
+/** What a paused run waits for at a node, its texts resolved (protocol 24). */
+export type Interaction = { node: string; label?: string } & (
+  | { type: "question"; prompt: string; description?: string; answer: AnswerSpec }
+  | {
+      type: "checklist"
+      title?: string
+      items: PendingItem[]
+      completion: ChecklistCompletion
+      autoContinue: boolean
+    }
+  | { type: "wait"; minutes: number; dueAt?: number }
+)
+
+/** An answer to an {@link Interaction} (`deckpilot_core::graph::Answer`). */
+export type InteractionAnswer =
+  | { type: "yesNo"; value: boolean }
+  | { type: "confirm" }
+  | { type: "choice"; selected: string[] }
+  | { type: "text"; value: string }
+  | { type: "number"; value: number }
+  | { type: "checklist"; checked: string[] }
+  | { type: "continue" }
+
+/** A paused run of the active profile (`deckpilot_ipc::interactions::PendingRun`). */
+export interface PendingRun {
+  execution: string
+  workflow: string
+  workflowName: string
+  trigger: ExecutionTrigger
+  startedAt: number
+  updatedAt: number
+  /** The workflow was edited since; the run keeps the version it started with. */
+  definitionChanged?: boolean
+  workflowDeleted?: boolean
+  interactions: Interaction[]
+}
 
 export interface MachineResourceBinding {
   key: string
@@ -1606,6 +1714,8 @@ export type AgentCapability =
   | "trayStatus"
   /** Interactive terminal sessions (protocol 23, docs/terminal.md). */
   | "terminal"
+  /** Paused runs, answers and checklist ticks (protocol 24). */
+  | "interactiveWorkflows"
 
 /**
  * Calls as the agent reports it (protocol 19, `deckpilot_ipc::calls`):

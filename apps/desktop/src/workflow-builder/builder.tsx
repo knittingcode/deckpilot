@@ -70,7 +70,7 @@ import { commit, history, redo, replace, settle, undo } from "@/lib/history"
 import {
   type Clipboard,
   MAX_NODES,
-  PORT_LABEL,
+  portLabel,
   addNode,
   autoLayout,
   blockingIssues,
@@ -80,6 +80,7 @@ import {
   freePosition,
   outputPorts,
   paste,
+  pruneEdges,
   reconnect,
   removeEdges,
   removeNodes,
@@ -97,6 +98,7 @@ import { ProblemsPanel } from "./problems-panel"
 import { ProjectScopeSetting } from "./project-scope"
 import { effectiveProjectScope, selectsProjects } from "./project-scope-model"
 import { type FlowNode, type NodeRun, NodeView } from "./node-view"
+import { useInteractiveWorkflows } from "./pending-tasks"
 import { TriggersEditor } from "./triggers-editor"
 import { VariablesEditor } from "./variables-editor"
 import { WorkflowInterfaceEditor } from "./workflow-interface"
@@ -107,7 +109,12 @@ const NODE_TYPES = { workflow: NodeView }
 /** A node's size before the canvas measured it (`w-56`, about two lines). */
 const NODE_SIZE = { width: 224, height: 72 }
 
-const EDGE_COLOR: Record<GraphPort, string> = {
+/** The colour of a connection: by port; an option's like `out`. */
+function edgeColor(port: GraphPort): string {
+  return port in EDGE_COLOR ? EDGE_COLOR[port as keyof typeof EDGE_COLOR] : EDGE_COLOR.out
+}
+
+const EDGE_COLOR: Record<"out" | "error" | "true" | "false", string> = {
   out: "var(--color-muted-foreground)",
   error: "var(--color-destructive)",
   true: "#059669",
@@ -300,17 +307,18 @@ function Builder({
     .filter((w) => w.id !== initial.id)
     .map((w) => ({ id: w.id, name: w.name }))
   const loopTarget = loopTargets[0]?.id
+  const interactive = useInteractiveWorkflows()
   const groups = useMemo(
     () => [
       {
         id: "flow",
         title: t("workflows:builder.flowGroup"),
-        entries: flowEntries(loopTarget),
+        entries: flowEntries(loopTarget, interactive),
         types: [],
       },
       ...moduleGroups(modules, actions),
     ],
-    [modules, actions, loopTarget, t],
+    [modules, actions, loopTarget, interactive, t],
   )
 
   const workflow: Workflow = useMemo(
@@ -471,7 +479,7 @@ function Builder({
     const added = addNode(graph, entry.kind, freePosition(graph, at), entry.name)
     let next = added.graph
     if (after && !position) {
-      const port = outputPorts(after.type).find(
+      const port = outputPorts(after).find(
         (p) => connectionProblem(next, { from: after.id, port: p, to: added.id }) === null,
       )
       if (port) next = connect(next, { from: after.id, port, to: added.id })
@@ -634,6 +642,7 @@ function Builder({
           deletable: node.type !== "trigger",
           data: {
             type: node.type,
+            ports: outputPorts(node).map((port) => ({ port, label: portLabel(port, node, t) })),
             title: text.title,
             detail: text.detail,
             icon: action?.icon ?? type?.node?.icon ?? null,
@@ -661,14 +670,21 @@ function Builder({
           target: edge.to,
           targetHandle: "in",
           selected: selectedEdges.includes(id),
-          label: edge.port === "out" ? undefined : t(PORT_LABEL[edge.port]),
+          label:
+            edge.port === "out"
+              ? undefined
+              : portLabel(
+                  edge.port,
+                  graph.nodes.find((n) => n.id === edge.from),
+                  t,
+                ),
           animated: run?.[edge.to]?.state === "running",
           style: broken
             ? { stroke: EDGE_COLOR.error, strokeWidth: 2, strokeDasharray: "5 4" }
-            : { stroke: EDGE_COLOR[edge.port], strokeWidth: taken ? 2.5 : 1.5 },
+            : { stroke: edgeColor(edge.port), strokeWidth: taken ? 2.5 : 1.5 },
           markerEnd: {
             type: MarkerType.ArrowClosed,
-            color: broken ? EDGE_COLOR.error : EDGE_COLOR[edge.port],
+            color: broken ? EDGE_COLOR.error : edgeColor(edge.port),
           },
           ...(broken
             ? {
@@ -681,7 +697,7 @@ function Builder({
           labelStyle: { fontSize: 11 },
         }
       }),
-    [graph.edges, selectedEdges, run, brokenEdges, t],
+    [graph.edges, graph.nodes, selectedEdges, run, brokenEdges, t],
   )
 
   // A deletion on the canvas reaches the builder as removed nodes and removed
@@ -961,7 +977,12 @@ function Builder({
                   projects={view.profile.projects}
                   loopTargets={loopTargets}
                   onChange={(update) => {
-                    change(updateNode(graph, node.id, update))
+                    // Connections through ports the node no longer offers
+                    // (a question that stopped branching) go with it.
+                    change(pruneEdges(updateNode(graph, node.id, update), node.id))
+                  }}
+                  onGraphChange={(update) => {
+                    change(pruneEdges(update(graph), node.id))
                   }}
                   onDelete={() => {
                     change(removeNodes(graph, [node.id]))

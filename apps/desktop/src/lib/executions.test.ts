@@ -23,6 +23,37 @@ function node(id: string, change: Partial<NodeReport> = {}): NodeReport {
 }
 
 describe("ExecutionStore", () => {
+  it("a paused run is not running, and runs again when it continues", () => {
+    const store = new ExecutionStore()
+    store.apply({ type: "executionStarted", execution: summary() })
+    store.apply({
+      type: "executionFinished",
+      execution: summary({ state: "waiting", completedNodes: 1 }),
+    })
+    expect(store.get("e1")?.state).toBe("waiting")
+    expect(store.get("e1")?.finishedAt).toBeUndefined()
+    // Progress of a paused run is not applied.
+    store.apply({
+      type: "executionProgress",
+      execution: "e1",
+      event: { type: "nodeStarted", node: "late" },
+      completed: 1,
+      total: 3,
+    })
+    expect(store.get("e1")?.runningNodes ?? []).toEqual([])
+    // Answered: the agent announces the run again.
+    store.apply({ type: "executionStarted", execution: summary({ completedNodes: 1 }) })
+    expect(store.get("e1")?.state).toBe("running")
+    store.apply({
+      type: "executionProgress",
+      execution: "e1",
+      event: { type: "nodeStarted", node: "next" },
+      completed: 1,
+      total: 3,
+    })
+    expect(store.get("e1")?.runningNodes).toEqual(["next"])
+  })
+
   it("follows a run from start to finish", () => {
     const store = new ExecutionStore()
     store.apply({ type: "executionStarted", execution: summary() })

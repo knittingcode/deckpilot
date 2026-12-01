@@ -622,7 +622,7 @@ progress and a Cancel button.
 Workflows → a workflow opens in the graph editor (`apps/desktop/src/workflow-builder`):
 
 - **Catalog** (left): the flow nodes (Condition, Parallel, Join, Loop,
-  Sub-workflow, Outputs, Delay, Stop) and, per enabled module, the profile's actions of the action types
+  Sub-workflow, Outputs, Delay, Question, Checklist, Wait, Stop) and, per enabled module, the profile's actions of the action types
   the module provides, with a button to create a new action of each type.
   The catalog is built from the module registry; the editor has no
   module-specific code. Search filters by name, description and module.
@@ -682,6 +682,31 @@ Workflows → a workflow opens in the graph editor (`apps/desktop/src/workflow-b
   graph changes. Problems show on the nodes, in the minimap and in the
   status bar. A workflow with errors cannot be saved, so a stored graph
   always runs.
+- **Interactive nodes.** A **Question** sets its prompt and description
+  (both may hold `{{ … }}` placeholders) and its answer: yes/no,
+  confirmation, choice (options with a label and a key; from the
+  profile's projects, several answers with limits, or a branch per
+  option), text (length limits, several lines, sensitive) or a whole
+  number (limits). A yes/no question shows *Yes* and *No* outputs, a
+  branching choice one output per option, labelled with the option;
+  removing or reordering an option takes its connection along, and
+  connections through outputs a question no longer has are removed. A
+  **Checklist** sets its title, items (label, key, optional, and *Only
+  when…* with the predicates of a Condition node), when it is complete and
+  whether it continues by itself; a **Wait** its minutes (1 to 10 080).
+  Their outputs appear in the output pickers of later nodes.
+- **Pending tasks.** With an agent of protocol 24, the Workflows page has
+  *Pending tasks* in its titlebar (with the number of paused runs; in the
+  overflow menu while there are none). It opens a panel with every paused
+  run of the active profile — workflow, start time, whether the workflow
+  was edited or deleted since — and what it waits for: Yes/No, Confirm,
+  the options, a text or number field, a checklist whose ticks are stored
+  at once (with its progress, and *Continue* once complete), or the time a
+  Wait continues. A refused answer shows the agent's reason on the run;
+  *Cancel run* ends it. The list is read again on every
+  `pendingInteractionsChanged` event and when the agent reconnects. The
+  agent's `workflowWaiting` notification is shown in the window's
+  language. A paused run is not a running operation in the status bar.
 - **Workflows without a graph** keep their step editor. *Open in graph
   editor* converts the steps (`convert_workflow`) and shows the notes where
   the graph behaves differently. Nothing is stored until the graph is saved,

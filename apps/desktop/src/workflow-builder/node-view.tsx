@@ -3,6 +3,9 @@ import { isIncompleteIssue } from "@/lib/action-completeness"
 import { Handle, type Node, type NodeProps, Position } from "@xyflow/react"
 import {
   CircleAlert,
+  CircleHelp,
+  Hourglass,
+  ListChecks,
   CircleCheck,
   CirclePause,
   CircleSlash,
@@ -27,7 +30,7 @@ import { type TranslationKey, useTranslation } from "@/i18n"
 import type { GraphIssue, GraphPort, NodeProgress, NodeReport } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
-import { type NodeType, PORT_LABEL, hasInput, outputPorts } from "./graph"
+import { type NodeType, hasInput, optionIndex, outputPorts, portLabel } from "./graph"
 import { formatMs } from "./describe"
 
 /** How a node did in the run shown on the canvas. */
@@ -44,6 +47,11 @@ export interface NodeViewData extends Record<string, unknown> {
   icon: string | null
   issues: GraphIssue[]
   run?: NodeRun
+  /**
+   * Output ports with their labels, in order (`outputPorts`, `portLabel`);
+   * without them, the ports of the node's type with their own labels.
+   */
+  ports?: { port: GraphPort; label: string }[]
 }
 
 export type FlowNode = Node<NodeViewData, "workflow">
@@ -58,10 +66,17 @@ const FLOW_ICONS = {
   output: LogOut,
   setVariable: Variable,
   delay: Timer,
+  question: CircleHelp,
+  checklist: ListChecks,
+  wait: Hourglass,
   stop: OctagonX,
 } as const
 
-const PORT_CLASS: Record<GraphPort, string> = {
+function portClass(port: GraphPort): string {
+  return optionIndex(port) !== null ? "!bg-sky-600" : PORT_CLASS[port as keyof typeof PORT_CLASS]
+}
+
+const PORT_CLASS: Record<"out" | "error" | "true" | "false", string> = {
   out: "!bg-primary",
   error: "!bg-destructive",
   true: "!bg-emerald-600",
@@ -122,7 +137,9 @@ function RunBadge({ run }: { run: NodeRun }) {
 /** A workflow node on the canvas: icon, title, summary, ports and problems. */
 export function NodeView({ data, selected }: NodeProps<FlowNode>) {
   const { t } = useTranslation()
-  const ports = outputPorts(data.type)
+  const ports =
+    data.ports ??
+    outputPorts(data.type).map((port) => ({ port, label: portLabel(port, undefined, t) }))
   // Only configuration missing: a draft node, marked as such (it is saved,
   // and does not run until it is configured), not drawn as broken.
   const incomplete = data.issues.some(isIncompleteIssue)
@@ -192,26 +209,26 @@ export function NodeView({ data, selected }: NodeProps<FlowNode>) {
       )}
       {ports.length > 1 && (
         <div className="grid border-t px-3 py-1 text-right text-[0.6875rem] text-muted-foreground">
-          {ports.map((port) => (
-            <span key={port} className="leading-5">
-              {t(PORT_LABEL[port])}
+          {ports.map(({ port, label }) => (
+            <span key={port} className="truncate leading-5">
+              {label}
             </span>
           ))}
         </div>
       )}
-      {ports.map((port, index) => (
+      {ports.map(({ port, label }, index) => (
         <Handle
           key={port}
           type="source"
           id={port}
           position={Position.Right}
-          className={cn("!size-2.5 !border-2 !border-background", PORT_CLASS[port])}
+          className={cn("!size-2.5 !border-2 !border-background", portClass(port))}
           style={
             ports.length > 1
               ? { top: "auto", bottom: `${(ports.length - 1 - index) * 20 + 6}px` }
               : undefined
           }
-          aria-label={t(PORT_LABEL[port])}
+          aria-label={label}
         />
       ))}
     </div>
