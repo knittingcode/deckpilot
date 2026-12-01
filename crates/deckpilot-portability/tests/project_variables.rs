@@ -12,7 +12,9 @@ use deckpilot_core::{CredentialId, Os, Profile, Project, ProjectKey};
 use deckpilot_device::ModelCatalog;
 use deckpilot_portability::import::{ConflictResolution, validate};
 use deckpilot_portability::payload::{self, ExportOptions, Payload};
-use deckpilot_portability::{ImportMode, ImportOptions, PAYLOAD_VERSION, plan};
+use deckpilot_portability::{
+    ImportMode, ImportOptions, PAYLOAD_VERSION_WITH_PROJECT_VARIABLES, plan,
+};
 use deckpilot_storage::crypto::{KdfParams, Password};
 use deckpilot_storage::{ConfigStore, SqliteStore};
 
@@ -116,7 +118,7 @@ fn import_into(
 fn definitions_and_values_round_trip_without_programs() {
     let (store, profile) = store();
     let (payload, json) = exported(&store);
-    assert_eq!(payload.version, PAYLOAD_VERSION);
+    assert_eq!(payload.version, PAYLOAD_VERSION_WITH_PROJECT_VARIABLES);
     assert_eq!(payload.version, 7);
     let text_json = json.to_string();
     // No program anywhere: neither the argv default nor a project's argv.

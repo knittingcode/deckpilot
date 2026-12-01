@@ -63,7 +63,7 @@ const V0_8_1: Fixture = Fixture {
 };
 const FIXTURES: [Fixture; 4] = [V0_5_0, V0_6_0, SCHEMA_8, V0_8_1];
 /// The schema this build upgrades to.
-const CURRENT: u32 = 19;
+const CURRENT: u32 = 20;
 /// The tables schema 10 adds (shared layouts). `device_layouts` starts
 /// empty; the others hold what the profile documents held.
 const SCHEMA_10_TABLES: [&str; 9] = [
@@ -352,6 +352,9 @@ fn every_row_is_kept(fixture: Fixture) {
     expected.insert("workflow_waiting_runs");
     // Migration 19: project variables (the built-in `environment` only).
     expected.extend(["project_variable_values", "project_variables"]);
+    // Migration 20: workflow revisions (revision 1 of each workflow) and
+    // remembered event occurrences (empty).
+    expected.extend(["workflow_revisions", "workflow_trigger_events"]);
     if fixture.version < 9 {
         expected.extend(SCHEMA_9_TABLES);
     }
@@ -372,7 +375,7 @@ fn every_row_is_kept(fixture: Fixture) {
     for table in expected
         .iter()
         .filter(|table| !SCHEMA_10_TABLES.contains(table) || **table == "device_layouts")
-        .filter(|table| **table != "project_variables")
+        .filter(|table| **table != "project_variables" && **table != "workflow_revisions")
     {
         assert!(upgraded.tables[*table].1.is_empty(), "{table}");
     }
@@ -816,3 +819,126 @@ fn bindings_of_released_versions_stay_raw_and_unchanged() {
 
 mod managed_layouts;
 mod repositories;
+
+/// What migration 20 adds, undone: the database as schema 19 left it.
+const UNDO_20: &str = "DROP TABLE workflow_revisions; DROP TABLE workflow_trigger_events; \
+     ALTER TABLE workflow_waiting_runs DROP COLUMN revision; \
+     ALTER TABLE workflow_waiting_runs DROP COLUMN phase; \
+     ALTER TABLE workflow_waiting_runs DROP COLUMN event_source;";
+
+fn two_workflows() -> deckpilot_core::Profile {
+    let mut profile = deckpilot_core::Profile::new("Work");
+    profile
+        .workflows
+        .push(deckpilot_core::Workflow::new("After Meeting"));
+    let mut scrum = deckpilot_core::Workflow::new("Daily Scrum");
+    scrum.enabled = false;
+    profile.workflows.push(scrum);
+    profile
+}
+
+/// Migration 20 publishes revision 1 of every workflow, with the version
+/// of the definition the profile holds; the profile does not change, and a
+/// published revision never changes.
+#[test]
+fn schema_20_seeds_revision_one_per_workflow() {
+    use crate::ConfigStore;
+    let store = SqliteStore::open_in_memory().unwrap();
+    store
+        .connection()
+        .execute_batch(&format!("{UNDO_20} PRAGMA user_version = 19;"))
+        .unwrap();
+    let profile = two_workflows();
+    store.save_profile(&profile).unwrap();
+    let before = store.load_profile(profile.id).unwrap().unwrap();
+    store.migrate().unwrap();
+    assert_eq!(store.schema_version().unwrap(), 20);
+    assert_eq!(store.load_profile(profile.id).unwrap().unwrap(), before);
+    for workflow in &profile.workflows {
+        let revisions = store.workflow_revisions(profile.id, workflow.id).unwrap();
+        assert_eq!(revisions.len(), 1, "{}", workflow.name);
+        let first = &revisions[0];
+        assert_eq!((first.revision, first.published), (1, true));
+        assert_eq!(
+            first.definition_version,
+            crate::workflow_revisions::revision_version(workflow)
+        );
+    }
+    assert!(
+        store
+            .connection()
+            .execute("UPDATE workflow_revisions SET definition = '{}'", [])
+            .is_err(),
+        "published revisions are immutable"
+    );
+    // Saving the profile unchanged publishes nothing.
+    store.save_profile(&before).unwrap();
+    assert_eq!(
+        store
+            .head_revision(profile.id, profile.workflows[0].id)
+            .unwrap(),
+        Some(1)
+    );
+}
+
+/// Stores of schema 18 (before project variables) and 19 upgrade to 20: a
+/// paused run of before is kept as paused, without a revision.
+#[test]
+fn schema_20_upgrade_from_18_and_19() {
+    use crate::ConfigStore;
+    use crate::waiting_runs::RunPhase;
+    for from in [18, 19] {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let mut undo = UNDO_20.to_owned();
+        if from == 18 {
+            undo.push_str(" DROP TABLE project_variable_values; DROP TABLE project_variables;");
+        }
+        store
+            .connection()
+            .execute_batch(&format!("{undo} PRAGMA user_version = {from};"))
+            .unwrap();
+        let profile = two_workflows();
+        store.save_profile(&profile).unwrap();
+        let execution = deckpilot_core::ExecutionId::new();
+        let snapshot = serde_json::json!({
+            "version": 2, "elapsedMs": 12,
+            "initial": { "profileId": profile.id.to_string(), "projectId": null },
+            "taken": {}, "contexts": {}, "variables": {}, "initialVariables": {},
+            "outputs": {}, "reports": [], "waiting": {}
+        });
+        store
+            .connection()
+            .execute(
+                "INSERT INTO workflow_waiting_runs (execution_id, profile_id, workflow_id,
+                    definition_version, definition, snapshot, meta, due_at, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, 'v', ?4, ?5, '{}', NULL, 1, 1)",
+                rusqlite::params![
+                    execution.to_string(),
+                    profile.id.to_string(),
+                    profile.workflows[0].id.to_string(),
+                    serde_json::to_string(&profile.workflows[0]).unwrap(),
+                    snapshot.to_string(),
+                ],
+            )
+            .unwrap();
+        store.migrate().unwrap();
+        assert_eq!(store.schema_version().unwrap(), 20, "from {from}");
+        let run = store.waiting_run(execution).unwrap().unwrap();
+        assert_eq!(
+            (run.revision, run.phase, run.event_source),
+            (None, RunPhase::Paused, None)
+        );
+        assert_eq!(store.waiting_run_count(profile.id).unwrap(), 1);
+        assert_eq!(
+            store
+                .head_revision(profile.id, profile.workflows[1].id)
+                .unwrap(),
+            Some(1)
+        );
+        assert!(
+            store
+                .first_trigger_event("scope", "occurrence", 60_000, 0)
+                .unwrap()
+        );
+    }
+}

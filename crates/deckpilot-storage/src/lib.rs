@@ -36,6 +36,7 @@ pub mod references;
 mod repositories;
 pub mod scripts;
 mod sqlite;
+pub mod trigger_events;
 #[cfg(all(test, feature = "sqlcipher"))]
 mod upgrade_tests;
 pub mod variable_references;
@@ -43,6 +44,7 @@ pub mod variables;
 pub mod vault;
 pub mod waiting_runs;
 pub mod work_sessions;
+pub mod workflow_revisions;
 
 use deckpilot_core::{
     MachineConfig, ModuleId, ModuleSettings, ModuleStates, Profile, ProfileId, ProjectId,

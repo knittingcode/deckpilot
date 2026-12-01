@@ -33,6 +33,8 @@ fn released_stores_get_an_empty_managed_layouts_table() {
             "project_variables",
             "script_trust",
             "scripts",
+            "workflow_revisions",
+            "workflow_trigger_events",
             "workflow_waiting_runs",
         ]
         .map(str::to_owned);
@@ -75,7 +77,7 @@ fn a_schema_14_store_gets_migrations_15_and_16() {
         let connection = raw(&copy.database(), &copy.key);
         connection
             .execute_batch(
-                "DROP TABLE workflow_waiting_runs; DROP TABLE script_trust; DROP TABLE scripts; \
+                "DROP TABLE workflow_revisions; DROP TABLE workflow_trigger_events; DROP TABLE workflow_waiting_runs; DROP TABLE script_trust; DROP TABLE scripts; \
                  DROP TABLE managed_layouts; DROP TABLE project_variable_values; DROP TABLE project_variables; ALTER TABLE projects DROP COLUMN default_ide; \
                  PRAGMA user_version = 14;",
             )
