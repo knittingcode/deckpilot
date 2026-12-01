@@ -86,7 +86,7 @@ import type {
   VariableDefinition,
   VariableValue,
   Workflow,
-  WorkflowImport,
+  WorkflowFileImport,
   WorkflowRevision,
   WorkflowRevisionDetail,
   WorkflowDeleteConfirmation,
@@ -400,15 +400,29 @@ export const api = {
   /** A disabled workflow does not start; its paused runs can still be answered. */
   setWorkflowEnabled: (profileId: string, workflowId: string, enabled: boolean) =>
     invoke<WorkflowRevision[]>("set_workflow_enabled", { profileId, workflowId, enabled }),
-  /** Writes the workflow (its head) as a `deckpilot.workflow` file at `path`. */
-  exportWorkflowFile: (profileId: string, workflowId: string, path: string) =>
-    invoke<null>("export_workflow_file", { profileId, workflowId, path }),
   /**
-   * Reads a `deckpilot.workflow` file into a draft (never published, its
-   * triggers paused); `replace`: the workflow of the same id gets the draft.
+   * Writes the workflow as a `deckpilot.workflow` file at `path`: its head,
+   * or `revision` (0: the draft). The file never holds a program, its
+   * arguments or a secret.
    */
-  importWorkflowFile: (profileId: string, path: string, replace: boolean) =>
-    invoke<WorkflowImport>("import_workflow_file", { profileId, path, replace }),
+  exportWorkflowFile: (profileId: string, workflowId: string, path: string, revision?: number) =>
+    invoke<null>("export_workflow_file", {
+      profileId,
+      workflowId,
+      revision: revision ?? null,
+      path,
+    }),
+  /**
+   * Reads a `deckpilot.workflow` file into a draft (revision 0, never
+   * published, triggers paused): of the workflow `replace`, or of a new
+   * one, which joins the profile when its draft is published.
+   */
+  importWorkflowFile: (profileId: string, path: string, replace?: string) =>
+    invoke<WorkflowFileImport>("import_workflow_file", {
+      profileId,
+      path,
+      replace: replace ?? null,
+    }),
   convertWorkflow: (profileId: string, workflow: Workflow) =>
     invoke<Conversion>("convert_workflow", { profileId, workflow }),
   startWorkflow: (profileId: string, workflowId: string) =>

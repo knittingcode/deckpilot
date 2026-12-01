@@ -2,13 +2,14 @@
 // graph/url.rs), and the graph format follows `required_version`.
 import { describe, expect, it } from "vitest"
 
-import type { DynamicSource, GraphNode, WorkflowGraph } from "@/lib/types"
+import type { ActionInstance, DynamicSource, GraphNode, WorkflowGraph } from "@/lib/types"
 
 import {
   encodeFragment,
   encodeSegment,
   previewOptions,
   previewUrl,
+  privateDataOutput,
   sourceProblems,
   splitLine,
   validPointer,
@@ -219,5 +220,61 @@ describe("graph format", () => {
       "out",
       "error",
     ])
+  })
+})
+
+describe("private data a Choice may show", () => {
+  const action = (id: string, actionType: string): ActionInstance => ({
+    id,
+    name: id,
+    actionType,
+    parameters: {},
+  })
+  const actions = [
+    action("a-http", "http.request"),
+    action("a-run", "system.run-command"),
+    action("a-plugin", "acme.fetch"),
+  ]
+  const graph: WorkflowGraph = {
+    version: 2,
+    nodes: [
+      { id: "start", type: "trigger", position: at },
+      {
+        id: "run",
+        type: "command",
+        command: { type: "template", template: "bonprix" },
+        policy: DEFAULT_POLICY,
+        position: at,
+      },
+      { id: "http", type: "action", action: "a-http", policy: DEFAULT_POLICY, position: at },
+      { id: "legacy", type: "action", action: "a-run", policy: DEFAULT_POLICY, position: at },
+      { id: "plugin", type: "action", action: "a-plugin", policy: DEFAULT_POLICY, position: at },
+      {
+        id: "ask",
+        type: "question",
+        prompt: "Token?",
+        answer: { type: "text", sensitive: true },
+        position: at,
+      },
+    ],
+    edges: [],
+  }
+  const is = (node: string, output: string) => privateDataOutput(graph, actions, { node, output })
+
+  it("is a command's output, an HTTP body or extracted value, a legacy run's output", () => {
+    expect(is("run", "stdout")).toBe(true)
+    expect(is("run", "stderr")).toBe(true)
+    expect(is("http", "body")).toBe(true)
+    expect(is("http", "value")).toBe(true)
+    expect(is("legacy", "stdout")).toBe(true)
+    expect(is("legacy", "stderr")).toBe(true)
+  })
+
+  it("is never a secret: an answer, a plugin's output, another output", () => {
+    expect(is("ask", "answer")).toBe(false)
+    expect(is("plugin", "body")).toBe(false)
+    expect(is("http", "headers")).toBe(false)
+    expect(is("run", "exitCode")).toBe(false)
+    expect(is("missing", "stdout")).toBe(false)
   })
 })

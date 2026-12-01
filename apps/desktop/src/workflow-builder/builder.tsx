@@ -20,6 +20,7 @@ import {
   Copy,
   FileClock,
   FileDown,
+  FileUp,
   LayoutGrid,
   PanelLeft,
   PanelRight,
@@ -47,6 +48,7 @@ import { api, errorMessage } from "@/lib/api"
 import { toastSaved } from "@/lib/agent-reload"
 import type {
   StateMachine,
+  WorkflowFileImport,
   ActionType,
   GraphEdge,
   GraphIssue,
@@ -107,7 +109,7 @@ import { headRevision } from "./decision-model"
 import { useDecisionWorkflows } from "./decision-support"
 import { RevisionsPanel } from "./revisions-panel"
 import { StatesEditor } from "./states-editor"
-import { chooseExportPath, workflowFilesAvailable } from "./workflow-file"
+import { chooseExportPath, commandNode, importWorkflowFile } from "./workflow-file"
 import { IconPicker } from "@/components/icon-picker"
 import { Switch } from "@/components/ui/switch"
 import { TriggersEditor } from "./triggers-editor"
@@ -168,13 +170,28 @@ export interface BuilderProps {
    */
   enabled?: boolean
   onEnabledChange?: (enabled: boolean) => void
+  /**
+   * A workflow file just imported: the editor opens its draft and says what
+   * the file could not bring (actions, project variables, commands).
+   */
+  imported?: ImportedDraft | null
+  /** A workflow file was imported (as a draft, of this or a new workflow). */
+  onImported?: (imported: ImportedDraft) => void
+}
+
+/** A workflow file's draft (revision 0) and what the import kept. */
+export interface ImportedDraft {
+  workflow: Workflow
+  result: WorkflowFileImport
 }
 
 export function WorkflowBuilder(props: BuilderProps) {
   // A revision opened from the Revisions panel (the draft to edit, or an
   // older one to look at) replaces what the editor shows until it is saved
   // or closed; the editor starts afresh for it.
-  const [opened, setOpened] = useState<OpenedRevision | null>(null)
+  const [opened, setOpened] = useState<OpenedRevision | null>(() =>
+    props.imported ? { workflow: props.imported.workflow, revision: 0, draft: true } : null,
+  )
   const initial = opened?.workflow ?? props.initial
   // On/off is the workflow's current state (the head as stored, then what
   // the switch set), never what an opened revision or draft recorded.
@@ -290,6 +307,8 @@ function Builder({
   onCloseRevision,
   enabled: currentEnabled,
   onEnabledChange,
+  imported = null,
+  onImported,
 }: BuilderProps) {
   const { t } = useTranslation()
   const flow = useReactFlow<FlowNode>()
@@ -422,11 +441,9 @@ function Builder({
       enabled,
     ],
   )
-  const dirty =
+  const edited =
     isNew ||
     notes.length > 0 ||
-    // An opened revision or draft differs from what runs: Save publishes it.
-    opened !== null ||
     JSON.stringify({
       n: workflow.name,
       d: workflow.description ?? "",
@@ -453,6 +470,8 @@ function Builder({
         c: initial.icon ?? "",
         b: initial.states ?? null,
       })
+  // An opened revision or draft differs from what runs: Save publishes it.
+  const dirty = edited || opened !== null
 
   // The engine's validation, shown on the nodes.
   useEffect(() => {
@@ -563,13 +582,19 @@ function Builder({
   }
 
   /** Selects the node or connection of a problem and brings it into view. */
+  const middle = (id: string) => {
+    const node = graph.nodes.find((n) => n.id === id)
+    if (!node) return null
+    const size = sizes[id] ?? NODE_SIZE
+    return { x: node.position.x + size.width / 2, y: node.position.y + size.height / 2 }
+  }
+  /** Selects the node `id` and brings it to the middle of the canvas. */
+  const revealNode = (id: string) => {
+    selectOnly([id])
+    const at = middle(id)
+    if (at) void flow.setCenter(at.x, at.y, { zoom: flow.getZoom(), duration: 200 })
+  }
   const showProblem = (problem: CanvasProblem) => {
-    const middle = (id: string) => {
-      const node = graph.nodes.find((n) => n.id === id)
-      if (!node) return null
-      const size = sizes[id] ?? NODE_SIZE
-      return { x: node.position.x + size.width / 2, y: node.position.y + size.height / 2 }
-    }
     let at: { x: number; y: number } | null = null
     if (problem.node) {
       selectOnly([problem.node])
@@ -748,7 +773,9 @@ function Builder({
             },
           ]
         : []),
-      ...(decisions && !isNew && workflowFilesAvailable()
+      // One workflow as a file (protocol 26): what is shown, the head or an
+      // opened revision or draft; never a program, its arguments or a secret.
+      ...(decisions && !isNew
         ? [
             {
               id: "workflows.export",
@@ -756,18 +783,30 @@ function Builder({
               icon: FileDown,
               placement: "overflow" as const,
               order: 4,
-              disabled: dirty,
-              hint: dirty ? t("workflows:file.saveFirst") : undefined,
+              disabled: edited,
+              hint: edited ? t("workflows:file.saveFirst") : undefined,
               onSelect: () => {
                 void chooseExportPath(initial.name).then((path) => {
                   if (!path) return
-                  api.exportWorkflowFile(profileId, initial.id, path).then(
+                  api.exportWorkflowFile(profileId, initial.id, path, opened?.revision).then(
                     () => toast.success(t("workflows:file.exported", { name: initial.name })),
                     (e: unknown) =>
                       toast.error(t("workflows:file.exportFailed"), {
                         description: errorMessage(e),
                       }),
                   )
+                })
+              },
+            },
+            {
+              id: "workflows.import-into",
+              label: t("workflows:file.importInto"),
+              icon: FileUp,
+              placement: "overflow" as const,
+              order: 5,
+              onSelect: () => {
+                void importWorkflowFile(profileId, initial.id).then((imported) => {
+                  if (imported) onImported?.(imported)
                 })
               },
             },
@@ -1236,6 +1275,17 @@ function Builder({
                         </p>
                       </div>
                     )}
+                    {imported && imported.result.workflow === initial.id && (
+                      <ImportSummary
+                        result={imported.result}
+                        workflowId={initial.id}
+                        nodeTitle={(id) => {
+                          const node = graph.nodes.find((n) => n.id === id)
+                          return node ? describeNode(node, lookup, t).title : id
+                        }}
+                        onShowNode={revealNode}
+                      />
+                    )}
                     {opened && (
                       <div
                         className="grid gap-1 rounded-md border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs"
@@ -1251,14 +1301,16 @@ function Builder({
                             ? t("workflows:revisions.editingDraftHint")
                             : t("workflows:revisions.viewingHint")}
                         </p>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="justify-self-start"
-                          onClick={() => onCloseRevision?.()}
-                        >
-                          {t("workflows:revisions.backToHead")}
-                        </Button>
+                        {!(imported && !imported.result.existing) && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="justify-self-start"
+                            onClick={() => onCloseRevision?.()}
+                          >
+                            {t("workflows:revisions.backToHead")}
+                          </Button>
+                        )}
                       </div>
                     )}
                     <ProjectScopeSetting
@@ -1379,5 +1431,92 @@ function Builder({
           : t("workflows:builder.noProblems")}
       </p>
     </div>
+  )
+}
+
+/**
+ * What an imported workflow file could not bring: the actions and project
+ * variables to add to this profile, and the commands to set on this
+ * computer (a file never carries a program or its arguments), each a link
+ * to its node.
+ */
+function ImportSummary({
+  result,
+  workflowId,
+  nodeTitle,
+  onShowNode,
+}: {
+  result: WorkflowFileImport
+  workflowId: string
+  nodeTitle: (id: string) => string
+  onShowNode: (id: string) => void
+}) {
+  const { t } = useTranslation()
+  const commands = (result.commandsToSet ?? []).map(commandNode)
+  const here = commands.filter((c) => c.workflow === workflowId)
+  const elsewhere = commands.length - here.length
+  const actions = result.missingActions ?? []
+  const variables = result.missingProjectVariables ?? []
+  return (
+    <section
+      className="grid gap-1.5 rounded-md border border-sky-500/40 bg-sky-500/10 p-2.5 text-xs"
+      aria-label={t("workflows:file.summary")}
+    >
+      <p className="font-medium">
+        {result.existing ? t("workflows:file.draftReplaced") : t("workflows:file.draftCreated")}
+      </p>
+      <p className="text-muted-foreground">{t("workflows:file.draftHint")}</p>
+      {actions.length > 0 && (
+        <div className="grid gap-0.5">
+          <p className="font-medium">{t("workflows:file.missingActions")}</p>
+          <ul className="list-inside list-disc text-muted-foreground">
+            {actions.map((a) => (
+              <li key={a} className="font-mono">
+                {a}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {variables.length > 0 && (
+        <div className="grid gap-0.5">
+          <p className="font-medium">{t("workflows:file.missingVariables")}</p>
+          <ul className="list-inside list-disc text-muted-foreground">
+            {variables.map((v) => (
+              <li key={v} className="font-mono">
+                projects.current.{v}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {commands.length > 0 && (
+        <div className="grid gap-0.5">
+          <p className="font-medium">{t("workflows:file.commandsToSet")}</p>
+          <p className="text-muted-foreground">{t("workflows:file.commandsToSetHint")}</p>
+          <ul className="grid gap-0.5">
+            {here.map((c) => (
+              <li key={c.node}>
+                <Button
+                  variant="link"
+                  size="sm"
+                  className="h-auto p-0 text-xs"
+                  onClick={() => {
+                    onShowNode(c.node)
+                  }}
+                >
+                  {nodeTitle(c.node)}
+                </Button>
+              </li>
+            ))}
+          </ul>
+          {elsewhere > 0 && (
+            <p className="text-muted-foreground">
+              {t("workflows:file.commandsElsewhere", { count: elsewhere })}
+            </p>
+          )}
+        </div>
+      )}
+    </section>
   )
 }

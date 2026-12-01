@@ -19,10 +19,12 @@ import { resetToasts, toast } from "@/test/toast"
 import { installCanvasLayout, removeCanvasLayout } from "@/test/workflow-canvas"
 
 import { WorkflowBuilder } from "./builder"
-import { emptyGraph } from "./graph"
+import { DEFAULT_POLICY, emptyGraph } from "./graph"
 
 vi.mock("@/lib/api", async () => (await import("@/test/api-mock")).apiModule)
 vi.mock("sonner", async () => (await import("@/test/toast")).sonnerModule)
+const dialog = vi.hoisted(() => ({ open: vi.fn(), save: vi.fn() }))
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: dialog.open, save: dialog.save }))
 
 const TASKS = JSON.stringify({
   tasks: [
@@ -672,5 +674,123 @@ describe("Interactive Terminal and checklist deadlines on the canvas", { timeout
     expect(saved?.graph?.edges).toContainEqual(
       expect.objectContaining({ from: "prep", port: "out", to: terminal }),
     )
+  })
+})
+
+describe("an imported workflow file", { timeout: 60_000 }, () => {
+  const draft: Workflow = {
+    id: "w-imported",
+    name: "After Meeting (imported)",
+    description: "",
+    steps: [],
+    projectScope: "execution",
+    graph: {
+      version: 2,
+      nodes: [
+        { id: "start", type: "trigger", position: { x: 0, y: 0 } },
+        {
+          id: "list_tasks",
+          type: "command",
+          // Stripped on export: set on this computer.
+          command: { type: "template", template: "" },
+          policy: DEFAULT_POLICY,
+          position: { x: 280, y: 0 },
+          label: "List tasks",
+        },
+      ],
+      edges: [{ from: "start", port: "out", to: "list_tasks" }],
+    },
+  }
+
+  it("opens the draft and links each command to set to its node", async () => {
+    api.listWorkflowRevisions.mockResolvedValue([
+      { revision: 0, state: "draft", definitionVersion: "d", createdAt: 1 },
+    ])
+    const { user } = renderWithApp(
+      <WorkflowBuilder
+        profileId="profile-1"
+        view={profileView({ workflows: [] })}
+        types={[]}
+        modules={builtInModules()}
+        initial={draft}
+        graph={draft.graph as WorkflowGraph}
+        isNew={false}
+        notes={[]}
+        canRun={false}
+        running={false}
+        onRun={vi.fn()}
+        onSaved={vi.fn()}
+        onDeleted={vi.fn()}
+        onActionsChanged={() => Promise.resolve()}
+        imported={{
+          workflow: draft,
+          result: {
+            workflow: draft.id,
+            revision: 0,
+            existing: false,
+            missingActions: ["http.request"],
+            missingProjectVariables: ["jira_base_url"],
+            commandsToSet: ["w-imported/list_tasks", "w-sub/run"],
+          },
+        }}
+      />,
+      { agent },
+    )
+    const summary = await screen.findByRole("region", { name: "Imported workflow file" })
+    expect(summary).toHaveTextContent("Imported as a new workflow's draft")
+    expect(summary).toHaveTextContent("http.request")
+    expect(summary).toHaveTextContent("projects.current.jira_base_url")
+    expect(summary).toHaveTextContent("And 1 in a sub-workflow.")
+    // A new workflow has no head to go back to yet.
+    expect(screen.queryByRole("button", { name: "Back to the current revision" })).toBeNull()
+    await user.click(within(summary).getByRole("button", { name: "List tasks" }))
+    await waitFor(() => {
+      expect(canvasNode("list_tasks")).toHaveClass("selected")
+    })
+    expect(within(inspector()).getByRole("textbox", { name: "Program and arguments" })).toHaveValue(
+      "",
+    )
+  })
+
+  it("exports the revision shown: the draft as revision 0", async () => {
+    dialog.save.mockResolvedValue("/home/me/after-meeting.deckpilot-workflow.json")
+    api.exportWorkflowFile.mockResolvedValue(null)
+    api.listWorkflowRevisions.mockResolvedValue([])
+    const { titlebar } = renderWithApp(
+      <WorkflowBuilder
+        profileId="profile-1"
+        view={profileView({ workflows: [draft] })}
+        types={[]}
+        modules={builtInModules()}
+        initial={draft}
+        graph={draft.graph as WorkflowGraph}
+        isNew={false}
+        notes={[]}
+        canRun={false}
+        running={false}
+        onRun={vi.fn()}
+        onSaved={vi.fn()}
+        onDeleted={vi.fn()}
+        onActionsChanged={() => Promise.resolve()}
+        imported={{
+          workflow: draft,
+          result: { workflow: draft.id, revision: 0, existing: true },
+        }}
+      />,
+      { agent },
+    )
+    await screen.findByRole("region", { name: "Imported workflow file" })
+    act(() => {
+      titlebar.action("workflows.export")?.onSelect?.()
+    })
+    await waitFor(() => {
+      expect(api.exportWorkflowFile).toHaveBeenCalledWith(
+        "profile-1",
+        draft.id,
+        "/home/me/after-meeting.deckpilot-workflow.json",
+        0,
+      )
+    })
+    expect(toast.success).toHaveBeenCalledWith("After Meeting (imported) exported")
   })
 })

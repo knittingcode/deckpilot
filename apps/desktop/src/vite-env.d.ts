@@ -14,8 +14,6 @@ interface ImportMetaEnv {
    * agent provides plugin API 1.14 and bundles Git Providers.
    */
   readonly VITE_DECKPILOT_CONNECTIONS?: string
-  /** `1`: workflow files (export/import), once the agent provides them (IDW lane L2). */
-  readonly VITE_DECKPILOT_WORKFLOW_FILES?: string
   /**
    * Development only: the Marketplace's storefront from a fixture instead of
    * the agent: `default`, `empty`, `hostile` or the path of a JSON fixture

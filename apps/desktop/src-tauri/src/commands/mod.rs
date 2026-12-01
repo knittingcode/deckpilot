@@ -128,6 +128,8 @@ pub fn handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + 
         workflows::discard_workflow_draft,
         workflows::restore_workflow_revision,
         workflows::set_workflow_enabled,
+        workflows::export_workflow_file,
+        workflows::import_workflow_file,
         scripts::list_scripts,
         scripts::create_script,
         scripts::save_script,

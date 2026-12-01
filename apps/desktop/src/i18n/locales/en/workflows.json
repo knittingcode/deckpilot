@@ -1333,7 +1333,20 @@
     "import": "Import workflow…",
     "imported": "{{name}} imported as a draft",
     "importedHint": "Publish it from its Revisions when it is ready.",
-    "importFailed": "The workflow was not imported"
+    "importFailed": "The workflow was not imported",
+    "importInto": "Import into this workflow…",
+    "summary": "Imported workflow file",
+    "draftCreated": "Imported as a new workflow's draft",
+    "draftReplaced": "Imported as this workflow's draft",
+    "draftHint": "Nothing runs it and its triggers are paused until you publish it (Save, or Publish in Revisions).",
+    "missingActions": "Actions this profile does not have yet",
+    "missingVariables": "Project variables to define",
+    "commandsToSet": "Commands to set on this computer",
+    "commandsToSetHint": "A workflow file never carries a program or its arguments: set them in these steps.",
+    "commandsElsewhere_one": "And {{count}} in a sub-workflow.",
+    "commandsElsewhere_other": "And {{count}} in sub-workflows.",
+    "newerFormat": "This workflow file is from a newer DeckPilot. Update DeckPilot to import it.",
+    "invalid": "This is not a DeckPilot workflow file, or it is damaged or too large (at most 48 KiB)."
   },
   "revisions": {
     "title": "Revisions",

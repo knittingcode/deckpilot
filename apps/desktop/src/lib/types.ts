@@ -233,13 +233,28 @@ export interface WorkflowRevisionDetail {
 }
 
 /** What importing a workflow file did (`deckpilot.workflow` format 1). */
-export interface WorkflowImport {
-  /** The workflow the draft belongs to (new, or the one replaced). */
+/**
+ * What importing a workflow file kept (`deckpilot_ipc::workflows::
+ * WorkflowFileImport`): always a draft (revision 0), never published.
+ */
+export interface WorkflowFileImport {
+  /** The workflow whose draft the file became. */
   workflow: string
-  /** The draft revision made from the file; never published by the import. */
+  /** Always 0: the draft. */
   revision: number
-  /** Things to do before it runs: programs to bind, actions not installed, … */
-  notes: string[]
+  /** Whether it is the draft of a workflow the profile has (`replace`). */
+  existing: boolean
+  /** Sub-workflows kept as drafts too. */
+  subWorkflows?: string[]
+  /** Action types the profile has no action of. */
+  missingActions?: string[]
+  /** Project variables the profile does not define. */
+  missingProjectVariables?: string[]
+  /**
+   * Nodes (`<workflow id>/<node id>`) whose command is set on this
+   * computer: an exported file never carries a program or its arguments.
+   */
+  commandsToSet?: string[]
 }
 
 /** A business state of a run (`deckpilot_core::graph::states::BusinessState`). */

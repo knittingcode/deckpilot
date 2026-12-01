@@ -7,7 +7,9 @@
 
 import { type TranslationKey, i18n } from "@/i18n"
 import type {
+  ActionInstance,
   ParameterKind,
+  WorkflowGraph,
   ChoiceDelimiter,
   ChoiceFormat,
   ChoiceMap,
@@ -479,3 +481,35 @@ export const WAIT_EVENT_SOURCES: string[] = Object.keys(WAIT_EVENT_SOURCE_LABEL)
  * never becomes text) is not offered by the picker there.
  */
 export const TEXT_FIELD: ParameterKind = { type: "text", multiline: false }
+
+/**
+ * Whether `reference` names an output that is sensitive as private data a
+ * program or service returned, not a secret: what a Choice may show when
+ * it says so. Mirrors the core's `private_data_output` and the outputs
+ * declared with `OutputSpec::private_data` (crates/deckpilot-core/src/graph):
+ * a Run Command's `stdout`/`stderr`, `http.request`'s `body` and `value`,
+ * and `system.run-command`'s `stdout`/`stderr`. The agent does not send an
+ * output's kind of sensitivity, so the three are listed here; everything
+ * else sensitive (answers, variables, inputs, called workflows' and
+ * plugins' outputs) is a secret.
+ */
+export function privateDataOutput(
+  graph: WorkflowGraph,
+  actions: ActionInstance[],
+  reference: { node: string; output: string },
+): boolean {
+  const node = graph.nodes.find((n) => n.id === reference.node)
+  if (!node) return false
+  if (node.type === "command") return COMMAND_PRIVATE.includes(reference.output)
+  if (node.type !== "action") return false
+  const type = actions.find((a) => a.id === node.action)?.actionType
+  return type !== undefined && (ACTION_PRIVATE[type] ?? []).includes(reference.output)
+}
+
+const COMMAND_PRIVATE = ["stdout", "stderr"]
+
+/** Built-in actions' private-data outputs (`OutputSpec::private_data`). */
+const ACTION_PRIVATE: Record<string, string[] | undefined> = {
+  "http.request": ["body", "value"],
+  "system.run-command": ["stdout", "stderr"],
+}

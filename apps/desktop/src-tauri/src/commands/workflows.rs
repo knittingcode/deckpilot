@@ -636,7 +636,7 @@ mod tests {
 // are thin: what they send (`RevisionOp::request`) and how an answer reads
 // (`revisions_answer`, `revision_answer`) are plain functions, tested below.
 
-use deckpilot_ipc::workflows::WorkflowRevisionInfo;
+use deckpilot_ipc::workflows::{MAX_WORKFLOW_FILE_BYTES, WorkflowFileImport, WorkflowRevisionInfo};
 use deckpilot_ipc::{ClientError, Request, Response};
 use deckpilot_storage::ConfigStore as _;
 
@@ -663,12 +663,26 @@ fn active_matches(active: Option<ProfileId>, profile_id: ProfileId) -> CommandRe
 #[derive(Debug)]
 enum RevisionOp {
     List,
-    Get { revision: u32 },
-    SaveDraft { workflow: Box<Workflow> },
-    Publish { note: Option<String> },
+    Get {
+        revision: u32,
+    },
+    SaveDraft {
+        workflow: Box<Workflow>,
+    },
+    Publish {
+        note: Option<String>,
+    },
     Discard,
-    Restore { revision: u32 },
-    SetEnabled { enabled: bool },
+    Restore {
+        revision: u32,
+    },
+    SetEnabled {
+        enabled: bool,
+    },
+    /// The head (`None`) or `revision` (0: the draft) as a workflow file.
+    Export {
+        revision: Option<u32>,
+    },
 }
 
 impl RevisionOp {
@@ -688,6 +702,7 @@ impl RevisionOp {
             Self::Discard => Request::DiscardWorkflowDraft { workflow },
             Self::Restore { revision } => Request::RestoreWorkflowRevision { workflow, revision },
             Self::SetEnabled { enabled } => Request::SetWorkflowEnabled { workflow, enabled },
+            Self::Export { revision } => Request::ExportWorkflowFile { workflow, revision },
         }
     }
 }
@@ -1028,5 +1043,199 @@ mod revision_tests {
         workflow.graph = Some(claimed_version_2());
         normalize(&mut workflow);
         assert_eq!(workflow.graph.as_ref().unwrap().version, 1);
+    }
+}
+
+// --- Workflow files (protocol 26, `deckpilot.workflow` format 1). The agent
+// writes and reads the file's JSON (never a program, its arguments or a
+// secret); the desktop only moves it between the chosen file and the
+// agent, at most `MAX_WORKFLOW_FILE_BYTES`.
+
+fn workflow_file_invalid(reason: &str) -> CommandError {
+    CommandError::invalid("workflowFileInvalid", reason)
+}
+
+/// The file's JSON as the agent answered `exportWorkflowFile`.
+fn file_answer(answer: Result<Response, ClientError>) -> CommandResult<serde_json::Value> {
+    match answer {
+        Ok(Response::WorkflowFile { file }) => Ok(file),
+        Ok(other) => Err(super::agent::unexpected(&other)),
+        Err(ClientError::NotRunning) => Err(agent_not_running()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// What the agent kept of an imported file.
+fn import_answer(answer: Result<Response, ClientError>) -> CommandResult<WorkflowFileImport> {
+    match answer {
+        Ok(Response::WorkflowImported { import }) => Ok(*import),
+        Ok(other) => Err(super::agent::unexpected(&other)),
+        Err(ClientError::NotRunning) => Err(agent_not_running()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// The file's bytes as written: indented JSON with a final line break.
+fn file_bytes(file: &serde_json::Value) -> CommandResult<Vec<u8>> {
+    let mut bytes =
+        serde_json::to_vec_pretty(file).map_err(|e| CommandError::Invalid(e.to_string()))?;
+    bytes.push(b'\n');
+    Ok(bytes)
+}
+
+/// A chosen file's JSON, refused when it is too large or not JSON (the
+/// agent checks the rest: kind, format, contents).
+fn read_workflow_file(bytes: &[u8]) -> CommandResult<serde_json::Value> {
+    if bytes.len() > MAX_WORKFLOW_FILE_BYTES {
+        return Err(workflow_file_invalid("the workflow file is too large"));
+    }
+    serde_json::from_slice(bytes).map_err(|_| workflow_file_invalid("not a workflow file"))
+}
+
+/// Writes the workflow (the head, or `revision`; 0 is the draft) to `path`
+/// as a workflow file.
+#[tauri::command]
+pub async fn export_workflow_file(
+    state: State<'_, AppState>,
+    profile_id: ProfileId,
+    workflow_id: WorkflowId,
+    revision: Option<u32>,
+    path: String,
+) -> CommandResult<()> {
+    let op = RevisionOp::Export { revision };
+    let file = file_answer(ask(&state, profile_id, workflow_id, op).await?)?;
+    super::portability::write_export(std::path::Path::new(&path), &file_bytes(&file)?)
+        .map_err(|e| CommandError::Invalid(e.to_string()))
+}
+
+/// Reads the workflow file at `path` into a draft (revision 0, never
+/// published, triggers paused): of the workflow `replace`, or of a new one.
+#[tauri::command]
+pub async fn import_workflow_file(
+    state: State<'_, AppState>,
+    profile_id: ProfileId,
+    path: String,
+    replace: Option<WorkflowId>,
+) -> CommandResult<WorkflowFileImport> {
+    require_active(&state, profile_id)?;
+    let size = std::fs::metadata(&path)
+        .map_err(|e| CommandError::Invalid(e.to_string()))?
+        .len();
+    if usize::try_from(size).map_or(true, |size| size > MAX_WORKFLOW_FILE_BYTES) {
+        return Err(workflow_file_invalid("the workflow file is too large"));
+    }
+    let bytes = std::fs::read(&path).map_err(|e| CommandError::Invalid(e.to_string()))?;
+    let file = read_workflow_file(&bytes)?;
+    import_answer(agent::request(&state.paths, Request::ImportWorkflowFile { file, replace }).await)
+}
+
+#[cfg(test)]
+mod file_tests {
+    use super::*;
+
+    fn code(error: &CommandError) -> String {
+        serde_json::to_value(error).unwrap()["code"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    fn file() -> serde_json::Value {
+        serde_json::json!({
+            "format": 1,
+            "kind": "deckpilot.workflow",
+            "exportedBy": "0.18.0",
+            "workflow": {"name": "After Meeting"},
+            "requires": {"graphVersion": 2, "commandsToSet": ["w/list_tasks"]},
+        })
+    }
+
+    #[test]
+    fn export_asks_for_the_head_or_a_revision() {
+        let id = WorkflowId::new();
+        let w = id.to_string();
+        assert_eq!(
+            serde_json::to_value(RevisionOp::Export { revision: None }.request(id)).unwrap(),
+            serde_json::json!({"type": "exportWorkflowFile", "workflow": w})
+        );
+        assert_eq!(
+            serde_json::to_value(RevisionOp::Export { revision: Some(0) }.request(id)).unwrap(),
+            serde_json::json!({"type": "exportWorkflowFile", "workflow": w, "revision": 0})
+        );
+    }
+
+    #[test]
+    fn import_sends_the_file_as_a_new_workflow_or_a_draft_of_one() {
+        let id = WorkflowId::new();
+        assert_eq!(
+            serde_json::to_value(Request::ImportWorkflowFile {
+                file: file(),
+                replace: None
+            })
+            .unwrap(),
+            serde_json::json!({"type": "importWorkflowFile", "file": file()})
+        );
+        assert_eq!(
+            serde_json::to_value(Request::ImportWorkflowFile {
+                file: file(),
+                replace: Some(id)
+            })
+            .unwrap()["replace"],
+            serde_json::json!(id.to_string())
+        );
+    }
+
+    #[test]
+    fn answers_read_as_the_file_or_what_the_import_kept() {
+        let answer: Response =
+            serde_json::from_value(serde_json::json!({"type": "workflowFile", "file": file()}))
+                .unwrap();
+        assert_eq!(file_answer(Ok(answer)).unwrap(), file());
+        let id = WorkflowId::new();
+        let answer: Response = serde_json::from_value(serde_json::json!({
+            "type": "workflowImported",
+            "import": {
+                "workflow": id.to_string(),
+                "revision": 0,
+                "existing": false,
+                "missingActions": ["http.request"],
+                "missingProjectVariables": ["jira_base_url"],
+                "commandsToSet": [format!("{id}/list_tasks")],
+            },
+        }))
+        .unwrap();
+        let kept = import_answer(Ok(answer)).unwrap();
+        assert_eq!(kept.workflow, id);
+        assert_eq!(kept.revision, 0);
+        assert!(!kept.existing);
+        assert_eq!(kept.missing_actions, ["http.request"]);
+        assert_eq!(kept.missing_project_variables, ["jira_base_url"]);
+        assert_eq!(kept.commands_to_set, [format!("{id}/list_tasks")]);
+        // What the window receives: camelCase, empty lists left out.
+        let sent = serde_json::to_value(&kept).unwrap();
+        assert_eq!(sent["commandsToSet"][0], format!("{id}/list_tasks"));
+        assert!(sent.get("subWorkflows").is_none());
+        assert!(file_answer(Ok(Response::Ok)).is_err());
+        assert!(import_answer(Ok(Response::Ok)).is_err());
+        assert_eq!(
+            code(&import_answer(Err(ClientError::NotRunning)).unwrap_err()),
+            "invalid.workflowRevisionsAgentNotRunning"
+        );
+    }
+
+    #[test]
+    fn a_chosen_file_must_be_json_and_small_enough() {
+        let bytes = file_bytes(&file()).unwrap();
+        assert!(bytes.ends_with(b"}\n"));
+        assert_eq!(read_workflow_file(&bytes).unwrap(), file());
+        assert_eq!(
+            code(&read_workflow_file(b"<html>").unwrap_err()),
+            "invalid.workflowFileInvalid"
+        );
+        let large = vec![b' '; MAX_WORKFLOW_FILE_BYTES + 1];
+        assert_eq!(
+            code(&read_workflow_file(&large).unwrap_err()),
+            "invalid.workflowFileInvalid"
+        );
     }
 }

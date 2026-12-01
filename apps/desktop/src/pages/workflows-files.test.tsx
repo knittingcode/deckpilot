@@ -21,10 +21,11 @@ vi.mock("sonner", async () => (await import("@/test/toast")).sonnerModule)
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: dialog.open, save: dialog.save }))
 vi.mock("@tauri-apps/api/event", async () => (await import("@/test/tauri")).eventModule)
 vi.mock("@/workflow-builder/workflow-run", () => ({
-  WorkflowRun: (props: Pick<BuilderProps, "initial" | "toolbar">) => (
+  WorkflowRun: (props: Pick<BuilderProps, "initial" | "toolbar" | "imported">) => (
     <section aria-label="Graph editor">
       {props.toolbar}
       <p>Editing {props.initial.name}</p>
+      {props.imported && <p>Draft of {props.imported.workflow.name}</p>}
     </section>
   ),
 }))
@@ -37,16 +38,11 @@ const graph = {
 
 beforeAll(installDomStubs)
 beforeEach(() => {
-  // Workflow files are built in only where the agent provides them.
-  vi.stubEnv("VITE_DECKPILOT_WORKFLOW_FILES", "1")
   resetApi()
   resetToasts()
   dialog.open.mockReset()
 })
-afterEach(() => {
-  cleanup()
-  vi.unstubAllEnvs()
-})
+afterEach(cleanup)
 
 function renderPage(capabilities: string[]) {
   api.getProfile.mockResolvedValue(
@@ -65,12 +61,18 @@ function renderPage(capabilities: string[]) {
 }
 
 describe("workflow files and the list", () => {
-  it("imports a workflow file as a draft and opens it", async () => {
+  it("imports a workflow file as a new workflow's draft and opens that draft", async () => {
     dialog.open.mockResolvedValue("/home/me/after-meeting.deckpilot-workflow.json")
+    // The agent's answer (`workflowImported`): a draft, revision 0.
     api.importWorkflowFile.mockResolvedValue({
       workflow: "w-imported",
-      revision: 1,
-      notes: ["Bind the program bonprix on this computer."],
+      revision: 0,
+      existing: false,
+      commandsToSet: ["w-imported/list_tasks"],
+    })
+    api.getWorkflowRevision.mockResolvedValue({
+      info: { revision: 0, state: "draft", definitionVersion: "d", createdAt: 1 },
+      workflow: { id: "w-imported", name: "After Meeting (imported)", steps: [], graph },
     })
     const { titlebarAction } = renderPage(["interactiveWorkflows", "decisionWorkflows"])
     await screen.findByRole("combobox", { name: "Workflow" })
@@ -79,27 +81,34 @@ describe("workflow files and the list", () => {
       expect(api.importWorkflowFile).toHaveBeenCalledWith(
         "profile-1",
         "/home/me/after-meeting.deckpilot-workflow.json",
-        false,
+        undefined,
       )
     })
-    await waitFor(() => {
-      expect(toast.success).toHaveBeenCalledWith(
-        "after-meeting.deckpilot-workflow.json imported as a draft",
-        {
-          description:
-            "Publish it from its Revisions when it is ready.\nBind the program bonprix on this computer.",
-        },
-      )
-    })
+    expect(await screen.findByText("Draft of After Meeting (imported)")).toBeInTheDocument()
+    expect(api.getWorkflowRevision).toHaveBeenCalledWith("profile-1", "w-imported", 0)
+    expect(toast.success).toHaveBeenCalledWith(
+      "after-meeting.deckpilot-workflow.json imported as a draft",
+      { description: "Publish it from its Revisions when it is ready." },
+    )
   })
 
-  it("offers no import in a build without workflow files", async () => {
-    vi.stubEnv("VITE_DECKPILOT_WORKFLOW_FILES", "")
+  it("asks for an update for a file of a newer format", async () => {
+    dialog.open.mockResolvedValue("/home/me/new.deckpilot-workflow.json")
+    // As the agent's refusal reaches the window (`agent.invalidRequest`).
+    api.importWorkflowFile.mockRejectedValue({
+      code: "agent.invalidRequest",
+      message: "workflow file format 2 is newer than this build reads",
+      params: { reason: "workflowFileFormat" },
+    })
     const { titlebarAction } = renderPage(["interactiveWorkflows", "decisionWorkflows"])
     await screen.findByRole("combobox", { name: "Workflow" })
-    await expect(titlebarAction("workflows.import")).rejects.toThrow(
-      "No titlebar action workflows.import",
-    )
+    await titlebarAction("workflows.import")
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith("The workflow was not imported", {
+        description: "This workflow file is from a newer DeckPilot. Update DeckPilot to import it.",
+      })
+    })
+    expect(api.getWorkflowRevision).not.toHaveBeenCalled()
   })
 
   it("offers no import with an agent that cannot read workflow files", async () => {

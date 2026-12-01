@@ -28,6 +28,7 @@ import { Toggle } from "./inspector-interactive"
 import type { InspectorProps } from "./inspector"
 import {
   MAX_COLUMNS,
+  privateDataOutput,
   WAIT_EVENT_SOURCES,
   WAIT_EVENT_SOURCE_LABEL,
   choiceErrorText,
@@ -79,9 +80,7 @@ export function DynamicSourceFields({
   // Only private data a program returned (a Run Command's output) may be
   // shown; a secret never is, whatever the switch says (`private_data_output`).
   const privateData =
-    chosen?.sensitive === true &&
-    source.source.type === "output" &&
-    graph.nodes.find((n) => n.id === chosen.reference.node)?.type === "command"
+    chosen?.sensitive === true && privateDataOutput(graph, lookup.actions, chosen.reference)
   const format = source.format
   const setFormat = (next: ChoiceFormat) => {
     onChange({ ...source, format: next })

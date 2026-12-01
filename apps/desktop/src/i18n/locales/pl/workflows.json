@@ -1381,7 +1381,22 @@
     "import": "Importuj przepływ…",
     "imported": "Zaimportowano {{name}} jako szkic",
     "importedHint": "Opublikuj go w Wersjach, gdy będzie gotowy.",
-    "importFailed": "Przepływ nie został zaimportowany"
+    "importFailed": "Przepływ nie został zaimportowany",
+    "importInto": "Importuj do tego przepływu…",
+    "summary": "Zaimportowany plik przepływu",
+    "draftCreated": "Zaimportowano jako szkic nowego przepływu",
+    "draftReplaced": "Zaimportowano jako szkic tego przepływu",
+    "draftHint": "Nic go nie uruchamia, a jego wyzwalacze są wstrzymane, dopóki go nie opublikujesz (Zapisz albo Opublikuj w Wersjach).",
+    "missingActions": "Akcje, których ten profil jeszcze nie ma",
+    "missingVariables": "Zmienne projektu do zdefiniowania",
+    "commandsToSet": "Polecenia do ustawienia na tym komputerze",
+    "commandsToSetHint": "Plik przepływu nigdy nie zawiera programu ani jego argumentów: ustaw je w tych krokach.",
+    "commandsElsewhere_one": "I {{count}} w podprzepływie.",
+    "commandsElsewhere_few": "I {{count}} w podprzepływach.",
+    "commandsElsewhere_many": "I {{count}} w podprzepływach.",
+    "commandsElsewhere_other": "I {{count}} w podprzepływach.",
+    "newerFormat": "Ten plik przepływu pochodzi z nowszego DeckPilota. Zaktualizuj DeckPilota, aby go zaimportować.",
+    "invalid": "To nie jest plik przepływu DeckPilota albo jest uszkodzony lub za duży (najwyżej 48 KiB)."
   },
   "revisions": {
     "title": "Wersje",
