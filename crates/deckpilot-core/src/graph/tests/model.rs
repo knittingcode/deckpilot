@@ -190,7 +190,7 @@ fn choice_errors_have_codes() {
     );
     let big = format!(r#"{{"tasks": [], "pad": "{}"}}"#, "x".repeat(300 * 1024));
     assert_eq!(code(&big), "choice-source-too-large");
-    let many: Vec<String> = (0..=decision::MAX_DYNAMIC_OPTIONS)
+    let many: Vec<String> = (0..=crate::graph::decision::MAX_DYNAMIC_OPTIONS)
         .map(|i| format!(r#"{{"key": "BP-{i}", "summary": "t"}}"#))
         .collect();
     assert_eq!(
@@ -272,12 +272,15 @@ fn the_lines_format_reads_columns_without_patterns() {
         "choice-empty"
     );
     assert_eq!(
-        decision::configuration_problems(&source(Delimiter::Comma)),
+        crate::graph::decision::configuration_problems(&source(Delimiter::Comma)),
         Vec::<String>::new()
     );
     let mut wrong = source(Delimiter::Comma);
     wrong.map.label = "/nope".into();
-    assert_eq!(decision::configuration_problems(&wrong).len(), 1);
+    assert_eq!(
+        crate::graph::decision::configuration_problems(&wrong).len(),
+        1
+    );
 }
 
 /// Scenario F: data never changes where a URL goes.

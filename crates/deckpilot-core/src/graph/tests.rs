@@ -2710,5 +2710,6 @@ fn a_node_output_never_chooses_a_script() {
     // refuses such a mapping too, for a graph that was never checked).
     assert!(issues.iter().any(|i| i.severity == IssueSeverity::Error));
 }
+mod decision;
 mod interactive;
 mod model;

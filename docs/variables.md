@@ -40,6 +40,9 @@ module that declared shared variables makes them `permissionDenied`
 | `system.platform` | string | `system.platform` (core) | unchanged |
 | `workflow.id` | string | `workflow.id` (core) | unchanged |
 | `workflow.execution.id` | string | `workflow.execution.id` (core) | unchanged |
+| `workflow.vars.<key>` | the variable's | `steps.vars.output.<key>` | alias (grammar revision 3); printed as `steps.vars.output.<key>` |
+| `workflow.state` | string | `workflow.state` (core) | grammar revision 3: the run's business state key, runtime only |
+| `workflow.revision` | integer | `workflow.revision` (core) | grammar revision 3: the revision the run started on, runtime only |
 | `system.work.session.id` | string | `workSession.id` (work-session) | alias, deprecated since 0.6.0 |
 | `system.work.session.state` | string | `workSession.state` (work-session) | alias, deprecated since 0.6.0 |
 | `system.work.session.startedAt` | string | `workSession.startedAt` (work-session) | alias, deprecated since 0.6.0 |

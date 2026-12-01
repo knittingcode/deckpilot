@@ -1,0 +1,1156 @@
+//! Interactive Decision Workflows, the engine: the core parts of the
+//! acceptance scenarios A (After Meeting), B (Scrum/HR branches), D
+//! (interrupted side effects, Back), F (security) and G (backward
+//! compatibility). Commands run through a scripted runner: no process is
+//! ever started. Fixture data only; the base URL comes from a project
+//! variable set to `https://jira.example.test`.
+
+use std::sync::Arc;
+
+use super::model::{TASKS, tasks_source};
+use super::*;
+use crate::graph::command::{CommandNode, CommandOutcome, EffectJournal, ScriptedRunner};
+use crate::graph::decision::DynamicChoice;
+use crate::graph::interactive::{AnswerSpec, ChoiceOption, Question};
+use crate::graph::states::{BusinessState, StateMachine, StateTransition};
+use crate::graph::test_mode::{Mock, TestMode};
+use crate::graph::url::{BuildUrl, QueryParameter};
+use crate::resolution::Invocation;
+use crate::variables::VariableValue;
+use crate::variables::project_variables::{
+    ProjectVariableDefinition, ProjectVariableKey, ProjectVariableType,
+};
+
+const JIRA: &str = "https://jira.example.test";
+
+fn template(text: &str) -> Mapping {
+    Mapping::Template {
+        template: text.into(),
+    }
+}
+
+fn command(text: &str) -> NodeKind {
+    NodeKind::Command(CommandNode {
+        command: template(text),
+        working_directory: None,
+        timeout_seconds: None,
+        max_output_kib: None,
+        accept_exit_codes: Vec::new(),
+        confirm: None,
+        policy: ErrorPolicy::default(),
+    })
+}
+
+fn finished_with(stdout: &str, exit_code: i32) -> CommandOutcome {
+    CommandOutcome::Finished {
+        exit_code,
+        stdout: stdout.into(),
+        stderr: String::new(),
+        truncated: false,
+        timed_out: false,
+        duration_ms: 5,
+    }
+}
+
+fn question(prompt: &str, answer: AnswerSpec) -> NodeKind {
+    NodeKind::Question(Question {
+        prompt: prompt.into(),
+        description: String::new(),
+        answer,
+        required: true,
+        default: None,
+        visible_when: None,
+    })
+}
+
+fn task_choice(source: &str) -> NodeKind {
+    NodeKind::DynamicChoice(DynamicChoice {
+        prompt: "Which task?".into(),
+        description: String::new(),
+        options: tasks_source(source),
+        multiple: false,
+        min: None,
+        max: None,
+        shows_sensitive_source: true,
+    })
+}
+
+fn jira_url() -> NodeKind {
+    NodeKind::BuildUrl(BuildUrl {
+        base: template("{{ projects.current.jira_base_url }}"),
+        path: vec![
+            template("browse"),
+            template("{{ steps.task.output.value }}"),
+        ],
+        query: Vec::new(),
+        fragment: None,
+        allow_http: false,
+    })
+}
+
+/// A fixture whose engine resolves project variables (the Projects
+/// plugin's source, enabled) and runs commands with `runner`; SHOP's
+/// `jira_base_url` is the fixture host.
+fn decision_fixture(runner: &Arc<ScriptedRunner>) -> Fixture {
+    let mut f = Fixture::new();
+    let registry = crate::variables::structured_tests::registry();
+    f.engine = std::mem::take(&mut f.engine)
+        .with_variable_registry(Arc::new(registry))
+        .with_commands(runner.clone());
+    let key = ProjectVariableKey::new("jira_base_url").unwrap();
+    f.profile.project_variables = vec![
+        ProjectVariableDefinition::environment(),
+        ProjectVariableDefinition::new(key.clone(), ProjectVariableType::String),
+    ];
+    f.profile.projects[0]
+        .variables
+        .insert(key, VariableValue::String(JIRA.into()));
+    f
+}
+
+/// Runs `workflow` (or continues it from `snapshot` with `answers`).
+fn step(
+    f: &Fixture,
+    workflow: WorkflowId,
+    snapshot: Option<&RunSnapshot>,
+    answers: &[(&str, Answer)],
+    invocation: &Invocation,
+) -> GraphReport {
+    let mut context = ActiveProjectContext::new(&f.profile);
+    let machine = MachineConfig::new(Os::current());
+    let cancel = CancellationToken::new();
+    match snapshot {
+        None => f
+            .engine
+            .execute_workflow_as(
+                &f.profile,
+                &machine,
+                &mut context,
+                workflow,
+                &BTreeMap::new(),
+                invocation,
+                &cancel,
+                &|_| {},
+            )
+            .unwrap(),
+        Some(snapshot) => {
+            let answers: BTreeMap<NodeId, Answer> = answers
+                .iter()
+                .map(|(node, answer)| (n(node), answer.clone()))
+                .collect();
+            f.engine
+                .resume_workflow_as(
+                    &f.profile,
+                    &machine,
+                    &mut context,
+                    workflow,
+                    snapshot,
+                    &answers,
+                    invocation,
+                    &cancel,
+                    &|_| {},
+                )
+                .unwrap()
+        }
+    }
+}
+
+/// The snapshot as the agent stores and reads it back.
+fn paused(report: &GraphReport) -> RunSnapshot {
+    assert_eq!(report.status, RunStatus::Waiting, "{:#?}", report.nodes);
+    let snapshot = report.suspended.as_ref().unwrap();
+    serde_json::from_str(&serde_json::to_string(snapshot).unwrap()).unwrap()
+}
+
+fn waiting(snapshot: &RunSnapshot) -> Vec<&str> {
+    snapshot.waiting.keys().map(NodeId::as_str).collect()
+}
+
+fn output<'a>(report: &'a GraphReport, node: &str, key: &str) -> Option<&'a str> {
+    report.node(&n(node))?.output.get(key).map(String::as_str)
+}
+
+fn choose(value: &str) -> Answer {
+    Answer::Choice {
+        selected: vec![value.into()],
+    }
+}
+
+/// `start → list_tasks → task → minutes → url`.
+fn after_meeting(f: &mut Fixture) -> WorkflowId {
+    let mut workflow = Workflow::new("After Meeting");
+    workflow.graph = Some(graph(
+        vec![
+            node("start", NodeKind::Trigger),
+            node("list_tasks", command("bonprix\ntasks\nlist")),
+            node("task", task_choice("steps.list_tasks.output.stdout")),
+            node(
+                "minutes",
+                question(
+                    "How many minutes?",
+                    AnswerSpec::Number {
+                        min: Some(0),
+                        max: None,
+                        step: None,
+                    },
+                ),
+            ),
+            node("url", jira_url()),
+        ],
+        vec![
+            edge("start", Port::Out, "list_tasks"),
+            edge("list_tasks", Port::Out, "task"),
+            edge("task", Port::Out, "minutes"),
+            edge("minutes", Port::Out, "url"),
+        ],
+    ));
+    let id = workflow.id;
+    f.profile.workflows.push(workflow);
+    id
+}
+
+/// Scenario A in the engine: the command's tasks become exactly three
+/// options, nothing is chosen for the user, the answers flow on, and the
+/// URL comes from the project's configured base.
+#[test]
+fn after_meeting_lists_tasks_and_builds_jira_url() {
+    let runner = Arc::new(ScriptedRunner::new(vec![finished_with(TASKS, 0)]));
+    let mut f = decision_fixture(&runner);
+    let workflow = after_meeting(&mut f);
+    assert!(
+        f.issues(workflow)
+            .iter()
+            .all(|i| i.severity != IssueSeverity::Error),
+        "{:?}",
+        f.issues(workflow)
+    );
+    let invocation = Invocation::default();
+
+    let report = step(&f, workflow, None, &[], &invocation);
+    let snapshot = paused(&report);
+    assert_eq!(waiting(&snapshot), ["task"]);
+    let InteractionKind::DynamicChoice { options, .. } = &snapshot.waiting[&n("task")].kind else {
+        panic!("a dynamic choice")
+    };
+    let values: Vec<&str> = options.iter().map(|o| o.value.as_str()).collect();
+    assert_eq!(values, ["BP-1255", "BP-1256", "BP-1257"]);
+    let calls = runner.calls();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].program, "bonprix");
+    assert_eq!(calls[0].args, ["tasks", "list"]);
+    assert!(!calls[0].interpolated);
+
+    let report = step(
+        &f,
+        workflow,
+        Some(&snapshot),
+        &[("task", choose("BP-1256"))],
+        &invocation,
+    );
+    let snapshot = paused(&report);
+    assert_eq!(waiting(&snapshot), ["minutes"]);
+    let report = step(
+        &f,
+        workflow,
+        Some(&snapshot),
+        &[("minutes", Answer::Number { value: 30 })],
+        &invocation,
+    );
+    assert_eq!(report.status, RunStatus::Succeeded, "{:#?}", report.nodes);
+    assert_eq!(output(&report, "task", "value"), Some("BP-1256"));
+    assert_eq!(output(&report, "minutes", "answer"), Some("30"));
+    assert_eq!(
+        output(&report, "url", "url"),
+        Some("https://jira.example.test/browse/BP-1256")
+    );
+    assert_eq!(runner.calls().len(), 1, "the command ran once");
+    // History keeps no output of the engine's own nodes: no stdout, no
+    // answers.
+    for node in &report.nodes {
+        let safe = crate::history::safe_report(node, &f.profile, f.engine.registry());
+        assert!(safe.output.is_empty(), "{}: {:?}", node.node, safe.output);
+    }
+}
+
+/// Never auto-select: one option still asks.
+#[test]
+fn one_option_is_still_asked() {
+    let runner = Arc::new(ScriptedRunner::new(vec![finished_with(
+        r#"{"tasks":[{"key":"BP-1256","summary":"Export report"}]}"#,
+        0,
+    )]));
+    let mut f = decision_fixture(&runner);
+    let workflow = after_meeting(&mut f);
+    let report = step(&f, workflow, None, &[], &Invocation::default());
+    let snapshot = paused(&report);
+    assert_eq!(waiting(&snapshot), ["task"]);
+}
+
+/// Scenario A: the base URL is configuration, never a literal; without
+/// it no URL is built.
+#[test]
+fn build_url_requires_configured_base() {
+    let runner = Arc::new(ScriptedRunner::new(vec![finished_with(TASKS, 0)]));
+    let mut f = decision_fixture(&runner);
+    f.profile.projects[0].variables.clear();
+    f.profile.project_variables.truncate(1);
+    let workflow = after_meeting(&mut f);
+    let invocation = Invocation::default();
+    let snapshot = paused(&step(&f, workflow, None, &[], &invocation));
+    let snapshot = paused(&step(
+        &f,
+        workflow,
+        Some(&snapshot),
+        &[("task", choose("BP-1255"))],
+        &invocation,
+    ));
+    let report = step(
+        &f,
+        workflow,
+        Some(&snapshot),
+        &[("minutes", Answer::Number { value: 5 })],
+        &invocation,
+    );
+    assert_eq!(report.status, RunStatus::Failed);
+    let url = report.node(&n("url")).unwrap();
+    assert_eq!(url.error.as_ref().unwrap().code, "reference-missing");
+    assert_eq!(output(&report, "url", "url"), None);
+    // The example workflow names no host either.
+    let example = include_str!("../../../../../docs/examples/after-meeting.workflow.json");
+    assert!(example.contains("{{ projects.current.jira_base_url }}"));
+    assert!(!example.contains("https://"), "a host in the example");
+}
+
+/// Scenario B: only the `CoreDev` branch runs its command.
+#[test]
+fn scrum_and_hr_branches_never_run_coredev_command() {
+    for (answer, calls) in [("scrum", 0), ("hr", 0), ("coredev", 1)] {
+        let runner = Arc::new(ScriptedRunner::new(vec![finished_with("ok", 0)]));
+        let mut f = decision_fixture(&runner);
+        let option = |key: &str, label: &str| ChoiceOption {
+            key: key.into(),
+            label: label.into(),
+        };
+        let workflow = f.workflow(graph(
+            vec![
+                node("start", NodeKind::Trigger),
+                node(
+                    "kind",
+                    question(
+                        "Which meeting?",
+                        AnswerSpec::Choice {
+                            options: vec![
+                                option("scrum", "Scrum"),
+                                option("hr", "HR"),
+                                option("coredev", "CoreDev"),
+                            ],
+                            from_projects: false,
+                            multiple: false,
+                            min: None,
+                            max: None,
+                            branch: true,
+                        },
+                    ),
+                ),
+                node("scrum_notes", NodeKind::Wait { minutes: None }),
+                node("hr_done", NodeKind::stop()),
+                node("coredev_sync", command("bonprix\nsync")),
+            ],
+            vec![
+                edge("start", Port::Out, "kind"),
+                edge("kind", Port::Option(0), "scrum_notes"),
+                edge("kind", Port::Option(1), "hr_done"),
+                edge("kind", Port::Option(2), "coredev_sync"),
+            ],
+        ));
+        let invocation = Invocation::default();
+        let snapshot = paused(&step(&f, workflow, None, &[], &invocation));
+        let report = step(
+            &f,
+            workflow,
+            Some(&snapshot),
+            &[("kind", choose(answer))],
+            &invocation,
+        );
+        assert_eq!(runner.calls().len(), calls, "{answer}");
+        if calls == 0 {
+            let sync = report.node(&n("coredev_sync")).unwrap();
+            assert_eq!(sync.status, NodeStatus::Skipped, "{answer}");
+        }
+        if answer == "scrum" {
+            // Wait for User: waits until the user continues.
+            let snapshot = paused(&report);
+            assert!(matches!(
+                snapshot.waiting[&n("scrum_notes")].kind,
+                InteractionKind::WaitForUser { .. }
+            ));
+            let report = step(
+                &f,
+                workflow,
+                Some(&snapshot),
+                &[("scrum_notes", Answer::Continue)],
+                &invocation,
+            );
+            assert_eq!(report.status, RunStatus::Succeeded);
+        }
+    }
+}
+
+/// Keeps every snapshot the engine hands over, as the agent does.
+#[derive(Default)]
+struct Journal(std::sync::Mutex<Vec<RunSnapshot>>);
+
+impl EffectJournal for Journal {
+    fn checkpoint(&self, _execution: Option<crate::ExecutionId>, snapshot: &RunSnapshot) {
+        self.0.lock().unwrap().push(snapshot.clone());
+    }
+}
+
+/// `start → ready (confirm) → sync (command) → done (confirm)`.
+fn with_side_effect(f: &mut Fixture) -> WorkflowId {
+    f.workflow(graph(
+        vec![
+            node("start", NodeKind::Trigger),
+            node("ready", question("Ready?", AnswerSpec::Confirm)),
+            node("sync", command("bonprix\nsync")),
+            node("done", question("Done?", AnswerSpec::Confirm)),
+        ],
+        vec![
+            edge("start", Port::Out, "ready"),
+            edge("ready", Port::Out, "sync"),
+            edge("sync", Port::Out, "done"),
+        ],
+    ))
+}
+
+/// Scenario D (core): a command that was running when the run stopped is
+/// never run again by itself; the user decides. Back is refused after a
+/// node that acts.
+#[test]
+fn interrupted_node_requires_user_decision() {
+    let runner = Arc::new(ScriptedRunner::new(vec![
+        finished_with("", 0),
+        finished_with("", 0),
+    ]));
+    let journal = Arc::new(Journal::default());
+    let mut f = decision_fixture(&runner);
+    f.engine = std::mem::take(&mut f.engine).with_effects(journal.clone());
+    let workflow = with_side_effect(&mut f);
+    let invocation = Invocation::default();
+    let first = paused(&step(&f, workflow, None, &[], &invocation));
+    let report = step(
+        &f,
+        workflow,
+        Some(&first),
+        &[("ready", Answer::Confirm)],
+        &invocation,
+    );
+    let at_done = paused(&report);
+    assert_eq!(runner.calls().len(), 1);
+    // The journal got the run before the command started (marked) and
+    // after it was recorded (unmarked).
+    let snapshots = journal.0.lock().unwrap().clone();
+    assert_eq!(snapshots.len(), 2);
+    assert_eq!(snapshots[0].in_flight.len(), 1);
+    assert_eq!(snapshots[0].in_flight[0].node, n("sync"));
+    assert_eq!(snapshots[1].in_flight, Vec::new());
+    assert!(snapshots[1].taken.contains_key(&n("sync")));
+
+    // The agent stopped while the command ran: the run continues from the
+    // marked snapshot and asks.
+    let crashed: RunSnapshot =
+        serde_json::from_str(&serde_json::to_string(&snapshots[0]).unwrap()).unwrap();
+    let report = step(&f, workflow, Some(&crashed), &[], &invocation);
+    let asked = paused(&report);
+    assert!(matches!(
+        asked.waiting[&n("sync")].kind,
+        InteractionKind::Interrupted { .. }
+    ));
+    assert_eq!(runner.calls().len(), 1, "never run again by itself");
+    // Mark as done: on without running it.
+    let report = step(
+        &f,
+        workflow,
+        Some(&asked),
+        &[("sync", Answer::MarkDone)],
+        &invocation,
+    );
+    let done = paused(&report);
+    assert_eq!(waiting(&done), ["done"]);
+    assert_eq!(runner.calls().len(), 1);
+    assert_eq!(output(&report, "sync", "interrupted"), Some("true"));
+    // Retry: the user's explicit choice runs it again.
+    let report = step(
+        &f,
+        workflow,
+        Some(&asked),
+        &[("sync", Answer::Retry)],
+        &invocation,
+    );
+    assert_eq!(waiting(&paused(&report)), ["done"]);
+    assert_eq!(runner.calls().len(), 2);
+
+    // Back from `done` would pass the command: refused, naming it.
+    assert_eq!(at_done.back_target(), Err(Some(n("sync"))));
+}
+
+/// Back works when nothing between the two questions acted.
+#[test]
+fn back_returns_to_the_previous_question_when_safe() {
+    let runner = Arc::new(ScriptedRunner::new(vec![]));
+    let mut f = decision_fixture(&runner);
+    let workflow = f.workflow(graph(
+        vec![
+            node("start", NodeKind::Trigger),
+            node("first", question("First?", AnswerSpec::YesNo)),
+            node("second", question("Second?", AnswerSpec::Confirm)),
+        ],
+        vec![
+            edge("start", Port::Out, "first"),
+            edge("first", Port::True, "second"),
+        ],
+    ));
+    let invocation = Invocation::default();
+    let first = paused(&step(&f, workflow, None, &[], &invocation));
+    assert_eq!(first.back_target(), Err(None), "nothing before");
+    let mut second = paused(&step(
+        &f,
+        workflow,
+        Some(&first),
+        &[("first", Answer::YesNo { value: true })],
+        &invocation,
+    ));
+    assert_eq!(second.back_target(), Ok(n("first")));
+    assert_eq!(second.rewind(), Ok(n("first")));
+    let again = paused(&step(&f, workflow, Some(&second), &[], &invocation));
+    assert_eq!(waiting(&again), ["first"]);
+}
+
+/// Scenario F: the engine's own checks before a command runs.
+#[test]
+fn command_refuses_line_break_from_output() {
+    let runner = Arc::new(ScriptedRunner::new(vec![finished_with("ok", 0)]));
+    let mut f = decision_fixture(&runner);
+    let text = f.probe("BP-1\n--upload-pack=evil", &[]);
+    let workflow = f.workflow(graph(
+        vec![
+            node("start", NodeKind::Trigger),
+            action("text", text),
+            node("run", command("git\nfetch\n{{ steps.text.output.value }}")),
+        ],
+        vec![
+            edge("start", Port::Out, "text"),
+            edge("text", Port::Out, "run"),
+        ],
+    ));
+    let report = step(&f, workflow, None, &[], &Invocation::default());
+    let run = report.node(&n("run")).unwrap();
+    assert_eq!(run.error.as_ref().unwrap().code, "command-line-break");
+    assert!(!run.error.as_ref().unwrap().message.contains("evil"));
+    assert_eq!(runner.calls().len(), 0);
+}
+
+/// Scenario F: a secret never becomes a command item; an interpolated
+/// item is marked for the runner (which refuses shells with it).
+#[test]
+fn secret_variable_refused_in_command() {
+    use crate::variables::doubles::MemoryVariables;
+    use crate::variables::{
+        ScopeKey, VariableDefinition, VariableKey, VariableScope, VariableType,
+    };
+    let runner = Arc::new(ScriptedRunner::new(vec![finished_with("ok", 0)]));
+    let mut f = decision_fixture(&runner);
+    let key = VariableKey::new("deploy.token").unwrap();
+    let variables = MemoryVariables::new(f.profile.clone())
+        .define(VariableDefinition::new(
+            key.clone(),
+            VariableType::SecretRef,
+            &[VariableScope::Global],
+        ))
+        .set(
+            &key,
+            ScopeKey::Global,
+            VariableValue::SecretRef(crate::CredentialId::new("deploy.token").unwrap()),
+        );
+    f.engine = std::mem::take(&mut f.engine).with_variables(Arc::new(variables));
+    let mut secret = command("unused");
+    if let NodeKind::Command(c) = &mut secret {
+        c.command = Mapping::Variable {
+            reference: crate::variables::VariableRef::parse("shared.deploy.token").unwrap(),
+            default: None,
+        };
+    }
+    let workflow = f.workflow(graph(
+        vec![
+            node("start", NodeKind::Trigger),
+            node("secret", secret),
+            node(
+                "tool",
+                command("bonprix\nopen\n{{ steps.secret.output.errorCode }}"),
+            ),
+        ],
+        vec![
+            edge("start", Port::Out, "secret"),
+            edge("secret", Port::Error, "tool"),
+        ],
+    ));
+    let report = step(&f, workflow, None, &[], &Invocation::default());
+    let secret = report.node(&n("secret")).unwrap();
+    assert_eq!(secret.error.as_ref().unwrap().code, "command-secret");
+    let calls = runner.calls();
+    assert_eq!(calls.len(), 1, "only the second command ran");
+    assert!(calls[0].interpolated, "an item came from a reference");
+}
+
+/// Consent: a program not allowed yet pauses the run; allowing it runs
+/// the command with the consent; refusing takes the error path.
+#[test]
+fn command_asks_consent_and_runs_only_when_allowed() {
+    for (allow, ran) in [(true, true), (false, false)] {
+        let runner = Arc::new(ScriptedRunner::new(vec![
+            CommandOutcome::NeedsConsent {
+                executable: "/opt/bonprix/bin/bonprix".into(),
+                working_directory: None,
+            },
+            finished_with(TASKS, 0),
+        ]));
+        let mut f = decision_fixture(&runner);
+        let workflow = after_meeting(&mut f);
+        let invocation = Invocation::default();
+        let asked = paused(&step(&f, workflow, None, &[], &invocation));
+        let InteractionKind::Consent { executable, .. } = &asked.waiting[&n("list_tasks")].kind
+        else {
+            panic!("consent")
+        };
+        assert_eq!(executable, "/opt/bonprix/bin/bonprix");
+        let report = step(
+            &f,
+            workflow,
+            Some(&asked),
+            &[("list_tasks", Answer::Consent { allow })],
+            &invocation,
+        );
+        let calls = runner.calls();
+        assert_eq!(calls.len(), if ran { 2 } else { 1 });
+        if ran {
+            assert!(calls[1].consented);
+            assert_eq!(waiting(&paused(&report)), ["task"]);
+        } else {
+            assert_eq!(report.status, RunStatus::Failed);
+            assert_eq!(
+                report
+                    .node(&n("list_tasks"))
+                    .unwrap()
+                    .error
+                    .as_ref()
+                    .unwrap()
+                    .code,
+                "command-not-allowed"
+            );
+        }
+    }
+}
+
+/// `onError: ask`: a failure pauses; Retry is an explicit choice.
+#[test]
+fn a_failure_that_asks_waits_for_the_user() {
+    let runner = Arc::new(ScriptedRunner::new(vec![
+        finished_with("", 2),
+        finished_with(TASKS, 0),
+    ]));
+    let mut f = decision_fixture(&runner);
+    let workflow = after_meeting(&mut f);
+    if let Some(NodeKind::Command(c)) = f
+        .profile
+        .workflows
+        .last_mut()
+        .and_then(|w| w.graph.as_mut())
+        .and_then(|g| g.nodes.iter_mut().find(|n| n.id.as_str() == "list_tasks"))
+        .map(|n| &mut n.kind)
+    {
+        c.policy.on_error = OnError::Ask;
+    }
+    let invocation = Invocation::default();
+    let asked = paused(&step(&f, workflow, None, &[], &invocation));
+    let InteractionKind::Failure { code, .. } = &asked.waiting[&n("list_tasks")].kind else {
+        panic!("failure")
+    };
+    assert_eq!(code, "command-exit");
+    assert_eq!(runner.calls().len(), 1);
+    let report = step(
+        &f,
+        workflow,
+        Some(&asked),
+        &[("list_tasks", Answer::Retry)],
+        &invocation,
+    );
+    assert_eq!(runner.calls().len(), 2);
+    assert_eq!(waiting(&paused(&report)), ["task"]);
+}
+
+/// Decision 8: a test run mocks or skips what acts.
+#[test]
+fn test_mode_runs_no_side_effects() {
+    let runner = Arc::new(ScriptedRunner::new(vec![]));
+    let mut f = decision_fixture(&runner);
+    let workflow = after_meeting(&mut f);
+    // Without a mock the command is skipped: no options to ask.
+    let skipping = Invocation {
+        test: Some(TestMode::default()),
+        ..Invocation::default()
+    };
+    let report = step(&f, workflow, None, &[], &skipping);
+    assert_eq!(
+        report.node(&n("list_tasks")).unwrap().message,
+        "skipped (test)"
+    );
+    assert_eq!(runner.calls().len(), 0);
+    // With a mock its result feeds the choice.
+    let mocked = Invocation {
+        test: Some(TestMode {
+            mocks: BTreeMap::from([(
+                n("list_tasks"),
+                Mock {
+                    outputs: BTreeMap::from([("stdout".to_owned(), TASKS.to_owned())]),
+                    exit_code: Some(0),
+                    fail: None,
+                },
+            )]),
+            allow_side_effects: false,
+        }),
+        ..Invocation::default()
+    };
+    let snapshot = paused(&step(&f, workflow, None, &[], &mocked));
+    assert_eq!(waiting(&snapshot), ["task"]);
+    assert!(snapshot.test.is_some(), "a paused test run keeps its mocks");
+    assert_eq!(runner.calls().len(), 0, "never ran");
+}
+
+/// Dynamic Choice errors take `error` (with `errorCode`) or `empty`.
+#[test]
+fn choice_errors_route_to_their_ports() {
+    for (stdout, port_node, code) in [
+        ("{bad", "broken", Some("choice-invalid-json")),
+        (r#"{"tasks": []}"#, "nothing", None),
+    ] {
+        let runner = Arc::new(ScriptedRunner::new(vec![finished_with(stdout, 0)]));
+        let mut f = decision_fixture(&runner);
+        let workflow = f.workflow(graph(
+            vec![
+                node("start", NodeKind::Trigger),
+                node("list_tasks", command("bonprix\ntasks\nlist")),
+                node("task", task_choice("steps.list_tasks.output.stdout")),
+                node("broken", NodeKind::stop()),
+                node("nothing", NodeKind::stop()),
+            ],
+            vec![
+                edge("start", Port::Out, "list_tasks"),
+                edge("list_tasks", Port::Out, "task"),
+                edge("task", Port::Error, "broken"),
+                edge("task", Port::Empty, "nothing"),
+            ],
+        ));
+        let report = step(&f, workflow, None, &[], &Invocation::default());
+        assert_eq!(report.status, RunStatus::Succeeded, "{stdout}");
+        assert_eq!(
+            status(&report, port_node),
+            NodeStatus::Succeeded,
+            "{stdout}"
+        );
+        assert_eq!(output(&report, "task", "errorCode"), code, "{stdout}");
+    }
+}
+
+/// Conditions compare any reference; a question may be hidden by one.
+#[test]
+fn conditions_and_hidden_questions() {
+    let runner = Arc::new(ScriptedRunner::new(vec![]));
+    let mut f = decision_fixture(&runner);
+    let workflow = f.workflow(graph(
+        vec![
+            node("start", NodeKind::Trigger),
+            node(
+                "minutes",
+                question(
+                    "Minutes?",
+                    AnswerSpec::Number {
+                        min: None,
+                        max: None,
+                        step: None,
+                    },
+                ),
+            ),
+            node(
+                "long",
+                NodeKind::Condition {
+                    predicate: Predicate::All {
+                        of: vec![
+                            Predicate::Compare {
+                                left: Operand::Reference {
+                                    reference: crate::variables::VariableRef::parse(
+                                        "steps.minutes.output.answer",
+                                    )
+                                    .unwrap(),
+                                },
+                                op: CompareOp::Ge,
+                                right: Operand::Value { value: "30".into() },
+                            },
+                            Predicate::Compare {
+                                left: Operand::Reference {
+                                    reference: crate::variables::VariableRef::parse(
+                                        "projects.current.jira_base_url",
+                                    )
+                                    .unwrap(),
+                                },
+                                op: CompareOp::StartsWith,
+                                right: Operand::Value {
+                                    value: "https://".into(),
+                                },
+                            },
+                        ],
+                    },
+                },
+            ),
+            node(
+                "why",
+                NodeKind::Question(Question {
+                    visible_when: Some(Predicate::Compare {
+                        left: Operand::Reference {
+                            reference: crate::variables::VariableRef::parse(
+                                "steps.minutes.output.answer",
+                            )
+                            .unwrap(),
+                        },
+                        op: CompareOp::Gt,
+                        right: Operand::Value { value: "60".into() },
+                    }),
+                    ..match question(
+                        "Why so long?",
+                        AnswerSpec::Text {
+                            min_length: 1,
+                            max_length: None,
+                            multiline: false,
+                            sensitive: false,
+                            pattern: None,
+                        },
+                    ) {
+                        NodeKind::Question(q) => q,
+                        _ => unreachable!(),
+                    }
+                }),
+            ),
+            node("end", NodeKind::stop()),
+        ],
+        vec![
+            edge("start", Port::Out, "minutes"),
+            edge("minutes", Port::Out, "long"),
+            edge("long", Port::True, "why"),
+            edge("why", Port::Out, "end"),
+        ],
+    ));
+    let invocation = Invocation::default();
+    let snapshot = paused(&step(&f, workflow, None, &[], &invocation));
+    // 45 minutes: long, but not long enough to ask why.
+    let report = step(
+        &f,
+        workflow,
+        Some(&snapshot),
+        &[("minutes", Answer::Number { value: 45 })],
+        &invocation,
+    );
+    assert_eq!(report.status, RunStatus::Succeeded, "{:#?}", report.nodes);
+    assert_eq!(output(&report, "why", "skipped"), Some("true"));
+    assert_eq!(status(&report, "end"), NodeStatus::Succeeded);
+}
+
+/// Business states: a transition follows the declaration.
+#[test]
+fn transitions_move_the_business_state() {
+    let runner = Arc::new(ScriptedRunner::new(vec![]));
+    let mut f = decision_fixture(&runner);
+    let workflow = f.workflow(graph(
+        vec![
+            node("start", NodeKind::Trigger),
+            node(
+                "work",
+                NodeKind::Transition {
+                    to: "in_progress".into(),
+                },
+            ),
+            node("again", NodeKind::Transition { to: "open".into() }),
+            node("refused", NodeKind::stop()),
+        ],
+        vec![
+            edge("start", Port::Out, "work"),
+            edge("work", Port::Out, "again"),
+            edge("again", Port::Error, "refused"),
+        ],
+    ));
+    let state = |key: &str| BusinessState {
+        key: key.into(),
+        label: key.replace('_', " "),
+        terminal: false,
+    };
+    f.profile.workflows.last_mut().unwrap().states = Some(StateMachine {
+        initial: "open".into(),
+        states: vec![state("open"), state("in_progress")],
+        transitions: vec![StateTransition {
+            from: "open".into(),
+            to: "in_progress".into(),
+            when: None,
+            reopen: false,
+        }],
+        on_enter: BTreeMap::new(),
+        on_exit: BTreeMap::new(),
+    });
+    let report = step(&f, workflow, None, &[], &Invocation::default());
+    assert_eq!(output(&report, "work", "state"), Some("in_progress"));
+    assert_eq!(output(&report, "work", "previous"), Some("open"));
+    assert_eq!(
+        output(&report, "again", "errorCode"),
+        Some("transition-not-allowed")
+    );
+    assert_eq!(status(&report, "refused"), NodeStatus::Succeeded);
+}
+
+/// Scenario G: the Daily Scrum example (graph version 1) runs as before,
+/// and snapshots of versions 1 and 2 continue under version 3.
+#[test]
+fn daily_scrum_example_runs_unchanged_and_old_snapshots_resume() {
+    const DAILY_SCRUM: &str =
+        include_str!("../../../../../docs/examples/daily-scrum.workflow.json");
+    let runner = Arc::new(ScriptedRunner::new(vec![]));
+    let mut f = decision_fixture(&runner);
+    let workflow: Workflow = serde_json::from_str(DAILY_SCRUM).unwrap();
+    let id = workflow.id;
+    f.profile.workflows.push(workflow);
+    let invocation = Invocation::default();
+    let snapshot = paused(&step(&f, id, None, &[], &invocation));
+    assert_eq!(waiting(&snapshot), ["attended"]);
+    for version in [1, 2] {
+        let mut json = serde_json::to_value(&snapshot).unwrap();
+        json["version"] = serde_json::json!(version);
+        for field in [
+            "revision",
+            "businessState",
+            "checkpoints",
+            "inFlight",
+            "test",
+        ] {
+            json.as_object_mut().unwrap().remove(field);
+        }
+        let old: RunSnapshot = serde_json::from_value(json).unwrap();
+        let report = step(
+            &f,
+            id,
+            Some(&old),
+            &[("attended", Answer::YesNo { value: true })],
+            &invocation,
+        );
+        assert_eq!(waiting(&paused(&report)), ["project"], "version {version}");
+    }
+}
+
+/// The run's variables: `workflow.vars.<key>` and `workflow.state`.
+#[test]
+fn workflow_vars_and_state_resolve_in_a_run() {
+    let runner = Arc::new(ScriptedRunner::new(vec![]));
+    let mut f = decision_fixture(&runner);
+    let workflow = f.workflow(graph(
+        vec![
+            node("start", NodeKind::Trigger),
+            node(
+                "url",
+                NodeKind::BuildUrl(BuildUrl {
+                    base: template("{{ projects.current.jira_base_url }}"),
+                    path: vec![template("{{ workflow.state }}")],
+                    query: vec![QueryParameter {
+                        name: "who".into(),
+                        value: template("{{ workflow.vars.who }}"),
+                    }],
+                    fragment: None,
+                    allow_http: false,
+                }),
+            ),
+        ],
+        vec![edge("start", Port::Out, "url")],
+    ));
+    let owned = f.profile.workflows.last_mut().unwrap();
+    owned.variables = vec![WorkflowVariable {
+        initial: Some("Jan Kowalski".into()),
+        ..WorkflowVariable::new("who", ValueKind::Text)
+    }];
+    owned.states = Some(StateMachine {
+        initial: "open".into(),
+        states: vec![BusinessState {
+            key: "open".into(),
+            label: "Open".into(),
+            terminal: false,
+        }],
+        transitions: Vec::new(),
+        on_enter: BTreeMap::new(),
+        on_exit: BTreeMap::new(),
+    });
+    let report = step(&f, workflow, None, &[], &Invocation::default());
+    assert_eq!(
+        output(&report, "url", "url"),
+        Some("https://jira.example.test/open?who=Jan+Kowalski")
+    );
+}
+
+/// The After Meeting example is valid and runs to the task choice.
+#[test]
+fn the_after_meeting_example_is_valid_and_runs() {
+    const EXAMPLE: &str = include_str!("../../../../../docs/examples/after-meeting.workflow.json");
+    let runner = Arc::new(ScriptedRunner::new(vec![finished_with(TASKS, 0)]));
+    let mut f = decision_fixture(&runner);
+    let workflow: Workflow = serde_json::from_str(EXAMPLE).unwrap();
+    assert_eq!(
+        workflow.graph.as_ref().unwrap().required_version(),
+        GRAPH_VERSION
+    );
+    let id = workflow.id;
+    f.profile.workflows.push(workflow);
+    let issues = f.issues(id);
+    assert!(
+        issues.iter().all(|i| i.severity != IssueSeverity::Error),
+        "{issues:?}"
+    );
+    let snapshot = paused(&step(&f, id, None, &[], &Invocation::default()));
+    assert_eq!(waiting(&snapshot), ["task"]);
+}
+
+/// Wait for Event: an event that matches continues the run; the time
+/// running out takes `timeout`.
+#[test]
+fn wait_for_event_continues_on_a_matching_event_or_times_out() {
+    let runner = Arc::new(ScriptedRunner::new(vec![]));
+    let mut f = decision_fixture(&runner);
+    let workflow = f.workflow(graph(
+        vec![
+            node("start", NodeKind::Trigger),
+            node(
+                "ended",
+                NodeKind::WaitEvent {
+                    source: "calls.meetingEnded".into(),
+                    match_fields: BTreeMap::from([("meeting".to_owned(), "daily".to_owned())]),
+                    timeout_minutes: Some(60),
+                },
+            ),
+            node("after", NodeKind::stop()),
+            node("late", NodeKind::stop()),
+        ],
+        vec![
+            edge("start", Port::Out, "ended"),
+            edge("ended", Port::Out, "after"),
+            edge("ended", Port::Timeout, "late"),
+        ],
+    ));
+    let invocation = Invocation::default();
+    let snapshot = paused(&step(&f, workflow, None, &[], &invocation));
+    assert!(matches!(
+        snapshot.waiting[&n("ended")].kind,
+        InteractionKind::Event { .. }
+    ));
+    let event = |meeting: &str| Answer::Event {
+        id: "manual-1".into(),
+        fields: BTreeMap::from([("meeting".to_owned(), meeting.to_owned())]),
+    };
+    // Another meeting's event does not fit: it keeps waiting.
+    let report = step(
+        &f,
+        workflow,
+        Some(&snapshot),
+        &[("ended", event("planning"))],
+        &invocation,
+    );
+    assert_eq!(waiting(&paused(&report)), ["ended"]);
+    let report = step(
+        &f,
+        workflow,
+        Some(&snapshot),
+        &[("ended", event("daily"))],
+        &invocation,
+    );
+    assert_eq!(status(&report, "after"), NodeStatus::Succeeded);
+    assert_eq!(output(&report, "ended", "eventId"), Some("manual-1"));
+    let report = step(
+        &f,
+        workflow,
+        Some(&snapshot),
+        &[("ended", Answer::TimedOut)],
+        &invocation,
+    );
+    assert_eq!(status(&report, "late"), NodeStatus::Succeeded);
+    assert_eq!(status(&report, "after"), NodeStatus::Skipped);
+}
+
+/// A checklist with items read from an earlier output.
+#[test]
+fn checklist_items_come_from_data() {
+    let runner = Arc::new(ScriptedRunner::new(vec![finished_with(
+        r#"{"tasks":[{"key":"bp_1255","summary":"Fix login"},{"key":"bp_1256","summary":"Export report"}]}"#,
+        0,
+    )]));
+    let mut f = decision_fixture(&runner);
+    let workflow = f.workflow(graph(
+        vec![
+            node("start", NodeKind::Trigger),
+            node("list_tasks", command("bonprix\ntasks\nlist")),
+            node(
+                "todo",
+                NodeKind::Checklist(crate::graph::interactive::Checklist {
+                    title: "Today".into(),
+                    items: Vec::new(),
+                    completion: crate::graph::interactive::Completion::AllRequired,
+                    auto_continue: true,
+                    items_from: Some(tasks_source("steps.list_tasks.output.stdout")),
+                    deadline_minutes: None,
+                }),
+            ),
+        ],
+        vec![
+            edge("start", Port::Out, "list_tasks"),
+            edge("list_tasks", Port::Out, "todo"),
+        ],
+    ));
+    // Items from a command's output: sensitive, refused for checklists.
+    let codes: Vec<String> = f
+        .issues(workflow)
+        .into_iter()
+        .filter_map(|i| i.code)
+        .collect();
+    assert!(
+        codes.contains(&"choice-sensitive-source".to_owned()),
+        "{codes:?}"
+    );
+    // From a variable that is not sensitive they are shown.
+    let source = crate::graph::decision::DynamicSource {
+        source: crate::graph::decision::ChoiceSource::Variable {
+            reference: crate::variables::VariableRef::parse("workflow.vars.tasks").unwrap(),
+        },
+        ..tasks_source("steps.list_tasks.output.stdout")
+    };
+    let owned = f.profile.workflows.last_mut().unwrap();
+    owned.variables = vec![WorkflowVariable {
+        initial: Some(
+            r#"{"tasks":[{"key":"bp_1255","summary":"Fix login"},{"key":"bp_1256","summary":"Export report"}]}"#
+                .into(),
+        ),
+        ..WorkflowVariable::new("tasks", ValueKind::Text)
+    }];
+    if let Some(NodeKind::Checklist(checklist)) = owned
+        .graph
+        .as_mut()
+        .and_then(|g| g.nodes.iter_mut().find(|n| n.id.as_str() == "todo"))
+        .map(|n| &mut n.kind)
+    {
+        checklist.items_from = Some(source);
+    }
+    let snapshot = paused(&step(&f, workflow, None, &[], &Invocation::default()));
+    let InteractionKind::Checklist { items, .. } = &snapshot.waiting[&n("todo")].kind else {
+        panic!("a checklist")
+    };
+    let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
+    assert_eq!(labels, ["Fix login", "Export report"]);
+}
