@@ -466,6 +466,13 @@ pub enum WorkflowRefusal {
     /// Too many workflows are running.
     #[serde(rename = "workflowLimit")]
     Limit,
+    /// A run of it is paused at a question, checklist or wait: it is
+    /// answered (or cancelled) first, so a schedule cannot pile up runs.
+    #[serde(rename = "workflowPaused")]
+    Paused,
+    /// Too many runs of the profile are paused.
+    #[serde(rename = "workflowPausedLimit")]
+    PausedLimit,
 }
 
 impl WorkflowRefusal {
@@ -482,7 +489,11 @@ impl WorkflowRefusal {
             | Self::NeedsInputs
             | Self::Invalid
             | Self::Incomplete => true,
-            Self::PluginOff | Self::AlreadyRunning | Self::Limit => false,
+            Self::PluginOff
+            | Self::AlreadyRunning
+            | Self::Limit
+            | Self::Paused
+            | Self::PausedLimit => false,
         }
     }
 
@@ -497,6 +508,8 @@ impl WorkflowRefusal {
             Self::NeedsInputs => "workflowNeedsInputs",
             Self::AlreadyRunning => "workflowAlreadyRunning",
             Self::Limit => "workflowLimit",
+            Self::Paused => "workflowPaused",
+            Self::PausedLimit => "workflowPausedLimit",
         }
     }
 
@@ -510,6 +523,8 @@ impl WorkflowRefusal {
             Self::NeedsInputs,
             Self::AlreadyRunning,
             Self::Limit,
+            Self::Paused,
+            Self::PausedLimit,
         ]
         .into_iter()
         .find(|refusal| refusal.code() == code)
@@ -521,7 +536,7 @@ impl WorkflowRefusal {
             Self::Missing => "the workflow was deleted; the key is kept, choose another one for it",
             Self::NotInThisProfile => "the workflow belongs to another profile",
             Self::PluginOff => {
-                "the Workflows plugin is off; turn it on in Settings › Plugins to run it"
+                "the Workflows plugin is off; turn it on in Marketplace › Installed to run it"
             }
             Self::Invalid => "the workflow has errors; fix them in Workflows",
             Self::Incomplete => {
@@ -530,6 +545,12 @@ impl WorkflowRefusal {
             Self::NeedsInputs => "the workflow needs input values; run it from a Sub-workflow node",
             Self::AlreadyRunning => "the workflow is already running",
             Self::Limit => "too many workflows are running; wait for one to finish",
+            Self::Paused => {
+                "a run of the workflow waits for an answer; answer or cancel it in Workflows › Pending tasks first"
+            }
+            Self::PausedLimit => {
+                "too many workflow runs wait for answers; answer or cancel some in Workflows › Pending tasks"
+            }
         }
     }
 }

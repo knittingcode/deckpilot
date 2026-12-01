@@ -116,7 +116,7 @@ pub enum ParameterKind {
     /// The secret itself is never part of the action.
     Credential,
     /// A script of the profile the action belongs to (the Scripts plugin's
-    /// `script` parameter, plugin API 1.13), by id, stored as text: the
+    /// `script` parameter, plugin API 1.14), by id, stored as text: the
     /// action names the script, never holds its source.
     Script,
 }

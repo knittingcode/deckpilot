@@ -6,7 +6,7 @@ import { useSnapshot } from "@/hooks/use-status"
 import { useTranslation } from "@/i18n"
 import { api, errorMessage } from "@/lib/api"
 import { useAppContext } from "@/lib/app-context"
-import { ExecutionStore } from "@/lib/executions"
+import { ExecutionStore, isActive } from "@/lib/executions"
 
 import { type BuilderProps, WorkflowBuilder } from "./builder"
 import { RunDebugger } from "./run-debugger"
@@ -51,7 +51,8 @@ export function WorkflowRun(props: Props) {
     .filter((r) => r.workflow === workflowId)
     .slice(0, HISTORY)
   const latest = runs[0]
-  const running = latest?.state === "running"
+  // A paused run is not over either: it can be cancelled, and its time runs.
+  const running = latest !== undefined && isActive(latest.state)
   const [starting, setStarting] = useState(false)
   // `undefined`: follow the newest run; `null`: show none.
   const [chosen, setChosen] = useState<string | null | undefined>(undefined)
@@ -133,7 +134,7 @@ export function WorkflowRun(props: Props) {
           )}
         </>
       }
-      run={nodeRuns(shown)}
+      run={nodeRuns(shown, props.graph)}
       workflowPanel={
         props.isNew ? undefined : (
           <>

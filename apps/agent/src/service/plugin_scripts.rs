@@ -1,4 +1,4 @@
-//! The agent's side of the Scripts bridge's store (plugin API 1.13,
+//! The agent's side of the Scripts bridge's store (plugin API 1.14,
 //! `docs/scripts-bridge.md`): the [`ScriptHost`] a run of
 //! `deckpilot.scripts` reads its script, its grants and the projects from.
 //!

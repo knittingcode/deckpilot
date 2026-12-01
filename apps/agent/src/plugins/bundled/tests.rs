@@ -107,6 +107,7 @@ impl Env {
             dir: Some(self.bundled()),
             pins,
             trust: Ok(()),
+            plugin_api: None,
         }
     }
 
@@ -311,23 +312,21 @@ fn a_user_disable_sticks_across_restarts() {
     }
     for _ in 0..2 {
         let mut manager = env.open();
-        let outcome = only(seed(&mut manager, &bundle));
-        assert!(
-            matches!(&outcome, Seeded::Skipped(why) if why.contains("disabled by the user")),
-            "{outcome:?}"
-        );
+        assert_eq!(only(seed(&mut manager, &bundle)), Seeded::Current);
         assert_eq!(record(&manager).unwrap().state, PluginState::Disabled);
     }
-    // A newer app with a newer bundled version does not touch it either.
+    // A newer app with a newer bundled version updates it, and it stays
+    // disabled with the user's tombstone: it loads when turned on again.
     let newer = env.bundle("0.2.0", &notifications(), BundleClass::Default);
     let mut manager = env.open();
-    assert!(matches!(
-        only(seed(&mut manager, &newer)),
-        Seeded::Skipped(_)
-    ));
-    let record = record(&manager).unwrap();
-    assert_eq!(record.state, PluginState::Disabled);
-    assert_eq!(record.active().unwrap().version, Version::new(0, 1, 0));
+    assert_eq!(only(seed(&mut manager, &newer)), Seeded::Updated);
+    let stored = record(&manager).unwrap();
+    assert_eq!(stored.state, PluginState::Disabled);
+    assert_eq!(stored.active().unwrap().version, Version::new(0, 2, 0));
+    assert_eq!(
+        manager.store().tombstone(&id()).unwrap().unwrap().decision,
+        TombstoneDecision::Disabled
+    );
 }
 
 #[test]
@@ -734,6 +733,7 @@ fn a_restore_is_refused_without_changing_anything() {
     // An untrusted bundle (the code seal) is refused the same way.
     let untrusted = Bundle {
         trust: Err("the code seal does not verify".into()),
+        plugin_api: None,
         ..env.default_bundle()
     };
     assert!(matches!(
@@ -813,11 +813,8 @@ fn a_migration_plugin_never_installed_is_available_and_installed_on_request() {
         install_by_user(&mut manager, &bundle, &id()),
         Err(RestoreRefusal::Installed(_))
     ));
-    // The next start keeps it as it is.
-    assert_eq!(
-        only(seed(&mut manager, &bundle)),
-        Seeded::Skipped("migration class: installed by the migration engine only".into())
-    );
+    // The next start keeps it as it is: the pinned copy, still disabled.
+    assert_eq!(only(seed(&mut manager, &bundle)), Seeded::Current);
     assert_eq!(record_state(&manager), PluginState::Disabled);
 }
 
@@ -879,4 +876,122 @@ fn the_bundled_status_follows_the_users_decisions_and_problems() {
     assert!(installable);
     install_by_user(&mut manager, &bundle, &id()).unwrap();
     assert!(manager.store().tombstone(&id()).unwrap().is_none());
+}
+
+/// A bundled copy that needs a plugin API this agent lacks is never
+/// seeded (nor updated to, restored or installed: every path verifies it
+/// with [`verified`]); at that API it is.
+#[test]
+fn a_copy_needing_a_higher_plugin_api_is_not_seeded() {
+    let env = Env::new();
+    let mut bundle = env.bundle_with("0.1.0", &notifications(), BundleClass::Default, |m| {
+        m["engines"]["pluginApi"] = "^1.12".into();
+    });
+    bundle.plugin_api = Some(deckpilot_plugin_manifest::ApiLevel::new(1, 11));
+    let mut manager = env.open();
+    let outcome = only(seed(&mut manager, &bundle));
+    assert!(
+        matches!(&outcome, Seeded::Failed(why) if why.contains("needs plugin API ^1.12")),
+        "{outcome:?}"
+    );
+    assert!(record(&manager).is_none());
+    bundle.plugin_api = Some(deckpilot_plugin_manifest::ApiLevel::new(1, 12));
+    assert_eq!(only(seed(&mut manager, &bundle)), Seeded::Enabled);
+}
+
+#[test]
+fn a_bundled_install_needs_the_plugin_api_of_the_copy() {
+    let env = Env::new();
+    let mut bundle = env.bundle_with("0.1.0", &notifications(), BundleClass::Migration, |m| {
+        m["engines"]["pluginApi"] = "^1.12".into();
+    });
+    bundle.plugin_api = Some(deckpilot_plugin_manifest::ApiLevel::new(1, 11));
+    let mut manager = env.open();
+    // The user's install and a restore alike: `incompatible`, not a
+    // verification failure, and nothing changes.
+    let refused = install_by_user(&mut manager, &bundle, &id());
+    assert!(
+        matches!(&refused, Err(RestoreRefusal::Incompatible(why)) if why.contains("^1.12")),
+        "{refused:?}"
+    );
+    assert!(record(&manager).is_none());
+    bundle.plugin_api = Some(deckpilot_plugin_manifest::ApiLevel::new(1, 12));
+    assert!(install_by_user(&mut manager, &bundle, &id()).is_ok());
+}
+
+/// A `migration`-class plugin the user installed from the catalog follows
+/// the app's bundle forward at the next start, as a `default`-class one
+/// does: updated to the pinned version, enabled as before, its grants (and
+/// a revocation) kept. Before, seeding skipped every `migration`-class pin,
+/// so the installed copy stayed at a version the agent no longer pins and
+/// was refused at load.
+#[test]
+fn an_installed_migration_plugin_is_updated_to_the_pinned_version() {
+    let env = Env::new();
+    let old = env.bundle("0.1.0", &with_network(), BundleClass::Migration);
+    let mut manager = env.open();
+    install_by_user(&mut manager, &old, &id()).unwrap();
+    let network: deckpilot_plugin_store::GrantKey = "network:api.example.com".parse().unwrap();
+    manager
+        .grant(&id(), &Consent::of([network.clone()], "user:test"))
+        .unwrap();
+    let enabled = super::super::execution_supported();
+    if enabled {
+        manager.enable(&id()).unwrap();
+    }
+    let before = record_state(&manager);
+    let grants_before = manager.store().grants(&id()).unwrap();
+
+    let new = env.bundle("0.2.0", &with_network(), BundleClass::Migration);
+    assert_eq!(only(seed(&mut manager, &new)), Seeded::Updated);
+    let stored = record(&manager).unwrap();
+    assert_eq!(stored.active().unwrap().version.to_string(), "0.2.0");
+    assert_eq!(stored.source, InstallSource::Bundled);
+    assert_eq!(record_state(&manager), before);
+    let grants_after = manager.store().grants(&id()).unwrap();
+    assert_eq!(
+        grants_after
+            .iter()
+            .map(|g| (&g.key, g.status))
+            .collect::<Vec<_>>(),
+        grants_before
+            .iter()
+            .map(|g| (&g.key, g.status))
+            .collect::<Vec<_>>()
+    );
+    // And it loads: its files are the pinned ones.
+    assert_eq!(only(seed(&mut manager, &new)), Seeded::Current);
+}
+
+/// Seeding never installs a `migration`-class plugin nobody installed or
+/// one the user removed, and never enables one the user disabled (it is
+/// updated, and stays off).
+#[test]
+fn seeding_never_installs_or_revives_a_migration_plugin() {
+    let env = Env::new();
+    let old = env.bundle("0.1.0", &notifications(), BundleClass::Migration);
+    let mut manager = env.open();
+    assert!(matches!(
+        only(seed(&mut manager, &old)),
+        Seeded::Skipped(why) if why.contains("installed by its migration or by the user only")
+    ));
+    assert!(record(&manager).is_none());
+
+    install_by_user(&mut manager, &old, &id()).unwrap();
+    if super::super::execution_supported() {
+        assert_eq!(record_state(&manager), PluginState::Enabled);
+        manager.disable_by_user(&id()).unwrap();
+        let new = env.bundle("0.2.0", &notifications(), BundleClass::Migration);
+        // Turned off by the user: updated, still off, tombstone kept.
+        assert_eq!(only(seed(&mut manager, &new)), Seeded::Updated);
+        let stored = record(&manager).unwrap();
+        assert_eq!(stored.active().unwrap().version.to_string(), "0.2.0");
+        assert_eq!(record_state(&manager), PluginState::Disabled);
+        assert!(manager.store().tombstone(&id()).unwrap().is_some());
+        manager
+            .uninstall_by_user(&id(), Retention::default())
+            .unwrap();
+        assert!(matches!(only(seed(&mut manager, &new)), Seeded::Skipped(_)));
+        assert!(record(&manager).is_none());
+    }
 }

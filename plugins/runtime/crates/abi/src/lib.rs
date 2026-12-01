@@ -66,7 +66,7 @@ pub use value::{ActionOutcome, ParamValue, Params, ValidationError};
 /// `tool.run`, `url.openParam`, `project.current`, `project.list`,
 /// `project.select`, `project.cycle` and `profile.read`), which only a
 /// guest that uses them sends; and the Scripts bridge's operations of
-/// plugin API 1.13 ([`scripts`]), with the optional `script` detail of a
+/// plugin API 1.14 ([`scripts`]), with the optional `script` detail of a
 /// [`CallError`] on their replies only, and the optional `hostCalls` and
 /// `polls` of [`protocol::GuestLimits`]; and the capability operations of
 /// plugin API 1.14 ([`connections`]: `connections.get`,

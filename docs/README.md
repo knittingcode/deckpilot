@@ -93,6 +93,9 @@ led to it; where the code differs, the code and the tests win.
 
 - [Development](development.md): toolchain, the live development session,
   builds, checks and conventions.
+- [Workflow canvas checks](workflow-canvas-checks.md): what the automated
+  canvas tests cover and the short check by hand for the rest, after a
+  React Flow upgrade or a change to the graph editor's canvas.
 - [Contributing](../CONTRIBUTING.md): how to report issues and contribute
   pull requests.
 - [Security policy](../SECURITY.md): supported versions and how to report a

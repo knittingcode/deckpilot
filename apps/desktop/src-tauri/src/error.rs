@@ -481,6 +481,29 @@ fn repository_code(error: &deckpilot_core::RepositoryError) -> (String, Params) 
         | E::InvalidName(key)
         | E::DescriptionTooLong(key) => params([("key", key.clone().into())]),
         E::DuplicateRemote(name) => params([("name", name.clone().into())]),
+        E::InvalidIde(key, error) => {
+            params([("key", key.clone().into()), ("reason", error.code().into())])
+        }
+        E::InvalidDefaultIde(error) => params([("reason", error.code().into())]),
+        E::InvalidWorkingDirectory(key, _) | E::DuplicateCommand(key) => {
+            params([("key", key.clone().into())])
+        }
+        E::TooManyCommands(key) => params([
+            ("key", key.clone().into()),
+            (
+                "max",
+                deckpilot_core::project::MAX_COMMANDS_PER_REPOSITORY.into(),
+            ),
+        ]),
+        E::InvalidCommand {
+            repository,
+            index,
+            field,
+        } => params([
+            ("key", repository.clone().into()),
+            ("number", (index + 1).into()),
+            ("field", field.as_str().into()),
+        ]),
         E::InvalidRemote(field) => params([("field", (*field).into())]),
         E::TooMany => params([(
             "max",
@@ -786,6 +809,17 @@ mod tests {
                 "message": "the project is still used in 3 place(s); remove those references first",
                 "params": { "count": 3 }
             })
+        );
+        assert_eq!(
+            payload(
+                &CatalogError::Repository(deckpilot_core::RepositoryError::InvalidCommand {
+                    repository: "www".into(),
+                    index: 1,
+                    field: deckpilot_core::project::CommandField::Program,
+                })
+                .into()
+            )["params"],
+            json!({ "key": "www", "number": 2, "field": "program" })
         );
         assert_eq!(
             payload(&ProfileIssue::NotFound("layout").into()),

@@ -258,6 +258,43 @@ in the release's validation notes. Check 12 can only run after
 publication; every other check can run on the release-candidate packages
 before the tag.
 
+## 4b. Checks for 0.17.0 (terminal sessions, interactive workflows, Projects, installers)
+
+0.17.0's terminal sessions, interactive workflows, bundled plugin catalog,
+Projects 0.2.0 and Windows uninstall fix are verified by automated tests and in CI only. **None of the checks
+below has been performed yet.** Use the packages of the release-candidate
+commit (the *Packaging* workflow's artifacts of that commit on `main`;
+unsigned on Windows and Linux, like the release's) and a fresh test user
+or a backup of the data folder. Allow only programs you would run
+yourself; nothing here needs administrator rights.
+
+| # | Platform | Setup | Steps | Expected |
+| - | -------- | ----- | ----- | -------- |
+| 1 | macOS and Ubuntu 24.04 | 0.17.0 installed, Terminals page open, no allowed executables | New session with program `/bin/sh`, argument `-c`, argument `printf 'Type TAK: '; read a; echo "got $a"` | The start is refused as not allowed and the dialog offers **Allow and start** for `/bin/sh`; after it, Settings › Modules › Terminal lists exactly that file, the session asks, typing `TAK` and Enter prints `got TAK` and the exit |
+| 2 | macOS and Ubuntu | `python3` allowed | New session: `python3`, `-c`, `import getpass; print(len(getpass.getpass()))` | The page says the program waits for hidden input; text typed into the hidden field is sent with Enter, never shown in the terminal, and the program prints its length |
+| 3 | macOS and Ubuntu | `/bin/sleep` allowed | Start `sleep 600`; **Interrupt (Ctrl+C)**; start it again, **Stop** and confirm | Ctrl+C ends it with its signal; Stop ends it and what it started; **Remove** takes ended sessions off the list |
+| 4 | macOS and Ubuntu | A session running (check 3, without Stop) | Close the window, reopen it from the tray | The session is still listed, running, with what it printed before |
+| 5 | macOS and Ubuntu | — | Add `/usr/bin/sudo` to the allowed executables by hand; start it | Refused as never allowed (`terminal.denied`); no **Allow and start** |
+| 6 | macOS and Ubuntu | A key with *Run in terminal* (program bound on this computer and allowed) | Press it with *Allow keys to start terminal sessions* off, then on | Off: the action fails, no session; on: a session starts, the page selects it when open, a notification with **Open** on any other page |
+| 7 | macOS and Ubuntu | After checks 1–6 | Read `terminal-audit.jsonl` in the log folder | One line per start, refusal, interrupt, stop and exit; no arguments, no typed or hidden input, no output |
+| 8 | Windows 11 | 0.17.0 installed | Look for Terminals; press a *Run in terminal* key from an imported profile | Terminals is not in the rail; the key fails (terminal sessions are not available on Windows yet); nothing starts |
+| 9 | Any, fresh install | New test user, no DeckPilot data | Marketplace › Discover, search "Projects"; **Install**, then turn it on | Projects is listed with **Install**; after the install the permission review opens; projects work after the consent; nothing was installed before **Install** |
+| 10 | Any, release build | A project with a repository | Settings; the project's Repositories | No Settings › Connections, no **Link remote…**, no empty Remotes section |
+| 11 | Windows 11 | NSIS setup of 0.17.0 installed, agent set to start at sign-in | Uninstall from Settings › Apps | The `DeckPilot Agent` value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` is gone; the data folder stays. With the MSI installed next to it, its entry stays |
+| 12 | macOS, signed in-app update | 0.16.0 from its release, configured | After 0.17.0 is published: Check for updates, install | No keychain prompt; same configuration; app and agent at 0.17.0 |
+| 13 | Any | — | Look at the Terminals page, the New session dialog, the workflow editor's problem list, Pending tasks and the Question, Checklist and Wait settings in English and Polish | Text fits, no clipped buttons |
+| 14 | Any, upgrade | 0.16.0 installed and configured (profiles, a project, workflows) | Install 0.17.0 over it | Profiles, active profile, project and workflows kept; `backups/deckpilot-schema16-*.db` next to `deckpilot.db`; the plugin store is not migrated |
+| 15 | Any | 0.17.0, the example `docs/examples/daily-scrum.workflow.json` imported or rebuilt | Run it; answer *Yes*, choose a project, tick one item | A notification says it waits; Workflows › Pending tasks shows the question; the canvas marks the waiting node "Waiting for you"; after each answer the run continues; the history never shows the answers |
+| 16 | Any | A run paused at the checklist (check 15) | Quit the app; then stop the agent (tray Quit) and start DeckPilot again; then restart the computer | After each step the run is still in Pending tasks with its ticks; ticking the rest continues it once |
+| 17 | Any | A workflow with a Wait of 1 minute, on a key | Press the key; press it again while it waits; quit DeckPilot from the tray for 2 minutes, then start it | The second press is refused (the workflow is paused); after the restart the overdue wait continues by itself |
+| 18 | Any | A paused run | Edit the workflow, then look at Pending tasks; cancel the run from the run history | Pending tasks says the run continues with the version it started with; Cancel ends it and it leaves Pending tasks |
+| 19 | Any, upgrade | 0.16.0 with Projects 0.1.1 turned on and a project with two repositories | Install 0.17.0; open Marketplace › Installed; put `{{ projects.current.repository.name }}` and `{{ projects.current.repositories.<key>.remote.defaultBranch }}` in key titles | Projects is 0.2.0, still on, no permission review; the keys show the default repository's name and the branch; a title with `.path` or `.remote.url` never shows the folder or the URL |
+| 20 | Any, upgrade | 0.16.0 whose Projects migration installed Projects 0.1.1 but was not cut over: its consent declined in Settings › Logs & Diagnostics | Install 0.17.0 and start it | Projects is 0.2.0 after the start; the migration still waits for consent in Settings › Logs & Diagnostics (Retry); nothing was granted or cut over without it |
+
+Record the OS version, package and result of each check in the release's
+validation notes. Check 12 can only run after publication; every other
+check can run on the release-candidate packages before the tag.
+
 ## Results for 0.5.0
 
 | Area | Result | How |

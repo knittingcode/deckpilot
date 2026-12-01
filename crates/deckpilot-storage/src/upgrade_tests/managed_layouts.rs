@@ -27,7 +27,13 @@ fn released_stores_get_an_empty_managed_layouts_table() {
             "{sql}"
         );
         assert_eq!(rows.len(), 0, "{fixture:?}: no layout is adopted");
-        let added = ["managed_layouts", "script_trust", "scripts"].map(str::to_owned);
+        let added = [
+            "managed_layouts",
+            "script_trust",
+            "scripts",
+            "workflow_waiting_runs",
+        ]
+        .map(str::to_owned);
         let mut expected = tables(&original);
         expected.extend(&added);
         expected.sort();
@@ -66,7 +72,11 @@ fn a_schema_14_store_gets_migrations_15_and_16() {
     {
         let connection = raw(&copy.database(), &copy.key);
         connection
-            .execute_batch("DROP TABLE script_trust; DROP TABLE scripts; DROP TABLE managed_layouts; PRAGMA user_version = 14;")
+            .execute_batch(
+                "DROP TABLE workflow_waiting_runs; DROP TABLE script_trust; DROP TABLE scripts; \
+                 DROP TABLE managed_layouts; ALTER TABLE projects DROP COLUMN default_ide; \
+                 PRAGMA user_version = 14;",
+            )
             .unwrap();
     }
     let at_14 = dump(&raw(&copy.database(), &copy.key));
@@ -76,6 +86,20 @@ fn a_schema_14_store_gets_migrations_15_and_16() {
     assert_eq!(upgraded.version, CURRENT);
     for (table, (sql, rows)) in &at_14.tables {
         let (new_sql, new_rows) = &upgraded.tables[table];
+        if table == "projects" {
+            // Migration 18 adds one nullable column, NULL in every row.
+            let expected = sql.replace(
+                "default_repository TEXT,",
+                "default_repository TEXT, default_ide TEXT,",
+            );
+            assert_eq!(*new_sql, expected, "the definition of projects changed");
+            let expected: Vec<String> = rows
+                .iter()
+                .map(|row| format!("{}, Null]", row.strip_suffix(']').unwrap()))
+                .collect();
+            assert_eq!(*new_rows, expected, "rows of projects changed");
+            continue;
+        }
         assert_eq!(new_sql, sql, "the definition of {table} changed");
         if table == "migration_history" {
             assert_eq!(new_rows.len(), rows.len() + 1);
@@ -86,6 +110,7 @@ fn a_schema_14_store_gets_migrations_15_and_16() {
     assert_eq!(upgraded.tables["managed_layouts"].1.len(), 0);
     assert_eq!(upgraded.tables["script_trust"].1.len(), 0);
     assert_eq!(upgraded.tables["scripts"].1.len(), 0);
+    assert_eq!(upgraded.tables["workflow_waiting_runs"].1.len(), 0);
     let last = store.migration_history().unwrap().pop().unwrap();
     assert_eq!((last.from_version, last.to_version), (14, CURRENT));
     assert_eq!(last.result, "ok");

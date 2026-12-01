@@ -6,12 +6,57 @@ process continues. This page describes how: the agent's terminal sessions,
 IPC protocol 23 (capability `terminal`), and the `terminal.run` action of
 the `terminal` module.
 
-What exists today: the agent side (sessions, the IPC requests and messages,
-`terminal.run`). The configuration app's Terminals view, which shows a
-session and sends what the user types, is the next step; until it ships the
-`terminal` module is **off by default** and says it is not usable yet, as
-nothing would show a session its action starts. Plugins cannot start
-sessions (see [Not yet](#not-yet)).
+The agent runs the sessions; the configuration app's **Terminals** page
+(the `terminal` module's page) shows them and sends what the user types.
+Plugins cannot start sessions (see [Not yet](#not-yet)).
+
+## The Terminals page
+
+`apps/desktop/src/modules/terminal`: a list of the sessions the agent keeps
+(newest first, with how each started and ended) and the chosen one in a
+terminal widget (xterm.js 6, `@xterm/xterm`, MIT, with `@xterm/addon-fit`).
+
+- The page attaches to the session on screen and detaches when it goes
+  (another session, another page, a closed window, a reload: `beforeunload`);
+  the program runs on.
+  Coming back attaches again and shows what the session kept.
+- What the user types goes to the program in order (input that arrives
+  while a request is under way goes with the next one); the widget's size
+  follows the page (`resizeTerminal`).
+- **Interrupt (Ctrl+C)**, **Stop** (after a confirmation; the program and
+  what it started) and, once ended, **Remove**.
+- **Hidden input**: a password field under the terminal. Its text goes to
+  the program followed by Enter (`terminalSecureInput`), the field is
+  cleared at once, and it is never shown in the widget. When the program
+  reads with echo off (a password prompt), the page says it waits for hidden
+  input; when the agent refuses because the program shows typing, the page
+  says why.
+- **New session**: program, arguments (one per line), working folder and
+  title, started with `startTerminal`. When the program is not an allowed
+  executable (`terminal.notAllowed`), the dialog asks the agent which file
+  it is (`resolveTerminalProgram`) and offers **Allow and start**: the
+  user's explicit consent adds exactly that file to the allowed executables
+  (Settings › Modules › Terminal) and starts it. For a program that never
+  runs (`terminal.denied`) it says so and offers nothing.
+- On Windows, where terminal sessions are not available yet, the module is
+  unsupported, so the page is not in the rail; reached anyway, it says so
+  and offers no New session.
+- On Windows the agent refuses hidden input (it cannot tell whether the
+  program would show it), and the page says to type into the terminal.
+- A session a key starts (`terminal.run`) is chosen on the page if it is
+  open, and a notification with **Open** says so on any other page.
+- The widget opens no links: its `linkHandler` does nothing (xterm's
+  default, used when it is `null`, asks and then opens the link), and the
+  page listens to no title or bell; the agent has already removed the sequences that could
+  reach outside it.
+
+In the backend (`src-tauri/src/commands/terminal.rs`) one connection, the
+*viewer*, carries the page's requests and the output of the attached
+sessions (`agent-terminal` events to the main window); when it ends,
+`agent-terminal-closed` makes the page attach again. `terminalsChanged`
+reaches the page as `agent-terminals`. A secret arrives in the backend as
+`SecureText` and is wiped once sent; the webview's own copy of what was
+typed is the field's value, cleared on send.
 
 **Not available on Windows yet.** The ConPTY path is in the tree and
 compiled, but in its first CI run no session produced output or an exit,
@@ -248,14 +293,12 @@ same rules as for the app apply, plus those of `system.run-command`:
 
 ## Not yet
 
-- **The app's Terminals view** (xterm.js, the secure field, Polish and
-  English): the next increment.
 - **Plugins** cannot start sessions. Plugin access is planned as a
   high-tier `terminal` permission for first-party plugins only, with an
   executable allow-list in the manifest on top of the user's, consent on
   first use and the same audit log, and Scripts that need interactive
   input would run in a session. It needs a plugin API level of its own and
-  is not part of plugin API 1.13.
+  is not part of the Scripts bridge (plugin API 1.14).
 - An update waits for running workflows but not yet for running terminal
   sessions: an update or a restart of the agent ends them.
 - On Windows `portable-pty` first loads a side-loaded `conpty.dll` by

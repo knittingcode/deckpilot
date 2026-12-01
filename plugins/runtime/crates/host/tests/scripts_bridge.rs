@@ -1,4 +1,4 @@
-//! The Scripts host bridge in the wasm layer (plugin API 1.13,
+//! The Scripts host bridge in the wasm layer (plugin API 1.14,
 //! `docs/scripts-bridge.md`): the per-invocation call and poll budgets the
 //! supervisor gives `deckpilot.scripts` (`runtime.hostCalls`), and the
 //! op-aware continuous-CPU deadline: `script.poll` and `script.log` do not

@@ -870,11 +870,7 @@ async fn a_terminal_run_action_starts_a_session_the_app_answers() {
             "-c\nprintf 'Type TAK to continue: '; read answer; echo \"got:$answer\"",
         )
     };
-    // The module is off by default until the app's Terminals view ships.
-    let mut modules = deckpilot_modules::builtin(Os::current());
-    modules.set_enabled(&terminal::module_id(), true).unwrap();
-    let instance = modules
-        .action_registry()
+    let instance = support::registry()
         .create_instance(
             "Bonprix",
             terminal::run_id(),

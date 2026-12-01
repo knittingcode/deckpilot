@@ -20,7 +20,8 @@ page says what happens then and how it is tested.
 | Release 0.14.0 | 0.14.0 | 17 | 13 |
 | Release 0.15.0 | 0.15.0 | 17 | 13 |
 | Release 0.16.0 | 0.16.0 | 22 | 16 |
-| Current main | see `Cargo.toml` | 23 | 16 |
+| Release 0.17.0 | 0.17.0 | 24 | 17 |
+| Current main | see `Cargo.toml` | 24 | 18 |
 
 Besides these, 0.10.0 provides plugin API 1.9 (0.9.0 provides 1.4): the
 permissions `tools`, `resources`, `projectContext` and `hostViews`, an
@@ -70,7 +71,18 @@ installed 0.15.0 `.deb` and AppImage, including the 0.15.0 agent's refusal
 of the upgraded configuration, runs in the *Packaging* workflow
 (`tools/ci/check-upgrade.sh`).
 
-After 0.16.0, without a protocol or schema change: the plugin runtime
+0.17.0 moves the configuration database from schema 16 to 17 (paused
+workflow runs, below), after its encrypted backup
+(`backups/deckpilot-schema16-*.db`); the plugin store stays at schema 7.
+IPC protocol 24 (terminal sessions at 23, interactive workflows at 24) and
+plugin API 1.12. The bundled Projects is 0.2.0 (plugin API 1.12, below);
+the other eight bundled plugins are those of 0.16.0, same versions and
+bytes. The migration is forward-only: a 0.16.x agent refuses
+the upgraded database and changes nothing, and the way back to 0.16.x is
+restoring that backup (below), which holds no runs paused after the
+upgrade.
+
+0.17.0 also adds, without a protocol or schema change, the plugin runtime
 feature `bundledCatalog` (like `storefront`, gated by the feature, not by a
 protocol). `listBundledPlugins` lists every plugin the agent pins with its
 lifecycle state on this computer (`available`, `enabled`, `disabled`,
@@ -297,7 +309,7 @@ document change; contexts stay advisory (reported on save, warned on
 run, never refused). The SDK's `LATEST_API_LEVEL` is 1.11
 (`ACTION_CONTEXTS_API_LEVEL`, `Action::contexts`).
 
-Plugin API 1.12 (unreleased; 0.16.0 does not provide it, [variables.md §2.8](variables.md#28-structured-values-and-member-access)):
+Plugin API 1.12 (0.17.0; 0.16.0 does not provide it, [variables.md §2.8](variables.md#28-structured-values-and-member-access)):
 additive. Structured variable types (`valueType` `{"type": "object",
 "shape": "repository"}` and `{"type": "map", "of": "repository"}`) and the
 host sources `host:project.repositories` and `host:project.repository`
@@ -305,15 +317,58 @@ validate only with `^1.12`, only with exactly their source's type, only for
 a bundled first-party plugin with `projectContext` (privileged constructs,
 so the reviewed privileged policy must list them before a plugin may use
 them), and a structured type only with a host source. A `^1.9` manifest
-without them validates exactly as before. The validator knows 1.12; the
-agent's `PLUGIN_API` stays 1.11 until the release that bundles Projects
-0.2.0, so an agent reports a `^1.12` version `incompatible` until then.
+without them validates exactly as before. The agent's `PLUGIN_API` is
+1.12 (raised once the host side, its compatibility tests and the reviewed
+policy entry were complete; an agent of 1.11 reports a `^1.12` version
+`incompatible`). DeckPilot bundles Projects 0.2.0, its signed release
+from `knittingcode/deckpilot-plugins` (`plugins/first-party/artifacts.json`;
+the contract `plugins/first-party/contracts/deckpilot.projects/` is its
+files); an installed 0.1.1 is updated to it at the next start as every
+bundled copy is (its grants kept; 0.2.0 declares no new permission). The
+host side: the agent's host sources build the values
+(`apps/agent/src/plugins/variables.rs`), and
+`apps/agent/tests/plugins_projects_repositories.rs` runs the released 0.2.0
+at 1.12 and, through the test-only `DECKPILOT_TEST_PLUGIN_API` (feature
+`test-hooks`, never in a release build), checks that an agent of 1.11 never
+installs it: seeding, bundled updates, migrations, restores and the user's
+install all refuse a bundled copy that needs a plugin API the agent does
+not provide. The reviewed privileged policy lists Projects 0.2.0 next to
+0.1.1 (one entry per reviewed version), with the two host sources as its
+only new constructs.
 Scalar references, templates and stored `{{ … }}` texts resolve exactly as
 before; text of 7 to 9 segments under a module or plugin root, which was not
 a reference, now parses as a member reference and resolves as unknown. No
 database, document or export change.
 
-IPC protocol 23 (after 0.16.0): interactive terminal sessions
+Plugin API 1.13 (unreleased; 0.17.0 provides 1.12): the capability
+operation `repository.open` (`plugins/runtime/crates/abi/src/privileged.rs`,
+[capabilities.md](marketplace/sdk/capabilities.md#plugin-api-19-resources-tools-and-the-project-context)),
+which opens a repository of a project in the IDE the user chose for it
+(the repository's IDE settings, else the project's default, else the
+system's handler; the repository IDE settings of schema 18, below).
+Additive within ABI 1: a guest that does not use it never sends it, and
+an older host or agent answers `unsupported-op`. Nothing new is declared
+in a manifest and nothing new is granted: it rides on the existing
+`resources` permission with `open` (high tier, `resources:open`), and
+only for a manifest of `^1.13` or later (the agent passes the broker
+`repositories` with `open` for such a manifest only, so a `^1.12` plugin
+holding `resources:open` is refused); only in runs the user started,
+within `resource.open`'s rate and per-invocation count. The request
+names the project (optional, a project of the active profile) and the
+repository by key, looked up in that project only, or by id; never a
+path, a program or an argument, and the answer carries ids, keys, names
+and the IDE's kind only. The agent's `PLUGIN_API` is 1.13, so a `^1.13`
+plugin installs; an agent of 1.12 reports it `incompatible`. The plugin
+API levels are raised one at a time: the Scripts plugin's constructs,
+defined at 1.13 until then, move unchanged to 1.14 next to connections,
+and 1.14 is not provided. `apps/agent/tests/projects_acceptance.rs` runs
+the owner's PLG/FRG/Shared scenario through the real agent and host with
+a test fixture standing in for Projects 0.3.0 (released and bundled
+separately). The reviewed privileged policy lists Projects 0.3.0 next to
+0.1.1 and 0.2.0; its only change is `resources` with `open`. No IPC
+protocol, database, document or export change.
+
+IPC protocol 23 (0.17.0): interactive terminal sessions
 (capability `terminal`, [terminal.md](terminal.md); macOS and Linux only
 for now: on Windows the agent refuses every start with
 `terminal.unavailable` and the `terminal` module is unsupported): `startTerminal`,
@@ -336,6 +391,79 @@ The agent also writes `<log dir>/terminal-audit.jsonl`, which older
 versions do not read. No
 schema, document or export change: sessions live in the agent's memory
 only.
+
+IPC protocol 24 (0.17.0): interactive workflows (capability
+`interactiveWorkflows`, `docs/workflow-graphs.md` "Interactive nodes").
+New requests `listPendingInteractions`, `answerInteraction` and
+`setChecklistItem`, the event `pendingInteractionsChanged` (desktop
+clients only, ids only), and the execution state `waiting` for a run
+paused at a question, checklist or wait. A client of protocol 23 or older
+never sends the requests (refused locally and by the agent), receives no
+such event, and sees `waiting` as `running` in `startWorkflow`,
+`listExecutions`, `getExecution` and execution events
+(`Response::for_protocol`, `AgentEvent::for_protocol`): an older app shows
+a paused run as running and can cancel it, but cannot answer it. An app of
+24 with an older agent shows no Pending tasks. The requests are refused to
+clients that do not declare themselves the configuration app
+(`Unauthorized`); that is a policy guard, the IPC token is the access
+boundary.
+
+Workflow documents: graphs may hold the node types `question`,
+`checklist` and `wait`, and edges the ports `option0`…`option15`. The
+graph format stays version 1: every graph an older build saved reads and
+runs unchanged, and ports are still stored as the same strings. An older
+build cannot read a profile whose workflows use the new nodes (unknown
+node type), as for any new node type; exports holding them need a build
+that knows them.
+
+Schema **17** (0.17.0), after 16: workflow runs paused at an interactive node
+(`workflow_waiting_runs`, `crates/deckpilot-storage/src/waiting_runs.rs`).
+The migration is additive: one new, empty table; nothing existing is
+rewritten. A row holds the workflow definition the run started with and
+its version (SHA-256 of its JSON), the run's snapshot (outputs, contexts,
+variables, node reports, what it waits at, checklist ticks), what started
+it, and when a Wait is due. Rows are runtime state: never exported,
+deleted with their profile and when the run ends. Execution records may now
+be in the state `waiting`; they are neither pruned, cleared nor marked
+interrupted, and a record left `running` by a run that was continuing from
+a pause when the agent stopped goes back to `waiting` on the next start.
+It runs after an encrypted backup (`backups/deckpilot-schema16-*.db`, or
+the older schema's when several steps run in one upgrade). **Older builds
+refuse a schema 17 database** with `UnsupportedSchema` and change nothing.
+**Rollback** is the pre-migration backup, as above; it holds no paused
+runs, so runs paused after the upgrade are lost with it (their history
+records too). Forward migration is tested on every released fixture
+(`upgrade_tests.rs`: 0.5.0, 0.6.0, schema 8, 0.8.1, 0.13.0, 0.14.0) and on
+a schema 14 store.
+
+Schema **18**, after 17: a project's default IDE (`projects.default_ide`,
+JSON such as `{"kind":"phpstorm"}`, `NULL` when the project has none;
+`crates/deckpilot-storage/src/repositories.rs`, `DEFAULT_IDE_SCHEMA`). The
+migration is additive: one nullable column, no row rewritten. A
+repository's `ide`, `workingDirectory` and `commands` are new optional
+fields of the `repositories` JSON (schema 14) and need no migration; they
+are left out when empty, so every project 0.17.0 stored reads and writes
+back the same JSON, and a reader that does not know them ignores them.
+Remote URLs typed by hand may now also be `http://` and `git://`. It runs
+after an encrypted backup (`backups/deckpilot-schema17-*.db`, or the
+older schema's when several steps run in one upgrade). **Older builds
+refuse a schema 18 database** with `UnsupportedSchema` and change nothing.
+**Rollback** is the pre-migration backup; it holds no default IDEs, and
+IDE settings, working directories and commands of repositories saved after
+the upgrade are lost with it. Exports keep the payload version: the new
+fields are optional; an IDE's `executable` and `args` and a repository's
+commands are machine-local, never exported and dropped on import (an
+imported file never decides what runs or with which arguments), while the
+IDE `kind` and the working directory travel; an older importer ignores
+what it does not know. An IDE `kind` this build does not know is kept as
+it was and opens like `system`, so a newer kind never makes a profile
+unreadable. Tested by
+`project_ide_settings_are_stored_and_survive_the_upgrade_to_18`
+(`sqlite.rs`), the upgrade tests (every released fixture to 18), and
+`ide_kinds_and_working_directories_travel_without_machine_local_fields`,
+`an_import_drops_executables_arguments_and_commands_a_file_carries`
+(`deckpilot-portability`) and `an_unknown_ide_kind_keeps_the_profile_readable`. The IPC protocol and the plugin API are
+unchanged.
 
 IPC protocol 22 (0.16.0): tray status (capability `trayStatus`,
 DP-TRAY-01). `AgentStatus.tray` says whether the agent's tray icon is
@@ -414,7 +542,8 @@ and the nearest older reasons
 (`Response::for_protocol`); no request changes, so an app of 18 works with
 an agent of 17 as before (without repository variables).
 
-Plugin API 1.13 (unreleased; 0.16.0 does not provide it, [scripts-bridge.md](scripts-bridge.md)), the
+Plugin API 1.14 (unreleased; no release provides it, [scripts-bridge.md](scripts-bridge.md);
+defined at 1.13 until 1.13 became `repository.open`, below), the
 Scripts host bridge, part 1 of 4: the ABI and the host engine. The
 operations `script.*`, `project.repositories`, `fs.*`, `process.run`,
 `shell.run` and `shell.available` are compatible additions within ABI 1:
@@ -445,12 +574,12 @@ Part 3 adds the agent's executor for processes (`process.run`,
 the runner gains stdin and a stream cap per call, which `tool.run` does
 not use. No IPC protocol, schema, document or export change.
 
-Part 4, the manifest at plugin API 1.13: the validator knows the
+Part 4, the manifest at plugin API 1.14: the validator knows the
 `scripts` permission (`fs`, `process`, `shell`; high tier), the `script`
 parameter kind, the `javascript` language of a `code` parameter, the
 `scripts` view (a host view, with `hostViews`), and the runtime
 constructs `runtime.limits.continuousMs` (250 to 10,000 ms) and
-`runtime.hostCalls` (1 to 4,096). Each needs `^1.13`; all but the
+`runtime.hostCalls` (1 to 4,096). Each needs `^1.14`; all but the
 language are privileged (first-party bundled plugins only), and the
 permission and the runtime constructs are for `deckpilot.scripts` only,
 which cannot also declare `network`, `credentials` or `openUrl`. The
@@ -458,14 +587,14 @@ plugin store records the `scripts` grant and the agent passes it to the
 broker; the supervisor gives `deckpilot.scripts` its deadline and call
 budget (with the poll budget always beside it) and no other plugin a
 budget. Both schema copies change alike. The agent's `PLUGIN_API` stays
-1.11 (P8 moves it to 1.13), so a `^1.13` plugin is `incompatible` until
+1.11 (P8 moves it to 1.14), so a `^1.14` plugin is `incompatible` until
 then. A `script` parameter had no core kind at first; P7 part 4b added
 one (`ParameterKind::Script`, a script id stored as text,
 [scripts-bridge.md](scripts-bridge.md)), so the Scripts plugin's `run`
 action now converts to an action type (`javascript` code is the core's
 text `code` kind). No IPC protocol, database, document or
-export change. What raising `PLUGIN_API` to 1.13 still needs is listed in
-[scripts-bridge.md](scripts-bridge.md#raising-the-host-to-plugin-api-113-what-remains).
+export change. What raising `PLUGIN_API` to 1.14 still needs is listed in
+[scripts-bridge.md](scripts-bridge.md#raising-the-host-to-plugin-api-114-what-remains).
 
 The plugin store goes from schema 5 to 6 with the extraction's cut-over
 (`docs/marketplace/module-migration.md` §7 X13): an additive
@@ -730,6 +859,7 @@ with schema 7 and have not been recorded again for protocol 9 and schema 9.
 | protocol 18 app or agent with a protocol 20 peer (plugin connections) | IPC tests `a_protocol_18_agent_is_never_sent_a_connection_or_its_token` (`tests/peers.rs`) and `requests_are_checked_and_never_show_the_token` (`connections.rs`) | the client does not send the connection requests below protocol 20 and refuses them locally, so no token leaves the app; the agent refuses them from an older connection; an older app shows no Connections settings; everything else works as before |
 | protocol 16 app or agent with a protocol 17 peer (variables in key titles, key labels) | IPC test `a_protocol_16_agent_is_never_asked_to_resolve_display_templates` (`tests/peers.rs`) | the client does not send `listDisplayVariables` or `resolveDisplayTemplates` below protocol 17 and refuses them locally; the app shows titles resolved by the core alone; labels travel only as optional fields that an older peer ignores; everything else works as before |
 | protocol 22 app or agent with a protocol 23 peer (terminal sessions) | agent test `only_the_configuration_app_of_protocol_23_uses_terminals` (`tests/terminal.rs`); IPC test `terminal_sessions_need_protocol_23` (`protocol.rs`) | the client does not send the terminal requests below protocol 23 and refuses them locally; the agent refuses them from an older connection and from clients that are not the configuration app; no `terminal` message or `terminalsChanged` reaches an older connection; everything else works as before |
+| protocol 23 app or agent with a protocol 24 peer (interactive workflows) | IPC test `interactive_workflows_need_protocol_24` (`protocol.rs`); agent test `answers_are_checked_runs_can_be_cancelled_and_only_the_app_may_answer` (`tests/interactive_workflows.rs`) | the client does not send the interaction requests below protocol 24; the agent refuses them from an older connection and from clients that are not the configuration app; no `pendingInteractionsChanged` reaches an older connection; a paused run reads as `running` |
 | agent temporarily unavailable | desktop tests (`stopped` state), connect timeouts (`deckpilot-ipc`) | stopped state; no request hangs |
 | agent restarted during a running workflow | agent test `runs_of_a_stopped_agent_are_recorded_as_interrupted` | run recorded as interrupted; history kept |
 | agent version changed while the app stays open | bridge reconnect (negotiates again); simulated peers per version | covered by the same negotiation; not tested end to end with a running app window |

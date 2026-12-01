@@ -6,6 +6,11 @@ import { errorCode, rawErrorMessage } from "./backend-error"
 import type {
   Script,
   ScriptCommandClass,
+  TerminalAttached,
+  TerminalProgram,
+  TerminalSession,
+  TerminalSize,
+  TerminalStart,
   ScriptGrants,
   ScriptReview,
   ScriptSettings,
@@ -58,7 +63,11 @@ import type {
   ProfilesView,
   ProfileView,
   PreviewItem,
+  DetectedIdes,
+  IdeSettings,
+  OpenedRepository,
   Project,
+  RepositoryCommand,
   ReferencePreview,
   ResolutionContext,
   ResourceCheck,
@@ -84,6 +93,8 @@ import type {
   CallsPageKind,
   CallsStatus,
   DeviceId,
+  InteractionAnswer,
+  PendingRun,
 } from "./types"
 
 export interface ActionInput {
@@ -102,9 +113,14 @@ export interface ProjectInput {
   /** Left out: the stored repositories are kept as they are. */
   repositories?: RepositoryInput[]
   defaultRepository?: string | null
+  /** Left out: the system default. */
+  defaultIde?: IdeSettings
 }
 
-/** A repository as the form saves it; remotes are kept by the backend. */
+/**
+ * A repository as the form saves it. Remotes are kept by the backend, by
+ * id; `remoteUrl` changes only the one typed by hand.
+ */
 export interface RepositoryInput {
   id?: string
   key: string
@@ -112,6 +128,15 @@ export interface RepositoryInput {
   /** Left out for a new one: the backend makes a key no binding uses. */
   resource?: string
   description?: string
+  /**
+   * The URL of the remote typed by hand (the first without a connection):
+   * left out, it stays as stored; `""` removes it; another URL sets it,
+   * adding `origin` when there is none.
+   */
+  remoteUrl?: string
+  ide?: IdeSettings
+  workingDirectory?: string
+  commands?: RepositoryCommand[]
 }
 
 /** Typed wrappers around the backend commands. */
@@ -347,6 +372,15 @@ export const api = {
   getExecution: (executionId: string) => invoke<ExecutionRecord>("get_execution", { executionId }),
   clearExecutionHistory: (workflowId?: string) =>
     invoke<null>("clear_execution_history", { workflowId }),
+  // Paused workflow runs (protocol 24, docs/workflow-graphs.md "Interactive
+  // nodes"): empty without an agent of protocol 24.
+  listPendingInteractions: () => invoke<PendingRun[]>("list_pending_interactions"),
+  /** Rejects with the agent's reason when the answer does not fit. */
+  answerInteraction: (executionId: string, node: string, answer: InteractionAnswer) =>
+    invoke<null>("answer_interaction", { executionId, node, answer }),
+  /** The run as it is now; `null` when the tick completed a checklist that continued. */
+  setChecklistItem: (executionId: string, node: string, item: string, checked: boolean) =>
+    invoke<PendingRun | null>("set_checklist_item", { executionId, node, item, checked }),
   runWorkflow: (profileId: string, workflowId: string) =>
     invoke<WorkflowReport>("run_workflow", { profileId, workflowId }),
 
@@ -389,6 +423,11 @@ export const api = {
   /** Marks the default repository and points the `repository` role at it (R2). */
   setDefaultRepository: (profileId: string, projectId: string, repositoryId: string | null) =>
     invoke<Project>("set_default_repository", { profileId, projectId, repositoryId }),
+  /** Where PhpStorm and VS Code are installed on this computer. */
+  detectIdes: () => invoke<DetectedIdes>("detect_ides"),
+  /** Opens a saved repository in its IDE (repository, then project, then the system default). */
+  openRepository: (profileId: string, projectId: string, repositoryId: string) =>
+    invoke<OpenedRepository>("open_repository", { profileId, projectId, repositoryId }),
   copyProject: (profileId: string, projectId: string, targetProfileId: string) =>
     invoke<Project>("copy_project", { profileId, projectId, targetProfileId }),
   cycleProject: (profileId: string, direction: "next" | "previous") =>
@@ -631,6 +670,28 @@ export const api = {
   callsPreviewBegin: (device: DeviceId, page: CallsPageKind) =>
     invoke<null>("calls_preview_begin", { device, page }),
   callsPreviewEnd: () => invoke<null>("calls_preview_end"),
+
+  // Terminal sessions (protocol 23, docs/terminal.md). The agent owns them;
+  // these go over the backend's viewer connection, and with an agent below
+  // protocol 23 they reject with "terminalAgentTooOld".
+  terminalList: () => invoke<TerminalSession[]>("terminal_list"),
+  terminalStart: (start: TerminalStart) => invoke<TerminalSession>("terminal_start", { start }),
+  /** The session's output follows as `agent-terminal` events, from what it kept on. */
+  terminalAttach: (session: number) => invoke<TerminalAttached>("terminal_attach", { session }),
+  terminalDetach: (session: number) => invoke<null>("terminal_detach", { session }),
+  terminalInput: (session: number, data: string) =>
+    invoke<null>("terminal_input", { session, data }),
+  /** A password: written to the program only, never logged or kept. */
+  terminalSecureInput: (session: number, data: string) =>
+    invoke<null>("terminal_secure_input", { session, data }),
+  terminalResize: (session: number, size: TerminalSize) =>
+    invoke<null>("terminal_resize", { session, size }),
+  terminalInterrupt: (session: number) => invoke<null>("terminal_interrupt", { session }),
+  terminalTerminate: (session: number) => invoke<null>("terminal_terminate", { session }),
+  terminalClose: (session: number) => invoke<null>("terminal_close", { session }),
+  /** Which file a program is and whether sessions may run it. */
+  terminalResolveProgram: (program: string) =>
+    invoke<TerminalProgram>("terminal_resolve_program", { program }),
 }
 
 /** Backend event carrying the latest {@link AgentConnection}. */

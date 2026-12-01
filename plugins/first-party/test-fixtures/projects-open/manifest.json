@@ -1,0 +1,207 @@
+{
+  "$schema": "https://knittingcode.github.io/deckpilot-plugins/v1/schemas/plugin-manifest.schema.json",
+  "manifestVersion": 1,
+  "id": "deckpilot.projects",
+  "name": "Projects (test fixture)",
+  "version": "0.3.0",
+  "publisher": {
+    "id": "deckpilot",
+    "name": "DeckPilot",
+    "url": "https://github.com/knittingcode/deckpilot"
+  },
+  "description": "TEST FIXTURE, never shipped: a stand-in for the Projects plugin that opens a project's repository in its IDE through plugin API 1.13, for the agent's acceptance test.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/knittingcode/deckpilot",
+    "directory": "plugins/first-party/test-fixtures/projects-open"
+  },
+  "license": "Apache-2.0",
+  "keywords": ["test", "bundled"],
+  "categories": ["other"],
+  "engines": {
+    "deckpilot": ">=0.17.0 <1.0.0",
+    "pluginApi": "^1.13",
+    "sdk": "0.1.0"
+  },
+  "runtime": {
+    "kind": "wasm",
+    "abi": 1
+  },
+  "entry": "src/lib.rs",
+  "icons": {
+    "128": "assets/icon-128.png"
+  },
+  "permissions": [
+    {
+      "kind": "projectContext",
+      "select": true,
+      "justification": "Test fixture: switches the active project."
+    },
+    {
+      "kind": "resources",
+      "open": true,
+      "justification": "Test fixture: opens a project's repository in its IDE."
+    }
+  ],
+  "contributes": {
+    "actions": [
+      {
+        "id": "open-repository",
+        "name": "Open repository",
+        "description": "Opens a repository of the active project, or of the project named, in its IDE.",
+        "category": "Projects (test fixture)",
+        "parameters": [
+          {
+            "key": "repository",
+            "label": "Repository",
+            "description": "The repository's key in the project.",
+            "required": false,
+            "kind": {
+              "type": "text",
+              "maxLength": 32
+            }
+          },
+          {
+            "key": "repositoryId",
+            "label": "Repository id",
+            "description": "The repository's id, in place of its key.",
+            "required": false,
+            "kind": {
+              "type": "text",
+              "maxLength": 36
+            }
+          },
+          {
+            "key": "projectId",
+            "label": "Project id",
+            "description": "A project of the active profile; the active project when empty.",
+            "required": false,
+            "kind": {
+              "type": "text",
+              "maxLength": 64
+            }
+          },
+          {
+            "key": "path",
+            "label": "Folder",
+            "description": "A folder inside the repository, in place of its working directory.",
+            "required": false,
+            "kind": {
+              "type": "text",
+              "maxLength": 1024
+            }
+          }
+        ],
+        "node": {
+          "version": 1,
+          "icon": "folder",
+          "outputs": [
+            {
+              "key": "projectId",
+              "label": "projectId",
+              "kind": "text",
+              "always": true
+            },
+            {
+              "key": "projectKey",
+              "label": "projectKey",
+              "kind": "text",
+              "always": true
+            },
+            {
+              "key": "projectName",
+              "label": "projectName",
+              "kind": "text",
+              "always": true
+            },
+            {
+              "key": "repositoryId",
+              "label": "repositoryId",
+              "kind": "text",
+              "always": true
+            },
+            {
+              "key": "repositoryKey",
+              "label": "repositoryKey",
+              "kind": "text",
+              "always": true
+            },
+            {
+              "key": "repositoryName",
+              "label": "repositoryName",
+              "kind": "text",
+              "always": true
+            },
+            {
+              "key": "ide",
+              "label": "ide",
+              "kind": "text",
+              "always": true
+            }
+          ],
+          "timeoutMs": 5000,
+          "retrySafe": false,
+          "idempotent": false,
+          "effect": "modifies"
+        }
+      },
+      {
+        "id": "cycle",
+        "name": "Next or previous project",
+        "description": "Makes the next or the previous project the active one.",
+        "category": "Projects (test fixture)",
+        "parameters": [
+          {
+            "key": "direction",
+            "label": "Direction",
+            "description": "Next or previous.",
+            "required": true,
+            "kind": {
+              "type": "choice",
+              "options": ["next", "previous"]
+            }
+          }
+        ],
+        "node": {
+          "version": 1,
+          "icon": "folder",
+          "outputs": [
+            {
+              "key": "projectKey",
+              "label": "projectKey",
+              "kind": "text",
+              "always": true
+            }
+          ],
+          "timeoutMs": 5000,
+          "retrySafe": false,
+          "idempotent": false,
+          "effect": "modifies"
+        }
+      },
+      {
+        "id": "current",
+        "name": "Current project",
+        "description": "The active project's key.",
+        "category": "Projects (test fixture)",
+        "parameters": [],
+        "node": {
+          "version": 1,
+          "icon": "folder",
+          "outputs": [
+            {
+              "key": "projectKey",
+              "label": "projectKey",
+              "kind": "text",
+              "always": true
+            }
+          ],
+          "timeoutMs": 5000,
+          "retrySafe": true,
+          "idempotent": true,
+          "effect": "readOnly"
+        }
+      }
+    ]
+  }
+}

@@ -5937,3 +5937,85 @@ fn a_remote_is_linked_only_to_a_usable_connection_of_its_provider() {
         "{requests:?}"
     );
 }
+
+/// The Pending tasks commands (protocol 24): empty without an agent; with
+/// one, a paused run is listed, answered, ticked to completion and gone,
+/// and a refused answer comes back as an error while the run keeps waiting.
+#[test]
+fn paused_workflow_runs_are_listed_answered_and_ticked() {
+    let h = Harness::new();
+    let profile = h.ok(
+        "create_profile",
+        json!({ "name": "Work", "description": "" }),
+    );
+    let profile_id = profile["id"].as_str().unwrap().to_owned();
+    let workflow = h.ok(
+        "save_workflow",
+        json!({ "profileId": profile_id, "workflow": {
+            "id": deckpilot_core::WorkflowId::new(), "name": "Scrum", "steps": [],
+            "projectScope": "execution",
+            "graph": { "version": 1,
+                "nodes": [
+                    {"id": "start", "type": "trigger"},
+                    {"id": "attended", "type": "question", "prompt": "Attended?",
+                     "answer": {"type": "yesNo"}},
+                    {"id": "after", "type": "checklist",
+                     "items": [{"key": "jira", "label": "Report in JIRA"}]}
+                ],
+                "edges": [
+                    {"from": "start", "to": "attended"},
+                    {"from": "attended", "port": "true", "to": "after"}
+                ] }
+        } }),
+    );
+    // No agent: nothing to show, no error.
+    assert_eq!(h.ok("list_pending_interactions", json!({})), json!([]));
+
+    let (_runtime, _mock) = start_agent(&h.paths);
+    h.unlock();
+    wait_for(&h, |s| {
+        s["running"] == true && s["status"]["activeProfile"]["name"] == "Work"
+    });
+    let execution = h.ok(
+        "start_workflow",
+        json!({ "profileId": profile_id, "workflowId": workflow["id"] }),
+    );
+    let waiting_at = |node: &str| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            let runs = h.ok("list_pending_interactions", json!({}));
+            if runs[0]["interactions"][0]["node"] == node {
+                return runs;
+            }
+            assert!(std::time::Instant::now() < deadline, "{runs}");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    };
+    let runs = waiting_at("attended");
+    assert_eq!(runs[0]["execution"], execution["id"]);
+
+    let refused = h.error(
+        "answer_interaction",
+        json!({ "executionId": execution["id"], "node": "attended",
+                "answer": { "type": "text", "value": "yes" } }),
+    );
+    assert!(refused.contains("does not fit"), "{refused}");
+    h.ok(
+        "answer_interaction",
+        json!({ "executionId": execution["id"], "node": "attended",
+                "answer": { "type": "yesNo", "value": true } }),
+    );
+    waiting_at("after");
+    let done = h.ok(
+        "set_checklist_item",
+        json!({ "executionId": execution["id"], "node": "after",
+                "item": "jira", "checked": true }),
+    );
+    // The tick completed it and it continued.
+    assert_eq!(done, json!(null));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while h.ok("list_pending_interactions", json!({})) != json!([]) {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}

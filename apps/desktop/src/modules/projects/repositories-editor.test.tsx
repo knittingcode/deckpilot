@@ -7,7 +7,15 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import type { Project, RepositoryRemote, ResourceCheck } from "@/lib/types"
 import { ProjectsPage } from "@/modules/projects/projects-page"
 import { type ConnectionsClient, ConnectionsClientContext } from "@/plugins/connections/api"
-import { proposeKey, rowProblems, type RepositoryRow } from "@/modules/projects/repositories"
+import {
+  executableProblem,
+  joined,
+  proposeKey,
+  remoteUrlProblem,
+  rowProblems,
+  type RepositoryRow,
+  workingDirectoryProblem,
+} from "@/modules/projects/repositories"
 import { api, resetApi } from "@/test/api-mock"
 import { installDomStubs } from "@/test/dom"
 import { profileView, project } from "@/test/fixtures"
@@ -519,6 +527,36 @@ describe("Repositories in the project form", () => {
     expect(api.updateProject).not.toHaveBeenCalled()
   })
 
+  it("names the remote a typed URL is saved as", async () => {
+    const linkedOrigin: Project = {
+      ...shop,
+      repositories: [
+        {
+          id: MAIN,
+          key: "main",
+          name: "Online Shop",
+          resource: "shop.repository",
+          remotes: [
+            {
+              name: "origin",
+              primary: true,
+              connectionId: CONNECTION,
+              remoteRepositoryId: "gl:4711",
+            },
+          ],
+        },
+        { id: CMS, key: "cms", name: "CMS", resource: "shop.cms" },
+      ],
+    }
+    const { form } = await openEditor([linkedOrigin])
+    expect(
+      within(row(form, "Online Shop")).getByText(
+        "Typed by hand and saved as the remote upstream. Links made with Link remote… stay as they are.",
+      ),
+    ).toBeInTheDocument()
+    expect(within(row(form, "CMS")).getByText(/saved as the remote origin\./)).toBeInTheDocument()
+  })
+
   it("shows stored remote text without invisible format characters", async () => {
     const spoofed: Project = {
       ...shop,
@@ -578,7 +616,7 @@ describe("Repositories in the project form", () => {
       </ConnectionsClientContext>,
     )
     await screen.findByText("Online Shop")
-    titlebarAction("projects.new")
+    await titlebarAction("projects.new")
     const form = await screen.findByRole("dialog", { name: "New project" })
     await user.click(within(form).getByRole("button", { name: "Add repository…" }))
     expect(
@@ -596,8 +634,12 @@ describe("Repositories in the project form", () => {
       vi.stubEnv("VITE_DECKPILOT_CONNECTIONS", connections)
       const { form, client } = await openEditor()
       expect(within(form).queryByRole("button", { name: /^Link remote/ })).toBeNull()
-      // The stored remote is still shown.
+      // The stored remote is still shown, under its heading.
       expect(within(row(form, "CMS")).getByText("https://example.com/cms.git")).toBeInTheDocument()
+      expect(within(row(form, "CMS")).getByText("Remotes")).toBeInTheDocument()
+      // A repository without remotes has no Remotes section to fill.
+      expect(within(row(form, "Online Shop")).queryByText("Remotes")).toBeNull()
+      expect(within(form).queryByText("No remotes yet.")).toBeNull()
       expect(client.listPlugins).not.toHaveBeenCalled()
       cleanup()
     }
@@ -624,8 +666,22 @@ describe("repository helpers", () => {
   })
 
   it("checks keys, names and descriptions like the backend", () => {
+    const more = {
+      remoteUrl: "",
+      ide: { kind: "project" as const, executable: "", args: "" },
+      workingDirectory: "",
+      commands: [],
+    }
     const rows: RepositoryRow[] = [
-      { id: "a", key: "main", name: "A", description: "", resource: null, pendingPath: null },
+      {
+        id: "a",
+        key: "main",
+        name: "A",
+        description: "",
+        resource: null,
+        pendingPath: null,
+        ...more,
+      },
       {
         id: "b",
         key: "main",
@@ -633,6 +689,7 @@ describe("repository helpers", () => {
         description: "",
         resource: null,
         pendingPath: null,
+        ...more,
       },
       {
         id: "c",
@@ -641,10 +698,48 @@ describe("repository helpers", () => {
         description: "d".repeat(501),
         resource: null,
         pendingPath: null,
+        ...more,
       },
     ]
     expect(rowProblems(rows, 0)).toEqual({ key: "duplicate" })
     expect(rowProblems(rows, 1)).toEqual({ key: "duplicate", name: "tooLong" })
     expect(rowProblems(rows, 2)).toEqual({ key: "invalid", description: "tooLong" })
+  })
+
+  it("checks remote URLs, working folders and IDE programs like deckpilot-core", () => {
+    for (const ok of [
+      "https://gitlab.example.com/plg/www.git",
+      "http://git.example.com/plg/www.git",
+      "ssh://git@gitlab.example.com:2222/plg/www.git",
+      "git://git.example.com/plg/www.git",
+      "git@gitlab.example.com:plg/www.git",
+    ]) {
+      expect(remoteUrlProblem(ok)).toBeNull()
+    }
+    for (const bad of [
+      "gitlab.example.com/plg/www",
+      "https://owner@gitlab.example.com/plg/www.git",
+      "https://gitlab.example.com/plg/www.git#main",
+      "git@gitlab.example.com:/abs",
+      "https://gitlab.example.com/plg/my repo.git",
+    ]) {
+      expect(remoteUrlProblem(bad)).toBe("invalid")
+    }
+    expect(remoteUrlProblem(`https://example.com/${"x".repeat(2048)}`)).toBe("tooLong")
+    expect(workingDirectoryProblem("src/Modules")).toBeNull()
+    expect(workingDirectoryProblem("/src")).toBe("absolute")
+    expect(workingDirectoryProblem("C:\\src")).toBe("absolute")
+    expect(workingDirectoryProblem("src/../..")).toBe("parent")
+    for (const bad of ["./src", "src/", "src//app", "src\\app", "src/a:b", "src./app", "app /x"]) {
+      expect(workingDirectoryProblem(bad)).toBe("invalid")
+    }
+    expect(executableProblem("/Applications/PhpStorm.app")).toBeNull()
+    expect(executableProblem("C:\\Program Files\\JetBrains\\phpstorm64.exe")).toBeNull()
+    expect(executableProblem("phpstorm")).toBe("relative")
+    expect(executableProblem("C:\\tools\\code.CMD. ")).toBe("script")
+    expect(joined("/src/Projekty źródła/PLG", "app", "tests/unit")).toBe(
+      "/src/Projekty źródła/PLG/app/tests/unit",
+    )
+    expect(joined("/src/plg/", "", "")).toBe("/src/plg/")
   })
 })

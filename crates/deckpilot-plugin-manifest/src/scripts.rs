@@ -1,4 +1,4 @@
-//! Plugin API 1.13: the Scripts plugin's kinds (`docs/scripts-bridge.md`).
+//! Plugin API 1.14: the Scripts plugin's kinds (`docs/scripts-bridge.md`).
 //!
 //! - the `scripts` permission (the bridge's ceiling, high tier);
 //! - the `script` parameter kind (a script of the active profile, by id)
@@ -7,11 +7,11 @@
 //! - the runtime constructs `runtime.limits.continuousMs` and
 //!   `runtime.hostCalls`.
 //!
-//! Each needs `^1.13`. The permission, the `script` kind, the view and the
+//! Each needs `^1.14`. The permission, the `script` kind, the view and the
 //! runtime constructs are privileged (first-party bundled plugins only, and
 //! listed in the reviewed privileged policy), and only `deckpilot.scripts`
 //! may declare the permission and the runtime constructs. `javascript` is
-//! only a language for the editor and is open to every plugin at `^1.13`.
+//! only a language for the editor and is open to every plugin at `^1.14`.
 
 use super::{Checker, IssueCode, Manifest, ParameterKind, Permission, PermissionKind};
 use crate::model::{
@@ -19,7 +19,7 @@ use crate::model::{
     SCRIPTS_PLUGIN, ViewKind,
 };
 
-/// Every place a manifest uses a kind of plugin API 1.13, with its JSON
+/// Every place a manifest uses a kind of plugin API 1.14, with its JSON
 /// path and what it is.
 fn usages(m: &Manifest) -> Vec<(String, String)> {
     let mut found = Vec::new();

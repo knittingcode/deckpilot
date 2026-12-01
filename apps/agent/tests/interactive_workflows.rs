@@ -1,0 +1,481 @@
+//! Interactive workflows in the agent (protocol 23): the Daily Scrum
+//! example end to end — a question, a choice of the profile's projects and
+//! a checklist — across an agent restart in the middle of the checklist,
+//! with the workflow edited meanwhile; answers that do not fit; cancelling
+//! a paused run; a Wait that continues by the clock; and the requests
+//! refused to clients other than the configuration app.
+
+mod support;
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime};
+
+use deckpilot_agent::Clock;
+use deckpilot_core::graph::{Answer, InteractionKind, NodeId, NodeStatus};
+use deckpilot_core::{
+    ExecutionId, ExecutionState, Profile, Project, ProjectCatalog, ProjectKey, Workflow,
+};
+use deckpilot_device::mock::MockBackend;
+use deckpilot_ipc::interactions::PendingRun;
+use deckpilot_ipc::{AgentClient, ClientKind, ErrorCode, Request, Response};
+use serde_json::json;
+use support::{TempDir, TestAgent, graph, graph_workflow};
+
+const DAILY_SCRUM: &str = include_str!("../../../docs/examples/daily-scrum.workflow.json");
+
+fn profile() -> (Profile, Workflow) {
+    let mut profile = Profile::new("Work");
+    for (key, name) in [("SHOP", "Shop"), ("CMS", "Content")] {
+        profile
+            .add_project(Project::new(ProjectKey::new(key).unwrap(), name))
+            .unwrap();
+    }
+    profile.default_project = Some(profile.projects[0].id);
+    let scrum: Workflow = serde_json::from_str(DAILY_SCRUM).unwrap();
+    profile.workflows.push(scrum.clone());
+    (profile, scrum)
+}
+
+fn n(id: &str) -> NodeId {
+    NodeId::new(id).unwrap()
+}
+
+async fn pending(agent: &TestAgent) -> Vec<PendingRun> {
+    match agent
+        .request(Request::ListPendingInteractions)
+        .await
+        .unwrap()
+    {
+        Response::PendingInteractions { runs } => runs,
+        other => panic!("unexpected {other:?}"),
+    }
+}
+
+/// Waits until the run pauses (or ends) and returns what it waits at.
+async fn paused_at(agent: &TestAgent, execution: ExecutionId) -> Vec<String> {
+    let record = agent.wait_finished(execution).await;
+    assert_eq!(record.summary.state, ExecutionState::Waiting, "{record:#?}");
+    let runs = pending(agent).await;
+    let run = runs
+        .iter()
+        .find(|r| r.execution == execution)
+        .expect("the paused run is listed");
+    run.interactions
+        .iter()
+        .map(|i| i.node.as_str().to_owned())
+        .collect()
+}
+
+async fn answer(agent: &TestAgent, execution: ExecutionId, node: &str, answer: Answer) {
+    let response = agent
+        .request(Request::AnswerInteraction {
+            execution,
+            node: n(node),
+            answer,
+        })
+        .await
+        .unwrap();
+    assert_eq!(response, Response::PendingRun { run: None });
+}
+
+async fn tick(agent: &TestAgent, execution: ExecutionId, item: &str) -> Option<Box<PendingRun>> {
+    match agent
+        .request(Request::SetChecklistItem {
+            execution,
+            node: n("after_meeting"),
+            item: item.into(),
+            checked: true,
+        })
+        .await
+        .unwrap()
+    {
+        Response::PendingRun { run } => run,
+        other => panic!("unexpected {other:?}"),
+    }
+}
+
+fn checked(run: &PendingRun) -> Vec<(String, bool)> {
+    let InteractionKind::Checklist { items, .. } = &run.interactions[0].kind else {
+        panic!("a checklist: {run:#?}")
+    };
+    items.iter().map(|i| (i.label.clone(), i.checked)).collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn daily_scrum_survives_an_agent_restart_in_the_middle_of_the_checklist() {
+    let (profile, scrum) = profile();
+    let dir = TempDir::new("deckpilot-interactive-scrum");
+    let (paths, key) = support::data_dir(&dir, &profile, &[]);
+    let mock = MockBackend::new();
+
+    let agent = TestAgent::start_unlocked(&paths, &key, &mock, None).await;
+    let run = agent.start_workflow(scrum.id).await.unwrap();
+    assert_eq!(paused_at(&agent, run.id).await, ["attended"]);
+    // A paused run does not count as running: it holds no thread and the
+    // status bar of an older app shows it as running only through the
+    // protocol mapping.
+    let runs = pending(&agent).await;
+    assert_eq!(runs[0].workflow_name, "Daily Scrum");
+    assert!(!runs[0].definition_changed);
+
+    answer(&agent, run.id, "attended", Answer::YesNo { value: true }).await;
+    assert_eq!(paused_at(&agent, run.id).await, ["project"]);
+    let runs = pending(&agent).await;
+    let InteractionKind::Question {
+        answer: deckpilot_core::graph::AnswerSpec::Choice { options, .. },
+        ..
+    } = &runs[0].interactions[0].kind
+    else {
+        panic!("a choice")
+    };
+    let labels: Vec<&str> = options.iter().map(|o| o.label.as_str()).collect();
+    assert_eq!(labels, ["Shop", "Content"], "the profile's projects");
+
+    answer(
+        &agent,
+        run.id,
+        "project",
+        Answer::Choice {
+            selected: vec!["CMS".into()],
+        },
+    )
+    .await;
+    assert_eq!(paused_at(&agent, run.id).await, ["after_meeting"]);
+    let InteractionKind::Checklist { title, .. } = &pending(&agent).await[0].interactions[0].kind
+    else {
+        panic!()
+    };
+    assert_eq!(title, "After the Content Scrum");
+
+    let now = tick(&agent, run.id, "report_jira").await.unwrap();
+    assert_eq!(
+        checked(&now)[0],
+        ("Report the meeting in JIRA".into(), true)
+    );
+    tick(&agent, run.id, "update_worklog").await.unwrap();
+
+    // The agent restarts mid-checklist; meanwhile the workflow is edited.
+    agent.shutdown().await;
+    {
+        let store = support::open_store(&paths, &key);
+        let mut stored = deckpilot_storage::ConfigStore::load_profile(&store, profile.id)
+            .unwrap()
+            .unwrap();
+        let workflow = stored
+            .workflows
+            .iter_mut()
+            .find(|w| w.id == scrum.id)
+            .unwrap();
+        let mut json = serde_json::to_value(&*workflow).unwrap();
+        json["graph"]["nodes"][3]["items"][0]["label"] = json!("Log the meeting in Jira");
+        *workflow = serde_json::from_value(json).unwrap();
+        deckpilot_storage::ConfigStore::save_profile(&store, &stored).unwrap();
+    }
+    let agent = TestAgent::start_unlocked(&paths, &key, &mock, None).await;
+    assert_eq!(
+        agent.execution(run.id).await.summary.state,
+        ExecutionState::Waiting
+    );
+    let runs = pending(&agent).await;
+    assert_eq!(runs.len(), 1);
+    assert!(runs[0].definition_changed, "the workflow was edited");
+    assert_eq!(
+        checked(&runs[0]),
+        [
+            ("Report the meeting in JIRA".to_owned(), true),
+            ("Update worklog".to_owned(), true),
+            ("Send summary".to_owned(), false),
+        ],
+        "the ticks and the run's own version survive the restart"
+    );
+
+    // The last required item completes the checklist, and it continues.
+    assert_eq!(tick(&agent, run.id, "send_summary").await, None);
+    let record = agent.wait_finished(run.id).await;
+    assert_eq!(
+        record.summary.state,
+        ExecutionState::Succeeded,
+        "{record:#?}"
+    );
+    for id in ["attended", "project", "after_meeting", "done"] {
+        let node = record.nodes.iter().find(|r| r.node.as_str() == id).unwrap();
+        assert_eq!(node.status, NodeStatus::Succeeded, "{id}");
+        // History never keeps the answers.
+        assert!(node.output.is_empty(), "{id}: {:?}", node.output);
+    }
+    assert_eq!(pending(&agent).await, Vec::new());
+    agent.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn answers_are_checked_runs_can_be_cancelled_and_only_the_app_may_answer() {
+    let (profile, scrum) = profile();
+    let dir = TempDir::new("deckpilot-interactive-answers");
+    let (paths, key) = support::data_dir(&dir, &profile, &[]);
+    let mock = MockBackend::new();
+    let agent = TestAgent::start_unlocked(&paths, &key, &mock, None).await;
+    let run = agent.start_workflow(scrum.id).await.unwrap();
+    assert_eq!(paused_at(&agent, run.id).await, ["attended"]);
+
+    let refused = agent
+        .request(Request::AnswerInteraction {
+            execution: run.id,
+            node: n("attended"),
+            answer: Answer::Text {
+                value: "yes".into(),
+            },
+        })
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{refused:?}").contains("InvalidRequest"),
+        "{refused:?}"
+    );
+    let refused = agent
+        .request(Request::AnswerInteraction {
+            execution: run.id,
+            node: n("project"),
+            answer: Answer::YesNo { value: true },
+        })
+        .await
+        .unwrap_err();
+    assert!(format!("{refused:?}").contains("NotFound"), "{refused:?}");
+    assert_eq!(pending(&agent).await.len(), 1, "still waiting");
+
+    // Another client (a plugin host, the command line) cannot read or
+    // answer what the workflow asks.
+    let mut other = AgentClient::connect(&paths, ClientKind::Other)
+        .await
+        .unwrap();
+    let error = other
+        .request(Request::ListPendingInteractions)
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{error:?}").contains(&format!("{:?}", ErrorCode::Unauthorized)),
+        "{error:?}"
+    );
+
+    // Cancelling a paused run ends it.
+    agent
+        .request(Request::CancelExecution { execution: run.id })
+        .await
+        .unwrap();
+    assert_eq!(
+        agent.execution(run.id).await.summary.state,
+        ExecutionState::Cancelled
+    );
+    assert_eq!(pending(&agent).await, Vec::new());
+    agent.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_wait_continues_when_its_time_has_come() {
+    let mut profile = Profile::new("Work");
+    let waiting = graph_workflow(
+        "Later",
+        graph(
+            &json!([
+                {"id": "start", "type": "trigger"},
+                {"id": "pause", "type": "wait", "minutes": 30},
+                {"id": "done", "type": "stop"},
+            ]),
+            &json!([
+                {"from": "start", "to": "pause"},
+                {"from": "pause", "to": "done"},
+            ]),
+        ),
+    );
+    profile.workflows.push(waiting.clone());
+    let dir = TempDir::new("deckpilot-interactive-wait");
+    let (paths, key) = support::data_dir(&dir, &profile, &[]);
+    let mock = MockBackend::new();
+    let offset = Arc::new(AtomicU64::new(0));
+    let clock: Clock = {
+        let offset = offset.clone();
+        Arc::new(move || SystemTime::now() + Duration::from_secs(offset.load(Ordering::SeqCst)))
+    };
+    let agent = TestAgent::start_unlocked(&paths, &key, &mock, Some(clock)).await;
+    let run = agent.start_workflow(waiting.id).await.unwrap();
+    assert_eq!(paused_at(&agent, run.id).await, ["pause"]);
+    let InteractionKind::Wait { due_at, .. } = pending(&agent).await[0].interactions[0].kind else {
+        panic!()
+    };
+    assert!(due_at.is_some());
+    // Half an hour later, the agent's periodic check continues it.
+    offset.store(31 * 60, Ordering::SeqCst);
+    let deadline = tokio::time::Instant::now() + support::TIMEOUT;
+    loop {
+        let state = agent.execution(run.id).await.summary.state;
+        if state == ExecutionState::Succeeded {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "{state:?}");
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(pending(&agent).await, Vec::new());
+    agent.shutdown().await;
+}
+
+/// Waits until the agent logged, in this test, a line with all of `parts`.
+async fn wait_logged(parts: &[&str]) {
+    let deadline = tokio::time::Instant::now() + support::TIMEOUT;
+    loop {
+        let log = support::agent_log::test_log();
+        if log
+            .lines()
+            .any(|line| parts.iter().all(|p| line.contains(p)))
+        {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "nothing logged with {parts:?}:\n{log}"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_schedule_does_not_pile_up_paused_runs_and_unanswered_runs_expire() {
+    use deckpilot_core::trigger::{Schedule, WorkflowTrigger};
+    let mut profile = Profile::new("Work");
+    let mut asking = graph_workflow(
+        "Every minute",
+        graph(
+            &json!([
+                {"id": "start", "type": "trigger"},
+                {"id": "ok", "type": "question", "prompt": "Still there?",
+                 "answer": {"type": "confirm"}},
+            ]),
+            &json!([{"from": "start", "to": "ok"}]),
+        ),
+    );
+    asking.triggers = vec![WorkflowTrigger::schedule(Schedule::Interval { minutes: 1 })];
+    profile.workflows.push(asking.clone());
+    let dir = TempDir::new("deckpilot-interactive-bounded");
+    let (paths, key) = support::data_dir(&dir, &profile, &[]);
+    let offset = Arc::new(AtomicU64::new(0));
+    let clock: Clock = {
+        let offset = offset.clone();
+        Arc::new(move || SystemTime::now() + Duration::from_secs(offset.load(Ordering::SeqCst)))
+    };
+    let agent = TestAgent::start_unlocked(&paths, &key, &MockBackend::new(), Some(clock)).await;
+
+    // The schedule starts one run, which pauses. An interval counts from
+    // when the scheduler first saw it, so the clock moves a minute at a
+    // time until the run is there.
+    let deadline = tokio::time::Instant::now() + support::TIMEOUT;
+    let paused = loop {
+        let runs = agent.runs(asking.id).await;
+        if let Some(run) = runs.first() {
+            break run.id;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the schedule did not fire"
+        );
+        offset.fetch_add(61, Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+    assert_eq!(
+        agent.wait_finished(paused).await.summary.state,
+        ExecutionState::Waiting
+    );
+
+    // The next firings are refused while it waits: no second paused run.
+    offset.fetch_add(61, Ordering::SeqCst);
+    wait_logged(&["Every minute", "waits for an answer"]).await;
+    offset.fetch_add(61, Ordering::SeqCst);
+    assert_eq!(agent.runs(asking.id).await.len(), 1);
+    // A manual start too, with its stable reason.
+    let refused = agent.start_workflow(asking.id).await.unwrap_err();
+    assert!(
+        format!("{refused:?}").contains("workflowPaused"),
+        "{refused:?}"
+    );
+
+    // Nobody answers for 31 days: the run is cancelled as expired.
+    offset.fetch_add(31 * 24 * 3600, Ordering::SeqCst);
+    let deadline = tokio::time::Instant::now() + support::TIMEOUT;
+    loop {
+        let record = agent.execution(paused).await;
+        if record.summary.state == ExecutionState::Cancelled {
+            assert!(record.summary.message.contains("expired"), "{record:#?}");
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "{record:#?}");
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(
+        pending(&agent)
+            .await
+            .iter()
+            .all(|run| run.execution != paused)
+    );
+    agent.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_more_than_64_runs_of_a_profile_wait() {
+    use deckpilot_storage::waiting_runs::{WaitingMeta, WaitingRun};
+    let (profile, scrum) = profile();
+    let other = graph_workflow(
+        "Plain",
+        graph(
+            &json!([{"id": "start", "type": "trigger"}, {"id": "done", "type": "stop"}]),
+            &json!([{"from": "start", "to": "done"}]),
+        ),
+    );
+    let mut profile = profile;
+    profile.workflows.push(other.clone());
+    let dir = TempDir::new("deckpilot-interactive-cap");
+    let (paths, key) = support::data_dir(&dir, &profile, &[]);
+    {
+        // 64 runs of other (deleted) workflows already wait.
+        let store = support::open_store(&paths, &key);
+        let snapshot: deckpilot_core::graph::RunSnapshot = serde_json::from_value(json!({
+            "version": 1, "elapsedMs": 0,
+            "initial": { "profileId": profile.id.to_string(), "projectId": null },
+            "taken": {}, "contexts": {}, "variables": {}, "initialVariables": {},
+            "outputs": {}, "reports": [], "waiting": {}
+        }))
+        .unwrap();
+        let now = u64::try_from(
+            SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_millis(),
+        )
+        .unwrap();
+        for _ in 0..64 {
+            store
+                .save_waiting_run(&WaitingRun {
+                    execution: ExecutionId::new(),
+                    profile: profile.id,
+                    definition: Workflow::new("Gone"),
+                    definition_version: "v".into(),
+                    snapshot: snapshot.clone(),
+                    meta: WaitingMeta::default(),
+                    due_at: None,
+                    created_at: now,
+                    updated_at: now,
+                })
+                .unwrap();
+        }
+    }
+    let agent = TestAgent::start_unlocked(&paths, &key, &MockBackend::new(), None).await;
+    // A workflow that can pause does not start; one that cannot still does.
+    let refused = agent.start_workflow(scrum.id).await.unwrap_err();
+    assert!(
+        format!("{refused:?}").contains("workflowPausedLimit"),
+        "{refused:?}"
+    );
+    let plain = agent.start_workflow(other.id).await.unwrap();
+    assert_eq!(
+        agent.wait_finished(plain.id).await.summary.state,
+        ExecutionState::Succeeded
+    );
+    agent.shutdown().await;
+}

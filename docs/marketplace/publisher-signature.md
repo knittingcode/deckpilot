@@ -174,8 +174,15 @@ raises no floor: nothing reaches the store.
 **The record.** `crates/deckpilot-plugin-registry/publisher/privileged-policy.json`,
 compiled in (`privileged_policy::POLICY_JSON`) and copied byte for byte to
 `knittingcode/deckpilot-plugins` `official/privileged-policy.json`, lists
-for each privileged plugin the **one version** it reviewed (0.1.1, the
-first release from the plugin repository), its exact `permissions` (JSON
+for each privileged plugin each version it reviewed, one entry per
+version (0.1.1, the first release from the plugin repository, for all
+five; and Projects 0.2.0, plugin API 1.12, reviewed before its release so
+that the plugin repository can release it while DeckPilot still bundles
+0.1.1: an entry admits exactly its version, so a release of 0.1.1 with
+0.2.0's variables is refused; the files but the module of a version
+reviewed before its release are kept, shaped like a contract, in
+`crates/deckpilot-plugin-registry/publisher/reviewed/<id>-<version>/`
+until its release is locked and its contract replaces them), its exact `permissions` (JSON
 equality, in order: every git and docker subcommand and option, the
 `network` and `modify` sub-grants, resources, project context, profile,
 device, …) and every privileged construct as
@@ -185,7 +192,8 @@ device, …) and every privileged construct as
 source, host view kind, the `statusItems` and `dashboardCards` lists). It
 records the review in `review` (`reviewer`, `date`, `outcome`, `record`);
 it is `null` now. The policy does not parse unless: version 1,
-`minThreshold` at least 2, only those five ids and each once, every
+`minThreshold` at least 2, only those five ids and each version of each
+once, every
 construct well-formed, and process execution only for `deckpilot.git`
 (`git`) and `deckpilot.docker` (`docker`), whatever else the record says
 (`PROCESS_ALLOW_LIST`). The unit test

@@ -248,6 +248,7 @@ impl Env {
             dir: Some(dir),
             pins,
             trust: Ok(()),
+            plugin_api: None,
         }
     }
 
@@ -1841,7 +1842,20 @@ fn the_compiled_gate_refuses_every_registry_delivery_of_a_privileged_plugin() {
     assert_eq!(official.gate, compiled_gate());
     for name in ["git", "docker", "projects", "workflows", "workspace"] {
         let plugin = format!("deckpilot.{name}");
-        let package = raw_package(&real_files(name, "0.1.1", |_| {}));
+        // The contract of Projects is the bundled 0.2.0; its reviewed 0.1.1
+        // had neither variable of plugin API 1.12's host sources.
+        let package = raw_package(&real_files(name, "0.1.1", |manifest| {
+            if let Some(variables) = manifest["contributes"]["variables"].as_array_mut() {
+                variables.retain(|v| {
+                    !matches!(
+                        v["source"].as_str(),
+                        Some("host:project.repositories" | "host:project.repository")
+                    )
+                });
+                manifest["engines"]["pluginApi"] = "^1.9".into();
+                manifest["engines"]["deckpilot"] = ">=0.10.0 <1.0.0".into();
+            }
+        }));
         let expected = expected_as(&plugin, &package, "0.1.1");
         let signatures = [
             signed_as(&env.key, &plugin, &package, "0.1.1"),
@@ -1936,6 +1950,7 @@ fn bundle_of(env: &Env, plugin: &str, version: &str, files: &Files) -> Bundle {
         dir: Some(dir),
         pins,
         trust: Ok(()),
+        plugin_api: None,
     }
 }
 

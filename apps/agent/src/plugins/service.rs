@@ -96,10 +96,17 @@ const INVALID_PARAMETERS: &str = "invalid-parameters";
 /// `resource.resolve` are carried out, the others refused as not
 /// implemented until their host side lands (WP-A4 to WP-A6), 1.10
 /// `contributes.gesturePresets` (data only; `convert::gesture_presets`)
-/// and 1.11 `contributes.actions[].contexts` (advisory metadata,
-/// `engine::action_type`; `docs/action-contexts.md`).
+/// 1.11 `contributes.actions[].contexts` (advisory metadata,
+/// `engine::action_type`; `docs/action-contexts.md`) and 1.12 the typed
+/// repository variables of the host sources `host:project.repositories`
+/// and `host:project.repository` (`variables.rs`; `docs/variables.md`
+/// §2.8) and 1.13 the capability operation `repository.open`
+/// (`executor/repository.rs`; `docs/compatibility.md`), which rides on
+/// `resources:open` of a `^1.13` manifest only
+/// (`convert::admit_repository_open`). The Scripts plugin's constructs and
+/// connections are 1.14, not provided.
 /// A plugin whose manifest asks for a higher minor is `incompatible`.
-const PLUGIN_API: ApiLevel = ApiLevel::new(1, 11);
+const PLUGIN_API: ApiLevel = ApiLevel::new(1, 13);
 /// Longest any invocation may take, whatever the manifest says.
 const MAX_INVOCATION: Duration = Duration::from_secs(600);
 /// Where the registry's verified state is kept (outside `plugins/`,
@@ -285,9 +292,31 @@ fn host_program(settings: &PluginSettings) -> PathBuf {
 fn host_environment() -> Option<HostEnvironment> {
     Some(HostEnvironment {
         app_version: Version::parse(crate::service::VERSION).ok()?,
-        plugin_api: PLUGIN_API,
+        plugin_api: plugin_api(),
         platform: Platform::current()?,
     })
+}
+
+/// Test only (feature `test-hooks`): the plugin API this agent reports,
+/// `MAJOR.MINOR`, instead of [`PLUGIN_API`], so the end-to-end tests can
+/// run a plugin of a level whose host side is complete before the agent
+/// provides it (plugin API 1.12 and Projects 0.2.0,
+/// `tests/plugins_projects_repositories.rs`). Never read by a release
+/// build: it reports [`PLUGIN_API`].
+#[cfg(feature = "test-hooks")]
+pub const TEST_PLUGIN_API_ENV: &str = "DECKPILOT_TEST_PLUGIN_API";
+
+/// The plugin API this agent provides: [`PLUGIN_API`] (or, in test builds,
+/// [`TEST_PLUGIN_API_ENV`]).
+fn plugin_api() -> ApiLevel {
+    #[cfg(feature = "test-hooks")]
+    if let Some(level) = std::env::var(TEST_PLUGIN_API_ENV).ok().and_then(|text| {
+        let (major, minor) = text.trim().split_once('.')?;
+        Some(ApiLevel::new(major.parse().ok()?, minor.parse().ok()?))
+    }) {
+        return level;
+    }
+    PLUGIN_API
 }
 
 /// Test failpoints (feature `test-hooks` only): `DECKPILOT_TEST_PLUGIN_CRASH`
@@ -381,12 +410,12 @@ pub(super) struct PluginService {
     /// The app's language and the plugins' verified translations (plugin
     /// API 1.6).
     locales: Locales,
-    /// Decoded visual asset images by the sha256 of their file, so the
-    /// catalog decodes each file once.
     /// The bundled copies' manifests and translations, by `id@version`,
     /// verified once against the pins (`listBundledPlugins`), or why they
     /// do not verify.
     bundled_listings: BTreeMap<String, Result<BundledListing, String>>,
+    /// Decoded visual asset images by the sha256 of their file, so the
+    /// catalog decodes each file once.
     asset_images: std::sync::Mutex<
         std::collections::HashMap<
             deckpilot_plugin_manifest::Sha256Digest,
@@ -516,7 +545,8 @@ impl PluginService {
         // Offline, before anything reads the installed plugins: the
         // bundled first-party plugins, checked against the pins compiled
         // into the agent.
-        let bundle = Bundle::locate(settings);
+        let mut bundle = Bundle::locate(settings);
+        bundle.plugin_api = Some(plugin_api());
         let official = Official::open(&data_dir.join(official::STATE_DIR))
             .with_official_ids(bundle.pins.plugins.iter().map(|pin| pin.id.clone()));
         bundled::seed(&mut manager, &bundle);
@@ -1514,6 +1544,18 @@ impl PluginService {
             .unwrap_or_default();
         let user_origins = self.user_origins(id, &effective);
         let (mut approved, skipped) = convert::approved_with(&effective, user_origins);
+        // Plugin API 1.13: `repository.open` within `resources:open`, for a
+        // manifest that needs 1.13 or later only.
+        if let Some(required) = self
+            .manager
+            .store()
+            .plugin(id)
+            .ok()
+            .flatten()
+            .and_then(|r| r.active().map(|v| v.manifest.engines.plugin_api.minimum))
+        {
+            convert::admit_repository_open(&mut approved, required);
+        }
         // Plugin API 1.14: the user's connections, within the grant.
         approved.0.extend(self.connection_grants(id, &effective));
         if !skipped.is_empty() {
@@ -2613,6 +2655,9 @@ impl PluginService {
                 reason::INVALID_PACKAGE,
                 format!("the bundled copy of {id} failed verification; nothing was changed: {why}"),
             ),
+            RestoreRefusal::Incompatible(why) => {
+                error(ErrorCode::Failed, reason::INCOMPATIBLE, why)
+            }
             RestoreRefusal::Store(e) => store_error(&e),
         });
         let restored = match result {
@@ -2658,11 +2703,12 @@ impl PluginService {
                 .err()
                 .map(|why| format!("the bundled copy does not verify: {why}"));
             if let Some(manifest) = &manifest
-                && !manifest.engines.plugin_api.is_satisfied_by(PLUGIN_API)
+                && !manifest.engines.plugin_api.is_satisfied_by(plugin_api())
             {
                 problem.get_or_insert(format!(
-                    "needs plugin API {}; this DeckPilot provides {PLUGIN_API}",
-                    manifest.engines.plugin_api
+                    "needs plugin API {}; this DeckPilot provides {}",
+                    manifest.engines.plugin_api,
+                    plugin_api()
                 ));
             }
             if !super::execution_supported() {
@@ -3018,7 +3064,7 @@ impl PluginService {
                 return;
             }
         };
-        // The Scripts bridge (plugin API 1.13): the run of the action's own
+        // The Scripts bridge (plugin API 1.14): the run of the action's own
         // script, if it names one.
         let executor = super::executor::scripts::attach(
             executor,
@@ -3537,7 +3583,7 @@ fn host_config(
 }
 
 /// The guest limits of a plugin's host: the defaults, but for
-/// `deckpilot.scripts` (plugin API 1.13), whose privileged
+/// `deckpilot.scripts` (plugin API 1.14), whose privileged
 /// `runtime.limits.continuousMs` and `runtime.hostCalls` set the
 /// continuous deadline and the call budget, with the poll budget always
 /// beside it (the host answers a spent budget itself only for a budgeted

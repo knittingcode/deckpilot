@@ -213,7 +213,7 @@ fn handle(ctx: &mut Context, action: &str, params: &Params) -> ActionOutcome {
             raw(raw_call(&big))
         }
         "raw_request" => raw(raw_call(string(params, "json").as_bytes())),
-        // The Scripts bridge's call budget and deadline (plugin API 1.13):
+        // The Scripts bridge's call budget and deadline (plugin API 1.14):
         // sends `json` `n` times (0: until the host stops it), spinning
         // `spin` iterations before each call.
         "raw_loop" => {

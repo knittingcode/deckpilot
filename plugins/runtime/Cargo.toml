@@ -27,6 +27,7 @@ members = [
     "../first-party/support",
     "../first-party/test-fixtures/example-default",
     "../first-party/test-fixtures/legacy-fixture",
+    "../first-party/test-fixtures/projects-open",
 ]
 # The test guests are wasm32 cdylibs, compiled for wasm32-unknown-unknown by
 # crates/test-fixtures/build.rs, together with the sample plugin. Plain

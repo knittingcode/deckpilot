@@ -35,6 +35,7 @@ mod shared_layouts;
 mod shared_variables;
 pub(crate) mod storefront;
 mod system;
+pub(crate) mod terminal;
 pub(crate) mod unsaved;
 mod variables;
 pub(crate) mod windows;
@@ -156,6 +157,8 @@ pub fn handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + 
         machine::get_gesture_defaults,
         machine::set_gesture_defaults,
         projects::check_resources,
+        projects::detect_ides,
+        projects::open_repository,
         layouts::create_layout,
         layouts::save_layout,
         layouts::duplicate_layout,
@@ -205,6 +208,9 @@ pub fn handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + 
         agent::cancel_execution,
         agent::list_executions,
         agent::get_execution,
+        agent::list_pending_interactions,
+        agent::answer_interaction,
+        agent::set_checklist_item,
         agent::clear_execution_history,
         work_session::get_work_session,
         work_session::list_work_sessions,
@@ -218,6 +224,17 @@ pub fn handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + 
         calls::set_calls_back_to_work,
         calls::calls_preview_begin,
         calls::calls_preview_end,
+        terminal::terminal_list,
+        terminal::terminal_start,
+        terminal::terminal_attach,
+        terminal::terminal_detach,
+        terminal::terminal_input,
+        terminal::terminal_secure_input,
+        terminal::terminal_resize,
+        terminal::terminal_interrupt,
+        terminal::terminal_terminate,
+        terminal::terminal_close,
+        terminal::terminal_resolve_program,
         plugins::get_plugin_runtime,
         plugins::list_plugins,
         plugins::list_plugin_navigation,

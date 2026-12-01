@@ -37,7 +37,7 @@ instead ([Integration modules](integration-modules.md#moved-to-first-party-plugi
 | `http` | — (settings with credentials) | send network requests, use stored credentials |
 | `notifications` | — (settings) | read profile, show notifications |
 | `system` | — (settings) | read machine resources, open applications/files/pages, quit applications you run, run programs, see running programs |
-| `terminal` | — (settings) | read machine resources, run programs (in the agent's terminal sessions, [terminal.md](terminal.md)) |
+| `terminal` | Terminals (settings) | read machine resources, run programs (in the agent's terminal sessions, [terminal.md](terminal.md)) |
 | `work-session` | Work Session | — (variables only) |
 
 The integration modules and their actions are described in

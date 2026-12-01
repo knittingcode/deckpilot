@@ -1,6 +1,6 @@
 // Rendering inside the app's providers, for tests.
 
-import { act, render } from "@testing-library/react"
+import { act, render, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import type { ReactNode } from "react"
 import { vi } from "vitest"
@@ -38,8 +38,12 @@ export interface AppRender {
   context: AppContextValue
   titlebar: TitlebarStore
   user: ReturnType<typeof userEvent.setup>
-  /** Runs a command the page put into the titlebar, e.g. `actions.new`. */
-  titlebarAction: (id: string) => void
+  /**
+   * Runs a command the page put into the titlebar, e.g. `actions.new`,
+   * once the page has registered it (an effect of `useTitlebar`, which may
+   * run after the content a test waited for is on screen).
+   */
+  titlebarAction: (id: string) => Promise<void>
   rerender: (ui: ReactNode, context?: AppContextValue) => void
 }
 
@@ -65,9 +69,12 @@ export function renderWithApp(ui: ReactNode, overrides: Partial<AppContextValue>
     context,
     titlebar,
     user: userEvent.setup(),
-    titlebarAction: (id) => {
-      const action = titlebar.getSnapshot().actions?.find((a) => a.id === id)
-      if (!action) throw new Error(`No titlebar action ${id}`)
+    titlebarAction: async (id) => {
+      const action = await waitFor(() => {
+        const found = titlebar.getSnapshot().actions?.find((a) => a.id === id)
+        if (!found) throw new Error(`No titlebar action ${id}`)
+        return found
+      })
       act(() => {
         action.onSelect?.()
       })

@@ -66,12 +66,23 @@ describe("Action Library", () => {
     expect(screen.getByText("No actions match.")).toBeInTheDocument()
   })
 
+  it("orders categories by their shown name and finds words in any order", async () => {
+    const { user } = await renderLibrary()
+    const names = () => screen.getAllByRole("region").map((r) => r.getAttribute("aria-label"))
+    const shown = names()
+    expect(shown).toEqual([...shown].sort((a, b) => (a ?? "").localeCompare(b ?? "", "en")))
+
+    await user.type(screen.getByRole("textbox", { name: "Search actions" }), "status docker")
+    expect(screen.getByRole("button", { name: /Docker status/ })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /Shop status/ })).not.toBeInTheDocument()
+  })
+
   it("creates an action: type first, then name and parameters", async () => {
     const created = action("a-new", "Build", ACTION_TYPES.runCommand.id)
     api.createAction.mockResolvedValue(created)
     const { user, titlebarAction, context } = await renderLibrary()
 
-    titlebarAction("actions.new")
+    await titlebarAction("actions.new")
     expect(screen.getByText("Step 1 of 2: choose what the action does")).toBeVisible()
     // Types of enabled modules only, grouped by module; Git is disabled.
     const chooser = screen.getByRole("group", { name: "Action types" })
@@ -121,7 +132,7 @@ describe("Action Library", () => {
 
   it("goes back to the type from the second step", async () => {
     const { user, titlebarAction } = await renderLibrary()
-    titlebarAction("actions.new")
+    await titlebarAction("actions.new")
     const chooser = screen.getByRole("group", { name: "Action types" })
     await user.click(within(chooser).getByRole("button", { name: /Docker status/ }))
     expect(screen.getByText(/Docker › Docker status/)).toBeInTheDocument()
@@ -140,7 +151,7 @@ describe("Action Library", () => {
       modules: withDeprecated,
     })
     await screen.findByRole("textbox", { name: "Search actions" })
-    titlebarAction("actions.new")
+    await titlebarAction("actions.new")
     const chooser = screen.getByRole("group", { name: "Action types" })
     const general = within(chooser).getByRole("region", { name: "General" })
     expect(within(general).getByRole("button", { name: /Log message/ })).toBeInTheDocument()

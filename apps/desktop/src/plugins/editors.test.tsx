@@ -89,7 +89,7 @@ describe("the action picker with plugins", () => {
     api.createAction.mockResolvedValue(created)
     const { user, titlebarAction } = await renderLibrary(await helloModules("enabled"), [docs])
 
-    titlebarAction("actions.new")
+    await titlebarAction("actions.new")
     const chooser = screen.getByRole("group", { name: "Action types" })
     const plugin = within(chooser).getByRole("region", { name: "Hello Weather" })
     expect(within(plugin).getByRole("heading")).toHaveTextContent("Hello Weather· plugin")
@@ -140,7 +140,7 @@ describe("the action picker with plugins", () => {
 
   it("shows unavailable plugin actions with the reason and does not let them be chosen", async () => {
     const { user, titlebarAction } = await renderLibrary(await helloModules("disabled"), [docs])
-    titlebarAction("actions.new")
+    await titlebarAction("actions.new")
     const plugin = within(screen.getByRole("group", { name: "Action types" })).getByRole("region", {
       name: "Hello Weather",
     })
@@ -215,7 +215,7 @@ describe("the action picker without the flag", () => {
         "No installed module provides “acme.hello-weather.greet”. The action is kept but cannot run.",
       ),
     ).toBeInTheDocument()
-    titlebarAction("actions.new")
+    await titlebarAction("actions.new")
     expect(
       within(screen.getByRole("group", { name: "Action types" }))
         .getAllByRole("region")

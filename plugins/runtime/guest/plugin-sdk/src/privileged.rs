@@ -1,6 +1,7 @@
 //! Plugin API 1.9's operations (`docs/marketplace/module-migration.md` §7):
 //! resource handles, brokered `git` and `docker`, the URL of the
-//! invocation's own parameter, the project context and the profile read.
+//! invocation's own parameter, the project context and the profile read;
+//! and plugin API 1.13's `repository.open` ([`Context::open_repository`]).
 //!
 //! All but [`Context::profile`] need permissions only DeckPilot's own
 //! plugins shipped inside the app can declare (`tools`, `resources`,
@@ -14,8 +15,8 @@ use deckpilot_plugin_abi::CapabilityRequest;
 use deckpilot_plugin_abi::capability::NoArgs;
 use deckpilot_plugin_abi::privileged::{
     CycleDirection, OpenUrlParam, ProfileInfo, ProjectCycle, ProjectInfo, ProjectList,
-    ProjectSelect, ResourceHandle, ResourceKind, ResourceOpen, ResourceResolve, Tool, ToolOutput,
-    ToolRun,
+    ProjectSelect, RepositoryOpen, RepositoryOpened, ResourceHandle, ResourceKind, ResourceOpen,
+    ResourceResolve, Tool, ToolOutput, ToolRun,
 };
 use serde::de::DeserializeOwned;
 
@@ -114,6 +115,52 @@ impl Context<'_> {
             return Err(bad_request("resource.open", &problem));
         }
         self.call("resource.open", &request).map(drop)
+    }
+
+    /// Opens a repository of a project in the IDE the user chose for it
+    /// (op `repository.open`, plugin API 1.13): the repository's IDE, else
+    /// the project's default, else the system's handler for folders. The
+    /// repository is named by its key in the project
+    /// ([`RepositoryOpen::repository`], never looked up in another
+    /// project) or by its id; the project is
+    /// [`RepositoryOpen::project_id`] (a project of the active profile),
+    /// else the run's, else the active one. Needs `resources.open`, a
+    /// manifest of `^1.13` or later (with [`Plugin::requires_api`] at
+    /// [`REPOSITORY_OPEN_API_LEVEL`]) and a run the user started; the rate
+    /// of [`Context::open_resource`]. Refusals start with their code:
+    /// `no-active-project`, `project-not-in-profile`,
+    /// `repository-not-in-project`, `repository-unbound`, `not-found`,
+    /// `invalid-path`, `ide-not-found`, `not-permitted`.
+    ///
+    /// [`Plugin::requires_api`]: crate::Plugin::requires_api
+    /// [`REPOSITORY_OPEN_API_LEVEL`]: crate::REPOSITORY_OPEN_API_LEVEL
+    ///
+    /// ```
+    /// use deckpilot_plugin_sdk::testing::MockHost;
+    /// use deckpilot_plugin_sdk::{IdeKind, RepositoryOpen};
+    ///
+    /// let mut host = MockHost::allow_all();
+    /// let mut ctx = host.context();
+    /// let opened = ctx
+    ///     .open_repository(RepositoryOpen {
+    ///         project_id: None,
+    ///         repository: Some("www".into()),
+    ///         repository_id: None,
+    ///         path: None,
+    ///     })
+    ///     .unwrap();
+    /// assert_eq!(opened.repository_key, "www");
+    /// assert_eq!(opened.ide, IdeKind::System);
+    /// ```
+    pub fn open_repository(
+        &mut self,
+        request: RepositoryOpen,
+    ) -> Result<RepositoryOpened, CapabilityError> {
+        self.checked(
+            "repository.open",
+            &CapabilityRequest::RepositoryOpen(request),
+            "an opened repository",
+        )
     }
 
     /// Runs the user's own `git` or `docker` (op `tool.run`, plugin API
@@ -293,6 +340,26 @@ mod tests {
         assert_eq!(error.kind(), CapabilityErrorKind::BadRequest);
         let error = ctx.open_url_param("urls", Some(10)).unwrap_err();
         assert_eq!(error.kind(), CapabilityErrorKind::BadRequest);
+        for (repository, repository_id, path) in [
+            (Some("WWW"), None, None),
+            (None, None, None),
+            (
+                Some("www"),
+                Some("0f3a6c2e-91b4-4d7e-8a55-2c1d9e4b7f60"),
+                None,
+            ),
+            (Some("www"), None, Some("../x")),
+        ] {
+            let error = ctx
+                .open_repository(crate::RepositoryOpen {
+                    project_id: None,
+                    repository: repository.map(str::to_owned),
+                    repository_id: repository_id.map(str::to_owned),
+                    path: path.map(str::to_owned),
+                })
+                .unwrap_err();
+            assert_eq!(error.kind(), CapabilityErrorKind::BadRequest);
+        }
         assert_eq!(ctx.calls(), 0);
     }
 
@@ -309,6 +376,31 @@ mod tests {
         assert_eq!(
             ctx.current_project().unwrap_err().kind(),
             CapabilityErrorKind::Unsupported
+        );
+    }
+
+    #[test]
+    fn a_refused_repository_open_keeps_its_code() {
+        let mut host = MockHost::new(|req| match req {
+            CapabilityRequest::RepositoryOpen(_) => CallResult::error(
+                CallErrorCode::Failed,
+                "repository-not-in-project: Shared has no repository `www`",
+            ),
+            _ => CallResult::Ok(serde_json::Value::Null),
+        });
+        let mut ctx = host.context();
+        let error = ctx
+            .open_repository(crate::RepositoryOpen {
+                project_id: None,
+                repository: Some("www".into()),
+                repository_id: None,
+                path: None,
+            })
+            .unwrap_err();
+        assert_eq!(error.kind(), CapabilityErrorKind::Failed);
+        assert!(
+            error.to_string().contains("repository-not-in-project: "),
+            "{error}"
         );
     }
 }

@@ -313,7 +313,13 @@ export function TriggersEditor({
               <X />
             </Button>
           </div>
-          {trigger.type === "schedule" ? (
+          {trigger.type === "event" ? (
+            <p className="text-xs text-muted-foreground">
+              {t("workflows:triggers.hostEventReadOnly", {
+                minutes: trigger.dedupeMinutes ?? 10,
+              })}
+            </p>
+          ) : trigger.type === "schedule" ? (
             <ScheduleFields
               schedule={trigger.schedule}
               index={index}

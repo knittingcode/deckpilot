@@ -28,6 +28,7 @@ pub mod graph;
 pub mod history;
 pub mod i18n;
 pub mod id;
+pub mod ide;
 pub mod launch;
 pub mod layout;
 pub mod module;
@@ -134,6 +135,7 @@ pub use id::{
     ActionInstanceId, ExecutionId, IconId, LayoutId, PageId, ProfileId, ProjectId, ScriptId,
     VerificationId, WorkSessionId, WorkflowId,
 };
+pub use ide::{IdeKind, IdeSettings};
 pub use layout::{
     BindingTarget, ControlBinding, DeviceLayout, IncompatibleBinding, LayoutIssue, LayoutPage,
     Trigger, binding_context_incompatibility, binding_incompatibility,
@@ -148,8 +150,8 @@ pub use platform::Os;
 pub use profile::{Profile, ProfileIssue, Usage};
 pub use project::{
     ActiveProjectContext, CycleDirection, Project, ProjectContextError, ProjectKey,
-    ProjectStepError, ProjectSwitcher, Repository, RepositoryError, RepositoryId, RepositoryKey,
-    RepositoryRemote,
+    ProjectStepError, ProjectSwitcher, Repository, RepositoryCommand, RepositoryCommandId,
+    RepositoryError, RepositoryId, RepositoryKey, RepositoryRemote,
 };
 pub use project_catalog::{CatalogError, ProjectCatalog};
 pub use registry::{ActionHandler, ActionRegistry, AliasHandler, LayoutNavigation, RegistryError};

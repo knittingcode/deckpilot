@@ -139,7 +139,7 @@ unchanged byte for byte (tested in `crates/abi` and `crates/host/tests/lifecycle
 - `notify` takes an optional `severity` (`info`, `success`, `warning`,
   `error`; `Allowed::Notify` always carries one, `info` by default). It
   sets only how the notification looks. SDK: `Context::notify_with`.
-- The Scripts host bridge (plugin API 1.13, `crates/abi/src/scripts.rs`,
+- The Scripts host bridge (plugin API 1.14, `crates/abi/src/scripts.rs`,
   [docs/scripts-bridge.md](../../docs/scripts-bridge.md)): `script.*`,
   `project.repositories`, `fs.*`, `process.run`, `shell.run` and
   `shell.available`, for `deckpilot.scripts` only. Requests are strict

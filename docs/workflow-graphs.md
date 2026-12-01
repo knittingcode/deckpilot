@@ -33,6 +33,9 @@ matters (the step before is itself conditional).
 | Outputs (`output`) | `out` | Sets the workflow's declared outputs for the node that called it |
 | Set variable (`setVariable`) | `out` | Assigns the run's variables for the nodes after it |
 | Delay | `out` | Waits up to 10 minutes; cancellable |
+| Question | `true`/`false`, `option<n>` or `out` | Asks the user; the run pauses until the answer ([interactive nodes](#interactive-nodes)) |
+| Checklist | `out` | Items to tick; the run pauses until it is complete |
+| Wait | `out` | Pauses the run for 1 minute to 7 days, across restarts |
 | Stop | — | Ends the workflow successfully |
 
 Graphs are acyclic; repetition is a Loop node, and a workflow may not run
@@ -187,6 +190,129 @@ A workflow can declare **variables** (optional `variables`: `key`, `label`,
 - **Validation**: valid, unique keys (at most 32), initial values of their
   kind, Set variable nodes set only declared variables, references name
   declared variables, `vars` is not used as a node id.
+
+## Interactive nodes
+
+A **Question**, a **Checklist** and a **Wait** pause a run until the user
+answers, ticks the items, or the time has passed. Code:
+`crates/deckpilot-core/src/graph/interactive.rs` (model, answers),
+`executor.rs` (pausing and continuing), `apps/agent/src/service/interactions.rs`
+(storage, requests), `crates/deckpilot-storage/src/waiting_runs.rs`.
+The example `docs/examples/daily-scrum.workflow.json` is the reference
+scenario and runs in the tests of the core and of the agent.
+
+```json
+{"id": "attended", "type": "question", "prompt": "Did you attend the Scrum meeting?",
+ "answer": {"type": "yesNo"}}
+{"id": "project", "type": "question", "prompt": "Which project was discussed?",
+ "answer": {"type": "choice", "fromProjects": true,
+            "options": [{"key": "project_a", "label": "Project A"}]}}
+{"id": "after", "type": "checklist", "title": "After the {{ steps.project.output.label }} Scrum",
+ "items": [{"key": "report_jira", "label": "Report the meeting in JIRA"},
+           {"key": "notes", "label": "Share notes", "optional": true,
+            "condition": {"type": "equals", "reference": {"node": "attended", "output": "answer"}, "value": "true"}}],
+ "completion": {"type": "allRequired"}, "autoContinue": true}
+{"id": "later", "type": "wait", "minutes": 30}
+```
+
+**Questions** (`answer.type`):
+
+| Type | Answer | Outputs | Ports |
+|---|---|---|---|
+| `yesNo` | yes or no | `answer` (`true`/`false`) | `true`, `false` |
+| `confirm` | one button | `answer` (`true`) | `out` |
+| `choice` | one option | `answer` (its key), `label` | `option0`… when `branch`, else `out` |
+| `choice` with `multiple` | `min`…`max` options (default at least one) | `answer` (keys, `,`-separated, in option order), `count`, one yes/no output per option | `out` |
+| `text` | `minLength`…`maxLength` characters (at most 2000), `multiline`, `sensitive` | `answer` | `out` |
+| `number` | a whole number between `min` and `max` | `answer` | `out` |
+
+A choice with `fromProjects` offers the profile's projects (key, name) as
+they are when the question is asked; its own `options` are the fallback
+when the profile has no projects. A **branching** choice (`branch`) has an
+output per option; choosing an option that is not connected ends that
+branch, like answering *No* to a yes/no question whose `false` is not
+connected (the Daily Scrum's "No → end"). Other answers branch with
+Condition nodes on the question's outputs. A sensitive text answer is used
+like a sensitive action output (later nodes may use it; history and events
+never show it).
+
+**Checklists** have 1–32 items, each `key`, `label`, `optional` and an
+optional `condition` (the predicates of a Condition node, decided when the
+checklist is reached: a **conditional item** is shown or not). Labels, the
+title, the prompt, descriptions and option labels may contain `{{ … }}`
+placeholders (**dynamic labels**), resolved once when the node is reached;
+a sensitive value cannot be shown. **Completion**: `allRequired` (default:
+every shown item that is not optional), `all`, or `atLeast` *n*. Progress
+(ticked / shown items) is the node's state while it waits. With
+`autoContinue` (default) the run continues with the tick that completes
+the checklist; otherwise the user continues once it is complete. Outputs:
+one yes/no per shown item, `checked`, `total`.
+
+**A tick is local.** Ticking an item records it in the run and nothing
+else: it never completes a task in another system (a Jira issue, a
+worklog). Only an action node that the workflow explicitly connects after
+the checklist, reading the item's output, does something outside.
+
+**Pausing.** A run that reaches interactive nodes resolves their texts,
+lets every other branch run as far as it can (a Join waits), and then
+**pauses**: its thread ends with status `waiting` and a snapshot — node
+outputs, project contexts, variables, the node reports so far, the
+interactions with their ticks. The agent stores the snapshot in the
+encrypted database together with the **workflow definition the run started
+with** and its version (a SHA-256 of its JSON). The execution record is
+`waiting`; it is not finished and holds no thread, and does not count
+towards the four workflows that may run at a time.
+
+**Continuing.** An answer is checked by the core against what was asked
+(kind, option keys, limits, lengths, completion) — the same check for every
+client; a refused answer leaves the run waiting and says what is wrong. A
+fitting answer continues the run on a new thread from the snapshot, with
+the stored definition: **a run keeps the version it started with** even
+when the workflow is edited (the Pending tasks list says so) or deleted.
+The graph is validated again against today's actions, modules and projects;
+a run that no longer validates fails instead of continuing. A Wait is due
+at a wall-clock time and is continued by the agent's periodic check for the
+active profile; a wait that passed while the agent was not running
+continues at its next start. Cancelling a paused run (`cancelExecution`)
+ends it.
+
+**Bounded.** A workflow has at most one paused run. While it has one,
+every start of it — a key, the app, a schedule, an event — is refused
+with `workflowPaused` (logged for triggers, shown for keys) until that run
+is answered or cancelled; a new start never joins or replaces it, so a
+schedule cannot pile up unanswered runs. A profile has at most 64 paused
+runs: an interactive workflow does not start beyond that
+(`workflowPausedLimit`). A paused run nobody answered, ticked or continued
+for 30 days is cancelled as expired (checked when the database opens and
+hourly while the agent runs).
+
+**Restarts.** Paused runs survive closing the app, restarting the agent
+and rebooting. A run that was continuing from a pause when the agent
+stopped goes back to waiting where it paused; the nodes it had run since
+run again when it continues (at least once, never lost).
+
+**Safety.** Answers stay in the paused run's row (encrypted database) and
+are deleted with it when the run ends or its profile is deleted. Execution
+history and events never contain them: a question's or checklist's
+outputs are not declared action outputs, so `safe_report` drops them.
+Listing and answering are limited to the active profile and to the
+configuration app (`listPendingInteractions`, `answerInteraction`,
+`setChecklistItem` refuse other clients); a plugin sees an answer only when
+the workflow maps it into one of its action's parameters.
+
+**Validation** (errors unless noted): empty or overlong texts (500
+characters), invalid or unknown references in texts, option and item keys
+(valid, unique, not `answer`, `count`, `label`, `total`, `checked`), 1–16
+options, 1–32 items, limits that contradict each other or the options,
+branching with several answers or project options, a completion count
+outside 1…items, a Wait outside 1 minute…7 days; warnings for a yes/no
+question whose answers lead nowhere, options of a branching choice that are
+not connected, and a checklist of optional items only that continues at
+once. A workflow with interactive nodes cannot run inside another (Loop,
+Sub-workflow). The checks that apply to every graph also cover the new
+nodes: missing transitions to missing nodes, references to nodes that do
+not run before, nodes the start does not reach, and cycles (loops are
+bounded through Loop nodes only).
 
 ## Module node SDK
 
@@ -410,6 +536,36 @@ connected devices):
   run it in real time zones (Berlin, New York, Santiago, Lord Howe Island).
   Intervals are not affected.
 
+**Event triggers** start a workflow when a part of DeckPilot reports an
+occurrence of a named event:
+
+```json
+{ "type": "event", "source": "calls.callEnded", "dedupeMinutes": 10,
+  "inputs": { "call": { "type": "event", "field": "eventId" } } }
+```
+
+- **Sources** are `<owner>.<event>` names registered by the part of
+  DeckPilot that observes the event (`EVENT_SOURCES` in
+  `crates/deckpilot-core/src/trigger.rs`), only once it reports real
+  occurrences — a source never reports one it guessed (a call that ended is
+  reported by the Calls engine from the operating system's call state, never
+  made up; without such a signal the workflow is started by hand). None is
+  registered yet; a trigger naming an unknown source is kept with a warning
+  and does not fire. The editor offers event triggers once a source exists.
+- **Reporting** (agent): `AgentHandle::host_event(source, id)`, or
+  `Agent::host_event` inside the agent, with an id unique per occurrence
+  (for example the call's id).
+- **De-duplication.** Each occurrence starts a trigger once: the same id
+  reported again within `dedupeMinutes` (1 minute to 1 day, default 10) is
+  ignored. The agent remembers occurrences in memory (at most 1024, for at
+  most a day); one reported again after the agent restarted counts as new.
+- **Rules** as for every trigger: the active profile only, only while the
+  configuration is unlocked (nothing reported while locked is replayed),
+  skipped while the workflow runs or its triggers are paused. Fields:
+  `firedAt`, `profileName`, `projectKey`, `projectName` and `eventId`.
+  Runs are recorded with the trigger kind `event` and the source as detail;
+  older readers see the kind as `other`.
+
 In the editor, triggers are edited in the workflow panel (nothing
 selected): add a schedule or an event, choose values for the workflow's
 inputs, pause them. The start node shows them.
@@ -445,6 +601,9 @@ app, a Stream Deck control or another client; no window has to be open.
 - **Interruption.** When the agent stops, running workflows are recorded as
   interrupted. A run still marked running when the database is opened (the
   agent crashed or the computer lost power) is marked interrupted then.
+  Runs paused at a question, checklist or wait are not interrupted: they
+  are `waiting` and continue after the restart
+  ([interactive nodes](#interactive-nodes)).
 - **Safe outputs.** Reports, events and records only contain the outputs the
   node's action type declares in its node spec (for Sub-workflow and
   Outputs nodes: the workflow's declared outputs), never sensitive ones,
@@ -463,7 +622,7 @@ progress and a Cancel button.
 Workflows → a workflow opens in the graph editor (`apps/desktop/src/workflow-builder`):
 
 - **Catalog** (left): the flow nodes (Condition, Parallel, Join, Loop,
-  Sub-workflow, Outputs, Delay, Stop) and, per enabled module, the profile's actions of the action types
+  Sub-workflow, Outputs, Delay, Question, Checklist, Wait, Stop) and, per enabled module, the profile's actions of the action types
   the module provides, with a button to create a new action of each type.
   The catalog is built from the module registry; the editor has no
   module-specific code. Search filters by name, description and module.
@@ -477,8 +636,9 @@ Workflows → a workflow opens in the graph editor (`apps/desktop/src/workflow-b
   while dragging, and dropping one says why. Existing connections can be
   dragged to another node (reconnect) under the same rules. Nodes move by
   dragging or with the arrow keys (selected nodes); each move is one undo
-  step. Undo and redo (⌘Z, ⇧⌘Z), copy and paste (⌘C, ⌘V, with new node
-  ids), delete (⌫), save (⌘S).
+  step. Undo and redo (⌘Z, ⇧⌘Z), copy, cut and paste (⌘C, ⌘X, ⌘V, with
+  new node ids), duplicate (⌘D), delete (⌫), save (⌘S); each is one undo
+  step, and in a text field these keys stay the field's.
 - **Arrange** lays the graph out in columns by distance from the start and
   orders each column to keep branches together and connections from
   crossing (Yes above No). It only runs when asked for and is undoable;
@@ -522,6 +682,31 @@ Workflows → a workflow opens in the graph editor (`apps/desktop/src/workflow-b
   graph changes. Problems show on the nodes, in the minimap and in the
   status bar. A workflow with errors cannot be saved, so a stored graph
   always runs.
+- **Interactive nodes.** A **Question** sets its prompt and description
+  (both may hold `{{ … }}` placeholders) and its answer: yes/no,
+  confirmation, choice (options with a label and a key; from the
+  profile's projects, several answers with limits, or a branch per
+  option), text (length limits, several lines, sensitive) or a whole
+  number (limits). A yes/no question shows *Yes* and *No* outputs, a
+  branching choice one output per option, labelled with the option;
+  removing or reordering an option takes its connection along, and
+  connections through outputs a question no longer has are removed. A
+  **Checklist** sets its title, items (label, key, optional, and *Only
+  when…* with the predicates of a Condition node), when it is complete and
+  whether it continues by itself; a **Wait** its minutes (1 to 10 080).
+  Their outputs appear in the output pickers of later nodes.
+- **Pending tasks.** With an agent of protocol 24, the Workflows page has
+  *Pending tasks* in its titlebar (with the number of paused runs; in the
+  overflow menu while there are none). It opens a panel with every paused
+  run of the active profile — workflow, start time, whether the workflow
+  was edited or deleted since — and what it waits for: Yes/No, Confirm,
+  the options, a text or number field, a checklist whose ticks are stored
+  at once (with its progress, and *Continue* once complete), or the time a
+  Wait continues. A refused answer shows the agent's reason on the run;
+  *Cancel run* ends it. The list is read again on every
+  `pendingInteractionsChanged` event and when the agent reconnects. The
+  agent's `workflowWaiting` notification is shown in the window's
+  language. A paused run is not a running operation in the status bar.
 - **Workflows without a graph** keep their step editor. *Open in graph
   editor* converts the steps (`convert_workflow`) and shows the notes where
   the graph behaves differently. Nothing is stored until the graph is saved,

@@ -371,6 +371,27 @@ function UpdateEvents({ updates }: { updates: UpdateState | null }) {
   return null
 }
 
+/** The suffix of the agent's English title of a `workflowWaiting` notification. */
+const WAITING_SUFFIX = " waits for you"
+
+/**
+ * Title and text of a notification: the agent's English texts, except
+ * for codes this window says in its own language (`workflowWaiting`: a run
+ * paused at a question, checklist or wait).
+ */
+export function notificationText(payload: ActionNotification): { title: string; message?: string } {
+  if (payload.code === "workflowWaiting") {
+    const workflow = payload.title.endsWith(WAITING_SUFFIX)
+      ? payload.title.slice(0, -WAITING_SUFFIX.length)
+      : payload.title
+    return {
+      title: i18n.t("workflows:pending.notification.title", { workflow }),
+      message: i18n.t("workflows:pending.notification.message"),
+    }
+  }
+  return { title: payload.title, message: payload.body }
+}
+
 /**
  * Notifications that workflow actions ask for. Each is its own entry; the
  * text is shown as plain text (React escapes it).
@@ -386,8 +407,7 @@ function ActionNotifications() {
       stores.notifications.notify({
         key: `action.notification.${Date.now()}.${counter.current}`,
         severity: payload.severity === "success" ? "info" : payload.severity,
-        title: payload.title,
-        message: payload.body,
+        ...notificationText(payload),
       })
     })
     return () => {

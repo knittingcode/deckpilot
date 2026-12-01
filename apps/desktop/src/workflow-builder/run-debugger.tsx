@@ -2,7 +2,7 @@ import { Loader2 } from "lucide-react"
 import { useState } from "react"
 
 import { useTranslation } from "@/i18n"
-import type { LiveExecution } from "@/lib/executions"
+import { type LiveExecution, isActive } from "@/lib/executions"
 
 import { formatMs } from "./describe"
 import {
@@ -110,7 +110,7 @@ function Report({
       <Section title={t("workflows:run.details.metrics")}>
         <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-xs">
           <dt className="text-muted-foreground">
-            {run.state === "running"
+            {isActive(run.state)
               ? t("workflows:run.details.elapsed")
               : t("workflows:run.details.total")}
           </dt>

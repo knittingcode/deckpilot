@@ -51,13 +51,16 @@ changing anything:
    commits never count. The required checks are the pinned list in
    `tools/release-pipeline/required-checks.txt` — `Frontend`, `Storage with
    SQLCipher`, `Rust (ubuntu-latest)`, `Rust (macos-latest)`,
-   `Rust (windows-latest)`, `Updater signing keys match`, the required
-   status checks of the *Protect main* ruleset — plus whatever the branch
-   rules of `main` require when the release runs (read with
-   `GET /repos/{owner}/{repo}/rules/branches/main`; if that cannot be read,
-   the pinned list alone applies, with a warning). The *Signing check*
-   workflow also runs on every push to `main` so that `Updater signing keys
-   match` exists for the squash-merge commit that is tagged;
+   `Rust (windows-latest)`, `Updater signing keys match` and
+   `Dependency licenses` (the *CI* workflow's `cargo deny check licenses`
+   of both Rust lock files, which runs on every pull request and every
+   push to `main`), the required status checks of the *Protect main*
+   ruleset — plus whatever the branch rules of `main` require when the
+   release runs (read with `GET /repos/{owner}/{repo}/rules/branches/main`;
+   if that cannot be read, the pinned list alone applies, with a warning).
+   The *Signing check* workflow also runs on every push to `main` so that
+   `Updater signing keys match` exists for the squash-merge commit that is
+   tagged;
 5. classification: `alpha`, `beta` and `rc` are pre-releases, a plain
    version is stable (`deckpilot-dev release-tag <tag>` must agree).
 

@@ -18,23 +18,10 @@
   "license": "Apache-2.0 AND MIT",
   "keywords": ["scripts", "javascript", "automation"],
   "categories": ["productivity"],
-  "engines": {
-    "deckpilot": ">=0.16.0 <1.0.0",
-    "pluginApi": "^1.13",
-    "sdk": "0.1.0"
-  },
-  "runtime": {
-    "kind": "wasm",
-    "abi": 1,
-    "limits": {
-      "continuousMs": 2000
-    },
-    "hostCalls": 4096
-  },
+  "engines": { "deckpilot": ">=0.16.0 <1.0.0", "pluginApi": "^1.14", "sdk": "0.1.0" },
+  "runtime": { "kind": "wasm", "abi": 1, "limits": { "continuousMs": 2000 }, "hostCalls": 4096 },
   "entry": "src/lib.rs",
-  "icons": {
-    "128": "assets/icon-128.png"
-  },
+  "icons": { "128": "assets/icon-128.png" },
   "defaultLocale": "en",
   "locales": ["en", "pl"],
   "permissions": [
@@ -64,37 +51,22 @@
             "label": "t:params.script.label",
             "description": "t:params.script.description",
             "required": true,
-            "kind": {
-              "type": "script"
-            }
+            "kind": { "type": "script" }
           },
           {
             "key": "inputs",
             "label": "t:params.inputs.label",
             "description": "t:params.inputs.description",
             "required": false,
-            "kind": {
-              "type": "code",
-              "language": "json"
-            }
+            "kind": { "type": "code", "language": "json" }
           }
         ],
         "node": {
           "version": 1,
           "icon": "code",
           "outputs": [
-            {
-              "key": "result",
-              "label": "t:outputs.result",
-              "kind": "text",
-              "always": false
-            },
-            {
-              "key": "outcomes",
-              "label": "t:outputs.outcomes",
-              "kind": "text",
-              "always": false
-            }
+            { "key": "result", "label": "t:outputs.result", "kind": "text", "always": false },
+            { "key": "outcomes", "label": "t:outputs.outcomes", "kind": "text", "always": false }
           ],
           "timeoutMs": 600000,
           "retrySafe": false,
@@ -112,16 +84,14 @@
         "name": "t:actions.check.name",
         "description": "t:actions.check.description",
         "category": "t:category",
+        "deprecated": true,
         "parameters": [
           {
             "key": "source",
             "label": "t:params.source.label",
             "description": "t:params.source.description",
             "required": true,
-            "kind": {
-              "type": "code",
-              "language": "javascript"
-            }
+            "kind": { "type": "code", "language": "javascript" }
           }
         ],
         "node": {
@@ -144,12 +114,6 @@
         "view": "scripts"
       }
     ],
-    "views": [
-      {
-        "id": "scripts",
-        "kind": "scripts",
-        "context": "profile"
-      }
-    ]
+    "views": [{ "id": "scripts", "kind": "scripts", "context": "profile" }]
   }
 }

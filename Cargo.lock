@@ -102,9 +102,9 @@ checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
 name = "apple-native-keyring-store"
-version = "1.0.2"
+version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2b350bfd03649e07aa05c0a81b3e15934374e585c98204a57e20b9d49f49bb9a"
+checksum = "02e465454e78fda6f7cd9dab7eb47518ca28c59b1bc392ca865af61452741dd3"
 dependencies = [
  "keyring-core",
  "log",
@@ -668,7 +668,7 @@ checksum = "82f4b26e751e711a5302649417f2da046dce6391b2ea30a4820f37462314f0b9"
 dependencies = [
  "semver",
  "serde",
- "toml 1.2.1+spec-1.1.0",
+ "toml 1.2.2+spec-1.1.0",
 ]
 
 [[package]]
@@ -1010,9 +1010,9 @@ checksum = "914a755b7c2d4af2bdcff7ce1739e2db9a1b81a9b07123d8015786ae03c0980d"
 
 [[package]]
 name = "ctrlc"
-version = "3.5.2"
+version = "3.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e0b1fab2ae45819af2d0731d60f2afe17227ebb1a1538a236da84c93e9a60162"
+checksum = "11247e6c4f83c2b15748f4873805483deaa2bbc855e773817c07a9f987f55c62"
 dependencies = [
  "dispatch2",
  "nix 0.31.3",
@@ -1081,7 +1081,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-agent"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "auto-launch",
  "base64 0.23.1",
@@ -1143,7 +1143,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-apps"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "deckpilot-core",
  "image",
@@ -1165,7 +1165,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-calls"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "deckpilot-core",
  "deckpilot-device",
@@ -1177,7 +1177,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-calls-os"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "deckpilot-calls",
  "tempfile",
@@ -1185,7 +1185,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-core"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "base64 0.23.1",
  "deckpilot-device",
@@ -1202,7 +1202,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-desktop"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "base64 0.23.1",
  "deckpilot-agent",
@@ -1245,7 +1245,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-dev"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -1267,7 +1267,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-device"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1276,11 +1276,11 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-distribution"
-version = "0.16.0"
+version = "0.17.0"
 
 [[package]]
 name = "deckpilot-hid"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "deckpilot-device",
  "elgato-streamdeck",
@@ -1290,7 +1290,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-ipc"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "base64 0.23.1",
  "deckpilot-core",
@@ -1310,7 +1310,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-keystore"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "apple-native-keyring-store",
  "getrandom 0.4.3",
@@ -1323,7 +1323,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-module-deck"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "deckpilot-core",
  "getrandom 0.4.3",
@@ -1331,14 +1331,14 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-module-general"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "deckpilot-core",
 ]
 
 [[package]]
 name = "deckpilot-module-http"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "deckpilot-core",
  "deckpilot-net",
@@ -1348,14 +1348,14 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-module-notifications"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "deckpilot-core",
 ]
 
 [[package]]
 name = "deckpilot-module-system"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "deckpilot-apps",
  "deckpilot-core",
@@ -1366,7 +1366,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-module-terminal"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "deckpilot-core",
  "deckpilot-module-system",
@@ -1374,7 +1374,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-module-work-session"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "chrono",
  "deckpilot-core",
@@ -1382,7 +1382,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-modules"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "deckpilot-core",
  "deckpilot-device",
@@ -1400,7 +1400,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-net"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "deckpilot-core",
  "reqwest",
@@ -1430,7 +1430,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-plugin-bundled"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "core-foundation 0.10.1",
  "deckpilot-plugin-manifest",
@@ -1445,7 +1445,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-plugin-manifest"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "deckpilot-device",
  "jsonschema",
@@ -1459,7 +1459,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-plugin-package"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "deckpilot-plugin-manifest",
  "flate2",
@@ -1474,7 +1474,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-plugin-registry"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -1499,7 +1499,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-plugin-store"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "deckpilot-plugin-manifest",
  "deckpilot-plugin-package",
@@ -1526,7 +1526,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-portability"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "base64 0.23.1",
  "chacha20poly1305",
@@ -1544,7 +1544,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-presence"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "block2",
  "objc2",
@@ -1558,7 +1558,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-render"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "ab_glyph_rasterizer",
  "deckpilot-core",
@@ -1573,7 +1573,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-storage"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "argon2",
  "base64 0.23.1",
@@ -1592,7 +1592,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-update"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "base64 0.23.1",
  "deckpilot-distribution",
@@ -1602,7 +1602,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
- "toml 1.2.1+spec-1.1.0",
+ "toml 1.2.2+spec-1.1.0",
  "url",
 ]
 
@@ -1855,7 +1855,7 @@ dependencies = [
  "cc",
  "memchr",
  "rustc_version",
- "toml 1.2.1+spec-1.1.0",
+ "toml 1.2.2+spec-1.1.0",
  "vswhom",
  "winreg 0.56.0",
 ]
@@ -2936,9 +2936,9 @@ dependencies = [
 
 [[package]]
 name = "interprocess"
-version = "2.4.8"
+version = "2.4.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0f0ed453af5ae3bdbf68e41dde07eae0bffcc986419f63521ba9c89d82988c70"
+checksum = "a50ad48c57a73eb3e157c55c3bf6a35cbc9c57b4ebc177d24a92b02de884388d"
 dependencies = [
  "doctest-file",
  "futures-core",
@@ -3231,9 +3231,9 @@ dependencies = [
 
 [[package]]
 name = "keyring-core"
-version = "1.0.1"
+version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "29fbf4b551298c67925f38cf341a1ada797a75f1837bdf8ae1fc8e2ebc6efb59"
+checksum = "281c851dbae0de36d405299dd463126df4826dc32665c1314e931696b8cdee77"
 dependencies = [
  "log",
 ]
@@ -4277,9 +4277,9 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "plist"
-version = "1.10.3"
+version = "1.10.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "327a4cb2ad49dc48adfdc9da89e22c64d488b508c67a044d71ba729e4521a285"
+checksum = "d86a77b7d9cdebd9643c180c158748db7d894b24a3935ed4b5843e698ae086eb"
 dependencies = [
  "base64 0.23.1",
  "indexmap 2.14.2",
@@ -5664,9 +5664,9 @@ dependencies = [
 
 [[package]]
 name = "tao"
-version = "0.37.2"
+version = "0.37.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d5777b06fe6435126ae8d816eba269e050e1e10d302cf5461e9c49eccabc3548"
+checksum = "02ca9c0ce2a2fd70dc4ef4449ca5e8d30e6fa0db111cd8008594602a06a68371"
 dependencies = [
  "bitflags 2.13.2",
  "block2",
@@ -5732,9 +5732,9 @@ checksum = "61c41af27dd6d1e27b1b16b489db798443478cef1f06a660c96db617ba5de3b1"
 
 [[package]]
 name = "tauri"
-version = "2.12.5"
+version = "2.12.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5fb0244332cfb9cee7e2a568bf5da29a36ed8fdbd717f6f47a66b6b7b358c072"
+checksum = "30fbfbb9dc9a2697b0e96d909ddc295fb18d2d82a58ed542ab8d9eba2edbe6da"
 dependencies = [
  "anyhow",
  "bytes",
@@ -5783,9 +5783,9 @@ dependencies = [
 
 [[package]]
 name = "tauri-build"
-version = "2.7.4"
+version = "2.7.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "adddb0e648752aaac5da9c3c3c6a68e1e87cab55e3b757b18a9441ef8c3ac614"
+checksum = "73d80784e874fa117b9b00a6680cf2f9b8a51bbd14406bea980cf8f328b00646"
 dependencies = [
  "anyhow",
  "cargo_toml",
@@ -5806,9 +5806,9 @@ dependencies = [
 
 [[package]]
 name = "tauri-codegen"
-version = "2.7.4"
+version = "2.7.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fb37631cf71dab5e8ab55e1bdd701e18a52653d90b78e71d0e5598b1e0a61316"
+checksum = "c5dc6caab4da5646f57648f39b794bae118f0dd4a4305eeb8c892966171f4852"
 dependencies = [
  "base64 0.23.1",
  "brotli",
@@ -5821,7 +5821,7 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "syn 2.0.119",
  "tauri-utils",
  "thiserror 2.0.21",
@@ -5833,9 +5833,9 @@ dependencies = [
 
 [[package]]
 name = "tauri-macros"
-version = "2.7.4"
+version = "2.7.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0cc38db58854c10fb5f91a887ed8bf82d3239bb92b5d8db86eda09e96d9963d1"
+checksum = "2831c5da8603a96b1efc0b650c2cb6decc69b6cda257d815fe70c7f5be53818e"
 dependencies = [
  "heck 0.5.0",
  "proc-macro2",
@@ -5899,7 +5899,7 @@ dependencies = [
  "tauri-plugin",
  "tauri-utils",
  "thiserror 2.0.21",
- "toml 1.2.1+spec-1.1.0",
+ "toml 1.2.2+spec-1.1.0",
  "url",
 ]
 
@@ -5955,9 +5955,9 @@ dependencies = [
 
 [[package]]
 name = "tauri-runtime"
-version = "2.12.2"
+version = "2.12.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7c55766d99cea69055904d1735b93c2049302b2e09effd462120deb5581d78e9"
+checksum = "60c2b14bd5265b63993cdc34ad526fb836e0fd0cf64a4634a895db0784844d5e"
 dependencies = [
  "cookie",
  "dpi",
@@ -5980,9 +5980,9 @@ dependencies = [
 
 [[package]]
 name = "tauri-runtime-wry"
-version = "2.12.3"
+version = "2.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e1aa9d8b7a120f879f44fdc1053f7b7dbf416bf0bbc6a72b714dec46b782b52f"
+checksum = "b8c14a025255cc9816d401635035075b09b6cc9973b7b8fd7b8fcb8753f30f92"
 dependencies = [
  "gtk",
  "http",
@@ -6005,9 +6005,9 @@ dependencies = [
 
 [[package]]
 name = "tauri-utils"
-version = "2.10.2"
+version = "2.10.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "362ab21cd4cc713f2a02b1a9b5688198b1541cfb6907c4281e9190e0f0ef4aa3"
+checksum = "28d1d33d4453c5df0bf1672dbc7ada69d8ed74f56a4316d964a4aa73d4ecd3ad"
 dependencies = [
  "anyhow",
  "brotli",
@@ -6034,7 +6034,7 @@ dependencies = [
  "serde_with",
  "swift-rs",
  "thiserror 2.0.21",
- "toml 1.2.1+spec-1.1.0",
+ "toml 1.2.2+spec-1.1.0",
  "url",
  "urlpattern",
  "uuid",
@@ -6049,7 +6049,7 @@ checksum = "c52bb6904475a6ca662f15ef787f18ade61d5740a1ee12c45d3b748efdb6f796"
 dependencies = [
  "dunce",
  "embed-resource",
- "toml 1.2.1+spec-1.1.0",
+ "toml 1.2.2+spec-1.1.0",
 ]
 
 [[package]]
@@ -6233,9 +6233,9 @@ dependencies = [
 
 [[package]]
 name = "toml"
-version = "1.2.1+spec-1.1.0"
+version = "1.2.2+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d5755c51863cdac711f1956baf8eb9588e060755f7d3c4c979e70ea1e1f32cd7"
+checksum = "5426cb1b964690d913f6c5c1a1ae0b42f428ec506bb4d452876d7a209c9bca3b"
 dependencies = [
  "indexmap 2.14.2",
  "serde_core",
@@ -6302,9 +6302,9 @@ dependencies = [
 
 [[package]]
 name = "toml_parser"
-version = "1.1.5+spec-1.1.0"
+version = "1.1.7+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "baa693a8032d7e1cada7d0041e96126df243179ff061456783ac7f12bda4744c"
+checksum = "0bb28d6e049a9766c3bd91a8326e6179f5b132dec87906bb97018ef7a2f3431a"
 dependencies = [
  "winnow 1.0.5",
 ]
@@ -6579,9 +6579,9 @@ checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
 
 [[package]]
 name = "uuid"
-version = "1.29.2"
+version = "1.29.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bed99139f7dac9b5cfe5f17be4d66dc7079a34dee1d74bcc77217119240e267c"
+checksum = "3c14b15dffa2f4bd712103e857140aa04a4f2ff6e955c77d7eb8e53ee02a3b64"
 dependencies = [
  "getrandom 0.4.3",
  "js-sys",
@@ -7538,9 +7538,9 @@ dependencies = [
 
 [[package]]
 name = "zeroize"
-version = "1.9.1"
+version = "1.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e13084392c5e4bc371903e2935a5eaeed24905a7511356b883835e18a78f6879"
+checksum = "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
 dependencies = [
  "serde",
  "zeroize_derive",

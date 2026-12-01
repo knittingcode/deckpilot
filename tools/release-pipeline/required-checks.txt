@@ -8,3 +8,4 @@ Rust (ubuntu-latest)
 Rust (macos-latest)
 Rust (windows-latest)
 Updater signing keys match
+Dependency licenses

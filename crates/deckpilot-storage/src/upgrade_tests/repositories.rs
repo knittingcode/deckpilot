@@ -72,6 +72,7 @@ fn repository_columns(connection: &Connection) -> Vec<(String, String, Option<St
 }
 
 #[test]
+#[allow(clippy::too_many_lines)] // One upgrade, every table checked.
 fn released_stores_get_the_repository_of_their_role_and_nothing_else_changes() {
     for fixture in RELEASED {
         let copy = copy(fixture);
@@ -117,8 +118,13 @@ fn released_stores_get_the_repository_of_their_role_and_nothing_else_changes() {
         added.sort();
         assert_eq!(
             added,
-            ["managed_layouts", "script_trust", "scripts"],
-            "only the managed layouts and the scripts tables are added"
+            [
+                "managed_layouts",
+                "script_trust",
+                "scripts",
+                "workflow_waiting_runs"
+            ],
+            "only the managed layouts, the scripts and the paused runs tables are added"
         );
         for table in added {
             assert!(upgraded.tables[table].1.is_empty(), "{table} starts empty");

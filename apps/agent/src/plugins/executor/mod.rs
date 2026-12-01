@@ -112,6 +112,7 @@ pub(super) mod calls;
 mod connections;
 mod open;
 pub(super) mod project;
+mod repository;
 pub(super) mod resources;
 pub(crate) mod scripts;
 mod tools;
@@ -598,7 +599,7 @@ pub(super) struct Executor {
     /// `unavailable`.
     projects: Option<Arc<dyn crate::service::plugin_projects::ProjectHost>>,
     /// The script run of an invocation of `deckpilot.scripts` (plugin API
-    /// 1.13, `scripts/`); without it every bridge call is refused.
+    /// 1.14, `scripts/`); without it every bridge call is refused.
     scripts: Option<scripts::ScriptRun>,
     /// The connections this invocation is bound to (plugin API 1.14,
     /// `connections.rs`): those its parameters named, or the one the app
@@ -1010,7 +1011,7 @@ impl Executor {
             NotifyDelivery::not_shown("less important than the plugin's setting")
         } else if !route.desktop && !route.status_bar {
             NotifyDelivery::not_shown(&format!(
-                "notifications are turned off in Settings › Plugins › {}",
+                "notifications are turned off in the settings of {} (Marketplace › Installed › Configure)",
                 self.name
             ))
         } else {
@@ -1546,6 +1547,8 @@ impl Executor {
                 self.run_tool(plugin, request, *access, interrupt)
             }
             Allowed::ResourceOpen { request } => self.open_resource(plugin, request),
+            // Plugin API 1.13 (`repository.rs`).
+            Allowed::RepositoryOpen { request } => self.open_repository(plugin, request),
             Allowed::OpenUrlParam { request } => self.open_url_param(plugin, request),
             Allowed::ProjectCurrent
             | Allowed::ProjectList

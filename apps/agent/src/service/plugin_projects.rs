@@ -28,10 +28,21 @@
 //! * `profile.read` answers the profile's name and the active project
 //!   (`None` without one, and while no provider is active); the executor
 //!   passes on only the granted scopes.
+//! * `repository.open` (plugin API 1.13, [`ProjectCall::Repository`])
+//!   finds the project (the one named, which must be the active
+//!   profile's, else the run's or the active one) and the repository by
+//!   its key or id **in that project only**, and answers what the
+//!   executor needs to plan the launch: the folder of the repository's
+//!   machine binding (`None`: unbound here), its effective IDE settings
+//!   and working directory. The plugin receives none of it; the executor
+//!   (`plugins/executor/repository.rs`) checks and launches.
 
 use std::sync::mpsc::sync_channel;
 use std::time::Duration;
 
+use std::path::PathBuf;
+
+use deckpilot_core::ide::IdeSettings;
 use deckpilot_core::{CycleDirection, Project, ProjectId};
 use tokio::sync::mpsc::UnboundedSender;
 use tracing::info;
@@ -56,6 +67,14 @@ pub(crate) enum ProjectCall {
     },
     /// `profile.read`: the profile's name and the active project.
     Profile,
+    /// `repository.open` (plugin API 1.13): the repository `repository`
+    /// of project `project_id` (of the active profile), else of the
+    /// call's project (the active one, or the run's in
+    /// [`ProjectCall::InRun`]).
+    Repository {
+        project_id: Option<String>,
+        repository: RepositoryRef,
+    },
     /// `call` in a workflow run whose project is `project` (its id;
     /// `None`: the run has none): answered for that project, and a
     /// `select` or `cycle` switches nothing, it says where the run goes.
@@ -63,6 +82,32 @@ pub(crate) enum ProjectCall {
         project: Option<String>,
         call: Box<ProjectCall>,
     },
+}
+
+/// How `repository.open` names a repository: by its key in the project
+/// or by its stable id, in that project only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RepositoryRef {
+    Key(String),
+    Id(String),
+}
+
+/// What the executor needs to open a repository: who it is (which the
+/// plugin receives) and where and with what it opens (which it never
+/// does).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RepositoryTarget {
+    pub project: ProjectEntry,
+    pub id: String,
+    pub key: String,
+    pub name: String,
+    /// The path of the repository's machine binding; `None` when it is not
+    /// bound on this computer.
+    pub folder: Option<PathBuf>,
+    /// The repository's IDE, else the project's default, else the
+    /// system's handler.
+    pub ide: IdeSettings,
+    pub working_directory: Option<String>,
 }
 
 /// A project as plugins see it: no bindings, no paths.
@@ -97,6 +142,8 @@ pub(crate) enum ProjectAnswer {
         name: String,
         project: Option<ProjectEntry>,
     },
+    /// `repository.open`'s repository, for the executor only.
+    Repository(Box<RepositoryTarget>),
 }
 
 /// Why the agent refused: a stable reason code and a message.
@@ -206,6 +253,13 @@ impl Agent {
                 project: current.filter(|_| active).map(ProjectEntry::from),
             });
         }
+        if let ProjectCall::Repository {
+            project_id,
+            repository,
+        } = &call
+        {
+            return self.repository_call(active, project_id.as_deref(), repository, current);
+        }
         if !active {
             return Err(ProjectRefusal::new(
                 "projects-off",
@@ -221,7 +275,9 @@ impl Agent {
                     profile.projects.iter().map(ProjectEntry::from).collect(),
                 ));
             }
-            ProjectCall::Profile => unreachable!("answered above"),
+            ProjectCall::Profile | ProjectCall::Repository { .. } => {
+                unreachable!("answered above")
+            }
             ProjectCall::InRun { .. } => {
                 return Err(ProjectRefusal::new(
                     "unavailable",
@@ -258,6 +314,43 @@ impl Agent {
         self.switch_project_for(plugin, target)
     }
 
+    /// `repository.open`'s lookup: the project named (of the active
+    /// profile), else `current`, and the repository in it.
+    fn repository_call(
+        &self,
+        active: bool,
+        project_id: Option<&str>,
+        repository: &RepositoryRef,
+        current: Option<&Project>,
+    ) -> ProjectReply {
+        if !active {
+            return Err(ProjectRefusal::new(
+                "no-active-project",
+                "no project is active: the Projects feature is off",
+            ));
+        }
+        let profile = self
+            .runtime
+            .profile()
+            .ok_or_else(|| ProjectRefusal::new("no-active-profile", "no profile is active"))?;
+        let project = match project_id {
+            Some(id) => profile
+                .projects
+                .iter()
+                .find(|p| p.id.to_string().eq_ignore_ascii_case(id))
+                .ok_or_else(|| {
+                    ProjectRefusal::new(
+                        "project-not-in-profile",
+                        "the project is not one of the active profile's",
+                    )
+                })?,
+            None => current
+                .ok_or_else(|| ProjectRefusal::new("no-active-project", "no project is active"))?,
+        };
+        repository_target(project, repository, self.runtime.machine())
+            .map(|target| ProjectAnswer::Repository(Box::new(target)))
+    }
+
     /// Makes `target` (a project of the active profile) the active project
     /// for `plugin`, as a request from the app would.
     fn switch_project_for(&mut self, plugin: &str, target: ProjectId) -> ProjectReply {
@@ -278,5 +371,135 @@ impl Agent {
             from: from.map(|id| id.to_string()),
             to,
         })
+    }
+}
+
+/// Repository `by` of `project` (never of another project) with its folder
+/// on this computer and its effective IDE.
+fn repository_target(
+    project: &Project,
+    by: &RepositoryRef,
+    machine: &deckpilot_core::MachineConfig,
+) -> Result<RepositoryTarget, ProjectRefusal> {
+    let repositories = project.effective_repositories();
+    let found = repositories.iter().find(|r| match by {
+        RepositoryRef::Key(key) => r.key.as_str() == key,
+        RepositoryRef::Id(id) => r.id.to_string().eq_ignore_ascii_case(id),
+    });
+    let Some(repository) = found else {
+        let named = match by {
+            RepositoryRef::Key(key) => format!("`{key}`"),
+            RepositoryRef::Id(_) => "with this id".to_owned(),
+        };
+        return Err(ProjectRefusal::new(
+            "repository-not-in-project",
+            format!("{} has no repository {named}", project.name),
+        ));
+    };
+    let folder = match machine.binding(&repository.resource) {
+        None => None,
+        Some(binding) if binding.kind == deckpilot_core::ResourceKind::Directory => {
+            Some(PathBuf::from(&binding.value))
+        }
+        Some(_) => {
+            return Err(ProjectRefusal::new(
+                "invalid-path",
+                format!(
+                    "the repository `{}` is not bound to a folder",
+                    repository.key
+                ),
+            ));
+        }
+    };
+    Ok(RepositoryTarget {
+        project: ProjectEntry::from(project),
+        id: repository.id.to_string(),
+        key: repository.key.as_str().to_owned(),
+        name: repository.name.clone(),
+        folder,
+        ide: project.effective_ide(repository),
+        working_directory: repository.working_directory.clone(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use deckpilot_core::ide::IdeKind;
+    use deckpilot_core::{
+        MachineConfig, MachineResourceBinding, Os, ProjectKey, Repository, RepositoryId,
+        RepositoryKey, ResourceKey, ResourceKind,
+    };
+
+    use super::*;
+
+    fn repository(project: &str, key: &str) -> Repository {
+        Repository {
+            id: RepositoryId::new(),
+            key: RepositoryKey::new(key).unwrap(),
+            name: key.to_uppercase(),
+            resource: ResourceKey::new(format!("{project}.{key}")).unwrap(),
+            description: None,
+            remotes: Vec::new(),
+            ide: None,
+            working_directory: None,
+            commands: Vec::new(),
+        }
+    }
+
+    /// A repository is found by its key or id in its project only; its
+    /// folder is its binding's, and its IDE the repository's, else the
+    /// project's default, else the system's handler.
+    #[test]
+    fn a_repository_is_found_in_its_own_project_only() {
+        let mut plg = Project::new(ProjectKey::new("PLG").unwrap(), "PLG");
+        plg.repositories = vec![repository("plg", "cms"), repository("plg", "www")];
+        plg.default_ide = Some(IdeSettings::new(IdeKind::PhpStorm));
+        let mut shared = Project::new(ProjectKey::new("Shared").unwrap(), "Shared");
+        shared.repositories = vec![repository("shared", "cms")];
+        shared.repositories[0].ide = Some(IdeSettings::new(IdeKind::VsCode));
+        shared.repositories[0].working_directory = Some("web".into());
+        let mut machine = MachineConfig::new(Os::current());
+        machine.set_binding(MachineResourceBinding {
+            key: ResourceKey::new("plg.www").unwrap(),
+            kind: ResourceKind::Directory,
+            value: "/work/PLG/www".into(),
+        });
+        machine.set_binding(MachineResourceBinding {
+            key: ResourceKey::new("shared.cms").unwrap(),
+            kind: ResourceKind::Application,
+            value: "/Applications/Editor.app".into(),
+        });
+
+        let www = repository_target(&plg, &RepositoryRef::Key("www".into()), &machine).unwrap();
+        assert_eq!(www.project.key, "PLG");
+        assert_eq!(www.key, "www");
+        assert_eq!(www.folder, Some(PathBuf::from("/work/PLG/www")));
+        assert_eq!(www.ide.kind, IdeKind::PhpStorm);
+        let by_id =
+            repository_target(&plg, &RepositoryRef::Id(www.id.to_uppercase()), &machine).unwrap();
+        assert_eq!(by_id.key, "www");
+        // Unbound here.
+        let cms = repository_target(&plg, &RepositoryRef::Key("cms".into()), &machine).unwrap();
+        assert_eq!(cms.folder, None);
+        // Shared has no www, and PLG's ids are not Shared's.
+        let missing =
+            repository_target(&shared, &RepositoryRef::Key("www".into()), &machine).unwrap_err();
+        assert_eq!(missing.code, "repository-not-in-project");
+        assert!(missing.message.contains("Shared"), "{}", missing.message);
+        let other =
+            repository_target(&shared, &RepositoryRef::Id(www.id.clone()), &machine).unwrap_err();
+        assert_eq!(other.code, "repository-not-in-project");
+        // Bound to something that is not a folder.
+        let file =
+            repository_target(&shared, &RepositoryRef::Key("cms".into()), &machine).unwrap_err();
+        assert_eq!(file.code, "invalid-path");
+        machine.set_binding(MachineResourceBinding {
+            key: ResourceKey::new("shared.cms").unwrap(),
+            kind: ResourceKind::Directory,
+            value: "/work/Shared/cms".into(),
+        });
+        let cms = repository_target(&shared, &RepositoryRef::Key("cms".into()), &machine).unwrap();
+        assert_eq!(cms.ide.kind, IdeKind::VsCode);
+        assert_eq!(cms.working_directory.as_deref(), Some("web"));
     }
 }

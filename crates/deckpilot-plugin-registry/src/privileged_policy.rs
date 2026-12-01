@@ -14,7 +14,10 @@
 //! 2. the compiled policy ([`POLICY_JSON`], `publisher/privileged-policy.json`)
 //!    is valid and records the independent security review with outcome
 //!    `approved` ([`Review`]);
-//! 3. the policy lists the plugin's id with exactly the claimed version;
+//! 3. the policy lists the plugin's id with exactly the claimed version
+//!    (an id may be listed once per reviewed version: the version a
+//!    release of DeckPilot bundles and the next one, reviewed before its
+//!    release is made);
 //! 4. the manifest's `permissions` are exactly the reviewed JSON, and its
 //!    privileged usages ([`Manifest::privileged_usages`]) are exactly the
 //!    reviewed constructs, each with the reviewed JSON value (a new
@@ -204,7 +207,8 @@ pub enum ReviewOutcome {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ReviewedPlugin {
     pub id: PluginId,
-    /// The only version admitted.
+    /// The version admitted by this entry; an id may have one entry per
+    /// reviewed version.
     pub version: Version,
     /// The manifest's `permissions`, exactly (JSON equality, in order).
     pub permissions: Vec<Value>,
@@ -246,7 +250,7 @@ impl PrivilegedPolicy {
 
     /// The document's rules: version 1, `minThreshold` at least
     /// [`MIN_THRESHOLD`], a well-formed review if any, only
-    /// [`PRIVILEGED_PLUGIN_IDS`], each once, each with at least one
+    /// [`PRIVILEGED_PLUGIN_IDS`], each version of each once, each with at least one
     /// construct, distinct construct paths, a `value` exactly for the
     /// constructs outside `permissions`, every `permissions[n]` construct
     /// naming a listed permission, and process execution only as
@@ -281,8 +285,8 @@ impl PrivilegedPolicy {
                     PRIVILEGED_PLUGIN_IDS.join(", ")
                 ));
             }
-            if !ids.insert(id) {
-                return Err(format!("{id} is listed twice"));
+            if !ids.insert((id, &plugin.version)) {
+                return Err(format!("{id} {} is listed twice", plugin.version));
             }
             if plugin.constructs.is_empty() {
                 return Err(format!("{id}: no privileged construct is listed"));
@@ -322,9 +326,20 @@ impl PrivilegedPolicy {
         Ok(())
     }
 
-    /// The reviewed entry of `id`, if any (whatever its version).
-    pub fn plugin(&self, id: &PluginId) -> Option<&ReviewedPlugin> {
-        self.plugins.iter().find(|p| &p.id == id)
+    /// The reviewed entry of `id` at `version`, if any.
+    pub fn plugin(&self, id: &PluginId, version: &Version) -> Option<&ReviewedPlugin> {
+        self.plugins
+            .iter()
+            .find(|p| &p.id == id && &p.version == version)
+    }
+
+    /// The versions of `id` the policy reviewed, in its order.
+    pub fn versions(&self, id: &PluginId) -> Vec<&Version> {
+        self.plugins
+            .iter()
+            .filter(|p| &p.id == id)
+            .map(|p| &p.version)
+            .collect()
     }
 
     /// Distinct keys a privileged release needs under this policy and
@@ -471,15 +486,20 @@ pub fn check<'a>(
             manifest.id, manifest.version
         )));
     }
-    let plugin = policy
-        .plugin(id)
-        .ok_or_else(|| refuse("the review does not cover this plugin".into()))?;
-    if &plugin.version != version {
-        return Err(refuse(format!(
-            "the review covers version {} only",
-            plugin.version
-        )));
+    let reviewed_versions = policy.versions(id);
+    if reviewed_versions.is_empty() {
+        return Err(refuse("the review does not cover this plugin".into()));
     }
+    let plugin = policy.plugin(id, version).ok_or_else(|| {
+        refuse(format!(
+            "the review covers version {} only",
+            reviewed_versions
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))
+    })?;
     let raw: Value = serde_json::from_slice(manifest_bytes)
         .map_err(|e| PublisherError::Package(format!("manifest.json: {e}")))?;
     let declared = raw
@@ -611,6 +631,37 @@ mod tests {
         serde_json::to_vec_pretty(&manifest).unwrap()
     }
 
+    /// The source a policy entry was reviewed against: the contract of the
+    /// bundled release at that version. Projects 0.1.1, bundled before
+    /// 0.2.0, is the 0.2.0 contract without the two variables of the
+    /// plugin API 1.12 host sources (all 0.2.0 added).
+    fn reviewed_manifest(plugin: &ReviewedPlugin) -> Vec<u8> {
+        let version = plugin.version.to_string();
+        let name = plugin.id.as_str().strip_prefix("deckpilot.").unwrap();
+        if (name, version.as_str()) == ("projects", "0.3.0") {
+            // Reviewed before its release: its files but the module, from
+            // the plugin repository, in `publisher/reviewed/`.
+            return include_bytes!("../publisher/reviewed/deckpilot.projects-0.3.0/manifest.json")
+                .to_vec();
+        }
+        if (name, version.as_str()) != ("projects", "0.1.1") {
+            return at_version(name, &version);
+        }
+        let mut manifest: Value = serde_json::from_slice(&at_version(name, &version)).unwrap();
+        manifest["contributes"]["variables"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|v| {
+                !matches!(
+                    v["source"].as_str(),
+                    Some("host:project.repositories" | "host:project.repository")
+                )
+            });
+        manifest["engines"]["pluginApi"] = "^1.9".into();
+        manifest["engines"]["deckpilot"] = ">=0.10.0 <1.0.0".into();
+        serde_json::to_vec_pretty(&manifest).unwrap()
+    }
+
     fn approved() -> PrivilegedPolicy {
         let mut policy = PrivilegedPolicy::from_json(POLICY_JSON.as_bytes()).unwrap();
         policy.review = Some(Review {
@@ -737,11 +788,71 @@ mod tests {
     #[test]
     fn the_policy_names_the_five_privileged_plugins_at_their_reviewed_version() {
         let policy = compiled_policy().unwrap();
-        let ids: Vec<&str> = policy.plugins.iter().map(|p| p.id.as_str()).collect();
-        assert_eq!(ids, PRIVILEGED_PLUGIN_IDS);
-        for plugin in &policy.plugins {
-            assert_eq!(plugin.version, Version::new(0, 1, 1), "{}", plugin.id);
-        }
+        let entries: Vec<(&str, String)> = policy
+            .plugins
+            .iter()
+            .map(|p| (p.id.as_str(), p.version.to_string()))
+            .collect();
+        // The bundled 0.1.1 of each, Projects 0.2.0 (plugin API 1.12, the
+        // typed repository variables) and Projects 0.3.0 (plugin API 1.13,
+        // `repository.open` with `resources.open`), reviewed before its
+        // release.
+        assert_eq!(
+            entries,
+            [
+                ("deckpilot.docker", "0.1.1".to_owned()),
+                ("deckpilot.git", "0.1.1".to_owned()),
+                ("deckpilot.projects", "0.1.1".to_owned()),
+                ("deckpilot.projects", "0.2.0".to_owned()),
+                ("deckpilot.projects", "0.3.0".to_owned()),
+                ("deckpilot.workflows", "0.1.1".to_owned()),
+                ("deckpilot.workspace", "0.1.1".to_owned()),
+            ]
+        );
+        let ids: BTreeSet<&str> = policy.plugins.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, PRIVILEGED_PLUGIN_IDS.iter().copied().collect());
+    }
+
+    /// Projects 0.2.0 differs from the reviewed 0.1.1 by exactly the two
+    /// repository host sources of plugin API 1.12: the same permissions,
+    /// the same constructs, and `contributes.variables[3]` and `[4]`.
+    #[test]
+    fn projects_0_2_0_adds_exactly_the_repository_host_sources() {
+        let policy = compiled_policy().unwrap();
+        let id = PluginId::parse("deckpilot.projects").unwrap();
+        let old = policy.plugin(&id, &Version::new(0, 1, 1)).unwrap();
+        let new = policy.plugin(&id, &Version::new(0, 2, 0)).unwrap();
+        assert_eq!(old.permissions, new.permissions);
+        let paths = |p: &ReviewedPlugin| -> BTreeSet<String> {
+            p.constructs.iter().map(|c| c.path.clone()).collect()
+        };
+        let added: Vec<String> = paths(new).difference(&paths(old)).cloned().collect();
+        assert_eq!(
+            added,
+            [
+                "contributes.variables[3].source",
+                "contributes.variables[4].source"
+            ]
+        );
+        assert!(paths(old).is_subset(&paths(new)));
+        let manifest = Manifest::from_slice(&reviewed_manifest(new)).unwrap();
+        assert_eq!(manifest.engines.plugin_api.to_string(), "^1.12");
+        // Each version is admitted under its own entry only.
+        let open_policy = approved();
+        let open = PrivilegedGate::open_for_tests(&open_policy);
+        let mut claimed_old: Value = serde_json::from_slice(&reviewed_manifest(new)).unwrap();
+        claimed_old["version"] = "0.1.1".into();
+        let error = check(
+            open,
+            &serde_json::to_vec(&claimed_old).unwrap(),
+            &id,
+            &old.version,
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("is not reviewed"),
+            "0.1.1 with 0.2.0's variables: {error}"
+        );
     }
 
     /// The policy is exactly what this repository's sources of the five
@@ -752,8 +863,7 @@ mod tests {
     fn the_policy_is_exactly_what_the_sources_declare() {
         let policy = approved();
         for plugin in &policy.plugins {
-            let name = plugin.id.as_str().strip_prefix("deckpilot.").unwrap();
-            let manifest = at_version(name, &plugin.version.to_string());
+            let manifest = reviewed_manifest(plugin);
             let found = check(
                 PrivilegedGate::open_for_tests(&policy),
                 &manifest,
@@ -874,8 +984,7 @@ mod tests {
     fn closed_refuses_every_privileged_manifest_and_passes_the_others() {
         let policy = compiled_policy().unwrap();
         for plugin in &policy.plugins {
-            let name = plugin.id.as_str().strip_prefix("deckpilot.").unwrap();
-            let manifest = at_version(name, "0.1.1");
+            let manifest = reviewed_manifest(plugin);
             let error = check(
                 PrivilegedGate::Closed,
                 &manifest,

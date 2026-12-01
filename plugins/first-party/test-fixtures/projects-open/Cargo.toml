@@ -1,0 +1,32 @@
+# TEST FIXTURE, never shipped: a stand-in for the Projects plugin
+# (`deckpilot.projects`) that calls plugin API 1.13's `repository.open`,
+# for the agent's Projects acceptance test (apps/agent/tests/
+# projects_acceptance.rs) until Projects 0.3.0 is released and bundled.
+# Not in plugins/first-party/bundled.json, so no release bundle contains
+# it.
+#
+# A member of the plugins/runtime workspace (shared Cargo.lock and the
+# `guest` profile), built for wasm32-unknown-unknown; the rlib crate type
+# lets its native unit tests run with plain `cargo test`.
+[package]
+name = "deckpilot-projects-open-fixture"
+description = "Test fixture: a stand-in for the Projects plugin calling repository.open (never shipped)"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "Apache-2.0"
+publish = false
+workspace = "../../../runtime"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+deckpilot-plugin-sdk.workspace = true
+
+[dev-dependencies]
+jsonschema.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

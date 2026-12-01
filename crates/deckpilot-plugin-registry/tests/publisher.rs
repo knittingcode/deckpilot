@@ -1368,9 +1368,9 @@ const LOCKED: [(&str, &str, &str, u64); 9] = [
     ),
     (
         "deckpilot.projects",
-        "0.1.1",
-        "05ddf8331b3ea60d6a3aa95292c299261f7cacdc24590f7f17104c8d0753900d",
-        110_926,
+        "0.2.0",
+        "2a4270ef4ba81d873b4efd096ce68ea85e7f074b99ff304a916c501111bd7108",
+        111_084,
     ),
     (
         "deckpilot.workflows",
@@ -1643,16 +1643,22 @@ fn check_artifact_entry(
                  approved review"
             ));
         }
-        match policy.plugins.iter().find(|p| p.id.as_str() == id) {
-            Some(reviewed) if reviewed.version == locked.version => {}
-            Some(reviewed) => {
+        let reviewed: Vec<_> = policy
+            .plugins
+            .iter()
+            .filter(|p| p.id.as_str() == id)
+            .map(|p| p.version.to_string())
+            .collect();
+        match reviewed.as_slice() {
+            versions if versions.contains(&locked.version.to_string()) => {}
+            [_, ..] => {
                 return Err(format!(
                     "{id} {version} declares plugin API 1.9 privileged kinds: the privileged \
                      policy reviewed {} only",
-                    reviewed.version
+                    reviewed.join(", ")
                 ));
             }
-            None => {
+            [] => {
                 return Err(format!(
                     "{id} declares plugin API 1.9 privileged kinds the privileged policy does \
                      not list"
@@ -1946,7 +1952,7 @@ fn a_privileged_artifact_entry_needs_the_open_gate_and_the_reviewed_version() {
             (
                 "0.1.2",
                 PrivilegedGate::open_for_tests(&approved),
-                "reviewed 0.1.1 only",
+                "reviewed 0.1.1",
             ),
         ] {
             let error = check(id, version, gate).unwrap_err();

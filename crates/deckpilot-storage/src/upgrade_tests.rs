@@ -63,7 +63,7 @@ const V0_8_1: Fixture = Fixture {
 };
 const FIXTURES: [Fixture; 4] = [V0_5_0, V0_6_0, SCHEMA_8, V0_8_1];
 /// The schema this build upgrades to.
-const CURRENT: u32 = 16;
+const CURRENT: u32 = 18;
 /// The tables schema 10 adds (shared layouts). `device_layouts` starts
 /// empty; the others hold what the profile documents held.
 const SCHEMA_10_TABLES: [&str; 9] = [
@@ -347,6 +347,8 @@ fn every_row_is_kept(fixture: Fixture) {
     expected.insert("managed_layouts");
     // Migration 16: the scripts tables, empty.
     expected.extend(["script_trust", "scripts"]);
+    // Migration 17: paused workflow runs, empty.
+    expected.insert("workflow_waiting_runs");
     if fixture.version < 9 {
         expected.extend(SCHEMA_9_TABLES);
     }

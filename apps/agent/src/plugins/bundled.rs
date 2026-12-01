@@ -12,8 +12,11 @@
 //!   ([`deckpilot_plugin_bundled::EMBEDDED_PINS`]); the `pins.json` next to
 //!   them is never trusted. On macOS the app bundle's code seal must also
 //!   hold ([`deckpilot_plugin_bundled::seal`]).
-//! * **Tombstones win.** A plugin the user uninstalled or disabled is never
-//!   installed, updated or enabled again; only the user undoes that.
+//! * **Tombstones win.** A plugin the user uninstalled is never installed
+//!   again, and one the user disabled is never enabled again; only the
+//!   user undoes that. A disabled copy is still updated to the pinned
+//!   version (it stays disabled), so that it loads when the user turns it
+//!   on again.
 //! * **No silent broad permissions.** Only the low-tier permissions the
 //!   manifest declares are granted (`derived`, decided by
 //!   `bundled:<app version>`). A plugin that declares anything else stays
@@ -25,16 +28,22 @@
 //!   serves a bundled id (`deckpilot_plugin_bundled::is_bundled_id`, refused
 //!   before any download) and a file or development copy may not use a
 //!   `deckpilot.*` id, so the rule is a safeguard.
-//! * **`default` class only.** `migration`-class plugins are installed by
-//!   the migration engine, never here; the user can install any bundled
-//!   plugin from the catalog ([`install_by_user`], `installBundledPlugin`),
-//!   which the class never prevents.
+//! * **Installs: `default` class only.** `migration`-class plugins are
+//!   installed by the migration engine, never here; the user can install
+//!   any bundled plugin from the catalog ([`install_by_user`],
+//!   `installBundledPlugin`), which the class never prevents. An installed
+//!   bundled copy of either class is updated here to the pinned version
+//!   ([`refresh`]) whatever its state: one that is off (turned off by
+//!   the user, waiting for consent, or turned off by the agent) is updated
+//!   and stays off, with its grants and the user's `disabled` tombstone.
+//!   One the user removed (a tombstone, no installed copy) is never
+//!   installed again.
 
 use std::path::{Path, PathBuf};
 
 use deckpilot_ipc::plugins as ipc;
 use deckpilot_plugin_bundled::{BundleClass, Pin, Pins, seal};
-use deckpilot_plugin_manifest::{Manifest, PluginId};
+use deckpilot_plugin_manifest::{ApiLevel, Manifest, PluginId};
 use deckpilot_plugin_store::{
     Consent, GrantKey, GrantSet, InstallSource, PluginManager, PluginRecord, Tier, UpdateOutcome,
 };
@@ -58,6 +67,10 @@ pub(super) struct Bundle {
     /// Whether files may be seeded from `dir` (the code seal on macOS);
     /// `Err` says why not. Installed copies are checked either way.
     pub trust: Result<(), String>,
+    /// The plugin API this agent provides: a bundled copy that needs more
+    /// is never installed or updated to ([`verified`]). `None` checks
+    /// nothing (unit tests of other rules).
+    pub plugin_api: Option<ApiLevel>,
 }
 
 impl Bundle {
@@ -90,7 +103,12 @@ impl Bundle {
             }
             (Some(_), None) => Err("the agent's own path is unknown".to_owned()),
         };
-        Self { dir, pins, trust }
+        Self {
+            dir,
+            pins,
+            trust,
+            plugin_api: None,
+        }
     }
 
     /// The pin of the installed copy `record`, if it is a bundled copy.
@@ -183,25 +201,39 @@ pub(super) fn seed(manager: &mut PluginManager, bundle: &Bundle) -> Vec<(PluginI
 }
 
 fn seed_one(manager: &mut PluginManager, bundle: &Bundle, pin: &Pin) -> Seeded {
-    if pin.class != BundleClass::Default {
-        return Seeded::Skipped(format!(
-            "{} class: installed by the migration engine only",
-            pin.class
-        ));
-    }
-    match manager.store().tombstone(&pin.id) {
-        Ok(Some(tombstone)) => {
-            return Seeded::Skipped(format!("{} by the user", tombstone.decision));
-        }
-        Ok(None) => {}
+    let tombstone = match manager.store().tombstone(&pin.id) {
+        Ok(tombstone) => tombstone,
         Err(e) => return Seeded::Failed(e.to_string()),
-    }
+    };
     let record = match manager.store().plugin(&pin.id) {
         Ok(record) => record,
         Err(e) => return Seeded::Failed(e.to_string()),
     };
     match record {
+        // Nothing is installed again that the user removed.
+        None if tombstone.is_some() => Seeded::Skipped(format!(
+            "{} by the user",
+            tombstone
+                .map(|t| t.decision.to_string())
+                .unwrap_or_default()
+        )),
+        // A `migration`-class plugin is never installed here: only its
+        // migration or the user's install (`installBundledPlugin`) does.
+        None if pin.class != BundleClass::Default => Seeded::Skipped(format!(
+            "{} class: installed by its migration or by the user only",
+            pin.class
+        )),
         None => install(manager, bundle, pin),
+        // An installed bundled copy of either class follows the app's
+        // bundle forward (`refresh`: never backwards, never over another
+        // source, its enabled or disabled state and its grants kept,
+        // anything new beyond the low tier waits for consent). A copy the
+        // user turned off is updated too: it stays off, its `disabled`
+        // tombstone stays, nothing enables it; when the user turns it on
+        // again it is the pinned version and loads at once. Without this
+        // a `migration`-class copy the user installed, one whose migration
+        // never cut over, or one the user turned off would be left at a
+        // version this agent no longer pins, and refused at load.
         Some(record) => refresh(manager, bundle, pin, &record),
     }
 }
@@ -211,13 +243,39 @@ pub(super) fn verified(
     bundle: &Bundle,
     pin: &Pin,
 ) -> Result<deckpilot_plugin_package::VerifiedPackage, String> {
-    bundle.trust.clone()?;
-    let dir = bundle
-        .dir
-        .as_ref()
-        .ok_or("the application has no bundled plugins directory")?;
-    deckpilot_plugin_bundled::verify_bundled(&dir.join(pin.id.as_str()), pin)
-        .map_err(|e| e.to_string())
+    checked(bundle, pin).map_err(|refusal| match refusal {
+        RestoreRefusal::Verification(why) | RestoreRefusal::Incompatible(why) => why,
+        other => format!("{other:?}"),
+    })
+}
+
+/// [`verified`] with the two refusals apart: the files do not match the
+/// pins (or the bundle is not trusted), [`RestoreRefusal::Verification`];
+/// the copy needs a plugin API this agent lacks,
+/// [`RestoreRefusal::Incompatible`]. Seeding, updates, migrations, restores
+/// and the user's install all go through it, so the one check of the API
+/// level (the agent's `plugin_api()`, set on the bundle) is the same
+/// everywhere, and the user's requests report it as `incompatible`.
+pub(super) fn checked(
+    bundle: &Bundle,
+    pin: &Pin,
+) -> Result<deckpilot_plugin_package::VerifiedPackage, RestoreRefusal> {
+    bundle.trust.clone().map_err(RestoreRefusal::Verification)?;
+    let dir = bundle.dir.as_ref().ok_or_else(|| {
+        RestoreRefusal::Verification("the application has no bundled plugins directory".into())
+    })?;
+    let package = deckpilot_plugin_bundled::verify_bundled(&dir.join(pin.id.as_str()), pin)
+        .map_err(|e| RestoreRefusal::Verification(e.to_string()))?;
+    let needs = &package.manifest().engines.plugin_api;
+    if let Some(api) = bundle.plugin_api
+        && !needs.is_satisfied_by(api)
+    {
+        return Err(RestoreRefusal::Incompatible(format!(
+            "{} {} needs plugin API {needs}; this DeckPilot provides {api}",
+            pin.id, pin.version
+        )));
+    }
+    Ok(package)
 }
 
 fn install(manager: &mut PluginManager, bundle: &Bundle, pin: &Pin) -> Seeded {
@@ -374,6 +432,9 @@ pub(super) enum RestoreRefusal {
     /// The bundle's files do not match the pins compiled into the agent
     /// (or the bundle is not trusted).
     Verification(String),
+    /// The bundled copy needs a plugin API this agent does not provide
+    /// (`installBundledPlugin` only).
+    Incompatible(String),
     /// The plugin store refused or failed.
     Store(deckpilot_plugin_store::StoreError),
 }
@@ -434,15 +495,16 @@ pub(super) fn restore(
         None if tombstone.is_none() && pin.class != BundleClass::Default => {
             return Err(RestoreRefusal::InvalidState(format!(
                 "{id} is installed by its module migration, not by a restore; retry the \
-                 migration in Settings › Plugins"
+                 migration in Settings › Logs & Diagnostics"
             )));
         }
         _ => {}
     }
     if record.is_none() {
-        return install_fresh(manager, bundle, pin, id);
+        let package = checked(bundle, pin)?;
+        return install_fresh(manager, &package, id);
     }
-    let package = verified(bundle, pin).map_err(RestoreRefusal::Verification)?;
+    let package = checked(bundle, pin)?;
     let (low, _) = split_by_tier(package.manifest());
     manager
         .reinstall_bundled_by_user(&package, &Consent::of(low, decided_by()))
@@ -475,7 +537,10 @@ pub(super) fn install_by_user(
             record.state
         )));
     }
-    install_fresh(manager, bundle, pin, id)
+    // The same rule the catalog shows (`listBundledPlugins`): a copy that
+    // needs a plugin API this agent lacks is never installed, whoever asks.
+    let package = checked(bundle, pin)?;
+    install_fresh(manager, &package, id)
 }
 
 /// The pin of the bundled plugin `id`, or why there is none.
@@ -498,14 +563,12 @@ fn pinned<'a>(bundle: &'a Bundle, id: &PluginId) -> Result<&'a Pin, RestoreRefus
 /// beyond the low tier is declared.
 fn install_fresh(
     manager: &mut PluginManager,
-    bundle: &Bundle,
-    pin: &Pin,
+    package: &deckpilot_plugin_package::VerifiedPackage,
     id: &PluginId,
 ) -> Result<Restored, RestoreRefusal> {
-    let package = verified(bundle, pin).map_err(RestoreRefusal::Verification)?;
     let (low, other) = split_by_tier(package.manifest());
     manager
-        .restore_by_user(&package, &Consent::of(low, decided_by()))
+        .restore_by_user(package, &Consent::of(low, decided_by()))
         .map_err(RestoreRefusal::Store)?;
     let restart = if other.is_empty() {
         restart(manager, id)

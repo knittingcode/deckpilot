@@ -83,6 +83,21 @@ impl PluginDir {
         let mut manifest: Value =
             serde_json::from_slice(&std::fs::read(source.join("manifest.json")).unwrap()).unwrap();
         manifest["version"] = version.into();
+        if (name, version) == ("projects", "0.1.1") {
+            // The contract is the bundled 0.2.0; its 0.1.1 had neither of
+            // the two variables of plugin API 1.12's host sources.
+            manifest["contributes"]["variables"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|v| {
+                    !matches!(
+                        v["source"].as_str(),
+                        Some("host:project.repositories" | "host:project.repository")
+                    )
+                });
+            manifest["engines"]["pluginApi"] = "^1.9".into();
+            manifest["engines"]["deckpilot"] = ">=0.10.0 <1.0.0".into();
+        }
         edit(&mut manifest);
         std::fs::write(
             dir.path().join("manifest.json"),
