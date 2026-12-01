@@ -347,6 +347,14 @@ fn host_value(
 }
 
 impl VariableSource for PluginVariableSource {
+    /// The Projects plugin provides project variables (resolved by the
+    /// core from the profile) while it may read the project context, like
+    /// its host-published variables.
+    fn project_variables(&self) -> Option<bool> {
+        (self.plugin == deckpilot_core::variables::project_variables::PROJECTS_PLUGIN)
+            .then_some(self.host_context)
+    }
+
     fn resolve(
         &self,
         declaration: &VariableDeclaration,

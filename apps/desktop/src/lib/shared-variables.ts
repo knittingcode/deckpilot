@@ -17,6 +17,7 @@ import type {
   VariableValue,
 } from "./types"
 import { controlLabel } from "./layout-model"
+import { formatArgv } from "./variables"
 import { type TranslationKey, i18n } from "@/i18n"
 import { describeTrigger } from "@/workflow-builder/trigger-model"
 
@@ -147,6 +148,9 @@ export function draftOf(value: VariableValue): ValueDraft {
     case "map":
       // Never a shared variable's value; shown, never edited.
       return { text: "" }
+    case "argv":
+      // A project variable's type only; one item per line.
+      return { text: value.value.join("\n") }
     default:
       return { text: value.value }
   }
@@ -204,7 +208,9 @@ export function parseValue(type: VariableType, draft: ValueDraft): Parsed {
         : { error: i18n.t("workflows:sharedVariables.parse.credential") }
     case "object":
     case "map":
-      // Only DeckPilot provides structured values (protocol 18).
+    case "argv":
+      // Only DeckPilot provides structured values (protocol 18); a command
+      // is a project variable's type, never a shared variable's.
       return { error: i18n.t("workflows:sharedVariables.parse.structured") }
   }
 }
@@ -250,6 +256,8 @@ export function formatValue(
     case "object":
     case "map":
       return i18n.t("workflows:sharedVariables.shown.structured")
+    case "argv":
+      return formatArgv(value.value)
   }
 }
 

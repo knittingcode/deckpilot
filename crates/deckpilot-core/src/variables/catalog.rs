@@ -262,9 +262,16 @@ impl CatalogEntry {
     /// The entry as a client of `protocol` before 18 knows it: structured
     /// types are `json` without members or keys, and an entry listed for
     /// its members only (or a member's) is left out.
+    /// Before protocol 25 an `argv` type is `json`.
     pub fn for_protocol(self, protocol: u32) -> Option<Self> {
-        if protocol >= 18 {
+        if protocol >= super::resolution::PROJECT_VARIABLES_PROTOCOL {
             return Some(self);
+        }
+        if protocol >= 18 {
+            return Some(Self {
+                value_type: self.value_type.for_protocol(protocol),
+                ..self
+            });
         }
         if self.member_of.is_some() || self.members_only {
             return None;

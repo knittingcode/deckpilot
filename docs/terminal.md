@@ -270,15 +270,28 @@ messages nor the event; see [Compatibility](compatibility.md).
 
 ## `terminal.run`
 
-The `terminal` module's action, *Run in terminal*: `program` (a resource
-bound on this computer), `arguments` (one per line, nothing split or
-interpreted), `workingDirectory` (a folder resource; the home folder when
-empty) and `title`. It starts a session (origin `action`) and succeeds at
-once with its id (output `session`); it does not wait for the program. The
-same rules as for the app apply, plus those of `system.run-command`:
+The `terminal` module's action, *Run in terminal*: either `command` (the
+program, then its arguments, one item per line) or `program` (a resource
+bound on this computer) with `arguments` (one per line, nothing split or
+interpreted); then `workingDirectory` (a folder resource; the home folder
+when empty) and `title`. It starts a session (origin `action`) and
+succeeds at once with its id (output `session`); it does not wait for the
+program. The same rules as for the app apply, plus those of
+`system.run-command`:
 
-- The program must be a resource **bound on this computer**: an imported
-  profile cannot name one; and it must be an allowed executable (above).
+- **`command`** (decision OD-3) is a list: its first item is the program
+  (an absolute path or a name on `PATH`), the others its arguments, each
+  passed as it is. It is meant for a project variable of type `argv`,
+  `{{ projects.current.command }}`: FRG's `bonprix start --frg` starts
+  `bonprix` with the two arguments `start` and `--frg`. It goes with
+  neither `program` nor `arguments` (`invalid-arguments` otherwise). `argv`
+  values are machine-local (never exported, dropped on import), so an
+  imported profile cannot name a program this way either.
+- Whatever names it, the program must be an **allowed executable**
+  (above): the allow-list, the programs that never run and the audit
+  (which names the program, never an argument) apply to the file it
+  resolves to. With `program`, it must also be a resource **bound on this
+  computer**. A variable grants nothing.
 - Keys start sessions only after the user allowed it on this computer:
   Settings › Modules › Terminal, *Allow keys to start terminal sessions*
   (`allowSessions`, off by default, machine-specific, never exported or
@@ -286,10 +299,31 @@ same rules as for the app apply, plus those of `system.run-command`:
   `terminal-sessions-disabled`. The user's own configuration (the key, its
   program binding, this setting and the allowed executables) is the
   consent; nothing else asks.
+- **No values into a shell** (`terminal-shell-interpolation`): when the
+  program is a shell or a program that runs any program it is given (an
+  interpreter, `env`, `xargs`, …), its `command` or `arguments` must be
+  written as they are; a value from a variable, a template or another
+  workflow step is refused before anything starts. A shell with arguments
+  the user wrote keeps working as before.
+- **Secrets** (`secretRef` variables) never fill `command` or `arguments`:
+  they fill a credential parameter only (`reference-type`).
 - Other failures: `terminal-start-failed` (the agent refused the start:
-  program, folder, session limit), `terminal-unavailable` (the action ran
-  outside the agent), and `system.run-command`'s `invalid-path`,
-  `not-found` and `invalid-arguments`.
+  program not allowed, folder, session limit), `terminal-unavailable` (the
+  action ran outside the agent), and `system.run-command`'s
+  `invalid-path`, `not-found` and `invalid-arguments`.
+- **Line breaks in values** (decision OD-6): a variable's value that
+  contains a line break (or NUL) never fills `arguments` or `command`,
+  whether it is referenced whole or inside a template: the run fails with
+  `reference-type` ("… has a line break, which would add items …") instead
+  of passing arguments nobody wrote. This also applies to shared variables
+  (a behaviour change) and to every other one-item-per-line parameter. A
+  project variable of type `argv` fills them item by item; its items never
+  contain a line break. **Node outputs** (a plugin's, a web request's, a
+  program's) with a line break or NUL are refused the same way, whole or
+  inside a template, wherever they would become arguments of a program a
+  workflow starts (`terminal.run`, the system's commands); the message
+  names the output, never its value. What the user writes on several
+  lines stays several arguments.
 
 ## Not yet
 

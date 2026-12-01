@@ -59,6 +59,12 @@ impl Repositories {
 }
 
 impl VariableSource for Repositories {
+    /// The plugin, enabled with the project context: project variables
+    /// resolve (`project_variables_resolution_tests.rs`).
+    fn project_variables(&self) -> Option<bool> {
+        Some(true)
+    }
+
     fn resolve(
         &self,
         declaration: &VariableDeclaration,
@@ -177,7 +183,7 @@ pub(crate) fn fixture() -> Fixture {
 }
 
 impl Fixture {
-    fn project(&self, key: &str) -> &Project {
+    pub(crate) fn project(&self, key: &str) -> &Project {
         self.profile
             .projects
             .iter()
@@ -185,12 +191,12 @@ impl Fixture {
             .unwrap()
     }
 
-    fn context(&self, key: &str) -> ResolutionContext {
+    pub(crate) fn context(&self, key: &str) -> ResolutionContext {
         ResolutionContext::preview(self.profile.id)
             .with_project(Some(self.project(key).id), ProjectSource::Application)
     }
 
-    fn resolver(&self, private_paths: bool) -> ContextResolver<'_> {
+    pub(crate) fn resolver(&self, private_paths: bool) -> ContextResolver<'_> {
         ContextResolver {
             profile: &self.profile,
             os: Os::current(),
@@ -203,14 +209,19 @@ impl Fixture {
         }
     }
 
-    fn resolve(&self, reference: &str, project: &str, private_paths: bool) -> Resolution {
+    pub(crate) fn resolve(
+        &self,
+        reference: &str,
+        project: &str,
+        private_paths: bool,
+    ) -> Resolution {
         self.resolver(private_paths).resolve(
             &VariableRef::parse(reference).unwrap(),
             &self.context(project),
         )
     }
 
-    fn display(&self, template: &str, project: &str) -> DisplayText {
+    pub(crate) fn display(&self, template: &str, project: &str) -> DisplayText {
         let context = display_context(self.profile.id, Some(self.project(project).id));
         // The engine's display resolver hides paths (`display_templates`).
         let resolver = self.resolver(false);

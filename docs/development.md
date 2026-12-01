@@ -366,7 +366,21 @@ with this cycle:
 A branch that another open pull request uses as its base is deleted only
 after that pull request has been retargeted to `main` and `main` has been
 merged into it. Branches of pull requests closed without merging are kept
-until their owner decides.
+until their owner decides, with one exception: when several reviewed
+branches are integrated through one batch pull request, their own pull
+requests are closed without merging, and their branches (and branches that
+were pushed for review without a pull request) are deleted like merged ones
+once the batch is on `main`.
+
+Before deleting a branch whose pull request was not merged, check that its
+changes are on `main`: `git branch --merged` does not see squash merges, so
+use the pull request's state and merge commit (`gh pr list --state all
+--head <branch>`), `git cherry origin/main <branch>`, and if needed a
+comparison of each changed file with `main`. Branches with work that is not
+on `main`, branches of open pull requests, release branches in use, `main`
+and protected branches, and branches of forks are never deleted; tags and
+GitHub Releases are never deleted. Deletion is checked again after every
+merge, and stale branches are reviewed periodically with the same rules.
 
 ### After merges: worktrees
 

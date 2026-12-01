@@ -366,7 +366,12 @@
     "credentialsHint": "A secret goes to the agent once and is never shown again, here or anywhere. The plugin never sees it: the agent adds it only to requests to the hosts listed.",
     "credentialsOf": "Credentials of {{name}}",
     "nothing": "This version declares no settings and no credentials.",
-    "saved": "Settings saved"
+    "saved": "Settings saved",
+    "projectVariables": {
+      "title": "Project variables",
+      "description": "Values every project has, such as the command that starts it, with a default and each project's own value.",
+      "open": "Open Projects › Variables"
+    }
   },
   "connections": {
     "intro": "Servers this plugin is connected to. Each has its own address and token; the plugin reaches only the connection an action names.",

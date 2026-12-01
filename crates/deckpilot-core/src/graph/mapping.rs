@@ -226,6 +226,74 @@ pub(crate) fn resolve_text(
     }
 }
 
+/// The first variable reference of `mapping` (never a node output) whose
+/// value renders with a line break or NUL: such a value must not fill a
+/// one-per-line parameter (decision OD-6). An `argv` value is a list, not
+/// text with lines, and is never one.
+pub(crate) fn variable_line_break(mapping: &Mapping, sources: &Sources<'_>) -> Option<String> {
+    let references: Vec<VariableRef> = match mapping {
+        Mapping::Template { template } => parse_expression(template)
+            .ok()?
+            .into_iter()
+            .filter_map(|part| match part {
+                ExpressionPart::Reference(reference) => Some(reference),
+                ExpressionPart::Text(_) => None,
+            })
+            .collect(),
+        Mapping::Variable { reference, .. } => vec![reference.clone()],
+        Mapping::Output { .. } => return None,
+    };
+    references.into_iter().find_map(|reference| {
+        if matches!(reference, VariableRef::Step(_)) {
+            return None;
+        }
+        match variable(&reference, sources) {
+            Resolution::Value { value, .. }
+                if value
+                    .render_text()
+                    .is_some_and(|text| crate::resolution::has_line_break(&text)) =>
+            {
+                Some(reference.to_string())
+            }
+            _ => None,
+        }
+    })
+}
+
+/// The first node output `mapping` puts into a value, whole or inside a
+/// template, that contains a line break or NUL: such a value must not
+/// become several items of a one-per-line parameter of an action that
+/// starts a program (`terminal.run`'s `command` and `arguments`, the
+/// system's command arguments), where each item is an argument. Values the
+/// user wrote into the template keep their lines.
+pub(crate) fn output_line_break(mapping: &Mapping, sources: &Sources<'_>) -> Option<String> {
+    let broken = |reference: &Reference| {
+        lookup(sources.outputs, reference)
+            .is_some_and(|text| crate::resolution::has_line_break(text))
+    };
+    match mapping {
+        Mapping::Output { reference, .. }
+        | Mapping::Variable {
+            reference: VariableRef::Step(reference),
+            ..
+        } => broken(reference).then(|| reference.to_string()),
+        Mapping::Template { template } => {
+            parse_expression(template)
+                .ok()?
+                .into_iter()
+                .find_map(|part| match part {
+                    ExpressionPart::Reference(VariableRef::Step(reference))
+                        if broken(&reference) =>
+                    {
+                        Some(reference.to_string())
+                    }
+                    _ => None,
+                })
+        }
+        Mapping::Variable { .. } => None,
+    }
+}
+
 fn variable(reference: &VariableRef, sources: &Sources<'_>) -> Resolution {
     match sources.variables {
         Some(resolver) => resolver.resolve(reference, sources.context),

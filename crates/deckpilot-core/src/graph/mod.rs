@@ -32,8 +32,9 @@ pub use executor::{
     NodeStatus, RunServices, RunStatus, StepError,
 };
 pub use interactive::{
-    Accepted, Answer, AnswerSpec, ChecklistItem, ChoiceOption, Completion, Interaction,
-    InteractionKind, PendingItem, RunSnapshot, interactive_outputs,
+    Accepted, Answer, AnswerSpec, CAPTURE_FORMAT, CapturedContext, CapturedProject, ChecklistItem,
+    ChoiceOption, Completion, Interaction, InteractionKind, PendingItem, RunSnapshot,
+    interactive_outputs,
 };
 pub use mapping::{Reference, TemplateError, parse_template, references_in};
 pub use validate::{GraphIssue, IssueSeverity};

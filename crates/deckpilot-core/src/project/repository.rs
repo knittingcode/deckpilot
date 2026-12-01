@@ -763,9 +763,10 @@ impl Project {
     }
 
     /// Drops what is machine-local from every repository
-    /// ([`Repository::portable`]) and from the default IDE
-    /// ([`IdeSettings::portable`]): for an export, and for an import, which
-    /// drops it again whatever the file holds.
+    /// ([`Repository::portable`]), from the default IDE
+    /// ([`IdeSettings::portable`]) and from the project's own values of
+    /// project variables (`argv` values name a program): for an export,
+    /// and for an import, which drops it again whatever the file holds.
     pub fn make_portable(&mut self) {
         for repository in &mut self.repositories {
             *repository = repository.portable();
@@ -773,6 +774,8 @@ impl Project {
         if let Some(ide) = &mut self.default_ide {
             *ide = ide.portable();
         }
+        self.variables
+            .retain(|_, value| value.value_type() != crate::variables::VariableType::Argv);
     }
 
     /// The IDE `repository` opens in: its own, else the project's

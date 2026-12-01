@@ -388,7 +388,12 @@
     "credentialsHint": "Sekret trafia do agenta jeden raz i nigdy więcej nie jest pokazywany, ani tutaj, ani nigdzie indziej. Wtyczka nigdy go nie widzi: agent dodaje go tylko do żądań wysyłanych do wymienionych hostów.",
     "credentialsOf": "Poświadczenia wtyczki {{name}}",
     "nothing": "Ta wersja nie deklaruje żadnych ustawień ani poświadczeń.",
-    "saved": "Zapisano ustawienia"
+    "saved": "Zapisano ustawienia",
+    "projectVariables": {
+      "title": "Zmienne projektów",
+      "description": "Wartości, które ma każdy projekt, na przykład polecenie, które go uruchamia, z wartością domyślną i własną wartością każdego projektu.",
+      "open": "Otwórz Projekty › Zmienne"
+    }
   },
   "connections": {
     "intro": "Serwery, z którymi ta wtyczka jest połączona. Każdy ma własny adres i token; wtyczka sięga tylko do połączenia wskazanego przez akcję.",

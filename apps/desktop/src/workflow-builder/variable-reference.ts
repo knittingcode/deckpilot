@@ -135,6 +135,9 @@ export function assignable(type: VariableType, kind: ParameterKind): boolean {
     case "map":
       // Structured values pass whole only where JSON is expected.
       return kind.type === "code" && kind.language === "json"
+    case "argv":
+      // A command fills a one-argument-per-line parameter whole.
+      return kind.type === "lines"
   }
 }
 

@@ -5,6 +5,7 @@
 import type {
   CatalogEntry,
   DeclaredScope,
+  ProjectVariableDefinition,
   SharedVariable,
   VariableOwner,
   VariableScope,
@@ -195,4 +196,27 @@ export function filterRows(rows: VariableRow[], filter: RowFilter): VariableRow[
       .toLowerCase()
     return words.every((word) => haystack.includes(word))
   })
+}
+
+/**
+ * The picker's entries for the project variables (Projects › Variables),
+ * as `projects.current.<key>`, the short spelling the picker inserts. The
+ * app lists them from the definitions while the Projects plugin is on; an
+ * agent that lists them itself wins (same reference).
+ */
+export function projectVariableEntries(definitions: ProjectVariableDefinition[]): CatalogEntry[] {
+  return definitions.map((definition) => ({
+    reference: `projects.current.${definition.key}`,
+    label: definition.label,
+    ...(definition.description ? { description: definition.description } : {}),
+    group: "project",
+    valueType: definition.valueType,
+    module: "projects",
+    owner: { kind: "module", module: "projects" },
+    readOnly: true,
+    sensitive: definition.valueType.type === "secretRef",
+    dynamic: true,
+    availability: "available",
+    declaredScope: "project",
+  }))
 }

@@ -29,6 +29,8 @@ fn released_stores_get_an_empty_managed_layouts_table() {
         assert_eq!(rows.len(), 0, "{fixture:?}: no layout is adopted");
         let added = [
             "managed_layouts",
+            "project_variable_values",
+            "project_variables",
             "script_trust",
             "scripts",
             "workflow_waiting_runs",
@@ -74,7 +76,7 @@ fn a_schema_14_store_gets_migrations_15_and_16() {
         connection
             .execute_batch(
                 "DROP TABLE workflow_waiting_runs; DROP TABLE script_trust; DROP TABLE scripts; \
-                 DROP TABLE managed_layouts; ALTER TABLE projects DROP COLUMN default_ide; \
+                 DROP TABLE managed_layouts; DROP TABLE project_variable_values; DROP TABLE project_variables; ALTER TABLE projects DROP COLUMN default_ide; \
                  PRAGMA user_version = 14;",
             )
             .unwrap();

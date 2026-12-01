@@ -98,6 +98,8 @@ impl Agent {
             }
         }
         let due_at = due_of(&snapshot);
+        // What the run started with goes with it (snapshot version 2).
+        snapshot.captured.clone_from(&run.captured);
         let Some(store) = self.store.as_ref() else {
             self.fail_paused(
                 execution,
@@ -553,6 +555,22 @@ impl Agent {
             Some(existing) => *existing = run.definition.clone(),
             None => profile.workflows.push(run.definition.clone()),
         }
+        // The project data the run started with (decision OD-5): its
+        // project variables, repositories and folders, whatever changed
+        // while it waited. A run paused by an older version (snapshot 1)
+        // has none and continues with today's, which it keeps from now on.
+        let mut machine = self.runtime.machine().clone();
+        let captured = match &run.snapshot.captured {
+            Some(captured) => {
+                captured.apply(&mut profile, &mut machine);
+                captured.clone()
+            }
+            None => deckpilot_core::graph::CapturedContext::capture(
+                &profile,
+                &machine,
+                i64::try_from(self.now_ms()).unwrap_or(i64::MAX),
+            ),
+        };
         let profile = Arc::new(profile);
         let engine = self.runtime.shared_engine();
         let mut record = self
@@ -582,7 +600,7 @@ impl Agent {
             workflow,
             engine.clone(),
             profile.clone(),
-            self.runtime.machine().clone(),
+            machine,
             context,
             RunStart::Resume {
                 snapshot: Box::new(run.snapshot),
@@ -609,6 +627,7 @@ impl Agent {
                 cancel_requested: None,
                 purpose: None,
                 origin,
+                captured: Some(captured),
             },
         ));
         let _ = self

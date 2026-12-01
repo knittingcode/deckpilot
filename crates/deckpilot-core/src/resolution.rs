@@ -610,7 +610,7 @@ pub fn resolve_parameters(
                 &mut redactor,
             ),
             ParameterValue::Template(template) => {
-                render_template(&key, template, resolver, context, &mut redactor)
+                render_template(&key, &spec.kind, template, resolver, context, &mut redactor)
             }
             _ => unreachable!("literal values are skipped"),
         };
@@ -679,7 +679,38 @@ fn resolve_reference(
     {
         return Ok(value);
     }
-    bind(key, kind, reference, resolution).map_err(|error| vec![error])
+    // One item per line: a value's line break would add items (decision
+    // OD-6). An `argv` value fills it item by item and has none in them.
+    let one_per_line = matches!(kind, ParameterKind::Lines { .. })
+        && !matches!(
+            &resolution,
+            Resolution::Value {
+                value: VariableValue::Argv(_),
+                ..
+            }
+        );
+    let value = bind(key, kind, reference, resolution).map_err(|error| vec![error])?;
+    if one_per_line
+        && let ParameterValue::Text(text) = &value
+        && has_line_break(text)
+    {
+        return Err(vec![line_break(key, reference)]);
+    }
+    Ok(value)
+}
+
+/// A line break or NUL, which would split a value into several items of a
+/// one-per-line parameter.
+pub(crate) fn has_line_break(text: &str) -> bool {
+    text.contains(['\n', '\r', '\0'])
+}
+
+fn line_break(key: &str, reference: &VariableRef) -> ReferenceError {
+    ReferenceError {
+        parameter: Some(key.to_owned()),
+        reference: reference.to_string(),
+        problem: crate::variables::ReferenceProblem::LineBreak,
+    }
 }
 
 /// A node output (text) as a value of `kind`, like a mapped value;
@@ -712,6 +743,7 @@ fn convert_output(kind: &ParameterKind, text: &str, profile: &Profile) -> Option
 
 fn render_template(
     key: &str,
+    kind: &ParameterKind,
     template: &str,
     resolver: &dyn VariableResolver,
     context: &ResolutionContext,
@@ -740,6 +772,14 @@ fn render_template(
                     redactor.add_value(value);
                 }
                 match bind(key, &text_kind, &reference, resolution) {
+                    // One item per line: a value's line break would add
+                    // items nobody wrote (decision OD-6).
+                    Ok(ParameterValue::Text(rendered))
+                        if matches!(kind, ParameterKind::Lines { .. })
+                            && has_line_break(&rendered) =>
+                    {
+                        errors.push(line_break(key, &reference));
+                    }
                     Ok(ParameterValue::Text(rendered)) => text.push_str(&rendered),
                     Ok(_) => unreachable!("a text parameter receives text"),
                     Err(error) => errors.push(error),

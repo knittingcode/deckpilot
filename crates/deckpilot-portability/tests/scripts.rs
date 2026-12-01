@@ -10,7 +10,9 @@ use deckpilot_core::{Os, Profile};
 use deckpilot_device::ModelCatalog;
 use deckpilot_portability::import::{ConflictResolution, preview, validate};
 use deckpilot_portability::payload::{self, ExportOptions, Payload};
-use deckpilot_portability::{ImportMode, ImportOptions, PAYLOAD_VERSION, PortabilityError, plan};
+use deckpilot_portability::{
+    ImportMode, ImportOptions, PAYLOAD_VERSION_WITH_SCRIPTS, PortabilityError, plan,
+};
 use deckpilot_storage::crypto::{KdfParams, Password};
 use deckpilot_storage::scripts::ScriptForRun;
 use deckpilot_storage::{ConfigStore, SqliteStore};
@@ -86,8 +88,8 @@ fn import_into(
 fn an_export_carries_the_script_and_never_its_trust_or_grants() {
     let (store, profile, script) = source_store();
     let (payload, json) = exported(&store);
-    assert_eq!(payload.version, PAYLOAD_VERSION);
-    assert_eq!(PAYLOAD_VERSION, 6);
+    assert_eq!(payload.version, PAYLOAD_VERSION_WITH_SCRIPTS);
+    assert_eq!(PAYLOAD_VERSION_WITH_SCRIPTS, 6);
     assert_eq!(payload.scripts.len(), 1);
     assert_eq!(payload.scripts[0].profile, profile.id);
     assert_eq!(payload.scripts[0].script.source, script.source);

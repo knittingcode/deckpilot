@@ -113,6 +113,9 @@ const MIGRATIONS: &[&str] = &[
     // Schema 18: a project's default IDE (`repositories::DEFAULT_IDE_SCHEMA`),
     // one new nullable column. Additive: no row is rewritten.
     crate::repositories::DEFAULT_IDE_SCHEMA,
+    // Schema 19: project variables (`project_variables.rs`), two new tables
+    // and the built-in `environment` definition. Additive.
+    crate::project_variables::SCHEMA,
 ];
 
 /// A release build does not compile while a migration place is held
@@ -253,6 +256,11 @@ pub struct ConfigChanges {
     /// Shared variables to create (as imported) when no variable with the
     /// key exists; an existing definition is kept as it is.
     pub variables: Vec<deckpilot_core::variables::VariableDefinition>,
+    /// Project variables to create when no variable with the key exists
+    /// (appended, before the profiles, whose projects' values need them);
+    /// an existing definition is kept as it is.
+    pub project_variables:
+        Vec<deckpilot_core::variables::project_variables::ProjectVariableDefinition>,
     /// Shared variable values to set, after the profiles and variables
     /// above; each is checked against its definition.
     pub variable_values: Vec<(
@@ -382,7 +390,7 @@ impl SqliteStore {
         check_integrity(&self.connection)
     }
 
-    fn migrate(&self) -> Result<()> {
+    pub(crate) fn migrate(&self) -> Result<()> {
         let supported = Self::supported_schema_version();
         let current = self.schema_version()?;
         if current > supported {
@@ -436,6 +444,7 @@ impl SqliteStore {
                 12 => crate::layouts::migrate_folder_controls(&tx)?,
                 13 => crate::layouts::migrate_folder_labels(&tx)?,
                 14 => crate::repositories::migrate(&tx)?,
+                19 => crate::project_variables::migrate(&tx)?,
                 _ => {}
             }
             failpoint(Failpoint::Migration(version + 1))?;
@@ -776,6 +785,7 @@ impl SqliteStore {
                 params![ACTIVE_PROFILE, id.to_string()],
             )?;
         }
+        crate::project_variables::add_missing(&tx, &changes.project_variables)?;
         for profile in &changes.save_profiles {
             write_profile(&tx, profile)?;
         }
@@ -1518,6 +1528,7 @@ pub(crate) fn write_profile_at(tx: &Connection, profile: &Profile, updated_at: i
             "activeLayouts",
             "actions",
             "icons",
+            "projectVariables",
         ] {
             fields.remove(field);
         }
@@ -1539,6 +1550,7 @@ pub(crate) fn write_profile_at(tx: &Connection, profile: &Profile, updated_at: i
         ],
     )?;
     SqliteStore::save_projects(tx, profile)?;
+    crate::project_variables::save_values(tx, profile)?;
     crate::layouts::decompose(tx, profile)?;
     crate::provenance::prune(tx, profile)?;
     Ok(())
@@ -1602,8 +1614,10 @@ pub(crate) fn projects_of(connection: &Connection, profile: ProfileId) -> Result
         ))
     })?;
     let mut projects = Vec::new();
+    let mut variables = crate::project_variables::values_of(connection, profile)?;
     for row in rows {
         let (id, key, name, resources, repositories, default_repository, default_ide) = row?;
+        let own = variables.remove(&id).unwrap_or_default();
         projects.push(Project {
             id: parse_id(&id)?,
             key: ProjectKey::new(key).map_err(|error| {
@@ -1617,6 +1631,7 @@ pub(crate) fn projects_of(connection: &Connection, profile: ProfileId) -> Result
                 .as_deref()
                 .map(serde_json::from_str)
                 .transpose()?,
+            variables: own,
         });
     }
     Ok(projects)
@@ -2733,7 +2748,7 @@ mod tests {
         // Back to schema 17: the column of migration 18 is not there.
         connection
             .execute_batch(
-                "ALTER TABLE projects DROP COLUMN default_ide; PRAGMA user_version = 17;",
+                "DROP TABLE project_variable_values; DROP TABLE project_variables; ALTER TABLE projects DROP COLUMN default_ide; PRAGMA user_version = 17;",
             )
             .unwrap();
 
@@ -2766,7 +2781,10 @@ mod tests {
         );
 
         store.migrate().unwrap();
-        assert_eq!(store.schema_version().unwrap(), 18);
+        assert_eq!(
+            store.schema_version().unwrap(),
+            SqliteStore::supported_schema_version()
+        );
         let upgraded = store.load_profile(profile.id).unwrap().unwrap();
         assert_eq!(upgraded.projects, loaded.projects);
 
@@ -3349,7 +3367,7 @@ mod tests {
                      DROP TABLE work_session_intervals; DROP TABLE work_sessions;
                      DROP TABLE work_session_settings;
                      DROP TABLE script_trust; DROP TABLE scripts;
-                     ALTER TABLE projects DROP COLUMN default_ide; ALTER TABLE projects DROP COLUMN default_repository;
+                     DROP TABLE project_variable_values; DROP TABLE project_variables; ALTER TABLE projects DROP COLUMN default_ide; ALTER TABLE projects DROP COLUMN default_repository;
                      ALTER TABLE projects DROP COLUMN repositories;
                      DROP TABLE managed_layouts; DROP TABLE workflow_waiting_runs;
                      PRAGMA user_version = 4;",
