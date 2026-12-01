@@ -69,7 +69,9 @@ is reset (`docs/compatibility.md`).
   repositories waits until you allow "open resources" (`resources:open`)
   in the plugin's permissions in Marketplace › Installed; nothing is
   granted automatically, and until then **Open repository** is refused
-  while every other Projects action works.
+  while every other Projects action works; the permission is listed as
+  not granted. Taking "open resources" back later works the same way:
+  only **Open repository** is refused again.
 - Export and import: an IDE's program and arguments and a repository's
   commands belong to this computer. They are never exported, an import
   drops any it finds, and an import that replaces projects drops them for
