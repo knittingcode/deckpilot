@@ -460,7 +460,13 @@ async fn ctrl_c_interrupts_the_program() {
     let (_dir, agent) = agent().await;
     let mut client = agent.client().await;
     let program = if cfg!(windows) {
-        powershell("'ready'; Start-Sleep -Seconds 60; 'not interrupted'")
+        // Windows PowerShell does not act on Ctrl+C while it looks for the
+        // module of the command it runs (seconds in CI): the module is
+        // loaded before "ready", so the interrupt reaches `Start-Sleep`.
+        powershell(
+            "Import-Module Microsoft.PowerShell.Utility; 'ready'; Start-Sleep -Seconds 60; \
+             'not interrupted'",
+        )
     } else {
         shell(
             r"trap 'echo caught; exit 7' INT; echo ready; while :; do sleep 0.1; done",

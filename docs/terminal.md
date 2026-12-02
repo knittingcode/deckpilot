@@ -89,7 +89,13 @@ wezterm project, MIT). The agent owns it (`apps/agent/src/terminal`):
 - **Interrupt** is Ctrl+C typed into the terminal (`0x03`): the terminal
   turns it into `SIGINT` for the foreground program (Unix) or a Ctrl+C
   event (ConPTY), as in any terminal; a program in raw mode receives it as
-  a key.
+  a key. Windows PowerShell does not act on it while it is still looking
+  for the module of a command it runs (the first use of a cmdlet, which
+  took 12 to 43 s in CI before sessions kept `PSModulePath`; an interrupt
+  sent then did not end it within 15 s). Run alone, a session
+  whose `Start-Sleep` is already running ended within 70 ms of Ctrl+C;
+  while the rest of the terminal suite ran next to it, it did not end
+  within 20 s, which is why Windows is still off (above).
 
 Per session the agent runs three threads: the reader (output, filtered and
 kept), the writer (input, so a program that does not read never blocks a
