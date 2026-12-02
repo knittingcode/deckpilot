@@ -379,8 +379,8 @@ async fn the_call_budget_holds() {
     let agent = f.env.start().await;
     agent.seeded().await;
     agent.enable().await;
-    // `script.load`, one `script.log`, then the sleeps: the budget's
-    // answer is the 4,096th repeated reply less the log.
+    // 4,096 calls: `script.load`, one `script.log` and 4,094 sleeps; the
+    // 4,095th sleep is the host's `throttled` answer.
     let ran = result(&run(&agent, f.trusted).await);
     assert_eq!(ran["replies"][0], json!({"ok": null}), "{}", ran["replies"]);
     assert_eq!(ran["repeated"], 4095, "{}", ran["last"]);
