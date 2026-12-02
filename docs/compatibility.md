@@ -23,6 +23,7 @@ page says what happens then and how it is tested.
 | Release 0.17.0 | 0.17.0 | 24 | 17 |
 | Release 0.18.0 | 0.18.0 | 24 | 18 |
 | Release 0.19.0 | 0.19.0 | 26 | 20 |
+| Release 0.19.1 | 0.19.1 | 26 | 20 |
 | Current main | see `Cargo.toml` | 26 | 20 |
 
 Besides these, 0.10.0 provides plugin API 1.9 (0.9.0 provides 1.4): the
@@ -113,6 +114,20 @@ The migration is forward-only: a 0.18.x agent refuses the upgraded
 database and changes nothing, and the way back to 0.18.x is restoring
 that backup (below), which holds no project variables, revisions, drafts
 or runs paused after the upgrade.
+
+0.19.1 is a patch release of 0.19.0 with no migration: IPC protocol 26,
+configuration database schema 20 and plugin store schema 7, export
+payload 8 and the workflow file of format 1, all unchanged. Plugin API
+1.13, unchanged; the nine bundled plugins are those of 0.19.0, same
+versions and bytes. The Terminal module gets one new machine-specific
+setting, `variableShellAllowList` (the shells that may receive values of
+variables, empty by default, never exported or imported;
+`docs/terminal.md`). An older agent ignores it ("ignoring unknown
+setting") and keeps refusing values of variables into a shell; it does
+not keep the setting when it saves the module settings, so after going
+back to 0.19.0 a shell may have to be added again. Actions saved by 0.19.0 with a reference typed as text are
+not rewritten: 0.19.1 refuses them (`terminal-literal-reference`) until
+the user chooses *Use as variables*.
 
 0.17.0 also adds, without a protocol or schema change, the plugin runtime
 feature `bundledCatalog` (like `storefront`, gated by the feature, not by a
