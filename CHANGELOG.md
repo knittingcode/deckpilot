@@ -15,10 +15,25 @@ released either. 0.6.0 is the first version intended for publication.
 
 ## [Unreleased]
 
-Intended as patch release 0.19.1. No database migration, IPC protocol
-(still 26), export format or plugin API change. The Terminal module has a
-new machine-specific setting, `variableShellAllowList`, empty by default;
-an older agent ignores it (`docs/compatibility.md`).
+## [0.19.1] - 2026-12-02
+
+**Before you upgrade.** 0.19.1 is a patch release of 0.19.0. There is no
+database migration (schema 20 stays), and the plugin store, export
+payloads and the workflow file format are unchanged. Upgrading from
+0.19.0 needs no backup and no step of its own; upgrading from an older
+version is the upgrade of 0.19.0 (`docs/compatibility.md`).
+
+- The app and the agent still speak IPC protocol 26.
+- Plugin API unchanged (1.13); the nine bundled plugins are those of
+  0.19.0, with the same versions and bytes.
+- The Terminal module has a new machine-specific setting,
+  `variableShellAllowList` (Settings › Modules › Terminal, *Shells that
+  may receive values from variables*), empty by default. It is never
+  exported or imported, and an older agent ignores it and keeps refusing
+  values of variables into a shell.
+- An action saved by 0.19.0 with a reference typed as text (for example
+  `{{ projects.current.start_command }}` in Arguments) is refused until
+  you open it and choose *Use as variables* (see Fixed).
 
 ### Fixed
 
@@ -59,6 +74,32 @@ an older agent ignores it (`docs/compatibility.md`).
   them.
 - In a one-per-line parameter such as Arguments, the spaces written around
   a reference alone on its line are no longer part of the argument.
+
+### Verification status
+
+- The fix and the shell opt-in are checked by automated tests of the
+  core, the agent and the app with fixture data only: the bundled
+  Projects plugin with PLG, FRG and Shared, and a stand-in `bonprix`
+  script that prints the arguments it received. With the opt-in, PLG's
+  run receives exactly `-lc` and `bonprix start --plg`; without it, the
+  run is refused; a 0.19.0-saved literal reference, an empty value and a
+  sensitive value are refused before anything starts.
+  **Nothing has been tried on a physical Stream Deck, and nothing with the
+  real `bonprix`.**
+- Windows installers and Linux packages are not code-signed: Windows
+  SmartScreen warns when an installer starts. The release's *Code
+  signing* table lists what each build carries.
+
+### Known issues
+
+- When the agent stops, it waits up to 5 seconds for programs that
+  workflow steps started and then only warns about any still running; on
+  Windows a program's own child processes can outlive it. Follow-up:
+  [#591](https://github.com/knittingcode/deckpilot/issues/591).
+- **Terminal sessions on Windows** are still refused, and with them a
+  repository's **Run**, Run in terminal (this fix included) and the
+  **Interactive terminal** workflow step: the agent refuses every start
+  and the Terminals page is not offered.
 
 ## [0.19.0] - 2026-12-02
 
