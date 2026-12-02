@@ -91,6 +91,9 @@ pub mod codes {
     /// A value of a sensitive variable would become part of the program,
     /// its arguments or its working folder.
     pub const SENSITIVE_VALUE: &str = "terminal-sensitive-value";
+    /// A variable passed to a shell is empty: its argument would vanish
+    /// and the next one take its place.
+    pub const EMPTY_VALUE: &str = "terminal-empty-value";
 }
 
 /// # Panics
@@ -258,6 +261,42 @@ fn absolute_lines(text: Option<&str>) -> Vec<PathBuf> {
 
 fn file_of(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// The module settings with every shell that may receive values of
+/// variables but is no longer an allowed executable removed from
+/// [`VARIABLE_SHELLS`], compared as the files they are. Every write of the
+/// settings goes through it, so allowing an executable again (for example
+/// through a run's consent) never restores the choice silently.
+pub fn without_unlisted_shells(config: &ActionParameters) -> ActionParameters {
+    let Some(text) = config.text(VARIABLE_SHELLS) else {
+        return config.clone();
+    };
+    let executables: Vec<PathBuf> = absolute_lines(config.text(ALLOWED_EXECUTABLES))
+        .iter()
+        .map(|path| file_of(path))
+        .collect();
+    let kept: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .filter(|line| {
+            let path = Path::new(line);
+            path.is_absolute() && executables.contains(&file_of(path))
+        })
+        .collect();
+    if kept.is_empty() {
+        let mut pruned = ActionParameters::new();
+        for (key, value) in config.iter() {
+            if key != VARIABLE_SHELLS {
+                pruned = pruned.with(key.clone(), value.clone());
+            }
+        }
+        return pruned;
+    }
+    config
+        .clone()
+        .with(VARIABLE_SHELLS, ParameterValue::Text(kept.join("\n")))
 }
 
 impl VariableShells {
@@ -559,6 +598,19 @@ impl Run {
                 "each variable must be an argument of its own, on a line by itself, never joined \
                  with other text or another variable",
             );
+        }
+        // An empty argument would be dropped and the next one would take
+        // its place: `-lc` would run another variable's value.
+        if let Some(empty) = interpolation.and_then(|i| i.empty_values.first()) {
+            return Err(ActionResult::error(
+                codes::EMPTY_VALUE,
+                format!(
+                    "{{{{ {empty} }}}} is empty here, and an empty argument would be dropped so \
+                     that the next one took its place in {}; give it a value for this project \
+                     (Projects › Variables) or remove it from the Arguments",
+                    program.display()
+                ),
+            ));
         }
         Ok(())
     }
@@ -916,8 +968,8 @@ mod tests {
         let launcher = Recorded::default();
         let sensitive = Interpolation {
             sensitive: true,
-            node_output: false,
             whole_items: true,
+            ..Interpolation::default()
         };
         let provenance =
             from("arguments", Provenance::Template).with_interpolation("arguments", sensitive);
@@ -948,9 +1000,8 @@ mod tests {
         let launcher = Recorded::default();
         let shell = PathBuf::from(&p.shell);
         let whole = Interpolation {
-            sensitive: false,
-            node_output: false,
             whole_items: true,
+            ..Interpolation::default()
         };
         let provenance = |arguments: Provenance, interpolation: Interpolation| {
             Provenances::from_entries([
@@ -965,7 +1016,7 @@ mod tests {
                 .with_provenance(provenance);
             run.execute(&bound("-lc\nbonprix start --plg"), &context)
         };
-        let template = provenance(Provenance::Template, whole);
+        let template = provenance(Provenance::Template, whole.clone());
 
         // Not listed: refused, naming the setting.
         let refused = run(&Run::new(true), &template);
@@ -985,7 +1036,7 @@ mod tests {
         let started = run(&opted, &template);
         assert!(started.is_success(), "{started:?}");
         assert_eq!(launcher.runs()[0].args, ["-lc", "bonprix start --plg"]);
-        let started = run(&opted, &provenance(Provenance::Reference, whole));
+        let started = run(&opted, &provenance(Provenance::Reference, whole.clone()));
         assert!(started.is_success(), "{started:?}");
 
         // Never a value joined with other text, another step's output, a
@@ -995,19 +1046,19 @@ mod tests {
                 Provenance::Template,
                 Interpolation {
                     whole_items: false,
-                    ..whole
+                    ..whole.clone()
                 },
             ),
             (
                 Provenance::Template,
                 Interpolation {
                     node_output: true,
-                    ..whole
+                    ..whole.clone()
                 },
             ),
-            (Provenance::Mapped, whole),
+            (Provenance::Mapped, whole.clone()),
         ] {
-            let refused = run(&opted, &provenance(arguments, interpolation));
+            let refused = run(&opted, &provenance(arguments, interpolation.clone()));
             assert_eq!(
                 refused.code.as_deref(),
                 Some(codes::SHELL_INTERPOLATION),
@@ -1022,10 +1073,11 @@ mod tests {
             ("program".to_owned(), Provenance::Reference),
             ("arguments".to_owned(), Provenance::Template),
         ])
-        .with_interpolation("arguments", whole);
+        .with_interpolation("arguments", whole.clone());
         let refused = run(&opted, &from_variable);
         assert_eq!(refused.code.as_deref(), Some(codes::SHELL_INTERPOLATION));
-        let commanded = from("command", Provenance::Reference).with_interpolation("command", whole);
+        let commanded =
+            from("command", Provenance::Reference).with_interpolation("command", whole.clone());
         let context = ExecutionContext::new(&profile, None, &machine)
             .with_terminals(&launcher)
             .with_provenance(&commanded);
@@ -1065,6 +1117,113 @@ mod tests {
                 .settings
                 .get(VARIABLE_SHELLS),
             Some(&SettingScope::MachineSpecific)
+        );
+    }
+
+    /// M1: an empty value would vanish from the shell's arguments and the
+    /// next one would take its place (`-lc` would run another variable).
+    /// Refused before anything starts, naming the variable.
+    #[test]
+    fn an_empty_value_never_shifts_a_shell_s_arguments() {
+        use deckpilot_core::resolution::Interpolation;
+        let p = programs();
+        let profile = Profile::new("Work");
+        let machine = machine(&p.shell);
+        let launcher = Recorded::default();
+        let shell = PathBuf::from(&p.shell);
+        let opted = Run::new(true)
+            .with_variable_shells(VariableShells::new(vec![shell.clone()], vec![shell]));
+        let provenance = Provenances::from_entries([
+            ("program".to_owned(), Provenance::Literal),
+            ("arguments".to_owned(), Provenance::Template),
+        ])
+        .with_interpolation(
+            "arguments",
+            Interpolation {
+                whole_items: true,
+                empty_values: vec!["shared.team.cmd".into()],
+                ..Interpolation::default()
+            },
+        );
+        let context = ExecutionContext::new(&profile, None, &machine)
+            .with_terminals(&launcher)
+            .with_provenance(&provenance);
+        // What `-lc`, an empty cmd and a name resolve to.
+        let refused = opted.execute(&bound("-lc\n\nprofile"), &context);
+        assert_eq!(
+            refused.code.as_deref(),
+            Some(codes::EMPTY_VALUE),
+            "{refused:?}"
+        );
+        assert!(
+            refused.message.contains("{{ shared.team.cmd }}"),
+            "{refused:?}"
+        );
+        assert_eq!(launcher.runs(), Vec::new(), "nothing started");
+    }
+
+    /// L1: a shell no longer among the allowed executables is dropped from
+    /// the shells that may receive values of variables, so allowing it
+    /// again never restores that choice.
+    #[test]
+    fn a_shell_that_is_no_longer_allowed_loses_the_opt_in() {
+        let p = programs();
+        let shell = p.shell.clone();
+        let bonprix = p.bonprix.to_string_lossy().into_owned();
+        let config = ActionParameters::new()
+            .with(ALLOWED_EXECUTABLES, ParameterValue::Text(bonprix.clone()))
+            .with(VARIABLE_SHELLS, ParameterValue::Text(shell.clone()));
+        let pruned = without_unlisted_shells(&config);
+        assert_eq!(pruned.get(VARIABLE_SHELLS), None);
+        assert_eq!(
+            pruned.text(ALLOWED_EXECUTABLES),
+            Some(bonprix.as_str()),
+            "the rest is kept"
+        );
+        let kept = ActionParameters::new()
+            .with(
+                ALLOWED_EXECUTABLES,
+                ParameterValue::Text(format!("{bonprix}\n{shell}")),
+            )
+            .with(
+                VARIABLE_SHELLS,
+                ParameterValue::Text(format!("{shell}\nrelative/sh\n/no/such/shell")),
+            );
+        assert_eq!(
+            without_unlisted_shells(&kept).text(VARIABLE_SHELLS),
+            Some(shell.as_str())
+        );
+        assert_eq!(
+            without_unlisted_shells(&ActionParameters::new()),
+            ActionParameters::new()
+        );
+    }
+
+    /// L6: lists are compared as the files they name: a link to the shell
+    /// in either list is that shell, and a link elsewhere is not.
+    #[cfg(unix)]
+    #[test]
+    fn links_count_as_the_files_they_point_to() {
+        let p = programs();
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("sh-link");
+        std::os::unix::fs::symlink(&p.shell, &link).unwrap();
+        let shell = PathBuf::from(&p.shell);
+        assert!(VariableShells::new(vec![link.clone()], vec![shell.clone()]).allows(&shell));
+        assert!(VariableShells::new(vec![shell.clone()], vec![link.clone()]).allows(&link));
+        let other = dir.path().join("bonprix-link");
+        std::os::unix::fs::symlink(&p.bonprix, &other).unwrap();
+        assert!(!VariableShells::new(vec![other.clone()], vec![shell.clone()]).allows(&shell));
+        // Pruning compares the same way.
+        let config = ActionParameters::new()
+            .with(
+                ALLOWED_EXECUTABLES,
+                ParameterValue::Text(link.to_string_lossy().into_owned()),
+            )
+            .with(VARIABLE_SHELLS, ParameterValue::Text(p.shell.clone()));
+        assert_eq!(
+            without_unlisted_shells(&config).text(VARIABLE_SHELLS),
+            Some(p.shell.as_str())
         );
     }
 

@@ -1025,6 +1025,141 @@ async fn a_node_output_with_a_line_break_never_becomes_arguments() {
     assert_eq!(sessions, Vec::new(), "nothing started");
 }
 
+/// The 0.19.1 review's M2: a value of a sensitive text variable never
+/// becomes an argument of a program, whether a key's action templates it
+/// into Arguments or a workflow node maps it there. Refused before
+/// anything starts (`terminal-sensitive-value`), never shown, although the
+/// program is an allowed executable that is no shell.
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::too_many_lines)] // Its fixture, then both ways in.
+async fn a_sensitive_value_never_becomes_an_argument() {
+    use deckpilot_core::variables::{
+        ScopeKey, VariableDefinition, VariableKey, VariableScope, VariableType, VariableValue,
+    };
+    use deckpilot_core::{
+        ActionParameters, MachineConfig, MachineResourceBinding, Os, ParameterValue, ResourceKey,
+        ResourceKind, ResourceRef,
+    };
+    use deckpilot_modules::terminal;
+    use deckpilot_storage::ConfigStore as _;
+    use serde_json::json;
+
+    const PIN: &str = "s3cr3t-pin";
+    let dir = TempDir::new("deckpilot-terminal-sensitive");
+    let mut profile = Profile::new("Work");
+    let echo = || {
+        ActionParameters::new().with(
+            "program",
+            ParameterValue::Resource(ResourceRef::Fixed {
+                key: ResourceKey::new("echo").unwrap(),
+            }),
+        )
+    };
+    let templated = support::registry()
+        .create_instance(
+            "Echo the pin",
+            terminal::run_id(),
+            &echo().with(
+                "arguments",
+                ParameterValue::Template("start\n{{ shared.vault.pin }}".into()),
+            ),
+        )
+        .unwrap();
+    let templated_id = templated.id;
+    profile.actions.push(templated);
+    let plain = support::registry()
+        .create_instance("Echo", terminal::run_id(), &echo())
+        .unwrap();
+    let plain_id = plain.id;
+    profile.actions.push(plain);
+    let workflow = support::graph_workflow(
+        "Pin into arguments",
+        support::graph(
+            &json!([
+                {"id": "start", "type": "trigger"},
+                {"id": "run", "type": "action", "action": plain_id, "mappings": {
+                    "arguments": {"type": "template", "template": "{{ shared.vault.pin }}"},
+                }},
+            ]),
+            &json!([{"from": "start", "to": "run"}]),
+        ),
+    );
+    let workflow_id = workflow.id;
+    profile.workflows.push(workflow);
+    let settings = (
+        terminal::module_id(),
+        ActionParameters::new()
+            .with(terminal::ALLOW_SESSIONS, ParameterValue::Boolean(true))
+            .with(
+                terminal::ALLOWED_EXECUTABLES,
+                ParameterValue::Text("/bin/sh\n/bin/echo".into()),
+            ),
+    );
+    let (paths, key) = support::data_dir(&dir, &profile, &[settings]);
+    let store = support::open_store(&paths, &key);
+    let mut machine = MachineConfig::new(Os::current());
+    machine.set_binding(MachineResourceBinding {
+        key: ResourceKey::new("echo").unwrap(),
+        kind: ResourceKind::Other,
+        value: "/bin/echo".into(),
+    });
+    store.save_machine_config(&machine).unwrap();
+    let pin = VariableKey::new("vault.pin").unwrap();
+    store
+        .save_shared_variable(&VariableDefinition {
+            sensitive: true,
+            ..VariableDefinition::new(pin.clone(), VariableType::String, &[VariableScope::Global])
+        })
+        .unwrap();
+    store
+        .set_shared_variable_value(&pin, &ScopeKey::Global, &VariableValue::String(PIN.into()))
+        .unwrap();
+    drop(store);
+    let mock = MockBackend::new();
+    let agent = TestAgent::start_unlocked(&paths, &key, &mock, None).await;
+    let mut client = agent.client().await;
+
+    // A key's action with a template.
+    let Response::ActionResult { result } = client
+        .request(Request::RunAction {
+            action: templated_id,
+        })
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(
+        result.code.as_deref(),
+        Some(terminal::codes::SENSITIVE_VALUE),
+        "{result:?}"
+    );
+    assert!(!format!("{result:?}").contains(PIN), "{result:?}");
+
+    // A workflow node's mapping.
+    let started = agent.start_workflow(workflow_id).await.unwrap();
+    let record = agent.wait_finished(started.id).await;
+    let run = record
+        .nodes
+        .iter()
+        .find(|n| n.node.as_str() == "run")
+        .unwrap_or_else(|| panic!("{record:#?}"));
+    let error = run.error.as_ref().unwrap_or_else(|| panic!("{record:#?}"));
+    assert_eq!(
+        error.action_code.as_deref(),
+        Some(terminal::codes::SENSITIVE_VALUE),
+        "{record:#?}"
+    );
+    assert!(!format!("{record:?}").contains(PIN), "{record:#?}");
+
+    let Response::TerminalSessions { sessions } =
+        client.request(Request::ListTerminals).await.unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(sessions, Vec::new(), "nothing started");
+}
+
 /// OD-3: `terminal.run`'s `command` from a project variable, through the
 /// real agent with the released Projects plugin enabled (project variables
 /// follow it). The owner's scenario is the fixture, never production data:
@@ -1147,6 +1282,9 @@ mod project_command {
         secret_argument: deckpilot_core::ActionInstanceId,
         /// Asks, then runs `start`.
         start_workflow: deckpilot_core::WorkflowId,
+        /// `bash -lc {{ projects.current.blank_command }}
+        /// {{ projects.current.start_command }}`: the first is empty.
+        shifted: deckpilot_core::ActionInstanceId,
     }
 
     impl Fixture {
@@ -1248,9 +1386,17 @@ mod project_command {
         let start_as_text = bash_run(&mut profile, text(START_ARGUMENTS));
         let whole = bonprix_run(
             &mut profile,
-            template("{{ projects.current.start_command }}\n{{ projects.current.folder }}"),
+            // The spaces written around a reference alone on its line are
+            // not part of the argument (0.19.1).
+            template("  {{ projects.current.start_command }} \n{{ projects.current.folder }}"),
         );
         let plain = bonprix_run(&mut profile, text("start\n--plain"));
+        let shifted = bash_run(
+            &mut profile,
+            template(
+                "-lc\n{{ projects.current.blank_command }}\n{{ projects.current.start_command }}",
+            ),
+        );
         let missing = bonprix_run(
             &mut profile,
             template("start\n{{ projects.current.unknown_command }}"),
@@ -1363,6 +1509,9 @@ mod project_command {
         let mut folder_definition =
             ProjectVariableDefinition::new(key("folder"), ProjectVariableType::String);
         folder_definition.default = Some(VariableValue::String("/srv/my projects/shop".into()));
+        let mut blank_definition =
+            ProjectVariableDefinition::new(key("blank_command"), ProjectVariableType::String);
+        blank_definition.default = Some(VariableValue::String(String::new()));
         store
             .save_project_variable_definitions(vec![
                 ProjectVariableDefinition::environment(),
@@ -1371,6 +1520,7 @@ mod project_command {
                 ProjectVariableDefinition::new(key("token"), ProjectVariableType::SecretRef),
                 start_definition,
                 folder_definition,
+                blank_definition,
             ])
             .unwrap();
         profile.default_project = Some(profile.projects[1].id);
@@ -1428,6 +1578,7 @@ mod project_command {
             misspelt,
             secret_argument,
             start_workflow: start_workflow_id,
+            shifted,
         }
     }
 
@@ -1832,6 +1983,24 @@ mod project_command {
             ["-lc", "bonprix start --frg"]
         );
         printed(&mut client, id, "argv:[start][--frg]").await;
+
+        // M1: an empty value would vanish and the start command would
+        // take `-lc`'s command slot: refused before anything starts,
+        // naming the variable.
+        let before = sessions(&mut client).await.len();
+        let result = run(&agent, f.shifted).await;
+        assert_eq!(
+            result.code.as_deref(),
+            Some(terminal::codes::EMPTY_VALUE),
+            "{result:?}"
+        );
+        assert!(
+            result
+                .message
+                .contains("{{ projects.current.blank_command }}"),
+            "{result:?}"
+        );
+        assert_eq!(sessions(&mut client).await.len(), before, "nothing started");
 
         // The stored plain text stays refused, opt-in or not.
         let result = run(&agent, f.start_as_text).await;

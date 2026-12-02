@@ -133,19 +133,84 @@ export function templateReferences(template: string): TemplateReferences {
   }
 }
 
-/** One segment of a reference's path: letters, digits, `_` and `-`. */
-const SEGMENT = /^[A-Za-z0-9_-]+$/
+/** A segment of a key or id: a lowercase letter, then letters, digits, `_`. */
+const SEGMENT = /^[a-z][A-Za-z0-9_]{0,31}$/
+/** A workflow node's id. */
+const NODE_ID = /^[a-z][a-z0-9_]{0,47}$/
+/** A node output's key. */
+const OUTPUT_KEY = /^[A-Za-z0-9_]{1,64}$/
+/** Namespaces a shared variable may not use. */
+const RESERVED = ["steps", "system", "workflow"]
+/** The read-only system and workflow variables (`SystemVariable::path`). */
+const SYSTEM_PATHS = [
+  "system.project.current.id",
+  "system.project.current.key",
+  "system.project.current.name",
+  "system.profile.current.id",
+  "system.profile.current.name",
+  "system.device.current.id",
+  "system.platform",
+  "workflow.id",
+  "workflow.execution.id",
+  "workflow.state",
+  "workflow.revision",
+  "system.work.session.id",
+  "system.work.session.state",
+  "system.work.session.startedAt",
+  "system.work.session.elapsedSeconds",
+  "system.work.session.projectId",
+  "system.work.session.canFinish",
+]
+/** Most segments of a module variable's reference (id and members). */
+const MAX_MODULE_SEGMENTS = 9
+
+const kebab = (segment: string) => /^[a-z][a-zA-Z0-9]*$/.test(segment)
 
 /**
- * Whether `reference` (without braces) is well formed: a known root and
- * dotted segments, as the agent's grammar reads it (`VariableRef::parse`).
- * Whether the variable exists is the agent's to say.
+ * Whether `reference` (without braces) is well formed by the agent's
+ * grammar (`VariableRef::parse`, checked against the same cases by
+ * `references.contract.json`). Whether the variable exists is the agent's
+ * to say.
  */
 export function isWellFormedReference(reference: string): boolean {
   const trimmed = reference.trim()
-  return (
-    referenceRoot(trimmed) !== null && trimmed.split(".").every((segment) => SEGMENT.test(segment))
-  )
+  const segments = trimmed.split(".")
+  const [root = "", ...rest] = segments
+  const steps = (node: string | undefined, output: string | undefined, key: string) =>
+    node !== undefined && NODE_ID.test(node) && output === "output" && OUTPUT_KEY.test(key)
+  switch (root) {
+    case "steps": {
+      // The key is the rest: it has no dots by its own rule.
+      return rest.length === 3 && steps(rest[0], rest[1], rest[2] ?? "")
+    }
+    case "shared":
+      return (
+        rest.length >= 2 &&
+        rest.length <= 4 &&
+        rest.every((segment) => SEGMENT.test(segment)) &&
+        !RESERVED.includes(rest[0] ?? "")
+      )
+    case "workflow":
+      if (rest[0] === "vars") return rest.length === 2 && OUTPUT_KEY.test(rest[1] ?? "")
+      return SYSTEM_PATHS.includes(trimmed)
+    case "system":
+      return SYSTEM_PATHS.includes(trimmed)
+    case PLUGIN_ROOT:
+      return (
+        segments.length >= 4 &&
+        segments.length <= MAX_MODULE_SEGMENTS &&
+        segments.every((segment) => SEGMENT.test(segment)) &&
+        kebab(rest[0] ?? "") &&
+        kebab(rest[1] ?? "")
+      )
+    default:
+      return (
+        MODULE_NAMESPACES.includes(root) &&
+        segments.length >= 2 &&
+        segments.length <= MAX_MODULE_SEGMENTS &&
+        segments.every((segment) => SEGMENT.test(segment))
+      )
+  }
 }
 
 /**
@@ -631,7 +696,9 @@ export function effectiveValue(
   const items: string[] = []
   for (const line of effective.template.split("\n")) {
     if (line.trim() === "") continue
-    const item = render(line)
+    // A reference alone on its line is the item, without the spaces
+    // written around it (as the agent renders it).
+    const item = render(/^\s*\{\{[^{}]*\}\}\s*$/.test(line) ? line.trim() : line)
     if (item === null) return null
     items.push(item)
   }

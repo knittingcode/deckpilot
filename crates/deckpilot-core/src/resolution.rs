@@ -480,8 +480,7 @@ pub enum Provenance {
 /// What went into a parameter filled by a reference or a template, for
 /// handlers that must know more than [`Provenance`] says (`terminal.run`,
 /// `docs/terminal.md`). Never a value: only what kind of values.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-#[allow(clippy::struct_excessive_bools)] // Independent facts, each a yes or no.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Interpolation {
     /// A value of a sensitive variable went into it.
     pub sensitive: bool,
@@ -491,6 +490,10 @@ pub struct Interpolation {
     /// which each reference is a whole line by itself (spaces around it
     /// aside), so no value was joined with written text or another value.
     pub whole_items: bool,
+    /// The references (as written, without braces) whose value is empty or
+    /// only spaces: an item that would vanish from a one-per-line
+    /// parameter, so that the next one takes its place. Never a value.
+    pub empty_values: Vec<String>,
 }
 
 /// The [`Provenance`] of each parameter by key; a key it does not name
@@ -508,8 +511,8 @@ impl Provenances {
     }
 
     /// What went into `key`, when a reference or a template filled it.
-    pub fn interpolation(&self, key: &str) -> Option<Interpolation> {
-        self.interpolations.get(key).copied()
+    pub fn interpolation(&self, key: &str) -> Option<&Interpolation> {
+        self.interpolations.get(key)
     }
 
     /// The same with what went into `key` (tests and callers that resolve
@@ -531,6 +534,19 @@ impl Provenances {
             sources: entries.into_iter().collect(),
             interpolations: BTreeMap::new(),
         }
+    }
+
+    /// The same with a sensitive value known to be in each of `keys` (a
+    /// workflow node's mapped values, [`Interpolation::sensitive`]).
+    #[must_use]
+    pub fn sensitive<'k>(mut self, keys: impl IntoIterator<Item = &'k String>) -> Self {
+        for key in keys {
+            self.interpolations
+                .entry(key.clone())
+                .or_default()
+                .sensitive = true;
+        }
+        self
     }
 
     /// The same with every key of `overrides` as [`Provenance::Mapped`]:
@@ -757,6 +773,15 @@ fn resolve_reference(
                 ..
             }
         );
+    // An empty item (an empty text, or an empty item of an `argv` value)
+    // would vanish from a one-per-line parameter.
+    let empty = match &resolution {
+        Resolution::Value {
+            value: VariableValue::Argv(items),
+            ..
+        } => items.is_empty() || items.iter().any(|item| item.trim().is_empty()),
+        _ => false,
+    };
     let value = bind(key, kind, reference, resolution).map_err(|error| vec![error])?;
     if one_per_line
         && let ParameterValue::Text(text) = &value
@@ -764,7 +789,26 @@ fn resolve_reference(
     {
         return Err(vec![line_break(key, reference)]);
     }
+    if empty || matches!(&value, ParameterValue::Text(text) if text.trim().is_empty()) {
+        interpolation.empty_values.push(reference.to_string());
+    }
     Ok(value)
+}
+
+/// `template` with each line that is one reference and spaces around it
+/// reduced to the reference (decision of 0.19.1, `docs/terminal.md`).
+fn trim_stand_alone(template: &str) -> String {
+    template
+        .split('\n')
+        .map(|line| {
+            let inner = line.trim();
+            match parse_expression(inner).as_deref() {
+                Ok([ExpressionPart::Reference(_)]) => inner,
+                _ => line,
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Whether every reference of `template` is a line by itself (spaces
@@ -838,6 +882,15 @@ fn render_template(
         multiline: true,
         max_length: None,
     };
+    // A reference alone on a line of a one-per-line parameter is that
+    // item: the spaces written around it are not part of it.
+    let trimmed;
+    let template = if matches!(kind, ParameterKind::Lines { .. }) {
+        trimmed = trim_stand_alone(template);
+        trimmed.as_str()
+    } else {
+        template
+    };
     let Ok(parts) = parse_expression(template) else {
         // Validated by normalize: let it report the template.
         return Ok(ParameterValue::Template(template.to_owned()));
@@ -868,7 +921,12 @@ fn render_template(
                     {
                         errors.push(line_break(key, &reference));
                     }
-                    Ok(ParameterValue::Text(rendered)) => text.push_str(&rendered),
+                    Ok(ParameterValue::Text(rendered)) => {
+                        if rendered.trim().is_empty() {
+                            interpolation.empty_values.push(reference.to_string());
+                        }
+                        text.push_str(&rendered);
+                    }
                     Ok(_) => unreachable!("a text parameter receives text"),
                     Err(error) => errors.push(error),
                 }

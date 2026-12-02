@@ -402,4 +402,24 @@ mod written_tests {
         }
         assert_eq!(written_references("{{ {{ shared.a.b }}").len(), 1);
     }
+
+    /// The editor's grammar (`isWellFormedReference`) reads the same cases
+    /// the same way.
+    #[test]
+    fn the_editor_reads_references_as_the_agent_does() {
+        let contract: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../apps/desktop/src/lib/references.contract.json"
+        ))
+        .unwrap();
+        for (list, expected) in [("wellFormed", true), ("notWellFormed", false)] {
+            for case in contract[list].as_array().unwrap() {
+                let text = case.as_str().unwrap();
+                assert_eq!(
+                    VariableRef::parse(text).is_ok(),
+                    expected,
+                    "{list}: {text:?}"
+                );
+            }
+        }
+    }
 }

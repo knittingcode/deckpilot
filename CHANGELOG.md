@@ -45,7 +45,8 @@ an older agent ignores it (`docs/compatibility.md`).
   executables, after a warning. Such a shell, chosen as the Program, may
   receive values of variables as Arguments, each value one whole argument
   on its own line (never split, quoted or joined with other text), never a
-  value from another step or a sensitive value. Without it, values of
+  value from another step, an empty value or a sensitive value. Removing
+  the shell from the allowed executables removes it from this list too. Without it, values of
   variables into a shell stay refused, and the message names the setting.
   With it, the reported configuration runs PLG's `bonprix start --plg`,
   FRG's `bonprix start --frg`, and Shared's default (`docs/terminal.md`).
@@ -54,7 +55,10 @@ an older agent ignores it (`docs/compatibility.md`).
 
 - Run in terminal never passes a value of a sensitive variable to a
   program, its arguments or its working folder
-  (`terminal-sensitive-value`).
+  (`terminal-sensitive-value`), including one a workflow node maps into
+  them.
+- In a one-per-line parameter such as Arguments, the spaces written around
+  a reference alone on its line are no longer part of the argument.
 
 ## [0.19.0] - 2026-12-02
 

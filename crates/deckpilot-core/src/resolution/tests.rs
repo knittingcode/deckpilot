@@ -1254,7 +1254,18 @@ fn resolved_values_say_where_they_came_from() {
 fn resolved_values_say_what_went_into_them() {
     use crate::resolution::Interpolation;
     let f = Fixture::new();
-    let variables = f.variables();
+    let mut variables = f.variables();
+    variables = variables
+        .define(VariableDefinition::new(
+            key("team.blank"),
+            VariableType::String,
+            &[VariableScope::Global],
+        ))
+        .set(
+            &key("team.blank"),
+            ScopeKey::Global,
+            VariableValue::String("  ".into()),
+        );
     let resolver = ContextResolver {
         profile: &f.profile,
         os: Os::Linux,
@@ -1278,24 +1289,29 @@ fn resolved_values_say_what_went_into_them() {
         .unwrap()
         .provenance
         .interpolation("message")
+        .cloned()
     };
     let alone = Interpolation {
         sensitive: false,
         node_output: false,
         whole_items: true,
+        empty_values: Vec::new(),
     };
-    assert_eq!(interpolation(reference("shared.team.name")), Some(alone));
+    assert_eq!(
+        interpolation(reference("shared.team.name")),
+        Some(alone.clone())
+    );
     assert_eq!(
         interpolation(template("-lc\n  {{ shared.team.name }} \n--x")),
-        Some(alone)
+        Some(alone.clone())
     );
     let joined = Interpolation {
         whole_items: false,
-        ..alone
+        ..alone.clone()
     };
     assert_eq!(
         interpolation(template("hi {{ shared.team.name }}")),
-        Some(joined)
+        Some(joined.clone())
     );
     assert_eq!(
         interpolation(template("{{ shared.team.name }}{{ shared.team.size }}")),
@@ -1305,12 +1321,69 @@ fn resolved_values_say_what_went_into_them() {
         interpolation(template("{{ shared.vault.pin }}")),
         Some(Interpolation {
             sensitive: true,
+            ..alone.clone()
+        })
+    );
+    // A value that is only spaces is named, never shown.
+    assert_eq!(
+        interpolation(template(
+            "-lc\n{{ shared.team.blank }}\n{{ shared.team.name }}"
+        )),
+        Some(Interpolation {
+            empty_values: vec!["shared.team.blank".into()],
+            ..alone.clone()
+        })
+    );
+    assert_eq!(
+        interpolation(reference("shared.team.blank")),
+        Some(Interpolation {
+            empty_values: vec!["shared.team.blank".into()],
             ..alone
         })
     );
     assert_eq!(
         interpolation(ParameterValue::Text("{{ shared.team.name }}".into())),
         None
+    );
+}
+
+/// In a one-per-line parameter a reference alone on its line is the
+/// item: the spaces written around it are dropped, the value's own kept.
+#[test]
+fn spaces_around_a_stand_alone_reference_are_not_part_of_the_item() {
+    let f = Fixture::new();
+    let variables = f.variables();
+    let resolver = ContextResolver {
+        profile: &f.profile,
+        os: Os::Linux,
+        shared: &variables,
+        outputs: None,
+        registry: &REGISTRY,
+        live: &crate::variables::NoLiveState,
+        machine: None,
+        private_paths: true,
+    };
+    let context = Invocation::default().context(&f.profile, None);
+    let lines = ParameterKind::Lines {
+        item_label: None,
+        max_items: None,
+        max_length: None,
+    };
+    let mut redactor = crate::resolution::Redactor::default();
+    let mut interpolation = crate::resolution::Interpolation::default();
+    let rendered = super::render_template(
+        "arguments",
+        &lines,
+        "-lc\n  {{ shared.team.name }}  \n  x {{ shared.team.name }} ",
+        &resolver,
+        &context,
+        &mut redactor,
+        &mut interpolation,
+    )
+    .unwrap();
+    assert_eq!(
+        rendered,
+        ParameterValue::Text("-lc\nprofile\n  x profile ".into())
     );
 }
 

@@ -479,12 +479,16 @@ mod with_projects {
         let mut profile = projects_profile(None);
         let workflow = shows_link(after_meeting(&tool));
         profile.workflows.push(workflow.clone());
-        // Commands may run; the tool is not allowed yet.
-        let env = env(
-            "deckpilot-idw-after-meeting",
-            &profile,
-            &command_settings(true, &[]),
+        // Commands may run; the tool is not allowed yet. It was once a
+        // shell that received values of variables, and lost that when it
+        // was removed from the allowed executables (0.19.1, L1): the stale
+        // entry below stands for a write that kept it.
+        let mut settings = command_settings(true, &[]);
+        settings[1].1 = settings[1].1.clone().with(
+            "variableShellAllowList",
+            ParameterValue::Text(tool.to_string_lossy().into_owned()),
         );
+        let env = env("deckpilot-idw-after-meeting", &profile, &settings);
         let agent = started(&env).await;
         let run = start(&agent, workflow.id).await;
 
@@ -527,6 +531,14 @@ mod with_projects {
             .unwrap()
             .to_owned();
         assert!(list.contains(&*tool.to_string_lossy()), "{list}");
+        // Allowing it again through the run's consent never restores its
+        // permission to receive values of variables.
+        assert_eq!(
+            stored[&ModuleId::new("terminal").unwrap()]
+                .config
+                .get("variableShellAllowList"),
+            None
+        );
         let agent = started(&env).await;
         paused(&agent, &env, run).await;
         answer(&env, run, "task", choice("BP-1256")).await;
