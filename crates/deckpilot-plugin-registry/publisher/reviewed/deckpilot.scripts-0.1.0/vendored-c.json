@@ -1,0 +1,22 @@
+{
+  "$comment": "The third-party C code linked into deckpilot.scripts 0.1.0's module, as reviewed (knittingcode/deckpilot-plugins docs/scripts-supply-chain-review.md): QuickJS-NG through rquickjs-sys, and the prebuilt wasi-libc archive rquickjs-sys vendors. Every hash was verified byte for byte against its upstream. The plugin's official/Cargo.lock must name exactly these crate checksums, and a release must link exactly this libc.a. Changing either is a new review.",
+  "rquickjs": {
+    "version": "0.15.0",
+    "tag": "v0.15.0",
+    "commit": "65683b3eb73a1818287357ddf2c3fddd23d281d4",
+    "crates": {
+      "rquickjs": "7a4dcc7db1e888829a16605ecec1c3a9a77aced8f768f2edd8206aabfeeef5eb",
+      "rquickjs-core": "4e1d41096cc0f517c0549e590c4aeca7ddde905b5e8db4a30b184210378f5bc5",
+      "rquickjs-sys": "a0204d8d85764c3e52c58764a91cfcd962d4f3eeb7cba6f37f570e86d4c3a940"
+    }
+  },
+  "quickjsNg": {
+    "commit": "d06a85c11f3cb8827be25414bcfe14eca40faf4e",
+    "after": "v0.18.0"
+  },
+  "wasiLibc": {
+    "wasiSdk": "24",
+    "sysrootArchiveSha256": "35172f7d2799485b15a46b1d87f50a585d915ec662080f005d99153a50888f08",
+    "libcASha256": "566b9d6322cb3f339963cb1e6719b0bb0c932724fafa3418cf6aebe763dc2036"
+  }
+}

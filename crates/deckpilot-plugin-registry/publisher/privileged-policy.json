@@ -3,9 +3,9 @@
   "privilegedPolicyVersion": 1,
   "review": {
     "reviewer": "Independent security review (sprint review process, not the implementer), under the single-maintainer model",
-    "date": "2026-12-01",
+    "date": "2026-12-02",
     "outcome": "approved",
-    "record": "knittingcode/deckpilot#557, review of head cd4bf91d214c3a7bb53a513e1da3cea998b5e370: https://github.com/knittingcode/deckpilot/pull/557#issuecomment-7292078869 (the per-version policy and the deckpilot.projects 0.2.0 entry); the entries of 2026-11-21: docs/marketplace/reviews/2026-11-21-privileged-gate-review.md; docs/marketplace/publisher-review-request.md#sign-off; knittingcode/deckpilot#584, review and security sign-off of the deckpilot.projects 0.3.0 entry at head cf3354c5c3d0633ec3af22e921ff1e846b7a8f00: https://github.com/knittingcode/deckpilot/pull/584#issuecomment-7305210706"
+    "record": "knittingcode/deckpilot#557, review of head cd4bf91d214c3a7bb53a513e1da3cea998b5e370: https://github.com/knittingcode/deckpilot/pull/557#issuecomment-7292078869 (the per-version policy and the deckpilot.projects 0.2.0 entry); the entries of 2026-11-21: docs/marketplace/reviews/2026-11-21-privileged-gate-review.md; docs/marketplace/publisher-review-request.md#sign-off; knittingcode/deckpilot#584, review and security sign-off of the deckpilot.projects 0.3.0 entry at head cf3354c5c3d0633ec3af22e921ff1e846b7a8f00: https://github.com/knittingcode/deckpilot/pull/584#issuecomment-7305210706; knittingcode/deckpilot#576, review and security sign-off of the deckpilot.scripts 0.1.0 entry (`scripts` with fs, process and shell, `hostViews`; its reviewed files and vendored-c.json) at head 85245e97e9e3c0d98eacbcf58a01ff23d5b9a80d: https://github.com/knittingcode/deckpilot/pull/576#issuecomment-7337925581"
   },
   "minThreshold": 2,
   "plugins": [
@@ -560,6 +560,57 @@
           "path": "contributes.dashboardCards",
           "what": "`dashboardCards`",
           "value": ["activeProject"]
+        }
+      ]
+    },
+    {
+      "id": "deckpilot.scripts",
+      "version": "0.1.0",
+      "permissions": [
+        {
+          "kind": "scripts",
+          "fs": true,
+          "process": true,
+          "shell": true,
+          "justification": "t:permissions.scripts"
+        },
+        {
+          "kind": "hostViews",
+          "justification": "t:permissions.hostViews"
+        }
+      ],
+      "constructs": [
+        {
+          "path": "permissions[0]",
+          "what": "the `scripts` permission"
+        },
+        {
+          "path": "permissions[1]",
+          "what": "the `hostViews` permission"
+        },
+        {
+          "path": "contributes.actions[0].parameters[0].kind",
+          "what": "a `script` parameter",
+          "value": {
+            "type": "script"
+          }
+        },
+        {
+          "path": "contributes.views[0].kind",
+          "what": "the `scripts` view",
+          "value": "scripts"
+        },
+        {
+          "path": "runtime.limits",
+          "what": "`runtime.limits`",
+          "value": {
+            "continuousMs": 2000
+          }
+        },
+        {
+          "path": "runtime.hostCalls",
+          "what": "`runtime.hostCalls`",
+          "value": 4096
         }
       ]
     },
