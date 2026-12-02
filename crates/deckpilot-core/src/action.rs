@@ -71,6 +71,17 @@ pub enum ParameterKind {
     Resource {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         kind: Option<ResourceKind>,
+        /// The parameter also takes a path on this computer (for a program,
+        /// also a name on `PATH`) as text, chosen in the action itself
+        /// instead of a resource: `terminal.run`'s *System program* and
+        /// *Local folder* (`docs/terminal.md`). The value's type tells the
+        /// modes apart (`text` or `template` here, `resource` with `fixed`
+        /// or `projectRole`), so values saved before keep their meaning and
+        /// a resource key is never read as a path. Only DeckPilot's own
+        /// modules set it; a plugin manifest has no way to. Absent (false)
+        /// in everything written before 0.20.0.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        local_path: bool,
     },
     /// A project of the profile the action belongs to.
     Project,
@@ -588,6 +599,12 @@ fn check_value(spec: &ParameterSpec, value: &ParameterValue) -> Result<(), Param
             |t| t == text && t.parse::<crate::ScriptId>().is_ok(),
             "a script",
         ),
+        (
+            ParameterKind::Resource {
+                local_path: true, ..
+            },
+            ParameterValue::Text(text),
+        ) => check_local_path(spec, text),
         (ParameterKind::Resource { .. }, ParameterValue::Resource(reference)) => match reference {
             ResourceRef::ProjectRole { role } if role.trim().is_empty() => {
                 if spec.required {
@@ -693,7 +710,8 @@ fn check_template(
 }
 
 /// The kinds stored as text that a template may fill (not credentials,
-/// which are names).
+/// which are names). A resource that also takes a path on this computer
+/// takes a template for that path (`{{ projects.current.… }}`).
 fn is_text_kind(kind: &ParameterKind) -> bool {
     matches!(
         kind,
@@ -701,7 +719,45 @@ fn is_text_kind(kind: &ParameterKind) -> bool {
             | ParameterKind::Lines { .. }
             | ParameterKind::Pairs { .. }
             | ParameterKind::Code { .. }
+            | ParameterKind::Resource {
+                local_path: true,
+                ..
+            }
     )
+}
+
+/// Longest path on this computer a resource parameter takes as text.
+pub const MAX_LOCAL_PATH: usize = 4096;
+
+/// A path on this computer written in a resource parameter that takes one
+/// ([`ParameterKind::Resource::local_path`]): one line of at most
+/// [`MAX_LOCAL_PATH`] bytes without control characters. Whether it is
+/// absolute, exists and may run is the module's to check when the action
+/// runs, on the computer it runs on (a profile may come from another
+/// system).
+fn check_local_path(spec: &ParameterSpec, text: &str) -> Result<(), ParameterError> {
+    let invalid = |reason: &str| ParameterError::Invalid {
+        key: spec.key.clone(),
+        reason: reason.into(),
+    };
+    if text.trim().is_empty() {
+        return if spec.required {
+            Err(ParameterError::Missing(spec.key.clone()))
+        } else {
+            Err(invalid("the path must not be empty"))
+        };
+    }
+    if text.len() > MAX_LOCAL_PATH {
+        return Err(invalid(&format!(
+            "the path must be at most {MAX_LOCAL_PATH} bytes"
+        )));
+    }
+    if text.chars().any(char::is_control) {
+        return Err(invalid(
+            "the path must be one line without control characters",
+        ));
+    }
+    Ok(())
 }
 
 fn check_lines(
@@ -904,7 +960,10 @@ mod tests {
                     key: "target".into(),
                     label: "Target".into(),
                     description: None,
-                    kind: ParameterKind::Resource { kind: None },
+                    kind: ParameterKind::Resource {
+                        kind: None,
+                        local_path: false,
+                    },
                     required: false,
                     default: None,
                 },
@@ -977,6 +1036,160 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<ParameterValue>(&json).unwrap(),
             value
+        );
+    }
+}
+
+#[cfg(test)]
+mod local_path_tests {
+    use super::*;
+    use crate::ResourceKey;
+
+    fn with(kind: ParameterKind) -> ActionType {
+        ActionType {
+            contexts: None,
+            editor_navigation: None,
+            title: None,
+            id: ActionTypeId::new("test.local").unwrap(),
+            name: "Test".into(),
+            description: String::new(),
+            category: String::new(),
+            parameters: vec![ParameterSpec {
+                key: "program".into(),
+                label: "Program".into(),
+                description: None,
+                kind,
+                required: false,
+                default: None,
+            }],
+            requires_project: false,
+            deprecated: false,
+            controls: None,
+            node: crate::graph::NodeSpec::default(),
+        }
+    }
+
+    fn local() -> ActionType {
+        with(ParameterKind::Resource {
+            kind: None,
+            local_path: true,
+        })
+    }
+
+    fn plain() -> ActionType {
+        with(ParameterKind::Resource {
+            kind: None,
+            local_path: false,
+        })
+    }
+
+    fn program(value: ParameterValue) -> ActionParameters {
+        ActionParameters::new().with("program", value)
+    }
+
+    /// Kinds written before 0.20.0 read as they were, and a kind without
+    /// the flag is written exactly as before.
+    #[test]
+    fn the_flag_is_absent_from_what_was_written_before() {
+        let old: ParameterKind = serde_json::from_str(r#"{"type":"resource"}"#).unwrap();
+        assert_eq!(
+            old,
+            ParameterKind::Resource {
+                kind: None,
+                local_path: false
+            }
+        );
+        assert_eq!(
+            serde_json::to_string(&old).unwrap(),
+            r#"{"type":"resource"}"#
+        );
+        let new = ParameterKind::Resource {
+            kind: Some(ResourceKind::Directory),
+            local_path: true,
+        };
+        let json = serde_json::to_string(&new).unwrap();
+        assert_eq!(
+            json,
+            r#"{"type":"resource","kind":"directory","local_path":true}"#
+        );
+        assert_eq!(serde_json::from_str::<ParameterKind>(&json).unwrap(), new);
+    }
+
+    /// The three modes: text (a path), a project role, a fixed key; old
+    /// values keep their meaning, and a parameter without the flag never
+    /// takes text (no resource key is ever read as a path, or a path as a
+    /// key).
+    #[test]
+    fn a_path_is_text_and_resources_stay_resources() {
+        let path = program(ParameterValue::Text("/usr/bin/bash".into()));
+        assert_eq!(
+            local().normalize(&path).unwrap().text("program"),
+            Some("/usr/bin/bash")
+        );
+        assert!(
+            local()
+                .normalize(&program(ParameterValue::Text(
+                    r"C:\Program Files\Git\bin\bash.exe".into()
+                )))
+                .is_ok(),
+            "a path of another system is the module's to judge"
+        );
+        for reference in [
+            ResourceRef::Fixed {
+                key: ResourceKey::new("tools.bash").unwrap(),
+            },
+            ResourceRef::ProjectRole {
+                role: "shell".into(),
+            },
+        ] {
+            let value = ParameterValue::Resource(reference);
+            assert_eq!(
+                local()
+                    .normalize(&program(value.clone()))
+                    .unwrap()
+                    .get("program"),
+                Some(&value)
+            );
+            assert!(plain().normalize(&program(value)).is_ok());
+        }
+        assert_eq!(
+            plain().normalize(&path).unwrap_err(),
+            vec![ParameterError::WrongType {
+                key: "program".into(),
+                expected: "resource"
+            }]
+        );
+        // A template fills the path, never a plain resource.
+        let template = program(ParameterValue::Template(
+            "{{ projects.current.shell_path }}".into(),
+        ));
+        assert!(local().normalize(&template).is_ok());
+        assert!(plain().normalize(&template).is_err());
+    }
+
+    #[test]
+    fn a_path_is_one_line_of_bounded_length() {
+        for bad in ["", "   ", "/bin/sh\n-c", "/bin/sh\0", "/bin/\tsh"] {
+            assert!(
+                local()
+                    .normalize(&program(ParameterValue::Text(bad.into())))
+                    .is_err(),
+                "{bad:?}"
+            );
+        }
+        let long = format!("/{}", "a".repeat(MAX_LOCAL_PATH));
+        assert!(
+            local()
+                .normalize(&program(ParameterValue::Text(long)))
+                .is_err()
+        );
+        assert!(
+            local()
+                .normalize(&program(ParameterValue::Text(
+                    "/srv/my projects/bin/bonprix".into()
+                )))
+                .is_ok(),
+            "spaces are part of a path"
         );
     }
 }
@@ -1144,7 +1357,14 @@ mod reference_tests {
                     false,
                 ),
                 spec("project", ParameterKind::Project, false),
-                spec("target", ParameterKind::Resource { kind: None }, false),
+                spec(
+                    "target",
+                    ParameterKind::Resource {
+                        kind: None,
+                        local_path: false,
+                    },
+                    false,
+                ),
                 spec("token", ParameterKind::Credential, false),
                 spec(
                     "mode",

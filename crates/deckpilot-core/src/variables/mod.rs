@@ -139,7 +139,7 @@ impl VariableType {
             | (Self::ProjectId, ParameterKind::Project)
             | (Self::String, ParameterKind::Choice { .. })
             | (Self::Argv, ParameterKind::Lines { .. }) => true,
-            (Self::Resource { kind: have }, ParameterKind::Resource { kind: want }) => {
+            (Self::Resource { kind: have }, ParameterKind::Resource { kind: want, .. }) => {
                 have.is_none() || want.is_none() || have == *want
             }
             (

@@ -308,7 +308,10 @@ fn values_keep_their_native_type_and_assignability_matches_conversion() {
         ParameterKind::Choice {
             options: vec!["a".into()],
         },
-        ParameterKind::Resource { kind: None },
+        ParameterKind::Resource {
+            kind: None,
+            local_path: false,
+        },
         ParameterKind::Project,
         ParameterKind::Code {
             language: "json".into(),

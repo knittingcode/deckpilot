@@ -42,6 +42,8 @@ import type {
   Project,
   Workflow,
 } from "@/lib/types"
+import { TERMINAL_RUN } from "@/modules/terminal/program-modes"
+import { TerminalRunPreview } from "@/modules/terminal/run-preview"
 
 function valuesFor(type: ActionType | undefined, action: ActionInstance | null) {
   return Object.fromEntries(
@@ -424,6 +426,7 @@ export function ActionEditor({
                 />
               </div>
             ))}
+            {type.id === TERMINAL_RUN && <TerminalRunPreview values={values} />}
           </div>
         </>
       )}

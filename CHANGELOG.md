@@ -15,6 +15,29 @@ released either. 0.6.0 is the first version intended for publication.
 
 ## [Unreleased]
 
+### Added
+
+- Run in terminal: the Program has three modes. **System program** picks
+  an executable on this computer (for example `/usr/bin/bash`) from a
+  searchable list of the allowed executables, by path, by name on `PATH`
+  or with *Browse…*, without setting up a Projects resource. **Active
+  project resource** and **Fixed resource** work as before. The editor
+  shows where the program resolves, whether it may run, and offers to
+  allow it after a confirmation; nothing is allowed silently.
+- Run in terminal: the action editor previews what runs (program, each
+  argument whole, working folder, permission) for the active project,
+  with sensitive values hidden and unresolved variables shown as errors.
+- Run in terminal: the Working folder can be a folder on this computer or
+  a variable such as `{{ projects.current.repositories.www.path }}`, besides
+  a project or fixed resource. A folder that does not exist fails the run;
+  it is never created or replaced by the home folder.
+
+Actions saved before keep their Program and Working folder unchanged.
+Values of variables reach a shell chosen as a System program only with the
+existing shell opt-in. No database migration; IPC protocol 26, export
+payload 8 and the workflow file format are unchanged. An action that uses
+a System program or a folder written as a path does not run on 0.19.x.
+
 ## [0.19.1] - 2026-12-02
 
 **Before you upgrade.** 0.19.1 is a patch release of 0.19.0. There is no

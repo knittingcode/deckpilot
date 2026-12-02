@@ -961,6 +961,90 @@
       "confirm": "Zezwól",
       "saved": "Zapisano ustawienia terminala",
       "notSaved": "Nie zapisano ustawień terminala"
+    },
+    "programModes": {
+      "modeLabel": "Tryb programu",
+      "folderModeLabel": "Źródło folderu",
+      "modes": {
+        "system": "Program systemowy",
+        "projectResource": "Zasób aktywnego projektu",
+        "fixedResource": "Stały zasób"
+      },
+      "folderModes": {
+        "system": "Folder na tym komputerze",
+        "projectResource": "Zasób aktywnego projektu",
+        "fixedResource": "Stały zasób"
+      },
+      "choose": "Wybierz dozwolony program",
+      "search": "Szukaj dozwolonych programów",
+      "loading": "Sprawdzanie dozwolonych programów…",
+      "noneAllowed": "Żaden program nie jest jeszcze dozwolony. Wpisz ścieżkę lub wskaż plik, a potem zezwól na niego.",
+      "noMatches": "Żaden dozwolony program nie pasuje.",
+      "allowed": "Dozwolone programy",
+      "unavailable": "Nie znaleziono na tym komputerze",
+      "never": "Nigdy nie jest uruchamiany",
+      "linkTo": "dowiązanie do {{path}}",
+      "sameAs": "ten sam plik co {{entry}}",
+      "browse": "Przeglądaj…",
+      "browseFolder": "Wybierz folder…",
+      "programHint": "Ścieżka bezwzględna albo nazwa programu ze zmiennej PATH agenta.",
+      "folderHint": "Folder podany ścieżką bezwzględną albo zmienną, np. {{example}}. Musi istnieć; nigdy nie jest tworzony.",
+      "role": "Rola zasobu",
+      "rolePlaceholder": "shell",
+      "roleHint": "Ustalana dla projektu aktywnego w chwili naciśnięcia klawisza; uruchomiony przepływ zachowuje swój.",
+      "key": "Zasób",
+      "keyPlaceholder": "tools.bash",
+      "keyHint": "Zasób przypisany na tym komputerze (Ustawienia › Zasoby).",
+      "status": {
+        "checking": "Sprawdzanie…",
+        "allowed": "Dozwolony: uruchamia {{path}}",
+        "notAllowed": "Jeszcze niedozwolony: {{path}} nie ma na liście dozwolonych programów.",
+        "denied": "{{path}} nigdy nie jest uruchamiany: {{reason}}.",
+        "notFound": "Nie znaleziono na tym komputerze.",
+        "unknown": "To, czy może zostać uruchomiony, zostanie sprawdzone przy uruchomieniu akcji.",
+        "variable": "Ustalany ze zmiennych przy uruchomieniu akcji.",
+        "resolved": "{{project}}: {{value}}",
+        "bound": "Na tym komputerze: {{value}}",
+        "noProject": "Żaden projekt nie jest aktywny, więc nie ma zasobu do użycia.",
+        "roleMissing": "Aktywny projekt {{project}} nie ma zasobu dla roli „{{role}}”. Nic innego nie zostanie użyte w zamian.",
+        "unbound": "„{{key}}” nie jest przypisany na tym komputerze (Ustawienia › Zasoby). Nic innego nie zostanie użyte w zamian."
+      },
+      "allow": "Zezwól…",
+      "allowTitle": "Zezwolić na {{path}} w sesjach terminala?",
+      "allowDescription": "Dodaje dokładnie ten plik do dozwolonych programów (Ustawienia › Moduły › Terminal). Klawisze i aplikacja będą mogły uruchamiać go w sesjach terminala z Twoimi uprawnieniami. Powłoka wykonuje wszystko, co dostanie, więc zezwalaj na nią tylko wtedy, gdy jej potrzebujesz.",
+      "allowConfirm": "Zezwól",
+      "allowedNow": "{{path}} jest dozwolony w sesjach terminala",
+      "allowFailed": "Nie udało się zezwolić na program",
+      "preview": {
+        "title": "Uruchomi się z",
+        "program": "Program",
+        "arguments": "Argumenty",
+        "noArguments": "Brak argumentów",
+        "folder": "Folder roboczy",
+        "home": "Twój folder domowy",
+        "permission": "Uprawnienie",
+        "notSet": "Nie ustawiono",
+        "unresolved": "{{reference}} nie ma tu wartości; akcja zakończy się błędem, zanim cokolwiek uruchomi.",
+        "redacted": "(wartość poufna ukryta)",
+        "permissions": {
+          "allowed": "Dozwolony",
+          "notAllowed": "Niedozwolony",
+          "denied": "Nigdy nie jest uruchamiany",
+          "notFound": "Nie znaleziono",
+          "unknown": "Sprawdzane przy uruchomieniu"
+        },
+        "projectNote": "Dla aktywnego projektu {{project}}."
+      },
+      "parameters": {
+        "program": {
+          "label": "Program",
+          "description": "Program do uruchomienia: program systemowy, zasób aktywnego projektu albo stały zasób. Musi być dozwolony w Ustawieniach › Moduły › Terminal. Zostaw bez zmian, gdy program wskazuje Polecenie."
+        },
+        "workingDirectory": {
+          "label": "Folder roboczy",
+          "description": "Folder, w którym program startuje. Gdy pusty, Twój folder domowy; nieistniejący folder zatrzymuje uruchomienie."
+        }
+      }
     }
   }
 }

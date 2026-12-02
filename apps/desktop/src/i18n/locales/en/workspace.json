@@ -945,6 +945,90 @@
       "confirm": "Allow",
       "saved": "Terminal settings saved",
       "notSaved": "Terminal settings were not saved"
+    },
+    "programModes": {
+      "modeLabel": "Program mode",
+      "folderModeLabel": "Folder source",
+      "modes": {
+        "system": "System program",
+        "projectResource": "Active project resource",
+        "fixedResource": "Fixed resource"
+      },
+      "folderModes": {
+        "system": "Folder on this computer",
+        "projectResource": "Active project resource",
+        "fixedResource": "Fixed resource"
+      },
+      "choose": "Choose an allowed program",
+      "search": "Search allowed programs",
+      "loading": "Checking the allowed programs…",
+      "noneAllowed": "No programs are allowed yet. Type a path or browse, then allow it.",
+      "noMatches": "No allowed program matches.",
+      "allowed": "Allowed programs",
+      "unavailable": "Not found on this computer",
+      "never": "Never runs",
+      "linkTo": "link to {{path}}",
+      "sameAs": "same file as {{entry}}",
+      "browse": "Browse…",
+      "browseFolder": "Choose folder…",
+      "programHint": "An absolute path, or a program name on the agent's PATH.",
+      "folderHint": "An absolute folder, or a variable such as {{example}}. It must exist; it is never created.",
+      "role": "Resource role",
+      "rolePlaceholder": "shell",
+      "roleHint": "Resolved against the project active when the key is pressed; a running workflow keeps its own.",
+      "key": "Resource",
+      "keyPlaceholder": "tools.bash",
+      "keyHint": "A resource bound on this computer (Settings › Resources).",
+      "status": {
+        "checking": "Checking…",
+        "allowed": "Allowed: runs {{path}}",
+        "notAllowed": "Not allowed yet: {{path}} is not among the allowed executables.",
+        "denied": "{{path}} never runs: {{reason}}.",
+        "notFound": "Not found on this computer.",
+        "unknown": "Whether it may run is checked when the action runs.",
+        "variable": "Resolved from variables when the action runs.",
+        "resolved": "{{project}}: {{value}}",
+        "bound": "On this computer: {{value}}",
+        "noProject": "No project is active, so there is no resource to use.",
+        "roleMissing": "The active project {{project}} has no resource for “{{role}}”. Nothing else is used in its place.",
+        "unbound": "“{{key}}” is not bound on this computer (Settings › Resources). Nothing else is used in its place."
+      },
+      "allow": "Allow…",
+      "allowTitle": "Allow {{path}} in terminal sessions?",
+      "allowDescription": "Adds exactly this file to the allowed executables (Settings › Modules › Terminal). Keys and the app can then run it in terminal sessions with your permissions. A shell runs whatever it is given, so allow one only if you need it.",
+      "allowConfirm": "Allow",
+      "allowedNow": "{{path}} is allowed in terminal sessions",
+      "allowFailed": "The program was not allowed",
+      "preview": {
+        "title": "Runs with",
+        "program": "Program",
+        "arguments": "Arguments",
+        "noArguments": "No arguments",
+        "folder": "Working folder",
+        "home": "Your home folder",
+        "permission": "Permission",
+        "notSet": "Not set",
+        "unresolved": "{{reference}} does not resolve here; the action would fail before it starts.",
+        "redacted": "(sensitive value hidden)",
+        "permissions": {
+          "allowed": "Allowed",
+          "notAllowed": "Not allowed",
+          "denied": "Never runs",
+          "notFound": "Not found",
+          "unknown": "Checked when it runs"
+        },
+        "projectNote": "For the active project {{project}}."
+      },
+      "parameters": {
+        "program": {
+          "label": "Program",
+          "description": "The program to run: a system program, the active project's resource or a fixed resource. It must be allowed in Settings › Modules › Terminal. Leave it as it is when Command names the program."
+        },
+        "workingDirectory": {
+          "label": "Working folder",
+          "description": "Where the program starts. Your home folder when empty; a folder that does not exist stops the run."
+        }
+      }
     }
   }
 }
