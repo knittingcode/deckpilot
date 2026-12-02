@@ -40,6 +40,7 @@ import {
   PROGRAM_MODES,
   type ProgramMode,
   discoverExecutables,
+  displayPath,
   hasHiddenCharacters,
   programMode,
   projectRoles,
@@ -555,8 +556,10 @@ export function ProgramStatus({
     case "checked":
       break
   }
-  const { path, allowed, denied } = check.program
-  if (hasHiddenCharacters(path)) {
+  const { allowed, denied } = check.program
+  // Shown without Windows' verbatim prefix; allowed as the agent named it.
+  const path = displayPath(check.program.path)
+  if (hasHiddenCharacters(check.program.path)) {
     return <Problem>{t("workspace:terminal.programModes.status.hidden")}</Problem>
   }
   if (denied) {
@@ -579,7 +582,7 @@ export function ProgramStatus({
       const current = (await api.listModules()).find((m) => m.id === TERMINAL_MODULE)
       const updated = await api.setModuleConfig(
         TERMINAL_MODULE,
-        withAllowed(current?.configValues ?? {}, path),
+        withAllowed(current?.configValues ?? {}, check.program.path),
       )
       app?.setModules(updated)
       toast.success(t("workspace:terminal.programModes.allowedNow", { path }))

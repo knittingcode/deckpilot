@@ -489,6 +489,12 @@ the editor restores what that mode held.
   from another workflow step's output: such a template is refused when
   saved, and at run time too. The Program from a template is not the
   user's own choice for the shell opt-in.
+- Windows paths: the list and the verdict show paths without the
+  verbatim prefix the agent's canonical paths carry there (`\\?\C:\…`),
+  and entries that differ only in case or slashes are the same file. The
+  editor offers the modes wherever the agent lists the `terminal` module
+  as supported; whether a session may start is the agent's decision at
+  every start, nothing in the editor assumes a platform.
 - **Active project resource**: as before. A project without the role, or
   no active project, fails the run (`resource-role-missing`,
   `no-active-project`): no other project's resource and no other binding

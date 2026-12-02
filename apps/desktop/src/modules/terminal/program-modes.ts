@@ -77,6 +77,32 @@ export function hasHiddenCharacters(path: string): boolean {
   )
 }
 
+/**
+ * A path as people read it: Windows' verbatim prefix (`\\?\C:\…`,
+ * `\\?\UNC\server\share`), which canonical paths there carry, left out.
+ */
+export function displayPath(path: string): string {
+  if (path.startsWith("\\\\?\\UNC\\")) return `\\\\${path.slice(8)}`
+  if (path.startsWith("\\\\?\\")) return path.slice(4)
+  return path
+}
+
+/**
+ * Whether two paths name the same file as written: Windows paths (a drive
+ * or a UNC share) compare without the verbatim prefix and without regard
+ * to case or the kind of slash; others exactly.
+ */
+export function samePath(a: string, b: string): boolean {
+  const x = displayPath(a)
+  const y = displayPath(b)
+  const windows = (p: string) => /^[A-Za-z]:[\\/]/.test(p) || p.startsWith("\\\\")
+  if (windows(x) && windows(y)) {
+    const fold = (p: string) => p.replace(/\//g, "\\").toLowerCase()
+    return fold(x) === fold(y)
+  }
+  return x === y
+}
+
 /** One entry of the allowed executables, as the agent resolved it. */
 export interface AllowedExecutable {
   /** As listed in Settings › Terminal. */
@@ -115,18 +141,18 @@ export async function discoverExecutables(
       }
     }),
   )
-  const first = new Map<string, string>()
+  const first: { path: string; entry: string }[] = []
   return resolved.map(({ entry, program }) => {
     if (!program) return { entry, name: programName(entry), status: "unavailable", link: false }
-    const duplicateOf = first.get(program.path)
-    if (duplicateOf === undefined) first.set(program.path, entry)
+    const duplicateOf = first.find((seen) => samePath(seen.path, program.path))?.entry
+    if (duplicateOf === undefined) first.push({ path: program.path, entry })
     return {
       entry,
       name: programName(entry),
-      path: program.path,
+      path: displayPath(program.path),
       status: program.denied ? "denied" : program.allowed ? "available" : "unavailable",
       ...(program.denied ? { denied: program.denied } : {}),
-      link: program.path !== entry,
+      link: !samePath(program.path, entry),
       ...(duplicateOf !== undefined ? { duplicateOf } : {}),
     }
   })

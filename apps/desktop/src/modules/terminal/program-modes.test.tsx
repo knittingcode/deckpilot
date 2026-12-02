@@ -28,11 +28,13 @@ import { type FakeVariable, fakeVariableAgent } from "@/test/variables"
 import { withAllowed } from "./model"
 import {
   discoverExecutables,
+  displayPath,
   hasHiddenCharacters,
   emptyOf,
   previewItems,
   programMode,
   resolveResource,
+  samePath,
   switchMode,
 } from "./program-modes"
 
@@ -140,6 +142,41 @@ describe("program modes, the model", () => {
         status: "denied",
         denied: "never as another user",
         link: false,
+      },
+    ])
+  })
+
+  it("compares Windows paths as Windows does: verbatim prefix, case and slashes", async () => {
+    expect(displayPath("\\\\?\\C:\\Windows\\System32\\cmd.exe")).toBe(
+      "C:\\Windows\\System32\\cmd.exe",
+    )
+    expect(displayPath("\\\\?\\UNC\\srv\\tools\\git.exe")).toBe("\\\\srv\\tools\\git.exe")
+    expect(displayPath("/usr/bin/bash")).toBe("/usr/bin/bash")
+    expect(samePath("c:/windows/system32/CMD.EXE", "\\\\?\\C:\\Windows\\System32\\cmd.exe")).toBe(
+      true,
+    )
+    // Elsewhere case counts.
+    expect(samePath("/usr/bin/Bash", "/usr/bin/bash")).toBe(false)
+    const cmd = "\\\\?\\C:\\Windows\\System32\\cmd.exe"
+    const found = await discoverExecutables(
+      ["C:\\Windows\\System32\\cmd.exe", "c:\\windows\\system32\\CMD.EXE"],
+      () => Promise.resolve({ path: cmd, allowed: true }),
+    )
+    expect(found).toEqual([
+      {
+        entry: "C:\\Windows\\System32\\cmd.exe",
+        name: "cmd.exe",
+        path: "C:\\Windows\\System32\\cmd.exe",
+        status: "available",
+        link: false,
+      },
+      {
+        entry: "c:\\windows\\system32\\CMD.EXE",
+        name: "CMD.EXE",
+        path: "C:\\Windows\\System32\\cmd.exe",
+        status: "available",
+        link: false,
+        duplicateOf: "C:\\Windows\\System32\\cmd.exe",
       },
     ])
   })

@@ -16,7 +16,7 @@ import { formatValue, templateReferences } from "@/lib/variables"
 
 import { TERMINAL_MODULE } from "./model"
 import { useProgramCheck, useTerminalPlace } from "./program-field"
-import { type PreviewStatus, previewItems, resolveResource } from "./program-modes"
+import { type PreviewStatus, displayPath, previewItems, resolveResource } from "./program-modes"
 
 /** The module setting that lets keys start sessions (`allowSessions`). */
 const ALLOW_SESSIONS = "allowSessions"
@@ -183,7 +183,7 @@ export function TerminalRunPreview({ values }: { values: Record<string, Paramete
             <NoteText note={programNote} />
           ) : programText ? (
             <code className="break-all" data-testid="preview-program">
-              {check?.status === "checked" ? check.program.path : programText}
+              {check?.status === "checked" ? displayPath(check.program.path) : programText}
             </code>
           ) : (
             <span className="text-muted-foreground">
