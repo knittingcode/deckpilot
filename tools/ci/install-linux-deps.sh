@@ -23,14 +23,24 @@ set -euo pipefail
 # Arguments add packages a job needs besides these (e.g. Xvfb for the
 # tray test).
 PACKAGES=(libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev libudev-dev "$@")
-MIRRORS=(http://mirrors.edge.kernel.org/ubuntu http://mirrors.mit.edu/ubuntu)
+# Over https: the signatures protect the content either way, but on the
+# network nobody can then withhold files or offer an older signed index.
+MIRRORS=(https://mirrors.edge.kernel.org/ubuntu https://mirrors.mit.edu/ubuntu)
 # Canonical's servers, which publish every update first; the runner image
 # lists them behind its Azure mirror in the same way.
 CANONICAL=(https://archive.ubuntu.com/ubuntu/ https://security.ubuntu.com/ubuntu/)
 # For tools/ci/test-install-linux-deps.sh only: other fallback mirrors, and
 # going to them straight away.
 if [ -n "${INSTALL_LINUX_DEPS_MIRRORS:-}" ]; then
+  echo "::warning::INSTALL_LINUX_DEPS_MIRRORS is set (test only): fallback mirrors $INSTALL_LINUX_DEPS_MIRRORS"
   read -r -a MIRRORS <<< "$INSTALL_LINUX_DEPS_MIRRORS"
+  if [ "${#MIRRORS[@]}" -eq 0 ]; then
+    echo "::error::INSTALL_LINUX_DEPS_MIRRORS names no mirror"
+    exit 1
+  fi
+fi
+if [ -n "${INSTALL_LINUX_DEPS_FALLBACK_ONLY:-}" ]; then
+  echo "::warning::INSTALL_LINUX_DEPS_FALLBACK_ONLY is set (test only): the configured mirrors are skipped"
 fi
 
 printf '%s\n' \
