@@ -45,9 +45,11 @@ Status:
   to an action type) with its picker; and the Action Library's "Run …"
   entries, one per script, each placing an action that names the script
   by id;
-- next: running from the page (it needs the bundled plugin), the agent's
-  `PLUGIN_API` 1.14 and the bundled plugin (P8). What that still needs
-  is listed under [Raising the host to 1.14](#raising-the-host-to-plugin-api-114-what-remains).
+- in place (P8, part 1): the agent's `PLUGIN_API` 1.14, `deckpilot.scripts`
+  official (`BUNDLED_PLUGIN_IDS`) and the compatibility tests
+  (`apps/agent/tests/plugins_scripts.rs`);
+- next: the bundled plugin, once its signed release exists, and running
+  from the page. See [Raising the host to 1.14](#raising-the-host-to-plugin-api-114-what-remains).
 
 ## Raising the host to plugin API 1.14: what remains
 
@@ -77,7 +79,7 @@ sessions is a separate seam and is not part of this list.
    predated upstream memory-safety fixes. deckpilot-plugins #113 moved to
    `rquickjs` 0.15.0 (QuickJS-NG `d06a85c1`, after v0.18.0) and repeated
    the checks (deckpilot-plugins `docs/scripts-supply-chain-review.md`).
-3. **The privileged policy entry** for `deckpilot.scripts` 0.1.0, in the
+3. **Done (#576): the privileged policy entry** for `deckpilot.scripts` 0.1.0, in the
    per-version format of #557, with its reviewed files. The entry admits
    exactly these permissions:
    - `{"kind": "scripts", "fs": true, "process": true, "shell": true}`
@@ -96,27 +98,44 @@ sessions is a separate seam and is not part of this list.
    reviewed bytes of the C code: the `rquickjs*` crate checksums and
    `libc.a`'s sha256. The `scripts` permission is high tier, so the
    entry needs the independent security review's sign-off.
-4. **The contract and the bundle (P8).** A
-   `plugins/first-party/contracts/deckpilot.scripts/manifest.json` at
-   the pin, the `bundled.json` entry and the released pins after the
-   plugin's release, and the shared request fixture kept byte-identical.
-   It is byte-identical today:
+4. **The contract and the bundle (P8).** Done first:
+   `deckpilot.scripts` is in `BUNDLED_PLUGIN_IDS` at `PLUGIN_API` 1.14,
+   and the files the policy reviewed for 0.1.0 stay in
+   `crates/deckpilot-plugin-registry/publisher/reviewed/deckpilot.scripts-0.1.0/`
+   (with `vendored-c.json`), which the plugin repository compares its
+   release with. After the plugin's release, as #580 and #587 did for
+   Projects: its `artifacts.json` entry, the `bundled.json` entry, the
+   contract `plugins/first-party/contracts/deckpilot.scripts/` (the
+   reviewed files move there, `vendored-c.json` with them) and, at the
+   app's release, its released pins. The shared request fixture is kept
+   byte-identical:
    `plugins/runtime/crates/abi/tests/fixtures/script-requests.json`
    equals the plugin's copy.
-5. **Compatibility tests**, as #557 has them for 1.12, with the test-only
-   `DECKPILOT_TEST_PLUGIN_API=1.14` (feature `test-hooks`). Against the
+5. **Done: compatibility tests**, as #557 has them for 1.12
+   (`apps/agent/tests/plugins_scripts.rs`, over the test fixture
+   `plugins/first-party/test-fixtures/scripts-bridge` staged with the
+   reviewed files; they found that the supervisor relayed only 256 calls
+   of a budgeted guest, now fixed). At the agent's real 1.14, against the
    real agent and host:
-   - Scripts 0.1.0, staged as reviewed, installs and enables at 1.14.
-   - A trusted script run from a key reads inside its grant and is
-     refused outside it.
-   - An allow-listed program runs, and anything else is refused.
-   - A confirmation round, Stop and the time limit end the run as this
-     page says, and the call and poll budgets hold.
-   - An untrusted script is refused.
-   - An agent of 1.13 reports the copy `incompatible` and does not seed
-     it.
+   - Scripts 0.1.0, staged as reviewed, installs disabled and enables
+     with consent.
+   - A trusted script reads inside its grant and is refused outside it
+     and where it may only read.
+   - An allow-listed program runs; another program and a shell are
+     refused.
+   - A confirmation round in the app's dialog, Stop (cancelling the
+     workflow run) and the time limit end the run as this page says, and
+     the call budget holds.
+   - An untrusted script, and one the profile does not have, are refused.
+   - With the test-only `DECKPILOT_TEST_PLUGIN_API=1.13` (feature
+     `test-hooks`), an agent of 1.13 does not seed the copy and the
+     catalog lists it `incompatible`.
 6. **The app:** running a script from the Scripts page (P7, it needs
-   the bundled plugin).
+   the bundled plugin). The agent side exists (`invokePluginAction` runs
+   `run` as a run the user started, with confirmations in the app's
+   dialogs); still missing: stopping a run started that way (no IPC
+   request cancels a plugin action invocation) and the run's log in the
+   app (kept per run in the agent only, never streamed).
 
 ## Operations
 

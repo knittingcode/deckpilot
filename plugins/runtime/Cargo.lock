@@ -450,6 +450,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "deckpilot-scripts-bridge-fixture"
+version = "0.1.0"
+dependencies = [
+ "deckpilot-plugin-guest",
+ "deckpilot-plugin-sdk",
+ "jsonschema",
+ "serde_json",
+]
+
+[[package]]
 name = "deckpilot-sdk-test-guest"
 version = "0.1.0"
 dependencies = [

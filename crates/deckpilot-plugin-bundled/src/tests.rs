@@ -530,10 +530,25 @@ fn the_bundled_ids_are_those_of_the_release_bundle() {
             manifest["id"].as_str().unwrap().to_owned()
         })
         .collect();
+    // A plugin whose first release the privileged policy reviewed before it
+    // exists (publisher/reviewed/<id>-<version>/, deckpilot.scripts 0.1.0)
+    // is official before bundled.json can list it: its artifact is signed
+    // against a DeckPilot that names it.
+    let reviewed = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../deckpilot-plugin-registry/publisher/reviewed");
+    for entry in std::fs::read_dir(&reviewed).unwrap() {
+        let manifest: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(entry.unwrap().path().join("manifest.json")).unwrap(),
+        )
+        .unwrap();
+        ids.push(manifest["id"].as_str().unwrap().to_owned());
+    }
     ids.sort();
+    ids.dedup();
     let mut listed: Vec<String> = BUNDLED_PLUGIN_IDS.iter().map(|s| (*s).to_owned()).collect();
     listed.sort();
     assert_eq!(ids, listed, "update BUNDLED_PLUGIN_IDS");
+    assert!(listed.contains(&"deckpilot.scripts".to_owned()));
 
     // Pinned plugins count too (a test or future bundle), at any version.
     let dir = tempfile::tempdir().unwrap();

@@ -620,9 +620,10 @@ deadline, is answered by the supervisor as for every other plugin
 answers a message starting with `cancelled: `. A connection without a
 token sends nothing (`unavailable`). A fetch that names a connection is
 never checked as an ordinary fetch. `time.sleep` is rate limited to 30 a
-minute. The agent's `PLUGIN_API` still reports the level it fully
-provides, so a `^1.14` plugin installs only once the agent's level reaches
-1.14 (which also brings the Scripts plugin's constructs, `docs/compatibility.md`).
+minute. The agent's `PLUGIN_API` reports the level it fully provides: 1.14
+since the release after 0.19.1 (with the Scripts plugin's constructs,
+`docs/compatibility.md`), so a `^1.14` plugin installs there and an older
+agent reports it `incompatible`.
 
 ## Calls (plugin API 1.16, the bundled `deckpilot.calls` only)
 

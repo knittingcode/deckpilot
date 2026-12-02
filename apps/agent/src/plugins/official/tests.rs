@@ -2223,13 +2223,15 @@ const COMMUNITY: [&str; 5] = [
 fn only_the_official_ids_need_the_publisher_signatures() {
     let env = Env::new();
     let official = Official::open(&env.state());
-    for nine in deckpilot_plugin_bundled::BUNDLED_PLUGIN_IDS {
+    for listed in deckpilot_plugin_bundled::BUNDLED_PLUGIN_IDS {
         assert!(
-            official.is_official(&PluginId::parse(nine).unwrap()),
-            "{nine}"
+            official.is_official(&PluginId::parse(listed).unwrap()),
+            "{listed}"
         );
     }
-    assert_eq!(deckpilot_plugin_bundled::BUNDLED_PLUGIN_IDS.len(), 9);
+    // The nine bundled plugins and Scripts, official before its first
+    // release is bundled (plugin API 1.14).
+    assert_eq!(deckpilot_plugin_bundled::BUNDLED_PLUGIN_IDS.len(), 10);
     // Every plugin of this build's artifact lock is official.
     for artifact in Compiled::this_build().unwrap().locked.keys() {
         assert!(official.is_official(artifact), "{artifact}");

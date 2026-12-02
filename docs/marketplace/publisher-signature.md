@@ -295,9 +295,10 @@ bundled copies: they are seeded offline from the application bundle and
 trusted by the compiled pins exactly as before.
 
 **Which ids.** Exactly the **official** ids (`Official::is_official`): the
-nine plugins DeckPilot ships (`deckpilot_plugin_bundled::BUNDLED_PLUGIN_IDS`:
+plugins DeckPilot ships (`deckpilot_plugin_bundled::BUNDLED_PLUGIN_IDS`:
 Docker, Git, GitHub, GitLab, Jira, Notifications, Projects, Workflows,
-Workspace), every plugin of the compiled artifact lock and every plugin the
+Workspace, and since plugin API 1.14 Scripts, official before its signed
+release is bundled), every plugin of the compiled artifact lock and every plugin the
 running bundle pins. Never derived from the `deckpilot.` prefix. Every other
 `deckpilot.*` id is a **first-party community plugin** (Memory, Pomodoro,
 Markets, Break Reminder, Air Quality, …), released without publisher
