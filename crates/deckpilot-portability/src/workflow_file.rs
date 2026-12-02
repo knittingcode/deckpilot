@@ -89,6 +89,9 @@ pub struct WorkflowImport {
 /// Parameters of an action node that may name a program or its arguments.
 const COMMAND_PARAMETERS: &[&str] = &["program", "arguments", "command", "args", "executable"];
 
+/// An action node's working folder, which may be typed as a path.
+const WORKING_FOLDER: &str = "workingDirectory";
+
 /// A path typed as is (no reference) that names a folder of this computer.
 fn is_machine_path(mapping: &Mapping) -> bool {
     let Mapping::Template { template } = mapping else {
@@ -145,6 +148,27 @@ fn portable_with(workflow: &Workflow, removed: &mut BTreeSet<String>, actions: b
                     let mut dropped = false;
                     for key in COMMAND_PARAMETERS {
                         dropped |= mappings.remove(*key).is_some();
+                    }
+                    // A folder typed as a path of this computer (Run in
+                    // terminal's working folder): the action's own applies.
+                    if mappings.get(WORKING_FOLDER).is_some_and(is_machine_path) {
+                        mappings.remove(WORKING_FOLDER);
+                    }
+                    // Typed, or a template without a reference.
+                    if match overrides.get(WORKING_FOLDER) {
+                        Some(deckpilot_core::ParameterValue::Text(_)) => true,
+                        Some(deckpilot_core::ParameterValue::Template(text)) => {
+                            !text.contains("{{")
+                        }
+                        _ => false,
+                    } {
+                        let mut kept = deckpilot_core::ActionParameters::new();
+                        for (key, value) in overrides.iter() {
+                            if key != WORKING_FOLDER {
+                                kept = kept.with(key.clone(), value.clone());
+                            }
+                        }
+                        *overrides = kept;
                     }
                     if let Ok(serde_json::Value::Object(mut values)) =
                         serde_json::to_value(&*overrides)
@@ -517,6 +541,65 @@ mod tests {
             "{json}"
         );
         assert_eq!(import.commands_to_set.len(), 1);
+    }
+
+    /// A Run in terminal node whose working folder is typed as a path of
+    /// this computer: the file carries neither the override nor the
+    /// mapping, and nothing else is lost; a folder from a variable stays.
+    #[test]
+    fn a_typed_working_folder_of_an_action_node_stays_on_this_computer() {
+        let node = |folder: serde_json::Value| -> deckpilot_core::graph::Node {
+            serde_json::from_value(serde_json::json!({
+                "id": "run",
+                "type": "action",
+                "action": deckpilot_core::ActionInstanceId::new(),
+                "overrides": {
+                    "workingDirectory": folder,
+                    "title": {"type": "text", "value": "kept"}
+                },
+                "mappings": {
+                    "workingDirectory": {"type": "template", "template": "/home/fixture/www"}
+                }
+            }))
+            .unwrap()
+        };
+        let mut workflow = profile().workflows[0].clone();
+        workflow.graph.as_mut().unwrap().nodes.push(node(
+            serde_json::json!({"type": "text", "value": "/home/fixture/www"}),
+        ));
+        let mut removed = BTreeSet::new();
+        let json = serde_json::to_string(&portable(&workflow, &mut removed)).unwrap();
+        assert!(!json.contains("/home/fixture/www"), "{json}");
+        assert!(json.contains("kept"), "{json}");
+        assert!(
+            !removed.iter().any(|r| r.ends_with("/run")),
+            "no command to set"
+        );
+
+        let mut workflow = profile().workflows[0].clone();
+        workflow
+            .graph
+            .as_mut()
+            .unwrap()
+            .nodes
+            .push(node(serde_json::json!({
+                "type": "template", "value": "{{ projects.current.www }}"
+            })));
+        let json = serde_json::to_string(&portable(&workflow, &mut BTreeSet::new())).unwrap();
+        assert!(json.contains("projects.current.www"), "{json}");
+
+        // A template without a reference is a typed path too.
+        let mut workflow = profile().workflows[0].clone();
+        workflow
+            .graph
+            .as_mut()
+            .unwrap()
+            .nodes
+            .push(node(serde_json::json!({
+                "type": "template", "value": "/home/fixture/www"
+            })));
+        let json = serde_json::to_string(&portable(&workflow, &mut BTreeSet::new())).unwrap();
+        assert!(!json.contains("/home/fixture/www"), "{json}");
     }
 
     #[test]

@@ -987,7 +987,17 @@ fn kind_compatible(builtin: &ParameterKind, plugin: &ParameterKind) -> Result<()
         // issues the handle. Alias targets are first-party plugins whose
         // manifests the contract tests check to declare the built-in's
         // kind (`crates/deckpilot-modules/tests/contracts.rs`).
-        (K::Resource { kind: b }, K::Resource { kind: p }) => p.is_none() || b == p,
+        // A path a built-in takes as text, the plugin must take too.
+        (
+            K::Resource {
+                kind: b,
+                local_path: bl,
+            },
+            K::Resource {
+                kind: p,
+                local_path: pl,
+            },
+        ) => (p.is_none() || b == p) && (!*bl || *pl),
         (
             K::Lines {
                 max_items: bi,
@@ -1570,6 +1580,7 @@ mod tests {
         };
         let resource = ParameterKind::Resource {
             kind: Some(crate::ResourceKind::Directory),
+            local_path: false,
         };
         let text = ParameterKind::Text {
             multiline: false,

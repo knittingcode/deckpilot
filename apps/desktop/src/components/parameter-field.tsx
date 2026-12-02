@@ -37,6 +37,7 @@ import { PROFILE_PARAMETER, ProfileField, SWITCH_PROFILE_TYPE } from "@/modules/
 import { CANDIDATES_PARAMETER, RANDOM_TYPE } from "@/modules/deck/candidates"
 import { CandidatesField } from "@/modules/deck/candidates-field"
 import { MULTI_SWITCH_TYPE, STATES_PARAMETER } from "@/modules/deck/switch-states"
+import { LocalResourceField } from "@/modules/terminal/program-field"
 import { SwitchStatesField } from "@/modules/deck/switch-states-field"
 import type {
   ActionInstance,
@@ -164,6 +165,40 @@ export function ParameterField({
           }}
           advanced={<ResourceControl id={`${id}-key`} value={value.value} onChange={onChange} />}
         />
+      ) : spec.kind.type === "resource" &&
+        spec.kind.local_path === true &&
+        value.type !== "reference" ? (
+        // Run in terminal's Program and Working folder: System program (a
+        // path on this computer), Active project resource, Fixed resource.
+        <LocalResourceField
+          id={id}
+          label={texts.label}
+          folder={spec.kind.kind === "directory"}
+          value={value}
+          onChange={onChange}
+          picker={
+            <VariablePicker
+              kind={spec.kind}
+              fieldLabel={spec.label}
+              label={t("actions:parameters.useVariable", { label: spec.label })}
+              onPick={(reference) => {
+                onChange({ type: "reference", value: reference })
+              }}
+            />
+          }
+          textControl={(text) => (
+            <Control
+              id={id}
+              spec={{
+                ...spec,
+                kind: { type: "text", multiline: false, maxLength: LOCAL_PATH_LENGTH },
+              }}
+              value={text}
+              projects={projects}
+              onChange={onChange}
+            />
+          )}
+        />
       ) : profile ? (
         <ProfileField
           id={id}
@@ -251,6 +286,9 @@ export function ParameterField({
     </details>
   )
 }
+
+/** Longest path a resource parameter takes as text (`MAX_LOCAL_PATH`). */
+const LOCAL_PATH_LENGTH = 4096
 
 /** A resource reference that names something, else `null`. */
 function resourceOrNull(reference: ResourceRef): ResourceRef | null {

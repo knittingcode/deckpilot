@@ -535,7 +535,10 @@ mod tests {
             key: "repository".into(),
             label: "Repository".into(),
             description: None,
-            kind: ParameterKind::Resource { kind: None },
+            kind: ParameterKind::Resource {
+                kind: None,
+                local_path: false,
+            },
             required: true,
             default: None,
         });

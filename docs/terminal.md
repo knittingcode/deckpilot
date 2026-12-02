@@ -145,6 +145,11 @@ for a session the app starts and one a key starts (`terminal.run`)
   name asked for, the path found and the file it is. A program that starts
   such a tool itself (a listed shell typing `sudo`) is not inspected: the
   list of executables is what the user vouches for.
+- **Never** either: a program whose path (as found, or the file it is)
+  holds a control character, such as a line break, or an invisible
+  formatting character (`terminal.denied`); allowing it would add other
+  lines to the allow-list or show the user another path than the one
+  allowed.
 
 - **The program** is an absolute path to an existing file, or a name looked
   up on the agent's `PATH` — the rule of `system.run-command`
@@ -318,10 +323,10 @@ messages nor the event; see [Compatibility](compatibility.md).
 ## `terminal.run`
 
 The `terminal` module's action, *Run in terminal*: either `command` (the
-program, then its arguments, one item per line) or `program` (a resource
-bound on this computer) with `arguments` (one per line, nothing split or
-interpreted); then `workingDirectory` (a folder resource; the home folder
-when empty) and `title`. It starts a session (origin `action`) and
+program, then its arguments, one item per line) or `program` (in one of
+the three modes below) with `arguments` (one per line, nothing split or
+interpreted); then `workingDirectory` (a folder, in the same three modes;
+the home folder when empty) and `title`. It starts a session (origin `action`) and
 succeeds at once with its id (output `session`); it does not wait for the
 program. The same rules as for the app apply, plus those of
 `system.run-command`:
@@ -337,8 +342,8 @@ program. The same rules as for the app apply, plus those of
 - Whatever names it, the program must be an **allowed executable**
   (above): the allow-list, the programs that never run and the audit
   (which names the program, never an argument) apply to the file it
-  resolves to. With `program`, it must also be a resource **bound on this
-  computer**. A variable grants nothing.
+  resolves to, judged again at every start (never what the editor showed
+  earlier). A variable grants nothing, and neither does the mode.
 - Keys start sessions only after the user allowed it on this computer:
   Settings › Modules › Terminal, *Allow keys to start terminal sessions*
   (`allowSessions`, off by default, machine-specific, never exported or
@@ -442,6 +447,95 @@ program. The same rules as for the app apply, plus those of
   workflow starts (`terminal.run`, the system's commands); the message
   names the output, never its value. What the user writes on several
   lines stays several arguments.
+
+### Program modes
+
+The Program is chosen in one of three ways; the editor's *Program mode*
+selects one, and the type of the saved value is the mode (no other field),
+so values saved before keep their meaning:
+
+| Mode | Saved as | Resolves to |
+| ---- | -------- | ----------- |
+| **System program** | `{"type":"text","value":"/usr/bin/bash"}` (or a template) | That path, or the name looked up on the agent's `PATH` |
+| **Active project resource** | `{"type":"resource","value":{"type":"projectRole","role":"shell"}}` | The resource the project active at the press assigns to the role, bound on this computer |
+| **Fixed resource** | `{"type":"resource","value":{"type":"fixed","key":"tools.bash"}}` | The resource bound on this computer |
+
+The parameter's kind is `resource` with `local_path: true`, which lets it
+take text besides a resource (`deckpilot_core::ParameterKind`); only
+`terminal.run`'s `program` and `workingDirectory` set it, and plugins
+cannot. Switching modes in the editor never converts a value: a resource
+key is never read as a path, nor a path as a key; switching back within
+the editor restores what that mode held.
+
+- **System program**: a searchable list of the **allowed executables**
+  (Settings › Modules › Terminal; the absolute paths, which are the
+  entries the agent uses), each with its name, the file it is
+  (links followed), whether it is missing, never runs (`denied`) or is the
+  same file as another entry; the editor asks the agent about each listed
+  entry with `resolveTerminalProgram` and looks nowhere else (no scan of
+  the file system). A path can also be typed (with spaces, as it is) or
+  chosen with *Browse…*. Under the field the agent's verdict: allowed (and
+  the file it runs), not allowed yet, never runs, or not found. A program
+  that is not allowed yet can be allowed with *Allow…*, which asks first
+  and then adds exactly the file the agent named to the allowed
+  executables, the same consent as the Terminals page's *Allow and start*
+  (it never touches the shells that may receive values of variables).
+  Nothing is allowed silently, and a path with a line break, a control or
+  an invisible formatting character (bidirectional overrides, zero-width
+  spaces) is never offered: it could add other lines to the list or read
+  as another path. A typed path with such a character is refused when the
+  action is saved.
+- A System program or folder may come from a variable (a template), never
+  from another workflow step's output: such a template is refused when
+  saved, and at run time too. The Program from a template is not the
+  user's own choice for the shell opt-in.
+- Windows paths: the list and the verdict show paths without the
+  verbatim prefix the agent's canonical paths carry there (`\\?\C:\…`),
+  and entries that differ only in case or slashes are the same file. The
+  editor offers the modes wherever the agent lists the `terminal` module
+  as supported; whether a session may start is the agent's decision at
+  every start, nothing in the editor assumes a platform.
+- **Active project resource**: as before. A project without the role, or
+  no active project, fails the run (`resource-role-missing`,
+  `no-active-project`): no other project's resource and no other binding
+  is used. A running or paused workflow keeps the project it started in.
+- **Fixed resource**: as before; an unbound key fails
+  (`resource-unbound`), nothing replaces it.
+
+The owner's case, `/usr/bin/bash -lc 'bonprix start fr --allow-local-cert'`,
+is System program `/usr/bin/bash` with the Arguments `-lc` and
+`bonprix start fr --allow-local-cert`: no quoting, and the second
+argument reaches bash whole, `argv` `[/usr/bin/bash, -lc, "bonprix start
+fr --allow-local-cert"]`, once bash is an allowed executable and keys may
+start sessions. With `{{ projects.current.start_command }}` as the second
+argument it runs each project's start command only under the shell opt-in
+above (the System program is the Program the user chose, so rule 1
+holds; a System program written as a template is not).
+
+The **Working folder** takes the same three modes: a folder on this
+computer (an absolute path, or a variable such as
+`{{ projects.current.repositories.www.path }}`), the active project's
+folder resource, or a fixed one. A relative path (`invalid-path`) or a
+folder that does not exist (`not-found`) fails the run: it is never
+created, and the home folder is used only when the field is empty.
+
+**Preview.** Under the parameters, *Runs with* shows the program the mode
+resolves to for the active project, each argument on its own line (whole,
+spaces kept), the working folder and the permission (allowed, not
+allowed, never runs, not found), and says when keys may not start sessions
+on this computer. Sensitive values show as hidden; a reference without a
+value is an error, never shown as an argument that looks valid, and a
+folder from such a reference never as the home folder. The Terminals page
+shows what the agent started.
+
+A workflow file (`.workflow.json`) leaves out an action node's Working
+folder typed as a path, as it leaves out its program and arguments; one
+from a variable stays.
+
+Residual: the agent resolves and judges the program right before it
+starts it, comparing the file a link points to with the allowed files; a
+link changed in the moment between that check and the start could still
+start another file, as for any program started by path.
 
 ### Variables in the editor (0.19.1)
 

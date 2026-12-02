@@ -1188,7 +1188,7 @@ mod project_command {
     use deckpilot_storage::ConfigStore as _;
     use serde_json::json;
 
-    use super::{Seen, attach, first_party, ok, support, until_text};
+    use super::{Seen, attach, first_party, ok, support, until_exit, until_text};
     use first_party::{Agent, Env, PROJECTS};
 
     fn key(text: &str) -> ProjectVariableKey {
@@ -1240,6 +1240,20 @@ mod project_command {
         ParameterValue::Text(text.into())
     }
 
+    /// The owner's System program: `/usr/bin/bash` where it is (Linux),
+    /// else the `bash` on `PATH` (macOS keeps it in `/bin`), by its path.
+    fn system_bash() -> PathBuf {
+        let usr = Path::new("/usr/bin/bash");
+        if usr.is_file() {
+            usr.to_path_buf()
+        } else {
+            bash()
+        }
+    }
+
+    /// The owner's command line, as the two Arguments the editor saves.
+    const SYSTEM_ARGUMENTS: &str = "-lc\nbonprix start fr --allow-local-cert";
+
     fn resource(key: &str) -> ParameterValue {
         ParameterValue::Resource(ResourceRef::Fixed {
             key: ResourceKey::new(key).unwrap(),
@@ -1285,6 +1299,21 @@ mod project_command {
         /// `bash -lc {{ projects.current.blank_command }}
         /// {{ projects.current.start_command }}`: the first is empty.
         shifted: deckpilot_core::ActionInstanceId,
+        /// Key 1: System program [`system_bash`] with `-lc` and
+        /// `bonprix start fr --allow-local-cert`, no resource at all.
+        system: deckpilot_core::ActionInstanceId,
+        /// System program [`system_bash`] with `-lc` and
+        /// `{{ projects.current.start_command }}`.
+        system_start: deckpilot_core::ActionInstanceId,
+        /// Runs `system_start`; started in one project, it keeps it.
+        system_workflow: deckpilot_core::WorkflowId,
+        /// System program bash with `-lc` and an undefined variable.
+        system_missing: deckpilot_core::ActionInstanceId,
+        /// The owner's command in the Working folder
+        /// `{{ projects.current.workdir }}`.
+        system_folder: deckpilot_core::ActionInstanceId,
+        /// What `{{ projects.current.workdir }}` is: a folder with a space.
+        workdir: PathBuf,
     }
 
     impl Fixture {
@@ -1337,10 +1366,61 @@ mod project_command {
         }
     }
 
+    /// The login shell the tests start (`bash -lc …`) reads the system's
+    /// profile, which may put its own folders before the test's: a real
+    /// `bonprix` there would run instead of the mock. Refuse to go on.
+    fn no_real_bonprix() {
+        let mut folders: Vec<PathBuf> = std::fs::read_to_string("/etc/paths")
+            .unwrap_or_default()
+            .lines()
+            .map(PathBuf::from)
+            .collect();
+        for folder in [
+            "/usr/local/bin",
+            "/usr/local/sbin",
+            "/opt/homebrew/bin",
+            "/usr/bin",
+            "/bin",
+            "/usr/sbin",
+            "/sbin",
+        ] {
+            folders.push(PathBuf::from(folder));
+        }
+        if let Ok(entries) = std::fs::read_dir("/etc/paths.d") {
+            for entry in entries.flatten() {
+                folders.extend(
+                    std::fs::read_to_string(entry.path())
+                        .unwrap_or_default()
+                        .lines()
+                        .map(PathBuf::from),
+                );
+            }
+        }
+        if let Some(found) = folders
+            .iter()
+            .map(|folder| folder.join("bonprix"))
+            .find(|path| path.exists())
+        {
+            panic!(
+                "{} is on this computer's login PATH; these tests start `bash -lc bonprix …` \
+                 and would run it instead of their mock",
+                found.display()
+            );
+        }
+    }
+
     #[allow(clippy::too_many_lines)] // The scenario's actions, one each.
     fn fixture(name: &str) -> Fixture {
+        no_real_bonprix();
         let dir = support::TempDir::new(&format!("{name}-bin"));
         let script = bonprix(dir.path());
+        // The login shell's own profile files are the test's (none), never
+        // the user's, which could change PATH or run anything.
+        let home = dir.path().join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let workdir = dir.path().join("my work");
+        std::fs::create_dir_all(&workdir).unwrap();
+        let workdir = workdir.canonicalize().unwrap();
         let mut profile = Profile::new("Work");
         for (code, command, start) in [
             (
@@ -1479,11 +1559,78 @@ mod project_command {
         );
         let start_workflow_id = start_workflow.id;
         profile.workflows.push(start_workflow);
+        // System program: a path written in the action, no resource.
+        let system_program = || text(&system_bash().to_string_lossy());
+        let system = first_party::instance(
+            &mut profile,
+            "terminal",
+            "run",
+            &[
+                ("program", system_program()),
+                ("arguments", text(SYSTEM_ARGUMENTS)),
+            ],
+        );
+        let system_start = first_party::instance(
+            &mut profile,
+            "terminal",
+            "run",
+            &[
+                ("program", system_program()),
+                ("arguments", template(START_ARGUMENTS)),
+            ],
+        );
+        let system_workflow = support::graph_workflow(
+            "Start in a system shell",
+            support::graph(
+                &json!([
+                    {"id": "start", "type": "trigger"},
+                    {"id": "first", "type": "question", "label": "Go?", "prompt": "Go on?",
+                     "answer": {"type": "yesNo"}},
+                    {"id": "run", "type": "action", "action": system_start},
+                ]),
+                &json!([
+                    {"from": "start", "to": "first"},
+                    {"from": "first", "port": "true", "to": "run"},
+                ]),
+            ),
+        );
+        let system_workflow_id = system_workflow.id;
+        let system_missing = first_party::instance(
+            &mut profile,
+            "terminal",
+            "run",
+            &[
+                ("program", system_program()),
+                (
+                    "arguments",
+                    template("-lc\n{{ projects.current.unknown_command }}"),
+                ),
+            ],
+        );
+        let system_folder = first_party::instance(
+            &mut profile,
+            "terminal",
+            "run",
+            &[
+                ("program", system_program()),
+                ("arguments", text(SYSTEM_ARGUMENTS)),
+                (
+                    "workingDirectory",
+                    template("{{ projects.current.workdir }}"),
+                ),
+            ],
+        );
+        profile.workflows.push(system_workflow);
         let mut layout = DeviceLayout::new("Main", deckpilot_device::models::stream_deck_mk2().id);
         layout.pages[0].bindings.push(ControlBinding::new(
             ControlId::Key { index: 0 },
             Trigger::Press,
             BindingTarget::action(command),
+        ));
+        layout.pages[0].bindings.push(ControlBinding::new(
+            ControlId::Key { index: 1 },
+            Trigger::Press,
+            BindingTarget::action(system),
         ));
         profile.layouts.push(layout);
 
@@ -1494,6 +1641,7 @@ mod project_command {
             "PATH".into(),
             format!("{}:{path}", script.parent().unwrap().display()).into(),
         ));
+        env.extra_env.push(("HOME".into(), home.clone().into()));
         let store = support::open_store(&env.paths, &env.key);
         let mut command_definition =
             ProjectVariableDefinition::new(key("command"), ProjectVariableType::Argv);
@@ -1509,6 +1657,11 @@ mod project_command {
         let mut folder_definition =
             ProjectVariableDefinition::new(key("folder"), ProjectVariableType::String);
         folder_definition.default = Some(VariableValue::String("/srv/my projects/shop".into()));
+        let mut workdir_definition =
+            ProjectVariableDefinition::new(key("workdir"), ProjectVariableType::String);
+        workdir_definition.default = Some(VariableValue::String(
+            workdir.to_string_lossy().into_owned(),
+        ));
         let mut blank_definition =
             ProjectVariableDefinition::new(key("blank_command"), ProjectVariableType::String);
         blank_definition.default = Some(VariableValue::String(String::new()));
@@ -1520,6 +1673,7 @@ mod project_command {
                 ProjectVariableDefinition::new(key("token"), ProjectVariableType::SecretRef),
                 start_definition,
                 folder_definition,
+                workdir_definition,
                 blank_definition,
             ])
             .unwrap();
@@ -1579,6 +1733,12 @@ mod project_command {
             secret_argument,
             start_workflow: start_workflow_id,
             shifted,
+            system,
+            system_start,
+            system_workflow: system_workflow_id,
+            system_missing,
+            system_folder,
+            workdir,
         }
     }
 
@@ -2089,6 +2249,229 @@ mod project_command {
             started_so_far,
             "nothing more started"
         );
+        agent.stop().await;
+    }
+
+    /// Presses and releases key `index` of the mock MK.2, as the user's
+    /// Stream Deck does, once the agent shows its page.
+    async fn press(agent: &Agent, index: u16) {
+        let deadline = std::time::Instant::now() + first_party::SETTLE;
+        let device = loop {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "no device\n{}",
+                agent.log()
+            );
+            let Response::Status { status } = agent.ok(Request::GetStatus).await else {
+                panic!("status")
+            };
+            if let Some(device) = status.devices.iter().find(|d| d.page.is_some()) {
+                break device.id.clone();
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        };
+        for input in [ControlInput::Press, ControlInput::Release] {
+            agent
+                .ok(Request::SimulateInput {
+                    device: device.clone(),
+                    control: ControlId::Key { index },
+                    input,
+                })
+                .await;
+        }
+    }
+
+    /// The session a key press started, once it is listed.
+    async fn pressed_session(
+        agent: &Agent,
+        app: &mut AgentClient,
+        f: &Fixture,
+    ) -> deckpilot_ipc::terminal::TerminalSession {
+        let deadline = std::time::Instant::now() + first_party::SETTLE;
+        loop {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the key started no session; the action answers {:?}\n{}",
+                run(agent, f.system).await,
+                agent.log()
+            );
+            if let Some(session) = sessions(app).await.into_iter().next() {
+                return session;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    }
+
+    /// Acceptance (Run in terminal, three Program modes): the owner's
+    /// `/usr/bin/bash -lc 'bonprix start fr --allow-local-cert'`, set up as
+    /// Program mode *System program* `/usr/bin/bash` (no Projects resource)
+    /// with the Arguments `-lc` and `bonprix start fr --allow-local-cert`,
+    /// runs from a Stream Deck key press as exactly
+    /// `[/usr/bin/bash, -lc, "bonprix start fr --allow-local-cert"]`: the
+    /// command line stays one argument, bash runs the mock `bonprix`, whose
+    /// output shows in the session and which reads what the user types.
+    /// Before bash is an allowed executable the same press starts nothing.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_system_program_runs_bash_with_the_command_as_one_argument_from_a_key() {
+        let f = fixture("terminal-system-program");
+        let bash = system_bash();
+        // Not allowed yet: refused, nothing starts.
+        f.settings(true, &[&f.script]);
+        let agent = started(&f).await;
+        let refused = run(&agent, f.system).await;
+        assert!(!refused.is_success(), "{refused:?}");
+        assert!(
+            refused.message.contains("not an allowed executable"),
+            "{refused:?}"
+        );
+        let mut client = app(&f).await;
+        assert_eq!(sessions(&mut client).await, Vec::new(), "nothing started");
+        agent.stop().await;
+
+        f.settings(true, &[&f.script, &bash]);
+        let agent = started(&f).await;
+        let mut client = app(&f).await;
+        press(&agent, 1).await;
+        let pressed = pressed_session(&agent, &mut client, &f).await;
+        // Exactly the owner's invocation: argv[0] the program as chosen,
+        // the command line one argument.
+        assert_eq!(pressed.program, bash.to_string_lossy());
+        assert_eq!(pressed.args, ["-lc", "bonprix start fr --allow-local-cert"]);
+        assert_eq!(
+            pressed.origin,
+            deckpilot_ipc::terminal::TerminalOrigin::Action
+        );
+        // Its output shows, and it takes the user's input.
+        let id = pressed.id;
+        attach(&mut client, id).await;
+        let mut seen = Seen::default();
+        until_text(
+            &mut client,
+            id,
+            &mut seen,
+            "argv:[start][fr][--allow-local-cert]",
+        )
+        .await;
+        until_text(&mut client, id, &mut seen, "end?").await;
+        ok(
+            &mut client,
+            Request::TerminalInput {
+                session: id,
+                data: "TAK\r".into(),
+            },
+        )
+        .await;
+        let exit = until_exit(&mut client, id, &mut seen).await;
+        assert_eq!(exit.code, Some(0), "{exit:?}");
+        // The same in the Working folder a project variable names.
+        let id = session(&run(&agent, f.system_folder).await);
+        let started = sessions(&mut client)
+            .await
+            .into_iter()
+            .find(|s| s.id == id)
+            .unwrap();
+        assert_eq!(started.cwd, f.workdir.to_string_lossy());
+        assert_eq!(started.args, ["-lc", "bonprix start fr --allow-local-cert"]);
+        printed(&mut client, id, "argv:[start][fr][--allow-local-cert]").await;
+        // A variable without a value fails before anything starts.
+        let before = sessions(&mut client).await.len();
+        let result = run(&agent, f.system_missing).await;
+        assert_eq!(
+            result.code.as_deref(),
+            Some("reference-missing"),
+            "{result:?}"
+        );
+        assert_eq!(sessions(&mut client).await.len(), before, "nothing started");
+        // The audit names the program, never the command line.
+        let audit = audit(&f);
+        assert!(audit.contains("bash"), "{audit}");
+        assert!(!audit.contains("allow-local-cert"), "{audit}");
+        agent.stop().await;
+    }
+
+    /// The variable case in System program mode: bash with `-lc` and
+    /// `{{ projects.current.start_command }}` is refused without the
+    /// explicit shell opt-in, and with it runs each project's own start
+    /// command as one argument (PLG, FRG, Shared's default); a workflow
+    /// started in FRG keeps FRG while it waits.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_system_program_shell_takes_project_variables_only_when_opted_in() {
+        let f = fixture("terminal-system-start");
+        let bash = system_bash();
+        f.settings(true, &[&f.script, &bash]);
+        let agent = started(&f).await;
+        let refused = run(&agent, f.system_start).await;
+        assert_eq!(
+            refused.code.as_deref(),
+            Some(terminal::codes::SHELL_INTERPOLATION),
+            "{refused:?}"
+        );
+        let mut client = app(&f).await;
+        assert_eq!(sessions(&mut client).await, Vec::new(), "nothing started");
+        agent.stop().await;
+
+        f.settings_with_shells(true, &[&f.script, &bash], &[&bash]);
+        let agent = started(&f).await;
+        let mut client = app(&f).await;
+        for (project, command, printed_argv) in [
+            ("PLG", "bonprix start --plg", "argv:[start][--plg]"),
+            ("FRG", "bonprix start --frg", "argv:[start][--frg]"),
+            ("Shared", "bonprix status", "argv:[status]"),
+        ] {
+            agent
+                .ok(Request::SelectProject {
+                    project: f.project(project),
+                })
+                .await;
+            let id = session(&run(&agent, f.system_start).await);
+            assert_eq!(arguments(&mut client, id).await, ["-lc", command]);
+            printed(&mut client, id, printed_argv).await;
+        }
+
+        // The workflow path: started in FRG, answered after a switch to PLG.
+        agent
+            .ok(Request::SelectProject {
+                project: f.project("FRG"),
+            })
+            .await;
+        let execution = match agent
+            .ok(Request::StartWorkflow {
+                workflow: f.system_workflow,
+            })
+            .await
+        {
+            Response::ExecutionStarted { execution } => execution.id,
+            other => panic!("unexpected {other:?}"),
+        };
+        let waiting = agent.finished(execution).await;
+        assert_eq!(
+            waiting.summary.state,
+            deckpilot_core::ExecutionState::Waiting,
+            "{waiting:#?}"
+        );
+        agent
+            .ok(Request::SelectProject {
+                project: f.project("PLG"),
+            })
+            .await;
+        client
+            .request(Request::AnswerInteraction {
+                execution,
+                node: NodeId::new("first").unwrap(),
+                answer: Answer::YesNo { value: true },
+            })
+            .await
+            .unwrap();
+        let record = agent.finished(execution).await;
+        let node = first_party::node(&record, "run");
+        let id: u64 = node.output["session"]
+            .parse()
+            .unwrap_or_else(|_| panic!("{record:#?}"));
+        assert_eq!(
+            arguments(&mut client, id).await,
+            ["-lc", "bonprix start --frg"]
+        );
+        printed(&mut client, id, "argv:[start][--frg]").await;
         agent.stop().await;
     }
 }

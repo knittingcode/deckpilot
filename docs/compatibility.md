@@ -129,6 +129,25 @@ back to 0.19.0 a shell may have to be added again. Actions saved by 0.19.0 with 
 not rewritten: 0.19.1 refuses them (`terminal-literal-reference`) until
 the user chooses *Use as variables*.
 
+The next minor release after 0.19.1 (unreleased on main) changes no
+protocol, schema or format: IPC protocol 26, configuration database
+schema 20, plugin store schema 7, export payload 8, the workflow file of
+format 1 and plugin API 1.13 stay. `terminal.run` gets three Program
+modes (`docs/terminal.md`, "Program modes"). The parameter kind
+`resource` gains an optional field, `local_path` (absent, so false, in
+everything written before and in every plugin's parameters; a plugin
+manifest cannot set it): with it, the parameter also takes text, a path
+on this computer. Only `terminal.run`'s `program` and `workingDirectory`
+set it. The mode is the type of the saved value (`text` or `template` for
+a System program or a folder written as a path, `resource` with `fixed`
+or `projectRole` as before), so existing values deserialize and run
+unchanged, and no resource key is read as a path. An older version (0.19.x
+and before) treats such a text value as the wrong type ("expects a
+resource"): the action is reported as invalid and runs nothing; actions
+with a resource are unaffected either way. The editor finds the allowed executables with the
+existing `resolveTerminalProgram` (protocol 23), one request per entry of
+the allow-list, so it needs no new request.
+
 0.17.0 also adds, without a protocol or schema change, the plugin runtime
 feature `bundledCatalog` (like `storefront`, gated by the feature, not by a
 protocol). `listBundledPlugins` lists every plugin the agent pins with its

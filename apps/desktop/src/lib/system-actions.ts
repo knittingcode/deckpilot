@@ -264,6 +264,18 @@ const APPLICATION: Texts = {
 
 /** The parameters of the four actions, in the window's language. */
 const PARAMETERS: Partial<Record<string, Partial<Record<string, Texts>>>> = {
+  // Run in terminal's Program and Working folder, which have modes
+  // (modules/terminal/program-field.tsx).
+  "terminal.run": {
+    program: {
+      label: "workspace:terminal.programModes.parameters.program.label",
+      description: "workspace:terminal.programModes.parameters.program.description",
+    },
+    workingDirectory: {
+      label: "workspace:terminal.programModes.parameters.workingDirectory.label",
+      description: "workspace:terminal.programModes.parameters.workingDirectory.description",
+    },
+  },
   [WEBSITE]: {
     url: {
       label: "actions:system.parameters.url.label",

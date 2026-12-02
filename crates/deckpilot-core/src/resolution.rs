@@ -915,9 +915,16 @@ fn render_template(
                 match bind(key, &text_kind, &reference, resolution) {
                     // One item per line: a value's line break would add
                     // items nobody wrote (decision OD-6).
+                    // Nor a path: a line break never belongs in one.
                     Ok(ParameterValue::Text(rendered))
-                        if matches!(kind, ParameterKind::Lines { .. })
-                            && has_line_break(&rendered) =>
+                        if matches!(
+                            kind,
+                            ParameterKind::Lines { .. }
+                                | ParameterKind::Resource {
+                                    local_path: true,
+                                    ..
+                                }
+                        ) && has_line_break(&rendered) =>
                     {
                         errors.push(line_break(key, &reference));
                     }

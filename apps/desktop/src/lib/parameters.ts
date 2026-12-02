@@ -18,7 +18,11 @@ export function initialValue(spec: ParameterSpec): ParameterValue {
     case "choice":
       return { type: "choice", value: spec.kind.options[0] ?? "" }
     case "resource":
-      return { type: "resource", value: { type: "projectRole", role: "" } }
+      // A parameter that takes a path on this computer starts with one
+      // (Run in terminal's System program), the others with a role.
+      return spec.kind.local_path
+        ? { type: "text", value: "" }
+        : { type: "resource", value: { type: "projectRole", role: "" } }
     case "project":
       return { type: "project", value: "" }
   }

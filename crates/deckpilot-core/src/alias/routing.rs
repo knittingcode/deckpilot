@@ -649,7 +649,13 @@ fn renamed_kept_and_unsupported_parameters_reach_the_plugin_as_declared() {
     };
     let mut plugin = plugin_fetch();
     plugin.parameters = vec![
-        spec("repository", ParameterKind::Resource { kind: None }),
+        spec(
+            "repository",
+            ParameterKind::Resource {
+                kind: None,
+                local_path: false,
+            },
+        ),
         spec("projectId", ParameterKind::Project),
         spec(
             "projectName",

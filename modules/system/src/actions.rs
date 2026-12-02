@@ -125,7 +125,10 @@ fn described(spec: ParameterSpec, description: &str) -> ParameterSpec {
 }
 
 fn resource(kind: Option<ResourceKind>) -> ParameterKind {
-    ParameterKind::Resource { kind }
+    ParameterKind::Resource {
+        kind,
+        local_path: false,
+    }
 }
 
 fn text(max_length: usize, multiline: bool) -> ParameterKind {

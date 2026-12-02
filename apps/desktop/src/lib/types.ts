@@ -16,7 +16,15 @@ export type ParameterKind =
   | { type: "integer"; min?: number; max?: number }
   | { type: "boolean" }
   | { type: "choice"; options: string[] }
-  | { type: "resource"; kind?: ResourceKind }
+  | {
+      type: "resource"
+      kind?: ResourceKind
+      /**
+       * Also takes a path on this computer as text (`terminal.run`'s System
+       * program and folder). Spelt as the agent sends it.
+       */
+      local_path?: boolean
+    }
   /** A project of the profile the action belongs to. */
   | { type: "project" }
   /** A list stored as one item per line, e.g. command arguments. */

@@ -90,6 +90,9 @@ pub fn resolve(value: &str) -> Result<PathBuf, IpcError> {
 pub fn judge(value: &str, allowed: &[PathBuf]) -> Result<Verdict, IpcError> {
     let path = resolve(value)?;
     let file = file_of(&path);
+    if let Some(denied) = hidden_characters(&path, &file) {
+        return Ok(denied);
+    }
     let names = [
         value.to_owned(),
         path.to_string_lossy().into_owned(),
@@ -114,6 +117,23 @@ pub fn allowed_list(text: &str) -> Vec<PathBuf> {
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
         .collect()
+}
+
+/// A file whose path (as found, or the file it is) holds a line break or
+/// another control or invisible character never runs: allowed, it would
+/// add other lines to the allow-list, or read as another file.
+fn hidden_characters(path: &Path, file: &Path) -> Option<Verdict> {
+    let hidden = |p: &Path| {
+        p.to_string_lossy()
+            .chars()
+            .any(|c| c.is_control() || deckpilot_core::action::is_invisible_format(c))
+    };
+    (hidden(path) || hidden(file)).then(|| {
+        Verdict::Denied(
+            file.to_path_buf(),
+            "a path with control or invisible characters never runs in a terminal session",
+        )
+    })
 }
 
 #[cfg(test)]
@@ -179,6 +199,43 @@ mod tests {
             ));
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A file whose path holds a line break is never allowed: allowing it
+    /// would add another line, another program, to the list.
+    #[cfg(unix)]
+    #[test]
+    fn a_path_with_a_line_break_never_runs() {
+        let dir = std::env::temp_dir().join(format!("deckpilot-policy-nl-{}", std::process::id()));
+        let odd = dir.join("d\n");
+        std::fs::create_dir_all(&odd).unwrap();
+        let program = odd.join("tool");
+        std::fs::write(&program, "#!/bin/sh\n").unwrap();
+        assert!(matches!(
+            judge(program.to_str().unwrap(), std::slice::from_ref(&program)).unwrap(),
+            Verdict::Denied(..)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Windows: the canonical (`\\?\`) file and an entry written with
+    /// another case are the same program.
+    #[cfg(windows)]
+    #[test]
+    fn windows_entries_match_their_canonical_file() {
+        let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        let cmd = format!(r"{root}\System32\cmd.exe");
+        let entry = PathBuf::from(cmd.to_uppercase());
+        assert!(matches!(
+            judge(&cmd, std::slice::from_ref(&entry)).unwrap(),
+            Verdict::Allowed(_)
+        ));
+        let canonical = std::fs::canonicalize(&cmd).unwrap();
+        assert!(canonical.to_string_lossy().starts_with(r"\\?\"));
+        assert!(matches!(
+            judge(&cmd, &[canonical]).unwrap(),
+            Verdict::Allowed(_)
+        ));
     }
 
     #[test]

@@ -450,7 +450,11 @@ fn resource_spec(
         key: parameter.key.clone(),
         label: parameter.label.clone(),
         description: parameter.description.clone(),
-        kind: deckpilot_core::ParameterKind::Resource { kind },
+        // A plugin's resource never takes a path as text.
+        kind: deckpilot_core::ParameterKind::Resource {
+            kind,
+            local_path: false,
+        },
         required: parameter.required,
         default: None,
     }
@@ -1558,7 +1562,10 @@ mod tests {
             let spec = &declared.parameters[0];
             assert_eq!(
                 spec.kind,
-                deckpilot_core::ParameterKind::Resource { kind: core },
+                deckpilot_core::ParameterKind::Resource {
+                    kind: core,
+                    local_path: false,
+                },
                 "{kinds}"
             );
             assert!(spec.required && spec.default.is_none());

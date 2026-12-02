@@ -1590,7 +1590,10 @@ mod first_party {
             key: parameter.key.clone(),
             label: parameter.label.clone(),
             description: parameter.description.clone(),
-            kind: ParameterKind::Resource { kind },
+            kind: ParameterKind::Resource {
+                kind,
+                local_path: false,
+            },
             required: parameter.required,
             default: None,
         }
@@ -2286,7 +2289,10 @@ mod first_party {
                         );
                         // The manifest accepts the built-in's kind (the
                         // core sees several kinds as any).
-                        if let ParameterKind::Resource { kind: Some(kind) } = before.unwrap().kind {
+                        if let ParameterKind::Resource {
+                            kind: Some(kind), ..
+                        } = before.unwrap().kind
+                        {
                             let declared = declared_kinds(manifest, alias.target, plugin_key);
                             assert!(
                                 declared.contains(&kind),

@@ -3,6 +3,8 @@
 
 import type { ActionParameters, TerminalExit, TerminalSession, TerminalStart } from "@/lib/types"
 
+import { hasHiddenCharacters, samePath } from "./program-modes"
+
 /** Output and exits of attached sessions (`TERMINAL_EVENT` in the backend). */
 export const TERMINAL_EVENT = "agent-terminal"
 /** The backend's viewer connection ended; the page attaches again. */
@@ -133,11 +135,19 @@ export function withVariableShells(config: ActionParameters, shells: string[]): 
   return next
 }
 
-/** The module settings with `path` added to the allowed executables. */
+/**
+ * The module settings with `path` added to the allowed executables. A path
+ * with a line break or another hidden character is refused: it would add
+ * other lines to the list, or read as something else in the consent.
+ */
 export function withAllowed(config: ActionParameters, path: string): ActionParameters {
+  if (hasHiddenCharacters(path)) {
+    throw new Error("the path holds control or invisible characters and cannot be allowed")
+  }
   const current = config[ALLOWED_EXECUTABLES]
   const lines = current?.type === "text" ? current.value.split("\n").filter((l) => l.trim()) : []
-  if (lines.some((line) => line.trim() === path)) return config
+  // The same file written another way (Windows: case, `\\?\` prefix) is there.
+  if (lines.some((line) => samePath(line.trim(), path))) return config
   return { ...config, [ALLOWED_EXECUTABLES]: { type: "text", value: [...lines, path].join("\n") } }
 }
 
