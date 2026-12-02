@@ -367,6 +367,37 @@ Record the OS version, package and result of each check in the release's
 validation notes. Check 14 can only run after publication; every other
 check can run on the release-candidate packages before the tag.
 
+## 4e. Checks for 0.19.1 (Run in terminal with project variables)
+
+0.19.1's fix (a reference typed into Run in terminal's Arguments is saved
+as a variable; a 0.19.0-saved literal reference is refused with *Use as
+variables*) and the shell opt-in (*Shells that may receive values from
+variables*, `variableShellAllowList`) are verified by automated tests and
+in CI only, with fixture data: the bundled Projects plugin and a stand-in
+`bonprix` script that prints the arguments it received. **None of the
+checks below has been performed yet**; in particular the owner's
+acceptance on real hardware (check 1) is **not yet done**. Use the
+packages of the release-candidate commit (the *Packaging* workflow's
+artifacts of that commit on `main`; unsigned on Windows and Linux, like
+the release's) and a fresh test user or a backup of the data folder.
+Allow only programs you would run yourself; nothing here needs
+administrator rights.
+
+| # | Platform | Setup | Steps | Expected |
+| - | -------- | ----- | ----- | -------- |
+| 1 | macOS, physical Stream Deck, the real `bonprix` (**owner's acceptance, not yet done**) | 0.19.1, Projects on; projects PLG, FRG and Shared; Projects › Variables: `start_command` (text) with default `bonprix status`, PLG's own value `bonprix start --plg`, FRG's `bonprix start --frg`, Shared none; `bash` and `bonprix` allowed in Settings › Modules › Terminal, *Allow keys to start terminal sessions* on; a key *Run in terminal* with Program `bash` and Arguments `-lc` and `{{ projects.current.start_command }}` (typed, not picked), *Shells that may receive values from variables* empty | With PLG active, press the key; add `bash` to *Shells that may receive values from variables* (confirm the warning); with PLG, FRG and Shared active in turn, press the key | Typed, the reference is saved as a variable: the field shows each value for the active project and `Runs with -lc "bonprix start --plg"`; without the opt-in the run is refused before anything starts and the message names the setting; with it, PLG runs `bonprix start --plg`, FRG `bonprix start --frg`, Shared `bonprix status` (the Terminals page shows `-lc "bonprix start --plg"` as two whole arguments; the audit names only the program) |
+| 2 | Any | 0.19.0: a key *Run in terminal* with Program `bash`, Arguments `-lc` and `{{ projects.current.start_command }}` typed as text (saved literally by 0.19.0); then install 0.19.1 | Press the key; open the action; choose **Use as variables**; save; press it again (with `bash` opted in as in check 1) | The first press is refused before anything starts (`terminal-literal-reference`), the message names the reference and says to use *Use as variables*; the editor shows the warning with **Use as variables**; after converting it, the run gets the project's value |
+| 3 | Any | Check 1's key with `bash` opted in; a project whose own `start_command` is empty (or only spaces) | Activate that project; press the key | Refused before anything starts (`terminal-empty-value`), naming the variable; no program starts |
+| 4 | Any | Check 1's key with `bash` opted in; a sensitive variable used as the second argument instead of `start_command` | Press the key | Refused before anything starts (`terminal-sensitive-value`); the message does not contain the value |
+| 5 | Windows 11 | 0.19.1; a key *Run in terminal* as in check 1 | Press the key; open Settings › Modules › Terminal | Refused: "terminal sessions are not available on Windows yet"; the Terminal module is shown as unavailable; nothing starts |
+| 6 | Any, upgrade | 0.19.0, configured with projects, variables and workflows | Install 0.19.1 | No migration and no new backup; the same configuration; app and agent at 0.19.1 |
+| 7 | macOS, signed in-app update | 0.19.0 from its release, configured | After 0.19.1 is published: Check for updates, install | No keychain prompt; same configuration; app and agent at 0.19.1 |
+| 8 | Any | — | Look at Arguments with references, the *Use as variables* warning and Settings › Modules › Terminal in English and Polish | Text fits, no clipped buttons |
+
+Record the OS version, package and result of each check in the release's
+validation notes. Check 7 can only run after publication; every other
+check can run on the release-candidate packages before the tag.
+
 ## Results for 0.5.0
 
 | Area | Result | How |
