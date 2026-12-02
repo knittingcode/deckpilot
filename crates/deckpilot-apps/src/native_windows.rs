@@ -12,7 +12,10 @@
 //! - [`keep_std_handles_from_children`]: this process's standard output
 //!   and error are no longer inherited by every program it starts;
 //! - [`pass_ctrl_c_to_children`]: the programs this process starts act on
-//!   Ctrl+C again, even if it was started to ignore it.
+//!   Ctrl+C again, even if it was started to ignore it;
+//! - [`load_dlls_from_app_and_system_only`]: a DLL loaded by name comes
+//!   from the program's folder or System32, never `PATH` or the current
+//!   folder.
 //!
 //! Every handle is closed by [`Handle`]'s `Drop`.
 #![allow(unsafe_code)]
@@ -262,16 +265,37 @@ pub fn keep_std_handles_from_children() {
 
 /// Clears this process's "ignore Ctrl+C" attribute
 /// (`SetConsoleCtrlHandler(NULL, FALSE)`), which every program it starts
-/// inherits. A process started with `CREATE_NEW_PROCESS_GROUP` has it set,
-/// as the agent has when the app or the launcher starts it, and so may a
-/// process whose parent had it (CI: the agent's tests in some jobs). With
-/// it, a terminal session's program ignores the Ctrl+C its pseudo console
-/// sends. The agent has no console of its own, so it receives no Ctrl+C
-/// because of this. Returns whether the call succeeded.
+/// afterwards inherits. A process started with `CREATE_NEW_PROCESS_GROUP`
+/// has it set, as the agent has when the app or the launcher starts it,
+/// and so may a process whose parent had it (CI: the agent's tests in some
+/// jobs). With it, a terminal session's program ignores the Ctrl+C its
+/// pseudo console sends. Only `CTRL_C_EVENT` is affected (not Ctrl+Break,
+/// close, logoff or shutdown). The agent the app starts has no console of
+/// its own, so it receives no Ctrl+C because of this; one run in a console
+/// (development, tests) ends on Ctrl+C there, as a foreground program
+/// does. Returns whether the call succeeded.
 pub fn pass_ctrl_c_to_children() -> bool {
     // SAFETY: no handler routine is passed; only this process's attribute
     // changes.
     unsafe { SetConsoleCtrlHandler(None, 0) != 0 }
+}
+
+/// Makes every DLL this process loads by name come from the program's own
+/// folder or System32 (`SetDefaultDllDirectories`), never from `PATH`,
+/// the current folder or another user-writable place: `portable-pty`
+/// loads `conpty.dll` by name for the first terminal session, and a
+/// `conpty.dll` planted in a `PATH` folder would otherwise run inside the
+/// agent. Called once, first thing, by the agent. Returns whether the call
+/// succeeded.
+pub fn load_dlls_from_app_and_system_only() -> bool {
+    use windows_sys::Win32::System::LibraryLoader::{
+        LOAD_LIBRARY_SEARCH_APPLICATION_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,
+    };
+    // SAFETY: plain flags; only this process's DLL search order changes.
+    unsafe {
+        SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32)
+            != 0
+    }
 }
 
 #[cfg(test)]

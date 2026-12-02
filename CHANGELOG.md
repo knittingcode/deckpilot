@@ -34,7 +34,11 @@ released either. 0.6.0 is the first version intended for publication.
 - **Terminal sessions on Windows.** Terminals, *Run in terminal* keys and
   Interactive Terminal nodes now work on Windows (ConPTY), as on macOS and
   Linux, under the same allowed executables, consent and audit log.
-  Interrupt (Ctrl+C) ends Windows PowerShell and cmd programs.
+  Interrupt sends Ctrl+C to the program as a console does (verified with
+  Windows PowerShell). On Windows, cmd.exe and PowerShell never receive
+  values of variables, even when listed in *Shells that may receive values
+  from variables*, and a batch file is refused however its name is
+  written.
 
 Actions saved before keep their Program and Working folder unchanged.
 Values of variables reach a shell chosen as a System program only with the

@@ -383,6 +383,12 @@ fn init_logging(
 }
 
 fn main() -> ExitCode {
+    // Before anything loads a DLL by name (`conpty.dll` for the first
+    // terminal session): never from `PATH` or the current folder.
+    #[cfg(windows)]
+    if !deckpilot_apps::native_windows::load_dlls_from_app_and_system_only() {
+        eprintln!("the DLL search order could not be restricted");
+    }
     let args = match parse_args() {
         Ok(Ok(args)) => args,
         Ok(Err(message)) => {

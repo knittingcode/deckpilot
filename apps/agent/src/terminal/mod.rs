@@ -158,14 +158,28 @@ fn not_found(id: u64) -> IpcError {
     )
 }
 
-/// Environment names a start may not set: what loads code into a program
-/// (`LD_*`, `DYLD_*`) and DeckPilot's own (`DECKPILOT_*`). The user may
-/// set anything else for a program they chose.
+/// Environment names a start may not set: the known ones that load code
+/// into a program, the dynamic loader's (`LD_*`, `DYLD_*`) and .NET's
+/// (profilers, startup hooks, runtime settings: `COR_ENABLE_PROFILING`,
+/// `COR_PROFILER*`, `CORECLR_*`, `COMPLUS_*`, `DOTNET_STARTUP_HOOKS`,
+/// `DOTNET_ADDITIONAL_DEPS`; Windows PowerShell is a .NET program), and
+/// DeckPilot's own (`DECKPILOT_*`), in any case. The user may set anything
+/// else for a program they chose.
 pub fn env_refused(name: &str) -> bool {
     let upper = name.to_ascii_uppercase();
-    ["LD_", "DYLD_", "DECKPILOT_"]
-        .iter()
-        .any(|prefix| upper.starts_with(prefix))
+    [
+        "LD_",
+        "DYLD_",
+        "COR_ENABLE_PROFILING",
+        "COR_PROFILER",
+        "CORECLR_",
+        "COMPLUS_",
+        "DOTNET_STARTUP_HOOKS",
+        "DOTNET_ADDITIONAL_DEPS",
+        "DECKPILOT_",
+    ]
+    .iter()
+    .any(|prefix| upper.starts_with(prefix))
 }
 
 /// What the writer thread writes.
@@ -369,6 +383,13 @@ impl Terminals {
     /// The sessions of an agent whose audit log is in `log_dir` (none:
     /// no audit log, tests of the service alone).
     pub(crate) fn new(events: broadcast::Sender<AgentEvent>, log_dir: Option<PathBuf>) -> Self {
+        // A session's program inherits whether Ctrl+C is ignored, and an
+        // agent the app started in a new process group ignores it: cleared
+        // once, before any session starts (Windows).
+        #[cfg(windows)]
+        if !deckpilot_apps::native_windows::pass_ctrl_c_to_children() {
+            warn!("Ctrl+C may not reach the programs of terminal sessions");
+        }
         Self {
             sessions: Mutex::new(BTreeMap::new()),
             next: Mutex::new(1),
@@ -711,12 +732,6 @@ impl Terminals {
             .openpty(pty_size(start.size))
             .map_err(|e| failed("the terminal could not be opened", &e))?;
         let command = session_command(program, cwd, start);
-        // The program inherits whether Ctrl+C is ignored, and an agent the
-        // app started in a new process group ignores it (Windows).
-        #[cfg(windows)]
-        if !deckpilot_apps::native_windows::pass_ctrl_c_to_children() {
-            warn!("Ctrl+C may not reach a terminal session's program");
-        }
         let mut child = pair
             .slave
             .spawn_command(command)
@@ -1076,7 +1091,7 @@ fn read_output(
     // ConPTY asks where the cursor is before it shows anything, and waits
     // for the answer (portable-pty creates it with
     // `PSEUDOCONSOLE_INHERIT_CURSOR`); nothing else may answer for it.
-    let mut cursor_query = cfg!(windows);
+    let mut cursor_query = CursorQuery::new(cfg!(windows));
     loop {
         match reader.read(&mut buffer) {
             Ok(0) => break,
@@ -1084,15 +1099,12 @@ fn read_output(
                 if session.ended.load(Ordering::SeqCst) {
                     break;
                 }
-                let mut raw = &buffer[..read];
-                let answered;
-                if cursor_query && let Some(rest) = without_cursor_query(raw) {
-                    cursor_query = false;
+                let (raw, asked) = cursor_query.take(&buffer[..read]);
+                if asked {
                     // The top left corner: a new console starts there.
                     let _ = session.send(Input::Bytes(CURSOR_AT_ORIGIN.to_vec()));
-                    answered = rest;
-                    raw = &answered;
                 }
+                let raw = raw.as_ref();
                 filtered.clear();
                 filter.filter(raw, &mut filtered);
                 session.read_echo();
@@ -1110,24 +1122,81 @@ fn read_output(
             }
         }
     }
+    // What was held back as the possible start of the query.
+    let rest = std::mem::take(&mut cursor_query.held);
+    if !rest.is_empty() {
+        filtered.clear();
+        filter.filter(&rest, &mut filtered);
+        lock(&session.output).append(&filtered);
+        let _ = changes.send(id);
+    }
     session.mark_reader_done();
 }
+
+/// Closing a pseudo console that takes longer than this is logged.
+const CLOSE_SLOW: Duration = Duration::from_secs(5);
 
 /// The cursor position report ConPTY waits for: row 1, column 1.
 const CURSOR_AT_ORIGIN: &[u8] = b"\x1b[1;1R";
 /// The cursor position query (`CSI 6 n`, DSR).
 const CURSOR_QUERY: &[u8] = b"\x1b[6n";
 
-/// `output` without its first cursor position query, when it has one.
-/// Answered by the agent, the query is not passed on: a terminal widget
-/// that later replays the output would answer it again, into the program.
-fn without_cursor_query(output: &[u8]) -> Option<Vec<u8>> {
-    let at = output
-        .windows(CURSOR_QUERY.len())
-        .position(|window| window == CURSOR_QUERY)?;
-    let mut rest = output[..at].to_vec();
-    rest.extend_from_slice(&output[at + CURSOR_QUERY.len()..]);
-    Some(rest)
+/// The console host's query is looked for only in this much output:
+/// ConPTY sends it before anything else, so a query a program prints later
+/// is never answered by the agent.
+const CURSOR_QUERY_WITHIN: usize = 256;
+
+/// Takes the console host's first cursor position query out of a session's
+/// output, also when it arrives split across reads. Answered by the agent,
+/// the query is not passed on: a terminal widget that later replays the
+/// output would answer it again, into the program.
+struct CursorQuery {
+    armed: bool,
+    /// The end of the last read that may begin the query (at most three
+    /// bytes), held back until the next read says whether it does.
+    held: Vec<u8>,
+    seen: usize,
+}
+
+impl CursorQuery {
+    fn new(armed: bool) -> Self {
+        Self {
+            armed,
+            held: Vec::new(),
+            seen: 0,
+        }
+    }
+
+    /// The output to pass on, and whether the query was in it (to be
+    /// answered once).
+    fn take<'a>(&mut self, read: &'a [u8]) -> (std::borrow::Cow<'a, [u8]>, bool) {
+        use std::borrow::Cow;
+        if !self.armed {
+            return (Cow::Borrowed(read), false);
+        }
+        let mut data = std::mem::take(&mut self.held);
+        data.extend_from_slice(read);
+        self.seen += read.len();
+        if let Some(at) = data
+            .windows(CURSOR_QUERY.len())
+            .position(|window| window == CURSOR_QUERY)
+        {
+            self.armed = false;
+            data.drain(at..at + CURSOR_QUERY.len());
+            return (Cow::Owned(data), true);
+        }
+        if self.seen > CURSOR_QUERY_WITHIN {
+            self.armed = false;
+            return (Cow::Owned(data), false);
+        }
+        // Hold back the longest end that begins the query.
+        let keep = (1..CURSOR_QUERY.len())
+            .rev()
+            .find(|&n| n <= data.len() && data.ends_with(&CURSOR_QUERY[..n]))
+            .unwrap_or(0);
+        self.held = data.split_off(data.len() - keep);
+        (Cow::Owned(data), false)
+    }
 }
 
 /// Closes the pseudo terminal without holding the session's lock while it
@@ -1135,11 +1204,25 @@ fn without_cursor_query(output: &[u8]) -> Option<Vec<u8>> {
 /// Windows it runs on a thread of its own, so a slow close never keeps the
 /// exit from being recorded.
 fn close_terminal(session: &Session) {
-    let master = lock(&session.master).take();
+    // Closed once: `finish` may come here twice.
+    let Some(master) = lock(&session.master).take() else {
+        return;
+    };
     if cfg!(windows) {
         let _ = std::thread::Builder::new()
             .name("terminal-close".into())
-            .spawn(move || drop(master));
+            .spawn(move || {
+                let started = Instant::now();
+                drop(master);
+                // Older Windows versions may keep this thread waiting for
+                // the console host: one thread per session that was closed.
+                if started.elapsed() > CLOSE_SLOW {
+                    warn!(
+                        seconds = started.elapsed().as_secs(),
+                        "closing a pseudo console took long"
+                    );
+                }
+            });
     } else {
         drop(master);
     }
@@ -1224,11 +1307,46 @@ mod tests {
 
     #[test]
     fn the_console_hosts_cursor_query_is_taken_out_once() {
-        assert_eq!(
-            without_cursor_query(b"\x1b[?25l\x1b[6nhello"),
-            Some(b"\x1b[?25lhello".to_vec())
-        );
-        assert_eq!(without_cursor_query(b"plain output"), None);
+        let mut query = CursorQuery::new(true);
+        let (out, asked) = query.take(b"\x1b[?25l\x1b[6nhello");
+        assert_eq!((out.as_ref(), asked), (&b"\x1b[?25lhello"[..], true));
+        // Answered once: a later query is the program's own.
+        let (out, asked) = query.take(b"\x1b[6n");
+        assert_eq!((out.as_ref(), asked), (&b"\x1b[6n"[..], false));
+        let mut query = CursorQuery::new(true);
+        assert_eq!(query.take(b"plain output").0.as_ref(), b"plain output");
+        // Off (Unix): passed on as it is.
+        let mut query = CursorQuery::new(false);
+        assert_eq!(query.take(b"\x1b[6n"), (b"\x1b[6n"[..].into(), false));
+    }
+
+    #[test]
+    fn a_cursor_query_split_across_reads_is_answered() {
+        for split in 1..CURSOR_QUERY.len() {
+            let mut query = CursorQuery::new(true);
+            let mut first = b"\x1b[?25l".to_vec();
+            first.extend_from_slice(&CURSOR_QUERY[..split]);
+            let (out, asked) = query.take(&first);
+            assert_eq!((out.as_ref(), asked), (&b"\x1b[?25l"[..], false), "{split}");
+            let mut second = CURSOR_QUERY[split..].to_vec();
+            second.extend_from_slice(b"hello");
+            let (out, asked) = query.take(&second);
+            assert_eq!((out.as_ref(), asked), (&b"hello"[..], true), "{split}");
+        }
+        // What only looked like the start of it is passed on.
+        let mut query = CursorQuery::new(true);
+        assert_eq!(query.take(b"a\x1b[").0.as_ref(), b"a");
+        assert_eq!(query.take(b"1mb").0.as_ref(), b"\x1b[1mb");
+    }
+
+    #[test]
+    fn no_cursor_query_is_answered_after_the_first_output() {
+        let mut query = CursorQuery::new(true);
+        let early = vec![b'x'; CURSOR_QUERY_WITHIN + 1];
+        let (out, asked) = query.take(&early);
+        assert_eq!((out.len(), asked), (early.len(), false));
+        let (out, asked) = query.take(CURSOR_QUERY);
+        assert_eq!((out.as_ref(), asked), (CURSOR_QUERY, false));
     }
 
     #[test]
@@ -1238,10 +1356,23 @@ mod tests {
             "ld_library_path",
             "DYLD_INSERT_LIBRARIES",
             "DECKPILOT_DATA_DIR",
+            "COR_ENABLE_PROFILING",
+            "COR_PROFILER",
+            "COR_PROFILER_PATH_64",
+            "CORECLR_PROFILER",
+            "COMPlus_ETWEnabled",
+            "DOTNET_STARTUP_HOOKS",
+            "DOTNET_ADDITIONAL_DEPS",
         ] {
             assert!(env_refused(name), "{name}");
         }
-        for name in ["BONPRIX_ENV", "PATH_EXTRA", "LANG"] {
+        for name in [
+            "BONPRIX_ENV",
+            "PATH_EXTRA",
+            "LANG",
+            "DOTNET_ROOT",
+            "DOTNET_CLI_TELEMETRY_OPTOUT",
+        ] {
             assert!(!env_refused(name), "{name}");
         }
     }
