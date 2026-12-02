@@ -22,6 +22,7 @@ page says what happens then and how it is tested.
 | Release 0.16.0 | 0.16.0 | 22 | 16 |
 | Release 0.17.0 | 0.17.0 | 24 | 17 |
 | Release 0.18.0 | 0.18.0 | 24 | 18 |
+| Release 0.19.0 | 0.19.0 | 26 | 20 |
 | Current main | see `Cargo.toml` | 26 | 20 |
 
 Besides these, 0.10.0 provides plugin API 1.9 (0.9.0 provides 1.4): the
@@ -93,6 +94,25 @@ same versions and bytes. The migration is forward-only: a 0.17.x agent
 refuses the upgraded database and changes nothing, and the way back to
 0.17.x is restoring that backup (below), which holds no IDE settings,
 working directories or commands saved after the upgrade.
+
+0.19.0 moves the configuration database from schema 18 to 20 in one
+upgrade (19: project variables; 20: workflow revisions, drafts and
+remembered event occurrences; below), after one encrypted backup
+(`backups/deckpilot-schema18-*.db`); the plugin store stays at schema 7.
+IPC protocol 26 (25 for project variables, 26 for decision workflows,
+below; never released apart), export payload 8 (7 with project variables,
+8 with decision workflows; any other export keeps its version), the
+single-workflow file of format 1, run snapshots of version 3 and graph
+format 2 (written only when a decision node needs it). Plugin API 1.13,
+unchanged; the nine bundled plugins are those of 0.18.0, same versions and
+bytes. A variable's value with a line break no longer fills a
+one-per-line parameter (decision OD-6, `docs/variables.md` §2.9): the
+run fails with a message instead of passing extra arguments, shared
+variables included.
+The migration is forward-only: a 0.18.x agent refuses the upgraded
+database and changes nothing, and the way back to 0.18.x is restoring
+that backup (below), which holds no project variables, revisions, drafts
+or runs paused after the upgrade.
 
 0.17.0 also adds, without a protocol or schema change, the plugin runtime
 feature `bundledCatalog` (like `storefront`, gated by the feature, not by a
@@ -435,7 +455,7 @@ versions do not read. No
 schema, document or export change: sessions live in the agent's memory
 only.
 
-IPC protocol 26: decision workflows (capability `decisionWorkflows`,
+IPC protocol 26 (0.19.0): decision workflows (capability `decisionWorkflows`,
 `crates/deckpilot-ipc/src/workflows.rs`): `listWorkflowRevisions`,
 `getWorkflowRevision`, `saveWorkflowDraft`, `publishWorkflowDraft`,
 `discardWorkflowDraft`, `restoreWorkflowRevision`, `setWorkflowEnabled`,
@@ -456,9 +476,10 @@ flag (`Response::for_protocol`, and the execution events,
 none of these. Tested by `protocol_25_client_sees_v24_v25_interactions_only`
 and `the_requests_and_the_capability_are_protocol_26`.
 
-IPC protocol 25: project variables (`docs/variables.md` §2.9). Catalogs
-list `projects.current.<key>`; a value or type may be `argv`; a reference
-may be missing with `requiredWithoutValue` or `invalidValue`. A client of
+IPC protocol 25 (0.19.0, with 26): project variables
+(`docs/variables.md` §2.9). Catalogs list `projects.current.<key>`; a
+value or type may be `argv`; a reference may be missing with
+`requiredWithoutValue` or `invalidValue`. A client of
 protocol 24 or older receives `argv` as `json` (a value as its JSON
 array) and both reasons as `noValue` (`Response::for_protocol`); no
 request changes. Paused runs store snapshot **version 2**
@@ -546,55 +567,58 @@ unreadable. Tested by
 (`deckpilot-portability`) and `an_unknown_ide_kind_keeps_the_profile_readable`. The IPC protocol and the plugin API are
 unchanged.
 
-Schema **20**, after 19: decision workflows
+Schema **20** (0.19.0), after 19: decision workflows
 (`crates/deckpilot-storage/src/workflow_revisions.rs`; data-model.md,
 "Storage schema"). Additive: the tables `workflow_revisions` (every
 published revision of a workflow, immutable — a trigger refuses an update —
 and at most one draft, revision 0) and `workflow_trigger_events` (event
-occurrences that already started a workflow, kept one day, decision 6),
-and three nullable or defaulted columns of `workflow_waiting_runs`
-(`revision`, `phase` `paused`/`running`, `event_source`). The migration
-publishes revision 1 of every workflow of every profile, the definition
-the profile holds; no profile document is rewritten. It runs after an
-encrypted backup (`backups/deckpilot-schema19-*.db`). **Older builds refuse
-a schema 20 database** with `UnsupportedSchema`. **Rollback** is the
-pre-migration backup; it holds no revisions, drafts or remembered event
-occurrences, and runs that paused on 0.19 continue as they did before
-(paused runs of before upgrade as `paused`, without a revision). Run
-snapshots are version 3 (versions 1 and 2 still continue). Exports with
-decision workflows (a graph of format 2, business states, an icon or a
-disabled workflow) are **payload version 8**; any other export keeps its
-version (7 and older still import), and a release that reads at most 7
-refuses a version 8 file. Revisions, drafts, paused runs, this
-computer's command settings (allow-list, *Allow running commands*) and
-the commands of Run Command and Interactive Terminal nodes (program and
-arguments, machine-local like repository commands) are never exported.
-An import removes them again and pauses the triggers of every imported
-workflow that has such a node or decision nodes, whatever version the
-file declares (decision 9). The legacy `system.run-command` action is
+occurrences that already started a workflow, kept one day, decision 6), and
+three nullable or defaulted columns of `workflow_waiting_runs` (`revision`,
+`phase` `paused`/`running`, `event_source`). The migration publishes
+revision 1 of every workflow of every profile, the definition the profile
+holds; no profile document is rewritten. It runs after an encrypted backup
+named after the schema the database had before the upgrade:
+`backups/deckpilot-schema18-*.db` for an upgrade from 0.18.0, which goes
+from 18 to 20 in one step (one backup), or `backups/deckpilot-schema19-*.db`
+from a schema 19 database. **Older builds refuse a schema 20 database** with
+`UnsupportedSchema`. **Rollback** is the pre-migration backup; it holds no
+revisions, drafts or remembered event occurrences, and runs that paused on
+schema 19 continue as they did before (paused runs of before upgrade as
+`paused`, without a revision). Run snapshots are version 3 (versions 1 and 2
+still continue). Exports with decision workflows (a graph of format 2,
+business states, an icon or a disabled workflow) are **payload version 8**;
+any other export keeps its version (7 and older still import), and a release
+that reads at most 7 refuses a version 8 file. Revisions, drafts, paused
+runs, this computer's command settings (allow-list, *Allow running
+commands*) and the commands of Run Command and Interactive Terminal nodes
+(program and arguments, machine-local like repository commands) are never
+exported. An import removes them again and pauses the triggers of every
+imported workflow that has such a node or decision nodes, whatever version
+the file declares (decision 9). The legacy `system.run-command` action is
 unchanged this release (decision 3): a whole export carries its program
-resource key and arguments as before. One
-workflow travels as a **workflow file of format 1** (`kind:
-deckpilot.workflow`, `crates/deckpilot-portability/src/workflow_file.rs`,
-IPC `exportWorkflowFile`/`importWorkflowFile`, at most 48 KiB): no
-program, arguments, command line or secret (`requires.commandsToSet`
-names the nodes to set again); an import gets new ids (or replaces the
-draft of a workflow the user names), is a draft with its triggers paused,
-never published or started; a newer format is refused
-(`workflowFileFormat`, "update DeckPilot"). Tested by
-`schema_20_seeds_revision_one_per_workflow`,
+resource key and arguments as before. One workflow travels as a **workflow
+file of format 1** (`kind: deckpilot.workflow`,
+`crates/deckpilot-portability/src/workflow_file.rs`, IPC
+`exportWorkflowFile`/`importWorkflowFile`, at most 48 KiB): no program,
+arguments, command line or secret (`requires.commandsToSet` names the nodes
+to set again); an import gets new ids (or replaces the draft of a workflow
+the user names), is a draft with its triggers paused, never published or
+started; a newer format is refused (`workflowFileFormat`, "update
+DeckPilot"). Tested by `schema_20_seeds_revision_one_per_workflow`,
 `schema_20_upgrade_from_18_and_19`, the upgrades of the released fixtures,
 `payload_7_imports`, `payload_8_only_when_needed`,
 `workflow_file_never_names_a_program` and
 `apps/agent/tests/decision_workflows.rs`.
 
-Schema **19**, after 18: project variables
+Schema **19** (0.19.0, with 20), after 18: project variables
 (`crates/deckpilot-storage/src/project_variables.rs`; data-model.md,
 "Project variables"). The migration is additive: two new tables
 (`project_variables`, `project_variable_values`) and one row, the built-in
 `environment` definition; no existing row is read or rewritten. It runs
-after an encrypted backup (`backups/deckpilot-schema18-*.db`, or the
-older schema's when several steps run in one upgrade). **Older builds
+after an encrypted backup named after the schema the database had before
+the upgrade (`backups/deckpilot-schema18-*.db` from 0.18.0, where 19 and
+20 run in one upgrade after that one backup; an older schema's name when
+more steps run). **Older builds
 refuse a schema 19 database** with `UnsupportedSchema` and change nothing.
 **Rollback** is the pre-migration backup; it holds no project variables.
 Exports with project variables are **payload version 7** (an export
