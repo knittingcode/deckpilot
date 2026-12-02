@@ -103,10 +103,17 @@ const INVALID_PARAMETERS: &str = "invalid-parameters";
 /// §2.8) and 1.13 the capability operation `repository.open`
 /// (`executor/repository.rs`; `docs/compatibility.md`), which rides on
 /// `resources:open` of a `^1.13` manifest only
-/// (`convert::admit_repository_open`). The Scripts plugin's constructs and
-/// connections are 1.14, not provided.
+/// (`convert::admit_repository_open`), and 1.14 the Scripts host bridge
+/// (the `scripts` permission, the `script` parameter kind, the `scripts`
+/// view and the `runtime` limits, for `deckpilot.scripts` only, privileged,
+/// so a release is admitted only as its reviewed policy entry lists them;
+/// `docs/scripts-bridge.md`) and connections (privileged, first-party
+/// bundled plugins with the `connections` permission only;
+/// `connections.rs`), with `internal` actions, `records` outputs and
+/// parameter `options` (first-party bundled plugins only, not privileged
+/// usages) and the `javascript` language of a `code` parameter.
 /// A plugin whose manifest asks for a higher minor is `incompatible`.
-const PLUGIN_API: ApiLevel = ApiLevel::new(1, 13);
+const PLUGIN_API: ApiLevel = ApiLevel::new(1, 14);
 /// Longest any invocation may take, whatever the manifest says.
 const MAX_INVOCATION: Duration = Duration::from_secs(600);
 /// Where the registry's verified state is kept (outside `plugins/`,
@@ -301,7 +308,8 @@ fn host_environment() -> Option<HostEnvironment> {
 /// `MAJOR.MINOR`, instead of [`PLUGIN_API`], so the end-to-end tests can
 /// run a plugin of a level whose host side is complete before the agent
 /// provides it (plugin API 1.12 and Projects 0.2.0,
-/// `tests/plugins_projects_repositories.rs`). Never read by a release
+/// `tests/plugins_projects_repositories.rs`), or an agent of a lower level
+/// (`tests/plugins_scripts.rs`: 1.13 refuses Scripts 0.1.0). Never read by a release
 /// build: it reports [`PLUGIN_API`].
 #[cfg(feature = "test-hooks")]
 pub const TEST_PLUGIN_API_ENV: &str = "DECKPILOT_TEST_PLUGIN_API";
@@ -3445,6 +3453,7 @@ fn declares_privileged_kind<'a>(
         PermissionKind::Resources,
         PermissionKind::ProjectContext,
         PermissionKind::HostViews,
+        PermissionKind::Scripts,
         PermissionKind::Connections,
         PermissionKind::Calls,
     ]

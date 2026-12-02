@@ -571,8 +571,9 @@ impl Official {
         self
     }
 
-    /// Whether `id` is an **official** plugin: one of the nine plugins
-    /// DeckPilot ships ([`deckpilot_plugin_bundled::BUNDLED_PLUGIN_IDS`]),
+    /// Whether `id` is an **official** plugin: one of the plugins
+    /// DeckPilot ships ([`deckpilot_plugin_bundled::BUNDLED_PLUGIN_IDS`]:
+    /// the nine bundled ones and Scripts, whose release comes next),
     /// a plugin of the compiled artifact lock, or one the running bundle
     /// pins. Only these need the publisher signatures, floors and
     /// revocations of this module. Every other `deckpilot.*` id (the

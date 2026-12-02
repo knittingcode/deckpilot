@@ -16,7 +16,7 @@ use deckpilot_plugin_abi::describe::PluginDescriptor;
 use deckpilot_plugin_abi::frame::{FrameError, read_frame, write_frame};
 use deckpilot_plugin_abi::limits::{
     MAX_FRAME_TO_SUPERVISOR, MAX_HOST_CALL_REPLY, MAX_HOST_CALLS_PER_INVOCATION, MAX_LOAD_FRAME,
-    MAX_MODULE_BYTES, MAX_STATE_HOST_CALLS,
+    MAX_MODULE_BYTES, MAX_SCRIPT_HOST_CALLS, MAX_SCRIPT_POLLS, MAX_STATE_HOST_CALLS,
 };
 use deckpilot_plugin_abi::protocol::{
     Enforcement, FatalReason, GuestLimits, PROTOCOL_VERSION, SandboxReport, ToHost, ToSupervisor,
@@ -364,6 +364,22 @@ enum Recv {
     Timeout,
 }
 
+/// The capability calls one action invocation may relay: the host's
+/// [`MAX_HOST_CALLS_PER_INVOCATION`], or for a guest given a call budget
+/// (`deckpilot.scripts`, plugin API 1.14) that budget and its poll budget,
+/// clamped as the host clamps them (`EffectiveLimits::clamp`). The host
+/// answers a call past a budget itself, so no more ever arrive here; one
+/// more is a protocol violation.
+fn action_calls(limits: &GuestLimits) -> u32 {
+    match limits.host_calls {
+        None => MAX_HOST_CALLS_PER_INVOCATION,
+        Some(calls) => {
+            calls.clamp(1, MAX_SCRIPT_HOST_CALLS)
+                + limits.polls.map_or(0, |p| p.clamp(1, MAX_SCRIPT_POLLS))
+        }
+    }
+}
+
 /// A running host. Dropping it kills the process.
 pub struct PluginHost {
     child: HostProcess,
@@ -375,6 +391,8 @@ pub struct PluginHost {
     sandbox: SandboxReport,
     descriptor: Option<PluginDescriptor>,
     next_invocation: u64,
+    /// Calls one action invocation may relay ([`action_calls`]).
+    action_calls: u32,
     reap_timeout: Duration,
     abort_grace: Duration,
     dead: bool,
@@ -447,6 +465,7 @@ impl PluginHost {
             },
             descriptor: None,
             next_invocation: 1,
+            action_calls: action_calls(&config.limits),
             reap_timeout: config.reap_timeout,
             abort_grace: config.abort_grace,
             dead: false,
@@ -669,7 +688,7 @@ impl PluginHost {
             },
         };
         let most_calls = match ask {
-            Ask::Action => MAX_HOST_CALLS_PER_INVOCATION,
+            Ask::Action => self.action_calls,
             Ask::State => MAX_STATE_HOST_CALLS,
         };
         if let Err(e) = self.send(&msg, deckpilot_plugin_abi::limits::MAX_FRAME_TO_HOST) {

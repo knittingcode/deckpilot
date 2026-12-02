@@ -158,7 +158,7 @@ jobs:
         run: cargo build --locked -p deckpilot-plugin-host --bin deckpilot-plugin-host
       - name: Build the example plugins and the SDK test guest
         working-directory: plugins/runtime
-        run: cargo build --locked -p hello-weather -p hello-world -p developer-tools -p deckpilot-sdk-test-guest -p deckpilot-example-default -p deckpilot-legacy-fixture -p deckpilot-projects-open-fixture --target wasm32-unknown-unknown --profile guest
+        run: cargo build --locked -p hello-weather -p hello-world -p developer-tools -p deckpilot-sdk-test-guest -p deckpilot-example-default -p deckpilot-legacy-fixture -p deckpilot-projects-open-fixture -p deckpilot-scripts-bridge-fixture --target wasm32-unknown-unknown --profile guest
       # The official plugins the tests run are the ones a release bundles:
       # the signed release artifacts of plugins/first-party/artifacts.json,
       # downloaded once (size and sha256 checked), then verified offline
@@ -206,6 +206,13 @@ jobs:
       # recorded, never started.
       - name: Projects acceptance
         run: cargo test -p deckpilot-agent --features plugins --test projects_acceptance --locked -- --nocapture
+      # Plugin API 1.14 (docs/scripts-bridge.md): Scripts 0.1.0 staged as its
+      # privileged policy reviewed it, over the test fixture that sends the
+      # bridge requests a script lists; grants, an untrusted script, the
+      # call budget, the time limit, a confirmation in the app's dialog,
+      # Stop, and an agent of 1.13 refusing it.
+      - name: Scripts at plugin API 1.14
+        run: cargo test -p deckpilot-agent --features plugins --test plugins_scripts --locked -- --nocapture
       # Project variables (docs/variables.md §2.9): the owner's FRG/PLG/Shared
       # command per project, overrides, switches, a running and a paused run
       # keeping their values across a restart, a version 1 snapshot, unknown
