@@ -22,6 +22,7 @@ page says what happens then and how it is tested.
 | Release 0.16.0 | 0.16.0 | 22 | 16 |
 | Release 0.17.0 | 0.17.0 | 24 | 17 |
 | Release 0.18.0 | 0.18.0 | 24 | 18 |
+| Release 0.19.0 | 0.19.0 | 26 | 20 |
 | Current main | see `Cargo.toml` | 26 | 20 |
 
 Besides these, 0.10.0 provides plugin API 1.9 (0.9.0 provides 1.4): the
@@ -93,6 +94,24 @@ same versions and bytes. The migration is forward-only: a 0.17.x agent
 refuses the upgraded database and changes nothing, and the way back to
 0.17.x is restoring that backup (below), which holds no IDE settings,
 working directories or commands saved after the upgrade.
+
+0.19.0 moves the configuration database from schema 18 to 20 in one
+upgrade (19: project variables; 20: workflow revisions, drafts and
+remembered event occurrences; below), after one encrypted backup
+(`backups/deckpilot-schema18-*.db`); the plugin store stays at schema 7.
+IPC protocol 26 (25 for project variables, 26 for decision workflows,
+below; never released apart), export payload 8 (7 with project variables,
+8 with decision workflows; any other export keeps its version), the
+single-workflow file of format 1, run snapshots of version 3 and graph
+format 2 (written only when a decision node needs it). Plugin API 1.13,
+unchanged; the nine bundled plugins are those of 0.18.0, same versions and
+bytes. A variable's value with a line break no longer fills a
+one-per-line parameter (decision OD-6, `docs/variables.md` §2.9): the run fails with a
+message instead of passing extra arguments, shared variables included.
+The migration is forward-only: a 0.18.x agent refuses the upgraded
+database and changes nothing, and the way back to 0.18.x is restoring
+that backup (below), which holds no project variables, revisions, drafts
+or runs paused after the upgrade.
 
 0.17.0 also adds, without a protocol or schema change, the plugin runtime
 feature `bundledCatalog` (like `storefront`, gated by the feature, not by a
@@ -435,7 +454,7 @@ versions do not read. No
 schema, document or export change: sessions live in the agent's memory
 only.
 
-IPC protocol 26: decision workflows (capability `decisionWorkflows`,
+IPC protocol 26 (0.19.0): decision workflows (capability `decisionWorkflows`,
 `crates/deckpilot-ipc/src/workflows.rs`): `listWorkflowRevisions`,
 `getWorkflowRevision`, `saveWorkflowDraft`, `publishWorkflowDraft`,
 `discardWorkflowDraft`, `restoreWorkflowRevision`, `setWorkflowEnabled`,
@@ -456,7 +475,7 @@ flag (`Response::for_protocol`, and the execution events,
 none of these. Tested by `protocol_25_client_sees_v24_v25_interactions_only`
 and `the_requests_and_the_capability_are_protocol_26`.
 
-IPC protocol 25: project variables (`docs/variables.md` §2.9). Catalogs
+IPC protocol 25 (0.19.0, with 26): project variables (`docs/variables.md` §2.9). Catalogs
 list `projects.current.<key>`; a value or type may be `argv`; a reference
 may be missing with `requiredWithoutValue` or `invalidValue`. A client of
 protocol 24 or older receives `argv` as `json` (a value as its JSON
@@ -546,7 +565,7 @@ unreadable. Tested by
 (`deckpilot-portability`) and `an_unknown_ide_kind_keeps_the_profile_readable`. The IPC protocol and the plugin API are
 unchanged.
 
-Schema **20**, after 19: decision workflows
+Schema **20** (0.19.0), after 19: decision workflows
 (`crates/deckpilot-storage/src/workflow_revisions.rs`; data-model.md,
 "Storage schema"). Additive: the tables `workflow_revisions` (every
 published revision of a workflow, immutable — a trigger refuses an update —
@@ -588,7 +607,7 @@ never published or started; a newer format is refused
 `workflow_file_never_names_a_program` and
 `apps/agent/tests/decision_workflows.rs`.
 
-Schema **19**, after 18: project variables
+Schema **19** (0.19.0, with 20), after 18: project variables
 (`crates/deckpilot-storage/src/project_variables.rs`; data-model.md,
 "Project variables"). The migration is additive: two new tables
 (`project_variables`, `project_variable_values`) and one row, the built-in
