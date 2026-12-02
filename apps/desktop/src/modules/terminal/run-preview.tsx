@@ -73,16 +73,21 @@ export function TerminalRunPreview({ values }: { values: Record<string, Paramete
   }
 
   const live = Boolean(scope?.live)
-  /** A path from variables that does not resolve here (or cannot be asked). */
-  const pending = (references: string[]): Note =>
-    live
+  const loading = previews.loading && references.length > 0
+  /** References already reported in the Program or Working folder row. */
+  const inRows = new Set<string>()
+  /** A path from variables that does not resolve here (or cannot be asked yet). */
+  const pending = (unresolvedHere: string[]): Note => {
+    for (const reference of unresolvedHere) inRows.add(reference)
+    return live && !loading
       ? {
           tone: "error",
           text: t("workspace:terminal.programModes.preview.unresolved", {
-            reference: `{{ ${references[0] ?? ""} }}`,
+            reference: `{{ ${unresolvedHere[0] ?? ""} }}`,
           }),
         }
       : { tone: "muted", text: t("workspace:terminal.programModes.preview.fromVariables") }
+  }
   let programText: string | null = null
   let programProblem: string | null = null
   let programNote: Note | null = null
@@ -155,7 +160,6 @@ export function TerminalRunPreview({ values }: { values: Record<string, Paramete
           : check.status === "checking"
             ? null
             : "unknown"
-  const loading = previews.loading && references.length > 0
   // Keys start sessions only once allowed on this computer.
   const terminal = useContext(AppContext)?.modules.find((m) => m.id === TERMINAL_MODULE)
   const allowSessions = terminal?.configValues[ALLOW_SESSIONS]
@@ -229,13 +233,15 @@ export function TerminalRunPreview({ values }: { values: Record<string, Paramete
       </dl>
       {!loading &&
         scope?.live &&
-        unresolved.map((reference) => (
-          <p key={reference} className="text-xs text-destructive" role="alert">
-            {t("workspace:terminal.programModes.preview.unresolved", {
-              reference: `{{ ${reference} }}`,
-            })}
-          </p>
-        ))}
+        unresolved
+          .filter((reference) => !inRows.has(reference))
+          .map((reference) => (
+            <p key={reference} className="text-xs text-destructive" role="alert">
+              {t("workspace:terminal.programModes.preview.unresolved", {
+                reference: `{{ ${reference} }}`,
+              })}
+            </p>
+          ))}
       {sessionsOff && (
         <p className="text-xs text-destructive" role="alert">
           {t("workspace:terminal.programModes.preview.sessionsOff")}

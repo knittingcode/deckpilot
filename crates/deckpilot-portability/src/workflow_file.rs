@@ -154,10 +154,14 @@ fn portable_with(workflow: &Workflow, removed: &mut BTreeSet<String>, actions: b
                     if mappings.get(WORKING_FOLDER).is_some_and(is_machine_path) {
                         mappings.remove(WORKING_FOLDER);
                     }
-                    if matches!(
-                        overrides.get(WORKING_FOLDER),
-                        Some(deckpilot_core::ParameterValue::Text(_))
-                    ) {
+                    // Typed, or a template without a reference.
+                    if match overrides.get(WORKING_FOLDER) {
+                        Some(deckpilot_core::ParameterValue::Text(_)) => true,
+                        Some(deckpilot_core::ParameterValue::Template(text)) => {
+                            !text.contains("{{")
+                        }
+                        _ => false,
+                    } {
                         let mut kept = deckpilot_core::ActionParameters::new();
                         for (key, value) in overrides.iter() {
                             if key != WORKING_FOLDER {

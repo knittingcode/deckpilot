@@ -541,7 +541,6 @@ describe("Run in terminal: the Program in the action editor", () => {
     expect(
       await within(preview()).findByText(
         "{{ projects.current.repositories.www.path }} does not resolve here; the action would fail before it starts.",
-        { selector: "span" },
       ),
     ).toBeInTheDocument()
     expect(within(preview()).queryByText("Your home folder")).not.toBeInTheDocument()

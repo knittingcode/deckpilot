@@ -90,6 +90,18 @@ pub fn resolve(value: &str) -> Result<PathBuf, IpcError> {
 pub fn judge(value: &str, allowed: &[PathBuf]) -> Result<Verdict, IpcError> {
     let path = resolve(value)?;
     let file = file_of(&path);
+    // A file whose path has a line break or a hidden character would add
+    // other lines to the allow-list, or read as another file, if allowed.
+    if [&path, &file].iter().any(|p| {
+        p.to_string_lossy()
+            .chars()
+            .any(|c| c.is_control() || deckpilot_core::action::is_invisible_format(c))
+    }) {
+        return Ok(Verdict::Denied(
+            file,
+            "a path with control or invisible characters never runs in a terminal session",
+        ));
+    }
     let names = [
         value.to_owned(),
         path.to_string_lossy().into_owned(),
@@ -178,6 +190,23 @@ mod tests {
                 Verdict::Denied(..)
             ));
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A file whose path holds a line break is never allowed: allowing it
+    /// would add another line, another program, to the list.
+    #[cfg(unix)]
+    #[test]
+    fn a_path_with_a_line_break_never_runs() {
+        let dir = std::env::temp_dir().join(format!("deckpilot-policy-nl-{}", std::process::id()));
+        let odd = dir.join("d\n");
+        std::fs::create_dir_all(&odd).unwrap();
+        let program = odd.join("tool");
+        std::fs::write(&program, "#!/bin/sh\n").unwrap();
+        assert!(matches!(
+            judge(program.to_str().unwrap(), std::slice::from_ref(&program)).unwrap(),
+            Verdict::Denied(..)
+        ));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
