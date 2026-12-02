@@ -1995,26 +1995,33 @@ async fn a_session_stopped_by_the_user_makes_the_run_ask() {
 }
 
 /// No program of a workflow command outlives the agent: stopping it stops
-/// the command (and what it started) and waits until it is gone.
+/// the command and everything it started — also descendants that ignore
+/// `SIGTERM` and one whose parent already exited — and waits until they
+/// are gone (#591).
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn no_command_outlives_the_agent() {
     let dir = TempDir::new("deckpilot-idw-no-orphans");
     let (tool, log) = fixture(&dir);
+    let pids = tool.with_file_name("descendants.pid");
     let mut profile = Profile::new("Work");
-    let workflow = command_workflow("Slow", &format!("{}\nslow\n30", tool.display()), false);
+    let workflow = command_workflow("Slow", &format!("{}\nstubborn\n30", tool.display()), false);
     profile.workflows.push(workflow.clone());
     let (paths, key_) = support::data_dir(&dir, &profile, &command_settings(true, &[&tool]));
     let agent = TestAgent::start_unlocked(&paths, &key_, &MockBackend::new(), None).await;
     agent.start_workflow(workflow.id).await.unwrap();
     let deadline = tokio::time::Instant::now() + support::TIMEOUT;
-    while calls(&log).is_empty() {
+    let descendants = loop {
+        let listed: Vec<String> = calls(&pids);
+        if !calls(&log).is_empty() && listed.len() >= 3 {
+            break listed;
+        }
         assert!(
             tokio::time::Instant::now() < deadline,
-            "the command did not start"
+            "the command did not start: {listed:?}"
         );
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
+    };
     agent.shutdown().await;
     let running = std::process::Command::new("pgrep")
         .args(["-f", &tool.to_string_lossy()])
@@ -2025,4 +2032,20 @@ async fn no_command_outlives_the_agent() {
         "",
         "the command's program outlived the agent"
     );
+    // A killed descendant may be a zombie for a moment, until its new
+    // parent reaps it; it runs nothing any more.
+    let alive = |pid: &String| {
+        let out = std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", pid])
+            .output()
+            .unwrap();
+        let state = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+        !state.is_empty() && !state.starts_with('Z')
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while descendants.iter().any(alive) && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let left: Vec<&String> = descendants.iter().filter(|p| alive(p)).collect();
+    assert!(left.is_empty(), "descendants {left:?} outlived the agent");
 }
