@@ -188,6 +188,10 @@ describe("program modes, the model", () => {
       expect(hasHiddenCharacters(path)).toBe(true)
       expect(() => withAllowed({}, path)).toThrow()
     }
+    const windows = {
+      executableAllowList: { type: "text", value: "C:\\Windows\\System32\\cmd.exe" },
+    } as const
+    expect(withAllowed(windows, "\\\\?\\C:\\Windows\\System32\\CMD.EXE")).toBe(windows)
     expect(withAllowed({}, "/usr/bin/bash")).toEqual({
       executableAllowList: { type: "text", value: "/usr/bin/bash" },
     })

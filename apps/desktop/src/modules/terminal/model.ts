@@ -3,7 +3,7 @@
 
 import type { ActionParameters, TerminalExit, TerminalSession, TerminalStart } from "@/lib/types"
 
-import { hasHiddenCharacters } from "./program-modes"
+import { hasHiddenCharacters, samePath } from "./program-modes"
 
 /** Output and exits of attached sessions (`TERMINAL_EVENT` in the backend). */
 export const TERMINAL_EVENT = "agent-terminal"
@@ -146,7 +146,8 @@ export function withAllowed(config: ActionParameters, path: string): ActionParam
   }
   const current = config[ALLOWED_EXECUTABLES]
   const lines = current?.type === "text" ? current.value.split("\n").filter((l) => l.trim()) : []
-  if (lines.some((line) => line.trim() === path)) return config
+  // The same file written another way (Windows: case, `\\?\` prefix) is there.
+  if (lines.some((line) => samePath(line.trim(), path))) return config
   return { ...config, [ALLOWED_EXECUTABLES]: { type: "text", value: [...lines, path].join("\n") } }
 }
 

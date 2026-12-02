@@ -587,6 +587,19 @@ mod tests {
             })));
         let json = serde_json::to_string(&portable(&workflow, &mut BTreeSet::new())).unwrap();
         assert!(json.contains("projects.current.www"), "{json}");
+
+        // A template without a reference is a typed path too.
+        let mut workflow = profile().workflows[0].clone();
+        workflow
+            .graph
+            .as_mut()
+            .unwrap()
+            .nodes
+            .push(node(serde_json::json!({
+                "type": "template", "value": "/home/fixture/www"
+            })));
+        let json = serde_json::to_string(&portable(&workflow, &mut BTreeSet::new())).unwrap();
+        assert!(!json.contains("/home/fixture/www"), "{json}");
     }
 
     #[test]
