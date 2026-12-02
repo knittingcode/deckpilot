@@ -127,6 +127,10 @@ const DRAIN: Duration = Duration::from_secs(2);
 /// Ctrl+C as the terminal reads it.
 const ETX: u8 = 0x03;
 
+/// Where Windows PowerShell looks for modules; a session keeps it from the
+/// agent's environment (Windows).
+const POWERSHELL_MODULE_PATH: &str = "PSModulePath";
+
 /// Echo states (`Session::echo`).
 const ECHO_UNKNOWN: u8 = 0;
 const ECHO_OFF: u8 = 1;
@@ -716,20 +720,7 @@ impl Terminals {
         let pair = portable_pty::native_pty_system()
             .openpty(pty_size(start.size))
             .map_err(|e| failed("the terminal could not be opened", &e))?;
-        let mut command = CommandBuilder::new(program.as_os_str());
-        command.args(&start.args);
-        command.cwd(cwd.as_os_str());
-        command.env_clear();
-        for name in deckpilot_core::process::BASE_ENVIRONMENT {
-            if let Some(value) = std::env::var_os(name) {
-                command.env(name, value);
-            }
-        }
-        command.env("TERM", "xterm-256color");
-        command.env("COLORTERM", "truecolor");
-        for (name, value) in &start.env {
-            command.env(name, value);
-        }
+        let command = session_command(program, cwd, start);
         let mut child = pair
             .slave
             .spawn_command(command)
@@ -1008,6 +999,34 @@ impl deckpilot_core::terminal::TerminalLauncher for ActionLauncher {
     }
 }
 
+/// The program, its arguments and folder, and the session's environment:
+/// the agent's minimal one, the terminal's type, then the start's entries.
+fn session_command(program: &Path, cwd: &Path, start: &TerminalStart) -> CommandBuilder {
+    let mut command = CommandBuilder::new(program.as_os_str());
+    command.args(&start.args);
+    command.cwd(cwd.as_os_str());
+    command.env_clear();
+    for name in deckpilot_core::process::BASE_ENVIRONMENT {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    // Windows PowerShell finds its own modules through `PSModulePath`:
+    // without it the first cmdlet a session runs waits 10 to 40 s for
+    // the module search, and Ctrl+C does nothing until that ends.
+    if cfg!(windows)
+        && let Some(value) = std::env::var_os(POWERSHELL_MODULE_PATH)
+    {
+        command.env(POWERSHELL_MODULE_PATH, value);
+    }
+    command.env("TERM", "xterm-256color");
+    command.env("COLORTERM", "truecolor");
+    for (name, value) in &start.env {
+        command.env(name, value);
+    }
+    command
+}
+
 fn pty_size(size: TerminalSize) -> PtySize {
     PtySize {
         rows: size.rows,
@@ -1187,6 +1206,25 @@ fn finish(session: &Session, status: std::io::Result<portable_pty::ExitStatus>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_powershell_keeps_its_module_path() {
+        let start = TerminalStart {
+            program: "powershell.exe".into(),
+            args: Vec::new(),
+            cwd: None,
+            env: BTreeMap::new(),
+            size: TerminalSize::default(),
+            title: None,
+        };
+        let command = session_command(Path::new("powershell.exe"), Path::new("."), &start);
+        let expected = std::env::var_os(POWERSHELL_MODULE_PATH).filter(|_| cfg!(windows));
+        assert_eq!(command.get_env(POWERSHELL_MODULE_PATH), expected.as_deref());
+        assert_eq!(
+            command.get_env("TERM"),
+            Some(std::ffi::OsStr::new("xterm-256color"))
+        );
+    }
 
     #[test]
     fn the_console_hosts_cursor_query_is_taken_out_once() {

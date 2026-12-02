@@ -183,8 +183,11 @@ for a session the app starts and one a key starts (`terminal.run`)
 - **The environment** is the agent's minimal one
   (`deckpilot_core::process::BASE_ENVIRONMENT`: `PATH`, `HOME`, the locale,
   the temporary folders and their Windows counterparts; no tokens or keys
-  the agent happens to have), `TERM=xterm-256color` and
-  `COLORTERM=truecolor`, then the entries the start adds. A start may not
+  the agent happens to have), on Windows also `PSModulePath`,
+  `TERM=xterm-256color` and `COLORTERM=truecolor`, then the entries the
+  start adds. Without `PSModulePath`, Windows PowerShell searched for the
+  module of the first cmdlet a session ran for 12 to 43 s in CI, and did
+  not act on Ctrl+C until that search ended. A start may not
   set `LD_*`, `DYLD_*` (they load code into a program) or `DECKPILOT_*`
   (`terminal.invalidEnv`).
 - It runs as the user, like the agent: never with more privileges.
