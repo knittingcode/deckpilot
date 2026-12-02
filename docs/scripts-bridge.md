@@ -511,7 +511,9 @@ runs of the plugin at once.
     at the safest option): `docker`, `podman`, `nerdctl`, `colima`,
     `lima`/`limactl`, `containerd`/`ctr`, `runc`/`crun`, `buildah`,
     `finch`, Rancher Desktop's and OrbStack's tools, Apple's `container`,
-    `wsl`, `lxc`/`lxd`/`incus`, `multipass`, `nsenter`, `unshare`,
+    `wsl` (and `wslhost`, WSL's `System32\bash.exe` and the distributions'
+    launchers such as `ubuntu*.exe`, `debian.exe`, `kali.exe`),
+    `lxc`/`lxd`/`incus`, `multipass`, `nsenter`, `unshare`,
     `chroot`, `systemd-nspawn`, `lxc-*`, `machinectl`, QEMU (`qemu-*`),
     `virsh`, `kvm`, VirtualBox, Parallels, VMware's `vmrun`, UTM, Vagrant,
     Tart, Apptainer/Singularity, Distrobox, Toolbox, Lima's `*.lima`
@@ -520,7 +522,8 @@ runs of the plugin at once.
     consent or stay off;
   - programs that act as another user (`sudo`, `sudoedit`, `doas`,
     `pkexec`, `su`, `runuser`, `run0`, `systemd-run`, `runas`,
-    `osascript`, `launchctl`, …) are never grantable;
+    `osascript`, `launchctl`, `psexec`, `paexec`, `nsudo`, …) are never
+    grantable;
   - shells (`sh`, `bash`, `zsh`, `pwsh`, `cmd`, …, and `busybox` and
     `toybox`, which have a shell applet) run only through `shell.run` and
     its own grant;
@@ -531,7 +534,9 @@ runs of the plugin at once.
     yet"); a bare name is ASCII;
   - programs that run any other program (interpreters such as `python`
     or `node`, `env`, `xargs`, build tools, package runners, `open`,
-    `ssh`, `curl`, `RUNS_ANY_PROGRAM`) are grantable, but such a grant is
+    `ssh`, `curl`, and on Windows `conhost`, `forfiles`, `pcalua`, `wmic`,
+    `msiexec`, `regsvr32`, `msbuild`, `cmstp`, `schtasks`, `installutil`,
+    `regasm`, `regsvcs`: `RUNS_ANY_PROGRAM`) are grantable, but such a grant is
     as broad as a shell, a container runtime included (`curl
     --unix-socket` reaches a container daemon's socket), and the
     Permissions tab shows it as such. The refusal above stops only a

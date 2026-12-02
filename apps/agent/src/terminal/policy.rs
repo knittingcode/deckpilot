@@ -2,7 +2,9 @@
 //! runs"), for the app and for `terminal.run` alike:
 //!
 //! 1. The program resolves by `system.run-command`'s rule (an absolute path
-//!    or a name on `PATH`); on Windows never a batch file.
+//!    or a name on `PATH`); on Windows never a batch file, judged by the
+//!    file it is (a name ending in a dot or a space, which Windows ignores,
+//!    is refused), and the file it is is what starts.
 //! 2. **Never**, whatever the user allowed: programs that act as another
 //!    user (privilege escalation: `sudo`, `su`, `doas`, `pkexec`, `runas`,
 //!    `gsudo`, `osascript`, …) and container runtimes, virtual machines and
@@ -62,17 +64,43 @@ pub fn denied(name: &str) -> Option<&'static str> {
     }
 }
 
+/// Whether `path` is a batch file (`.bat`, `.cmd`), which Windows runs
+/// through `cmd /c` with the whole command line: judged by the name with
+/// the trailing dots and spaces Windows ignores taken off.
+fn batch_file(path: &Path) -> bool {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+    let name = name.as_deref().unwrap_or_default();
+    Path::new(name.trim_end_matches(['.', ' ']))
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("bat") || e.eq_ignore_ascii_case("cmd"))
+}
+
+/// Whether the last part of `value` ends in a dot or a space, which
+/// Windows drops when it opens or starts the file: `deploy.bat.` is
+/// `deploy.bat`.
+fn trailing_dot_or_space(value: &str) -> bool {
+    let value = value.trim();
+    let last = value.rsplit(['/', '\\']).next().unwrap_or(value);
+    last.ends_with(['.', ' '])
+}
+
 /// The program `value` names, by the rule of `system.run-command`.
 pub fn resolve(value: &str) -> Result<PathBuf, IpcError> {
+    if cfg!(windows) && trailing_dot_or_space(value) {
+        return Err(IpcError::new(
+            ErrorCode::InvalidRequest,
+            format!(
+                "“{value}” ends in a dot or a space, which Windows ignores; name the program \
+                 exactly"
+            ),
+        )
+        .with_reason(reason::PROGRAM_NOT_FOUND));
+    }
     let path = deckpilot_modules::system::support::program(value).map_err(|failure| {
         IpcError::new(ErrorCode::InvalidRequest, failure.message)
             .with_reason(reason::PROGRAM_NOT_FOUND)
     })?;
-    if cfg!(windows)
-        && path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("bat") || e.eq_ignore_ascii_case("cmd"))
-    {
+    if cfg!(windows) && (batch_file(&path) || batch_file(&file_of(&path))) {
         return Err(IpcError::new(
             ErrorCode::InvalidRequest,
             format!(
@@ -102,9 +130,26 @@ pub fn judge(value: &str, allowed: &[PathBuf]) -> Result<Verdict, IpcError> {
         return Ok(Verdict::Denied(file, why));
     }
     if allowed.iter().any(|entry| file_of(entry) == file) {
-        Ok(Verdict::Allowed(path))
+        // Windows starts the file it is, never another spelling of it.
+        Ok(Verdict::Allowed(if cfg!(windows) {
+            startable(&file)
+        } else {
+            path
+        }))
     } else {
         Ok(Verdict::NotAllowed(file))
+    }
+}
+
+/// `file` (canonical) as a program path to start: without the `\\?\`
+/// prefix of a plain drive path, which programs would otherwise see as
+/// their own name (Windows).
+fn startable(file: &Path) -> PathBuf {
+    let text = file.to_string_lossy();
+    match text.strip_prefix(r"\\?\") {
+        // `C:\…`, short enough to need no prefix.
+        Some(rest) if rest.get(1..3) == Some(":\\") && rest.len() < 260 => PathBuf::from(rest),
+        _ => file.to_path_buf(),
     }
 }
 
@@ -158,10 +203,26 @@ mod tests {
             "oc",
             "wsl.exe",
             "qemu-system-x86_64",
+            r"C:\Windows\System32\bash.exe",
+            r"C:\WINDOWS\Sysnative\BASH.EXE",
+            "ubuntu2204.exe",
+            "ubuntu-24.04.exe",
+            "debian.exe",
+            "kali.exe",
+            "PsExec64.exe",
+            "psexec",
+            "NSudoLC.exe",
         ] {
             assert!(denied(name).is_some(), "{name}");
         }
-        for name in ["bonprix", "/bin/sh", "git", "cmd.exe", "python3"] {
+        for name in [
+            "bonprix",
+            "/bin/sh",
+            "git",
+            "cmd.exe",
+            "python3",
+            r"C:\Program Files\Git\bin\bash.exe",
+        ] {
             assert!(denied(name).is_none(), "{name}");
         }
     }
@@ -236,6 +297,100 @@ mod tests {
             judge(&cmd, &[canonical]).unwrap(),
             Verdict::Allowed(_)
         ));
+    }
+
+    #[test]
+    fn batch_files_are_told_by_the_name_windows_uses() {
+        for name in [
+            r"C:\tools\x.bat",
+            r"C:\tools\x.cmd",
+            r"C:\tools\x.bat.",
+            r"C:\tools\x.BAT..",
+            r"C:\tools\x.Cmd . ",
+            "/opt/x.cmd",
+        ] {
+            assert!(batch_file(Path::new(name)), "{name}");
+        }
+        for name in [r"C:\tools\x.exe", r"C:\tools\batch", r"C:\tools\x.bat.exe"] {
+            assert!(!batch_file(Path::new(name)), "{name}");
+        }
+        for value in [
+            r"C:\tools\deploy.bat.",
+            "deploy.bat..",
+            r"C:\tools\x.exe. ",
+            "tool.",
+        ] {
+            assert!(trailing_dot_or_space(value), "{value}");
+        }
+        for value in [
+            r"C:\tools\deploy.exe",
+            "cmd.exe",
+            r"C:\Program Files\x\y.exe",
+        ] {
+            assert!(!trailing_dot_or_space(value), "{value}");
+        }
+        assert_eq!(
+            startable(Path::new(r"\\?\C:\Windows\System32\cmd.exe")),
+            PathBuf::from(r"C:\Windows\System32\cmd.exe")
+        );
+        assert_eq!(
+            startable(Path::new(r"\\?\UNC\server\share\x.exe")),
+            PathBuf::from(r"\\?\UNC\server\share\x.exe")
+        );
+    }
+
+    /// A batch file never runs, however it is spelt or found: `x.bat.`
+    /// would start `x.bat` through `cmd /c` (CVE-2024-43402's bypass).
+    #[cfg(windows)]
+    #[test]
+    fn batch_files_never_run_however_they_are_named() {
+        let dir = std::env::temp_dir().join(format!("deckpilot-batch-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for file in ["x.bat", "x.cmd", "y.BAT"] {
+            std::fs::write(dir.join(file), "@echo off\r\n").unwrap();
+        }
+        let path = |name: &str| dir.join(name).to_string_lossy().into_owned();
+        for value in [
+            path("x.bat"),
+            path("x.cmd"),
+            path("x.bat."),
+            path("x.BAT.."),
+            path("x.cmd "),
+            path("y.bat"),
+            path("Y.Bat."),
+        ] {
+            let allowed = [dir.join("x.bat"), dir.join("x.cmd"), dir.join("y.BAT")];
+            let error = judge(&value, &allowed).unwrap_err();
+            assert_eq!(
+                error.reason.as_deref(),
+                Some(reason::PROGRAM_NOT_FOUND),
+                "{value}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An allowed program starts as the file it is, without the `\\?\`
+    /// prefix, however the request spells it.
+    #[cfg(windows)]
+    #[test]
+    fn an_allowed_program_starts_as_the_file_it_is() {
+        let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        let cmd = PathBuf::from(format!(r"{root}\System32\cmd.exe"));
+        let canonical = file_of(&cmd);
+        for value in [
+            cmd.to_string_lossy().into_owned(),
+            cmd.to_string_lossy().to_uppercase(),
+            "cmd.exe".into(),
+        ] {
+            for entry in [cmd.clone(), canonical.clone()] {
+                let Verdict::Allowed(started) = judge(&value, &[entry]).unwrap() else {
+                    panic!("{value}")
+                };
+                assert_eq!(started, startable(&canonical), "{value}");
+                assert!(!started.to_string_lossy().starts_with(r"\\?\"), "{value}");
+            }
+        }
     }
 
     #[test]
