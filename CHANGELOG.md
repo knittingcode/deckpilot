@@ -15,6 +15,170 @@ released either. 0.6.0 is the first version intended for publication.
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-02
+
+**Before you upgrade.** Upgrading to 0.19.0 migrates the configuration
+database from schema 18 to 20 in one step: 19 adds project variables, 20
+adds workflow revisions and drafts and the event occurrences that already
+started a workflow. An encrypted backup is written first:
+`backups/deckpilot-schema18-*.db` next to the configuration database. The
+plugin store is not changed. The migration is forward-only: a 0.18.0
+agent does not open the upgraded database and leaves it unchanged, and
+downgrading to 0.18.0 requires restoring that backup by hand. Changes made
+after the upgrade are not in the backup, including project variables,
+workflow revisions and drafts, and runs paused since. Profiles, projects,
+actions, workflows and plugins are kept by the upgrade; every workflow
+becomes its revision 1, and nothing is reset (`docs/compatibility.md`).
+
+- The app and the agent speak IPC protocol 26. Update both together (the
+  in-app update does); an older app still works with the new agent for
+  everything it knows and can see and cancel every paused run.
+- Exports with project variables are payload version 7, and exports with
+  decision workflows (graph format 2, business states, an icon or a
+  turned-off workflow) are version 8. 0.18.0 refuses such a file instead
+  of dropping what it does not know. Any other export keeps its version,
+  and older exports still import.
+- A single workflow can be exported as a workflow file (format 1).
+- **Behaviour change:** a variable's value that contains a line break no
+  longer fills a one-per-line parameter such as Run in terminal's
+  arguments: the run fails with a clear message instead of passing extra
+  arguments. This also applies to shared variables.
+- Plugin API unchanged (1.13); no bundled plugin changes.
+
+### Added
+
+- Projects › Variables: values every project has, such as the command that
+  starts it, with a default for every project and a value of its own per
+  project (Own value, an empty text included). Types are text, number,
+  yes/no, command (a program and its arguments) and secret reference (the
+  name of a stored credential), plus the built-in `environment`. Each
+  project shows the value it will use. The Projects plugin's configure page
+  leads to Projects › Variables.
+- Workflows and actions can use project variables:
+  `{{ projects.current.<key> }}` reads the active project's value (its
+  own, else the default). The
+  variable picker and the `{{` autocomplete offer them where they fit. A
+  running or paused workflow keeps the values it started with, also
+  across a project switch and a restart. A repository's remote URL can be
+  read as `projects.current.repositories.<key>.remoteUrl`.
+- Run in terminal can take its program and arguments from one list,
+  **Command**, for example a project's `{{ projects.current.command }}`:
+  FRG's `bonprix start --frg` starts bonprix with two arguments. The
+  program must still be allowed in the Terminal settings, keys must still
+  be allowed to start sessions, and the audit names only the program.
+  Values from variables or earlier workflow steps are never passed to a
+  shell or an interpreter, and a step's output with a line break never
+  adds arguments to a program.
+- *Meeting ended (manual)* key action: pressing it starts the workflows
+  whose trigger is "Meeting ended (manual key)", and a workflow waiting
+  for the meeting to end continues. Pressing it twice, or again after
+  DeckPilot restarted, starts the workflow once. DeckPilot never detects
+  the end of a meeting by itself and never controls a call. The event is
+  named the same in triggers, in Wait for Event and in the run view.
+- Decision workflows in the workflow editor:
+  - **Choice** from a command's, an HTTP response's or a variable's output,
+    with a preview of the options; values read from a program's or a
+    service's output are shown only when you allow it, and a secret never.
+  - **Run command:** runs one of your command-line tools with its output
+    captured. The first time a program runs, DeckPilot asks you to allow
+    it (exactly the file you were shown); the audit log records which
+    program ran, never its arguments or output. Running commands must be
+    allowed in Settings › Modules › System. Exit codes that count as
+    success can be entered as a list.
+  - **Interactive terminal** (not on Windows): opens a program in a
+    terminal session and continues when it ends; you can also go on while
+    it runs.
+  - **Build URL** from a configured base URL, each part encoded, never
+    leaving the base's address; **Wait for event**, **Wait for user**,
+    comparisons and and/or/not conditions; date and time questions,
+    optional questions with defaults and questions asked only when a
+    condition holds; checklist items from data and a deadline (the
+    checklist ends through Overdue when it passes); business states and
+    transitions.
+  - Problems are shown on the nodes and in the problems list, with what
+    to do.
+- Workflow revisions: every save publishes a new revision, and new runs
+  start on it while a run keeps the revision it started with. A draft is
+  kept apart until it is published; saving an edited draft publishes it.
+  Older revisions can be opened and restored (as a new revision), and the
+  list says when runs are still on older revisions.
+- Workflows get an icon and can be turned off (a turned-off workflow keeps
+  its keys and triggers, and nothing starts it).
+- Workflow files: one workflow can be exported to a file and imported from
+  one. The file never contains programs, their arguments or secrets. An
+  import arrives as a draft that nothing runs and no trigger starts until
+  you publish it, and the editor lists what to set up on this computer
+  (commands, actions, project variables). A file from a newer DeckPilot
+  asks you to update.
+- Paused workflow runs (Pending tasks) can ask you to pick from options
+  read from a command's output, to allow a program, to confirm opening a
+  link, and what to do after a failed or interrupted step. They show your
+  previous answers (sensitive ones masked), can go back to the previous
+  question when nothing was opened or changed since, say which revision
+  they run on, can open the terminal a workflow started, and show when a
+  checklist is due or overdue. You can keep several paused runs of a
+  workflow you started yourself.
+- Test runs: a workflow (its current revision, or its draft) can be run
+  with mock results, without real side effects unless you allow them.
+
+### Changed
+
+- A run that stopped while a step was acting asks you what to do instead
+  of repeating it; a step that would act on your computer never starts
+  unless its progress could be saved first. After DeckPilot restarts, a
+  workflow waiting for a terminal asks how to go on instead of opening
+  the terminal again.
+- An event that already started a workflow does not start it again after
+  DeckPilot restarts.
+- Stopping DeckPilot stops the programs workflow steps started, and a step
+  of a workflow that was stopped never starts its program afterwards.
+- Importing a configuration never brings in a workflow command or starts
+  such a workflow by a trigger, whatever DeckPilot wrote the file. Commands
+  stored in project variables never leave this computer.
+- Projects › Variables: a saved variable's key does not change (add a new
+  one and delete the old one instead); deleting one names the projects
+  that lose their own value; a pattern is matched anywhere in the value;
+  saving refuses a list that was changed elsewhere since it was opened.
+
+### Verification status
+
+- Project variables (the owner's FRG, PLG and Shared: `bonprix start --frg`,
+  `bonprix start --plg`, Shared inheriting `bonprix status`; overrides; a
+  project switch during runs; a restart) and decision workflows (the
+  owner's "After Meeting" with its CoreDev, Scrum and HR branches; a
+  Planning branch as a new revision; a restart and a killed agent during a
+  command; refusals, timeouts, cancelling, no shell injection and no
+  secret in history) are checked by automated tests of the core, the
+  agent and the app with fixture data only: a stand-in `bonprix` that
+  prints three tasks, and `https://jira.example.test` as the JIRA base URL.
+  **Nothing has been tried on a physical Stream Deck, and nothing with the
+  real `bonprix`, JIRA, Microsoft Teams or an IDE.**
+- The upgrade to schema 20 is tested from every released database fixture.
+- Windows installers and Linux packages are not code-signed: Windows
+  SmartScreen warns when an installer starts. The release's *Code
+  signing* table lists what each build carries.
+
+### Known issues
+
+- When the agent stops, it waits up to 5 seconds for programs that
+  workflow steps started and then only warns about any still running; on
+  Windows a program's own child processes can outlive it. Follow-up:
+  [#591](https://github.com/knittingcode/deckpilot/issues/591).
+
+### Development status (not usable in this release)
+
+These parts are in the code but unavailable or hidden in this release:
+
+- **Terminal sessions on Windows**, and with them a repository's **Run**,
+  Run in terminal and the **Interactive terminal** workflow step: the
+  agent refuses every start and the Terminals page is not offered.
+- **Scripts** and **Git Providers** (plugin API 1.14, with Settings ›
+  Connections, linking a repository to a remote and importing the server
+  of the old GitHub or GitLab plugin) and **Calls** remain held: their
+  bundled plugins do not ship, and their settings stay hidden.
+- **Calls**: DeckPilot does not watch the microphone, and Microsoft Teams
+  can only be detected, not controlled (`docs/calls.md`).
+
 ## [0.18.0] - 2026-12-01
 
 **Before you upgrade.** Upgrading to 0.18.0 migrates the configuration
