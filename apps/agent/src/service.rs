@@ -80,8 +80,9 @@ const TERMINALS_STOP: Duration = Duration::from_secs(3);
 /// it stopped (a polite stop, then a forced one after 2 s).
 const COMMANDS_STOP: Duration = Duration::from_secs(5);
 /// How long it then waits for those it killed (their process group or job)
-/// to be gone.
-const COMMANDS_KILL_WAIT: Duration = Duration::from_secs(2);
+/// to be gone: longer than a run waits for output after its program ended
+/// (`ProcessLimits::grace`, 2 s).
+const COMMANDS_KILL_WAIT: Duration = Duration::from_secs(3);
 /// Detached actions (plugin actions from keys and `runAction`) that may run
 /// at the same time; more are refused at once. Each plugin also queues at
 /// most a few invocations for its host.

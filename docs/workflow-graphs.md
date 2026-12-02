@@ -803,8 +803,9 @@ app, a Stream Deck control or another client; no window has to be open.
   history. Records are runtime state and are not exported.
 - **Interruption.** When the agent stops, running workflows are recorded as
   interrupted. The program of a Run Command node is stopped with
-  everything it started; what is still running after the agent's 5 s wait
-  is ended at once (`docs/terminal.md`, *What ends with a command*). A run still marked running when the database is opened (the
+  everything it started; what is still running after the agent's 5 s
+  wait is ended at once (`docs/terminal.md`, *What ends with a
+  command*). A run still marked running when the database is opened (the
   agent crashed or the computer lost power) is marked interrupted then.
   Runs paused at a question, checklist or wait are not interrupted: they
   are `waiting` and continue after the restart

@@ -278,16 +278,21 @@ running when it ends, is stopped, or the agent stops:
 - **When the agent stops**, the runs are cancelled (the stop above) and
   the agent waits up to 5 s for the programs. What is left after that wait
   is ended at once — each program's process group (`SIGKILL`) or job —
-  and the agent waits up to 2 s more. A command whose program had not
-  started yet never starts it.
+  and the agent waits up to 3 s more. A command whose program had not
+  started yet does not start it (on Unix, one that was starting at that
+  very moment is killed at once).
 - **Only the command's own tree is reached.** The program is reaped only
   after its group was signalled for the last time, and its tree ignores
   every request from then on; until then its id, and so its group's,
   cannot belong to another process. A job is reached through its handle,
   never by a process id.
-- **What is not reached (Unix):** a descendant that leaves the process
+- **What is not reached.** On Unix, a descendant that leaves the process
   group (`setsid`, `setpgid`: a daemon, a job-control shell's background
-  job) is not signalled and can outlive the command and the agent.
+  job) is not signalled and can outlive the command and the agent. On
+  Windows, a process the program has another part of the system start
+  (a service, Task Scheduler, WMI `Win32_Process.Create`, an
+  out-of-process COM server, Explorer through `ShellExecute`) is not in
+  its job and can outlive it.
 
 Before a Run Command node (or another node that acts) starts, the run's
 progress is stored; if it cannot be, the node does not start and the run

@@ -206,6 +206,8 @@ impl JobTree {
 }
 
 impl ProcessTree for JobTree {
+    /// Sets the creation flags to `CREATE_SUSPENDED` (replacing any set
+    /// before: std's `creation_flags` does not add to them).
     fn prepare(&self, command: &mut Command) -> std::io::Result<()> {
         command.creation_flags(CREATE_SUSPENDED);
         self.state().open()

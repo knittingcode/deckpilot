@@ -31,6 +31,11 @@ use crate::{CancelReason, CancellationToken};
 
 /// How often the process is checked for exit and cancellation.
 const POLL: Duration = Duration::from_millis(10);
+/// How often a forced end signals the group, and how far apart (Unix).
+#[cfg(unix)]
+const FORCE_KILLS: usize = 3;
+#[cfg(unix)]
+const FORCE_KILL_INTERVAL: Duration = Duration::from_millis(10);
 
 #[derive(Debug, Clone, Copy)]
 pub struct ProcessLimits {
@@ -183,7 +188,9 @@ pub fn run_with_input(
 ///   ended at once (on Windows before it ran: it starts suspended).
 pub trait ProcessTree: Send + Sync {
     /// Prepares `command` before it starts (for example to start it
-    /// suspended until it is in the tree).
+    /// suspended until it is in the tree). It may replace settings the
+    /// caller made (on Windows a job tree sets the creation flags), so a
+    /// caller of [`run_in`] leaves those to the tree.
     ///
     /// # Errors
     ///
@@ -309,9 +316,22 @@ impl ProcessTree for DefaultTree {
         else {
             return;
         };
-        let signal = if force { Signal::KILL } else { Signal::TERM };
-        // Fails harmlessly when the group no longer exists.
-        let _ = kill_process_group(group, signal);
+        if force {
+            // Repeated: on macOS a single group kill can miss a child a
+            // member forks while the group is walked. Safe, since the
+            // program is not reaped while the lock is held.
+            for attempt in 0..FORCE_KILLS {
+                if attempt > 0 {
+                    std::thread::sleep(FORCE_KILL_INTERVAL);
+                }
+                // Fails harmlessly when the group no longer exists.
+                if kill_process_group(group, Signal::KILL).is_err() {
+                    break;
+                }
+            }
+        } else {
+            let _ = kill_process_group(group, Signal::TERM);
+        }
     }
 
     /// Ends the program's process tree. Windows has no polite stop for
@@ -383,8 +403,12 @@ pub fn run_in(
     let outcome = supervise(&mut child, tree, token, limits.grace);
     // The program is gone but not reaped; end whatever it left in its
     // tree, so the pipes close and nothing is orphaned. Then the tree lets
-    // go of it, and only then is it reaped.
-    tree.end(true);
+    // go of it, and only then is it reaped. When its exit could not be
+    // read (it may have been reaped elsewhere, its id free for another
+    // process), the tree is let go without a signal.
+    if !matches!(outcome, Err(ProcessError::Wait(_))) {
+        tree.end(true);
+    }
     tree.release();
     let status = child.wait().map_err(ProcessError::Wait);
     // A process that left the group (`setsid`) may still hold the pipes
@@ -435,7 +459,7 @@ fn supervise(
             return Ok(());
         }
         if let Some(reason) = token.and_then(CancellationToken::reason) {
-            stop(child, tree, grace);
+            stop(child, tree, grace).map_err(ProcessError::Wait)?;
             return Err(match reason {
                 CancelReason::Cancelled => ProcessError::Cancelled,
                 CancelReason::DeadlineExceeded => ProcessError::TimedOut,
@@ -446,13 +470,14 @@ fn supervise(
 }
 
 /// Asks the program to stop, then forces it after `grace`; returns once
-/// it exited (not reaped).
-fn stop(child: &mut Child, tree: &dyn ProcessTree, grace: Duration) {
+/// it exited (not reaped). An error when its exit could not be read: no
+/// further signal is sent then.
+fn stop(child: &mut Child, tree: &dyn ProcessTree, grace: Duration) -> io::Result<()> {
     tree.end(false);
     let until = Instant::now() + grace;
     while Instant::now() < until {
-        if matches!(exited(child, false), Ok(true)) {
-            return;
+        if exited(child, false)? {
+            return Ok(());
         }
         std::thread::sleep(POLL);
     }
@@ -460,7 +485,7 @@ fn stop(child: &mut Child, tree: &dyn ProcessTree, grace: Duration) {
     // The program itself, also when it left its group; it is not reaped,
     // so its id is still its own.
     let _ = child.kill();
-    let _ = exited(child, true);
+    exited(child, true).map(|_| ())
 }
 
 /// Whether the program exited, without reaping it: until it is reaped its
