@@ -56,11 +56,11 @@ becomes its revision 1, and nothing is reset (`docs/compatibility.md`).
   leads to Projects › Variables.
 - Workflows and actions can use project variables:
   `{{ projects.current.<key> }}` reads the active project's value (its
-  own, else the default). The
-  variable picker and the `{{` autocomplete offer them where they fit. A
-  running or paused workflow keeps the values it started with, also
-  across a project switch and a restart. A repository's remote URL can be
-  read as `projects.current.repositories.<key>.remoteUrl`.
+  own, else the default). The variable picker and the `{{` autocomplete
+  offer them where they fit. A running or paused workflow keeps the
+  values it started with, also across a project switch and a restart. A
+  repository's remote URL can be read as
+  `projects.current.repositories.<key>.remoteUrl`.
 - Run in terminal can take its program and arguments from one list,
   **Command**, for example a project's `{{ projects.current.command }}`:
   FRG's `bonprix start --frg` starts bonprix with two arguments. The
@@ -71,9 +71,10 @@ becomes its revision 1, and nothing is reset (`docs/compatibility.md`).
   adds arguments to a program.
 - *Meeting ended (manual)* key action: pressing it starts the workflows
   whose trigger is "Meeting ended (manual key)", and a workflow waiting
-  for the meeting to end continues. Pressing it twice, or again after
-  DeckPilot restarted, starts the workflow once. DeckPilot never detects
-  the end of a meeting by itself and never controls a call. The event is
+  for the meeting to end continues. Pressing it again within 30 seconds
+  starts the workflow once (a press after that is a new occurrence).
+  DeckPilot never detects the end of a meeting by itself and never
+  controls a call. The event is
   named the same in triggers, in Wait for Event and in the run view.
 - Decision workflows in the workflow editor:
   - **Choice** from a command's, an HTTP response's or a variable's output,
@@ -153,7 +154,9 @@ becomes its revision 1, and nothing is reset (`docs/compatibility.md`).
   prints three tasks, and `https://jira.example.test` as the JIRA base URL.
   **Nothing has been tried on a physical Stream Deck, and nothing with the
   real `bonprix`, JIRA, Microsoft Teams or an IDE.**
-- The upgrade to schema 20 is tested from every released database fixture.
+- The upgrade to schema 20 is tested from the released database fixtures
+  kept in the repository (0.5.0 to 0.8.1, plus 0.13.0 and 0.14.0 for
+  projects); there is no fixture of a 0.18.0 database yet.
 - Windows installers and Linux packages are not code-signed: Windows
   SmartScreen warns when an installer starts. The release's *Code
   signing* table lists what each build carries.
