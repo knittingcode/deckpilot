@@ -933,7 +933,7 @@
     "variableShells": {
       "title": "Shells that may receive values from variables",
       "description": "Off by default. Run in terminal never passes values of variables to a shell unless you list it here. A listed shell, chosen as the Program, runs such a value as a command, for example bash -lc with a project's start command.",
-      "warning": "Whoever can change those values (project variables, shared variables, an imported profile's choices on this computer) can then run any command as you. Each value is passed as one whole argument, never split or quoted.",
+      "warning": "Whoever can change those values (project variables, shared variables, an imported profile's choices on this computer) can then run any command as you. Each value is passed as one whole argument, never split or quoted. On Windows, cmd.exe and PowerShell never receive values: they read their whole command line again by their own rules.",
       "none": "None. Values of variables never reach a shell.",
       "remove": "Stop passing values of variables to {{path}}",
       "notAllowed": "Not in Allowed executables, so it receives nothing.",

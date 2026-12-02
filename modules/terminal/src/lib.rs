@@ -177,8 +177,9 @@ impl TerminalModule {
                          chosen as the Program, runs the values of variables it is given as \
                          Arguments as commands, such as a project's start command: whoever \
                          can change those values can run anything as you. Each value is \
-                         passed as one whole argument. One absolute path per line; never \
-                         exported or imported."
+                         passed as one whole argument. On Windows, cmd.exe and PowerShell never \
+                         receive values (they read their whole command line again by their own \
+                         rules). One absolute path per line; never exported or imported."
                                 .into(),
                         ),
                         kind: ParameterKind::Lines {
@@ -264,6 +265,24 @@ fn absolute_lines(text: Option<&str>) -> Vec<PathBuf> {
 
 fn file_of(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Whether `program` (by the path given or the file it is) is a Windows
+/// shell that reads its whole command line again by rules of its own:
+/// `cmd.exe` acts on `&`, `|`, `<`, `>`, `^` and `%` whatever the quoting,
+/// and Windows PowerShell and PowerShell join their arguments into one
+/// script. On Windows a program gets one command line, not an `argv`, so a
+/// value given to these would not stay one argument: they never receive
+/// values of variables there, opted in or not.
+pub fn reparses_its_command_line(program: &Path) -> bool {
+    [program.to_path_buf(), file_of(program)]
+        .iter()
+        .any(|path| {
+            let text = path.to_string_lossy().to_ascii_lowercase();
+            let name = text.rsplit(['/', '\\']).next().unwrap_or(&text);
+            let name = name.strip_suffix(".exe").unwrap_or(name);
+            matches!(name, "cmd" | "powershell" | "pwsh" | "powershell_ise")
+        })
 }
 
 /// The module settings with every shell that may receive values of
@@ -639,6 +658,14 @@ impl Run {
                  it as the Program and write its arguments, or run the program itself",
             );
         }
+        if cfg!(windows) && reparses_its_command_line(program) {
+            return refused(
+                "on Windows it reads its whole command line again by rules of its own (`&`, `|`, \
+                 `%`, …), so a value would not stay one argument: values from variables are never \
+                 passed to it there, even when it is listed in “Shells that may receive values \
+                 from variables”; run the program itself",
+            );
+        }
         if !self.shells.allows(program) {
             return refused(&format!(
                 "values from variables, templates or other steps are not passed to it; write its \
@@ -781,6 +808,9 @@ mod tests {
         _dir: tempfile::TempDir,
         bonprix: PathBuf,
         shell: String,
+        /// A shell that takes its arguments as they are: `/bin/sh`, on
+        /// Windows a `bash.exe` of its own (never run).
+        posix_shell: String,
     }
 
     fn programs() -> Programs {
@@ -792,10 +822,18 @@ mod tests {
         } else {
             "/bin/sh".into()
         };
+        let posix_shell = if cfg!(windows) {
+            let bash = dir.path().join("bash.exe");
+            std::fs::write(&bash, "").unwrap();
+            bash.to_string_lossy().into_owned()
+        } else {
+            "/bin/sh".into()
+        };
         Programs {
             _dir: dir,
             bonprix,
             shell,
+            posix_shell,
         }
     }
 
@@ -1069,9 +1107,9 @@ mod tests {
         use deckpilot_core::resolution::Interpolation;
         let p = programs();
         let profile = Profile::new("Work");
-        let machine = machine(&p.shell);
+        let machine = machine(&p.posix_shell);
         let launcher = Recorded::default();
-        let shell = PathBuf::from(&p.shell);
+        let shell = PathBuf::from(&p.posix_shell);
         let whole = Interpolation {
             whole_items: true,
             ..Interpolation::default()
@@ -1154,9 +1192,60 @@ mod tests {
         let context = ExecutionContext::new(&profile, None, &machine)
             .with_terminals(&launcher)
             .with_provenance(&commanded);
-        let refused = opted.execute(&command(&[&p.shell, "-c", "echo hi"]), &context);
+        let refused = opted.execute(&command(&[&p.posix_shell, "-c", "echo hi"]), &context);
         assert_eq!(refused.code.as_deref(), Some(codes::SHELL_INTERPOLATION));
         assert_eq!(launcher.runs().len(), 2);
+    }
+
+    /// On Windows a program gets one command line: cmd.exe and PowerShell
+    /// read it again by rules of their own, so a value would not stay one
+    /// argument (`main&calc`). They never receive values of variables
+    /// there, even when listed in both settings.
+    #[test]
+    fn windows_shells_that_read_their_command_line_again_never_receive_values() {
+        use deckpilot_core::resolution::Interpolation;
+        for name in [
+            "cmd.exe",
+            "CMD.EXE",
+            r"C:\Windows\System32\cmd.exe",
+            "powershell.exe",
+            r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+            "pwsh",
+            "pwsh.exe",
+        ] {
+            assert!(reparses_its_command_line(Path::new(name)), "{name}");
+        }
+        for name in ["bash.exe", "/bin/sh", "bonprix", "cmdtool.exe"] {
+            assert!(!reparses_its_command_line(Path::new(name)), "{name}");
+        }
+        if !cfg!(windows) {
+            return;
+        }
+        let p = programs();
+        let profile = Profile::new("Work");
+        let machine = machine(&p.shell);
+        let launcher = Recorded::default();
+        let cmd = PathBuf::from(&p.shell);
+        let provenance = Provenances::from_entries([
+            ("program".to_owned(), Provenance::Literal),
+            ("arguments".to_owned(), Provenance::Template),
+        ])
+        .with_interpolation(
+            "arguments",
+            Interpolation {
+                whole_items: true,
+                ..Interpolation::default()
+            },
+        );
+        let context = ExecutionContext::new(&profile, None, &machine)
+            .with_terminals(&launcher)
+            .with_provenance(&provenance);
+        let opted =
+            Run::new(true).with_variable_shells(VariableShells::new(vec![cmd.clone()], vec![cmd]));
+        let refused = opted.execute(&bound("/c\nmytool.exe\nmain&calc"), &context);
+        assert_eq!(refused.code.as_deref(), Some(codes::SHELL_INTERPOLATION));
+        assert!(refused.message.contains("on Windows"), "{refused:?}");
+        assert_eq!(launcher.runs(), Vec::new());
     }
 
     #[test]
