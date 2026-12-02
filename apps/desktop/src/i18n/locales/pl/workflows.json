@@ -1365,8 +1365,8 @@
       "hint": "Przebieg czeka, aż kontynuujesz go w Zadaniach oczekujących."
     },
     "terminal": {
-      "windows": "Sesje terminala nie są obsługiwane w systemie Windows, więc ten krok nie może się tu wykonać.",
-      "permission": "Sesje terminala muszą też być dozwolone na tym komputerze (Ustawienia › Moduły › Terminal); tam, gdzie nie są obsługiwane (Windows), krok przechodzi do Przy błędzie.",
+      "unsupported": "Agent na tym komputerze nie obsługuje sesji terminala (agent w wersji 0.19.1 lub starszej w systemie Windows), więc ten krok nie może się tu wykonać.",
+      "permission": "Sesje terminala muszą też być dozwolone na tym komputerze (Ustawienia › Moduły › Terminal); tam, gdzie agent ich nie obsługuje (agent w wersji 0.19.1 lub starszej w systemie Windows), krok przechodzi do Przy błędzie.",
       "waits": "Przebieg czeka, aż sesja się zakończy: akceptowany kod wyjścia prowadzi do Dalej, inny do Przy błędzie. Możesz też kontynuować w trakcie jej trwania. Nie ma limitu czasu: to Ty kończysz sesję."
     }
   },

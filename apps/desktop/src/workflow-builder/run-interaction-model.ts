@@ -31,6 +31,15 @@ export function useTerminalSessionsAvailable(): boolean {
   return terminal !== undefined && terminal.supported && terminal.enabled
 }
 
+/**
+ * Whether the agent says its Terminal module is not supported on this
+ * computer (an agent of 0.19.1 or older on Windows): Interactive Terminal
+ * steps cannot run here. Decided by the module, never by the platform.
+ */
+export function terminalUnsupported(modules: readonly { id: string; supported: boolean }[]) {
+  return modules.find((m) => m.id === TERMINAL_MODULE)?.supported === false
+}
+
 /** Whether `error` is the agent's refusal to go back (`rewindRefused`). */
 export function rewindRefused(error: unknown): boolean {
   return isBackendError(error) && error.params?.reason === "rewindRefused"

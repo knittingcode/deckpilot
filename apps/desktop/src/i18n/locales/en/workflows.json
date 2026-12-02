@@ -1317,8 +1317,8 @@
       "hint": "The run waits until you continue it in Pending tasks."
     },
     "terminal": {
-      "windows": "Terminal sessions are not supported on Windows, so this step cannot run here.",
-      "permission": "Terminal sessions must also be allowed on this computer (Settings › Modules › Terminal); where they are not supported (Windows), the step takes On error.",
+      "unsupported": "Terminal sessions are not supported by the agent on this computer (an agent of 0.19.1 or older on Windows), so this step cannot run here.",
+      "permission": "Terminal sessions must also be allowed on this computer (Settings › Modules › Terminal); where the agent does not support them (an agent of 0.19.1 or older on Windows), the step takes On error.",
       "waits": "The run waits until the session ends: an accepted exit code continues through Next, another takes On error. You can also continue while it runs. There is no time limit: you end the session."
     }
   },

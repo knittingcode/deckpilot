@@ -118,12 +118,12 @@ const lookup: Lookup = { actions: [], types: [], workflows: [], projects: [], st
 
 function inspect(
   node: GraphNode,
-  options: { issues?: GraphIssue[]; agent?: typeof decisions } = {},
+  options: { issues?: GraphIssue[]; agent?: typeof decisions; modules?: never[] } = {},
 ) {
   const onNode = vi.fn<(node: GraphNode) => void>()
   const rendered = renderWithApp(
     <Inspect node={node} issues={options.issues} lookup={lookup} onNode={onNode} />,
-    { agent: options.agent ?? decisions },
+    { agent: options.agent ?? decisions, ...(options.modules ? { modules: options.modules } : {}) },
   )
   return { ...rendered, onNode }
 }
@@ -426,21 +426,27 @@ describe("Run command and Build URL", () => {
     expect(screen.queryByRole("alert")).toBeNull()
   })
 
-  it("says on Windows that an Interactive Terminal cannot run there", () => {
+  it("says so where the agent does not support terminal sessions, never by platform", () => {
+    const node: GraphNode = {
+      id: "shell",
+      type: "terminal",
+      command: { type: "template", template: "bonprix\nshell" },
+      policy: DEFAULT_POLICY,
+      position: at,
+    }
+    const terminal = (supported: boolean) => ({ id: "terminal", enabled: true, supported }) as never
+    inspect(node, { modules: [terminal(false)] })
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Terminal sessions are not supported by the agent on this computer",
+    )
+    cleanup()
+    // Windows with an agent that supports sessions: no warning.
     const agent = vi
       .spyOn(navigator, "userAgent", "get")
       .mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
     try {
-      inspect({
-        id: "shell",
-        type: "terminal",
-        command: { type: "template", template: "bonprix\nshell" },
-        policy: DEFAULT_POLICY,
-        position: at,
-      })
-      expect(screen.getByRole("alert")).toHaveTextContent(
-        "Terminal sessions are not supported on Windows",
-      )
+      inspect(node, { modules: [terminal(true)] })
+      expect(screen.queryByRole("alert")).toBeNull()
     } finally {
       agent.mockRestore()
     }

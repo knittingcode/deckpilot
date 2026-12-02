@@ -8,8 +8,7 @@ import { type TranslationKey, i18n } from "@/i18n"
 import { missingParameters } from "@/lib/action-completeness"
 import { creatableTypes } from "@/lib/modules"
 import { pluginTypeUnavailable } from "@/lib/plugin-actions"
-import type { ActionInstance, ActionType, GraphNodeKind, ModuleInfo, Platform } from "@/lib/types"
-import { currentPlatform } from "@/lib/verification"
+import type { ActionInstance, ActionType, GraphNodeKind, ModuleInfo } from "@/lib/types"
 
 import { DEFAULT_POLICY, type NodeType } from "./graph"
 import { supportsContext } from "@/lib/action-context"
@@ -127,8 +126,12 @@ export function flowEntries(
    * Transition). An older agent could not run them, so they are not offered.
    */
   decisions = false,
-  /** Where the app runs: an Interactive Terminal cannot be placed on Windows. */
-  platform: Platform = currentPlatform(),
+  /**
+   * The agent's Terminal module is not supported here (an agent of 0.19.1
+   * or older on Windows): an Interactive Terminal is listed, with why, but
+   * cannot be placed.
+   */
+  terminalUnsupported = false,
 ): CatalogEntry[] {
   const kinds: GraphNodeKind[] = [
     { type: "condition", predicate: { type: "succeeded", node: "start" } },
@@ -162,9 +165,9 @@ export function flowEntries(
       icon: kind.type,
       name: user ? "Wait for user" : FLOW_NAME[kind.type],
       kind,
-      // Terminal sessions are not supported on Windows: listed, with why.
-      ...(kind.type === "terminal" && platform === "windows"
-        ? { unavailable: i18n.t("workflows:decision.terminal.windows") }
+      // Where the agent cannot run terminal sessions: listed, with why.
+      ...(kind.type === "terminal" && terminalUnsupported
+        ? { unavailable: i18n.t("workflows:decision.terminal.unsupported") }
         : {}),
     }
   })

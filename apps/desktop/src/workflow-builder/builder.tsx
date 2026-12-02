@@ -107,6 +107,7 @@ import { type FlowNode, type NodeRun, NodeView } from "./node-view"
 import { useInteractiveWorkflows } from "./pending-tasks"
 import { headRevision } from "./decision-model"
 import { useDecisionWorkflows } from "./decision-support"
+import { terminalUnsupported } from "./run-interaction-model"
 import { RevisionsPanel } from "./revisions-panel"
 import { StatesEditor } from "./states-editor"
 import { chooseExportPath, commandNode, importWorkflowFile } from "./workflow-file"
@@ -399,7 +400,7 @@ function Builder({
       {
         id: "flow",
         title: t("workflows:builder.flowGroup"),
-        entries: flowEntries(loopTarget, interactive, decisions),
+        entries: flowEntries(loopTarget, interactive, decisions, terminalUnsupported(modules)),
         types: [],
       },
       ...moduleGroups(modules, actions),
