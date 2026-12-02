@@ -594,9 +594,17 @@ folder typed as a path, as it leaves out its program and arguments; one
 from a variable stays.
 
 Residual: the agent resolves and judges the program right before it
-starts it, comparing the file a link points to with the allowed files; a
-link changed in the moment between that check and the start could still
-start another file, as for any program started by path.
+starts it, comparing the file a link points to with the allowed files. On
+macOS and Linux it then starts the program by the path as written, so a
+program that acts on the name it was started by (a multi-call binary such
+as `busybox`) keeps working; a link changed in the moment between that
+check and the start could still start another file, as for any program
+started by path. On Windows the agent starts the file it judged (its
+canonical path, without the `\\?\` prefix), never the spelling the start
+gave: there Windows itself drops trailing dots and spaces from a name
+(`deploy.bat.` is `deploy.bat`, a batch file), and programs do not act on
+the name they were started by. A link or junction changed between the
+check and the start remains the same residual as on the other systems.
 
 ### Variables in the editor (0.19.1)
 
