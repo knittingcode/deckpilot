@@ -31,9 +31,14 @@ struct Tree(PathBuf);
 
 impl Tree {
     fn new() -> Self {
+        // The clock alone is not unique: on Windows it counts 100 ns ticks,
+        // and two tests starting together shared one tree, the first to
+        // finish removing the other's files (#596).
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let dir = std::env::temp_dir().join(format!(
-            "deckpilot-handles-{}-{}",
+            "deckpilot-handles-{}-{}-{}",
             std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
@@ -56,6 +61,21 @@ impl Drop for Tree {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+/// The handle `params` holds for `key`; without one, the panic says what
+/// the file system answers for `path`, the bound path.
+fn issued<'a>(params: &'a BTreeMap<String, String>, key: &str, path: &str) -> &'a str {
+    params.get(key).map_or_else(
+        || {
+            panic!(
+                "no handle for `{key}` (issued: {:?}); {path}: {:?}",
+                params.keys().collect::<Vec<_>>(),
+                std::fs::metadata(path)
+            )
+        },
+        String::as_str,
+    )
 }
 
 fn binding(key: &str, kind: Core, value: &str) -> MachineResourceBinding {
@@ -316,7 +336,7 @@ fn paths_stay_inside_their_handle() {
     let fixture = Fixture::granted();
     let (executor, params) = fixture.invocation(PLUGIN, resolved(&tree));
     let git = PluginId::new(PLUGIN).unwrap();
-    let repo = &params["repository"];
+    let repo = issued(&params, "repository", &tree.path("repo"));
     assert_eq!(
         executor
             .bound_inside(&git, repo, Some("sub/inside.txt"), false)
@@ -395,7 +415,12 @@ fn paths_stay_inside_their_handle() {
     );
     let (executor, params) = fixture.invocation(PLUGIN, resolved);
     let refusal = executor
-        .bound_inside(&git, &params["compose"], Some("x"), false)
+        .bound_inside(
+            &git,
+            issued(&params, "compose", &tree.path("compose.yaml")),
+            Some("x"),
+            false,
+        )
         .unwrap_err();
     assert_eq!(refused(&refusal).1, "resource-kind-mismatch");
 }
