@@ -186,6 +186,14 @@ fn fake(script: &str) {
                         call(id, c, log_request());
                     }
                 }
+                // 300 calls, then a result (a budgeted guest's run).
+                "calls-300" => {
+                    for c in 1..=300 {
+                        call(id, c, log_request());
+                    }
+                    result(id, ActionOutcome::ok());
+                    let _ = next_invoke();
+                }
                 "result-wrong-id" => result(id + 7, ActionOutcome::ok()),
                 "invalid-outcome" => result(id, ActionOutcome::failed("Not A Code", "x")),
                 "exit-42" => std::process::exit(42),
@@ -480,6 +488,30 @@ fn call_flood_is_cut_off() {
     assert!(ex.executed <= 256);
 }
 
+/// A guest given a call budget (`deckpilot.scripts`, plugin API 1.14)
+/// may make that many calls, its poll budget beside them, and not one
+/// more: the host answers a call past the budget itself.
+fn a_call_budget_is_relayed_and_no_more() {
+    let budgeted = |calls: u32, polls: Option<u32>| {
+        let mut cfg = config("calls-300");
+        cfg.limits.host_calls = Some(calls);
+        cfg.limits.polls = polls;
+        let mut h = PluginHost::spawn(&cfg, broker().session(plugin())).unwrap();
+        let mut ex = Executor::default();
+        let r = h.invoke("a", &Params::new(), Duration::from_secs(10), &mut ex);
+        (r, h)
+    };
+    let (r, h) = budgeted(300, None);
+    assert!(r.is_ok(), "{r:?}");
+    assert!(h.is_running());
+    let (r, h) = budgeted(200, Some(100));
+    assert!(r.is_ok(), "{r:?}");
+    assert!(h.is_running());
+    let (r, h) = budgeted(299, None);
+    assert!(matches!(r, Err(HostError::Protocol { .. })), "{r:?}");
+    assert!(!h.is_running());
+}
+
 fn invalid_outcomes_are_replaced() {
     let (r, _, h) = invoke("invalid-outcome");
     match r.unwrap() {
@@ -632,6 +664,10 @@ fn main() {
             protocol_violations_kill_the_host,
         ),
         ("call_flood_is_cut_off", call_flood_is_cut_off),
+        (
+            "a_call_budget_is_relayed_and_no_more",
+            a_call_budget_is_relayed_and_no_more,
+        ),
         (
             "invalid_outcomes_are_replaced",
             invalid_outcomes_are_replaced,

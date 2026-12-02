@@ -427,7 +427,7 @@ and the IDE's kind only. The agent's `PLUGIN_API` is 1.13, so a `^1.13`
 plugin installs; an agent of 1.12 reports it `incompatible`. The plugin
 API levels are raised one at a time: the Scripts plugin's constructs,
 defined at 1.13 until then, move unchanged to 1.14 next to connections,
-and 1.14 is not provided. DeckPilot bundles Projects 0.3.0, its signed
+and 1.14 is provided by the release after 0.19.1 (below). DeckPilot bundles Projects 0.3.0, its signed
 release from `knittingcode/deckpilot-plugins`
 (`plugins/first-party/artifacts.json`; the contract
 `plugins/first-party/contracts/deckpilot.projects/` is its files), still
@@ -818,8 +818,44 @@ one (`ParameterKind::Script`, a script id stored as text,
 [scripts-bridge.md](scripts-bridge.md)), so the Scripts plugin's `run`
 action now converts to an action type (`javascript` code is the core's
 text `code` kind). No IPC protocol, database, document or
-export change. What raising `PLUGIN_API` to 1.14 still needs is listed in
+export change. What raising `PLUGIN_API` to 1.14 still needed is listed in
 [scripts-bridge.md](scripts-bridge.md#raising-the-host-to-plugin-api-114-what-remains).
+
+Plugin API 1.14 is provided since the release after 0.19.1 (current
+main): the agent's `PLUGIN_API` is 1.14, raised from 1.13 alone once the
+host side, the reviewed privileged policy entry of `deckpilot.scripts`
+0.1.0 (#576) and its compatibility tests were complete. A `^1.14`
+manifest installs; its privileged constructs only for a first-party
+plugin shipped inside the app and only as the reviewed privileged policy
+lists them: the `scripts` permission, the `script` parameter kind, the
+`scripts` view and `runtime.limits`/`runtime.hostCalls` for
+`deckpilot.scripts` 0.1.0 alone, and connections, `internal` actions,
+`records` outputs and parameter `options` for no plugin yet (the policy
+has no entry with them). To a community plugin 1.14 adds only the
+`javascript` language of a `code` parameter. An agent of 1.13 (0.18.0 to
+0.19.1) reports a `^1.14` version `incompatible` and never seeds or
+installs it. `deckpilot.scripts` is an official plugin from this release
+on (`BUNDLED_PLUGIN_IDS`): a registry never serves it and its privileged
+kinds come only with a bundled copy. The application bundle does not
+contain it yet: `knittingcode/deckpilot-plugins` releases Scripts 0.1.0
+signed against this DeckPilot, and a later change bundles that release
+(`bundled.json`, `artifacts.json`, its contract), as Projects 0.2.0 and
+0.3.0 were. One host gap the tests found is fixed: the supervisor relayed
+at most 256 calls per action even for the one guest with a call budget,
+so a Scripts run past 256 calls stopped its host; it now relays up to the
+guest's budget (`runtime.hostCalls` plus the poll budget, as the host
+clamps them), and the host still answers every call past the budget
+itself. `apps/agent/tests/plugins_scripts.rs` runs Scripts 0.1.0 as the
+policy reviewed it (the reviewed manifest, LICENSE, locales and icon over
+the test fixture `plugins/first-party/test-fixtures/scripts-bridge`, which
+sends a script's bridge requests verbatim) through the real agent and
+host: enabled with consent at 1.14; reads inside the grant and refusals
+outside it; the granted program runs and another program or a shell does
+not; an untrusted or missing script is refused at `script.load`; the call
+budget and the time limit; a deletion confirmed in the app's dialog with a
+single-use token; Stop; and an agent of 1.13 (the test-only
+`DECKPILOT_TEST_PLUGIN_API`) refusing it. No IPC protocol, database,
+document or export change; the bundled plugins are those of 0.19.1.
 
 The plugin store goes from schema 5 to 6 with the extraction's cut-over
 (`docs/marketplace/module-migration.md` §7 X13): an additive
