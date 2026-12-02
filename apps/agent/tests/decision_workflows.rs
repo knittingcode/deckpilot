@@ -1873,12 +1873,10 @@ async fn interactive_terminal_refused_while_sessions_are_off() {
     let run = agent.start_workflow(workflow.id).await.unwrap().id;
     let record = agent.wait_finished(run).await;
     assert_eq!(record.summary.state, ExecutionState::Failed);
-    let expected = if cfg!(windows) {
-        "terminal-unsupported"
-    } else {
-        "terminal-sessions-off"
-    };
-    assert_eq!(error_code(&record, "term").as_deref(), Some(expected));
+    assert_eq!(
+        error_code(&record, "term").as_deref(),
+        Some("terminal-sessions-off")
+    );
     agent.shutdown().await;
 }
 

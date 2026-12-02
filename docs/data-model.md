@@ -378,7 +378,8 @@ answers `{ repositoryName, ide }`; it fails with `invalid.<reason>`:
 plugin is off (`invalid.pluginFeatureOff`). A repository's commands run
 from the page as Terminal sessions (`terminal_start`, docs/terminal.md),
 where the agent's allowed executables and the user's consent apply; the
-page offers them on macOS and Linux only.
+page offers them wherever the Terminal module is supported (with an agent
+of 0.19.1 or older, not on Windows).
 
 ### Project variables
 

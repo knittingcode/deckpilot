@@ -467,8 +467,9 @@ export change.
 
 IPC protocol 23 (0.17.0): interactive terminal sessions
 (capability `terminal`, [terminal.md](terminal.md); macOS and Linux only
-for now: on Windows the agent refuses every start with
-`terminal.unavailable` and the `terminal` module is unsupported): `startTerminal`,
+through 0.19.1: on Windows those agents refuse every start with
+`terminal.unavailable` and their `terminal` module is unsupported; later
+agents run sessions on Windows too): `startTerminal`,
 `listTerminals`, `attachTerminal`, `detachTerminal`, `terminalInput`,
 `terminalSecureInput`, `resizeTerminal`, `interruptTerminal`,
 `terminateTerminal`, `closeTerminal` and `resolveTerminalProgram`, the

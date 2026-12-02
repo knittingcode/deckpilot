@@ -23,7 +23,7 @@ export function useDecisionWorkflows(): boolean {
 
 /**
  * Whether terminal sessions can be opened here: the Terminal module is on
- * and supported (it is not on Windows, where the agent refuses sessions).
+ * and supported (an agent of 0.19.1 or older refuses sessions on Windows).
  */
 export function useTerminalSessionsAvailable(): boolean {
   const modules = useContext(AppContext)?.modules ?? []

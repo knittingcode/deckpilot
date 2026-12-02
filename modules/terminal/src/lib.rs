@@ -50,7 +50,7 @@ use deckpilot_core::graph::{ActionEffect, NodeSpec, OutputSpec, ValueKind};
 use deckpilot_core::terminal::TerminalRun;
 use deckpilot_core::{
     ActionHandler, ActionParameters, ActionResult, ActionType, ActionTypeId, Capability,
-    ExecutionContext, FeatureModule, ModuleId, ModuleManifest, ModulePage, Os, ParameterKind,
+    ExecutionContext, FeatureModule, ModuleId, ModuleManifest, ModulePage, ParameterKind,
     ParameterSpec, ParameterValue, Portability, ResourceKind, SettingScope,
 };
 use deckpilot_module_system::support;
@@ -130,9 +130,7 @@ impl TerminalModule {
                 description: "Runs programs in interactive terminal sessions that you see \
                               and answer in Terminals."
                     .into(),
-                // Not on Windows yet: the agent's ConPTY sessions do not
-                // work there (docs/terminal.md).
-                platforms: vec![Os::MacOs, Os::Linux],
+                platforms: Vec::new(),
                 pages: vec![ModulePage {
                     id: PAGE_ID.into(),
                     title: "Terminals".into(),

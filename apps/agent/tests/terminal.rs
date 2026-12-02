@@ -6,10 +6,6 @@
 //! Every wait is for something the program printed or for its exit, never
 //! for a time to pass.
 
-// Not on Windows yet: the agent refuses terminal sessions there
-// (`terminal_windows.rs`, docs/terminal.md).
-#![cfg(not(windows))]
-
 mod support;
 // The Projects plugin (the project variables follow it) through the real
 // agent and host: `project_command` below.

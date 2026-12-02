@@ -31,6 +31,10 @@ released either. 0.6.0 is the first version intended for publication.
   a variable such as `{{ projects.current.repositories.www.path }}`, besides
   a project or fixed resource. A folder that does not exist fails the run;
   it is never created or replaced by the home folder.
+- **Terminal sessions on Windows.** Terminals, *Run in terminal* keys and
+  Interactive Terminal nodes now work on Windows (ConPTY), as on macOS and
+  Linux, under the same allowed executables, consent and audit log.
+  Interrupt (Ctrl+C) ends Windows PowerShell and cmd programs.
 
 Actions saved before keep their Program and Working folder unchanged.
 Values of variables reach a shell chosen as a System program only with the

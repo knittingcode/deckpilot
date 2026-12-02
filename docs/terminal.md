@@ -38,9 +38,9 @@ terminal widget (xterm.js 6, `@xterm/xterm`, MIT, with `@xterm/addon-fit`).
   user's explicit consent adds exactly that file to the allowed executables
   (Settings › Modules › Terminal) and starts it. For a program that never
   runs (`terminal.denied`) it says so and offers nothing.
-- On Windows, where terminal sessions are not available yet, the module is
-  unsupported, so the page is not in the rail; reached anyway, it says so
-  and offers no New session.
+- With an agent of 0.19.1 or older on Windows, where terminal sessions
+  were not available, the module is unsupported, so the page is not in the
+  rail; reached anyway, it says so and offers no New session.
 - On Windows the agent refuses hidden input (it cannot tell whether the
   program would show it), and the page says to type into the terminal.
 - A session a key starts (`terminal.run`) is chosen on the page if it is
@@ -58,16 +58,11 @@ reaches the page as `agent-terminals`. A secret arrives in the backend as
 `SecureText` and is wiped once sent; the webview's own copy of what was
 typed is the field's value, cleared on send.
 
-**Not available on Windows yet.** The ConPTY path is in the tree and
-compiled, and sessions now start, print and end there (the console host's
-cursor query is answered, below), but Interrupt (Ctrl+C) did not end
-Windows PowerShell reliably while the whole terminal test suite ran in CI.
-So the agent still refuses every start on Windows (`terminal.unavailable`,
-"terminal sessions are not available on Windows yet", from the app and
-from `terminal.run`) and the `terminal` module declares macOS and Linux
-only, so the app shows it as unavailable there. What follows about
-Windows (ConPTY, the job object, `taskkill`) describes that code, not a
-supported feature.
+**Windows** (since the release after 0.19.1): sessions run in a ConPTY.
+Agents of 0.19.1 and older refuse every start there
+(`terminal.unavailable`, "terminal sessions are not available on Windows
+yet") and their `terminal` module declares macOS and Linux only, so the
+app shows it as unavailable with such an agent.
 
 ## Sessions belong to the agent
 
@@ -89,13 +84,17 @@ wezterm project, MIT). The agent owns it (`apps/agent/src/terminal`):
 - **Interrupt** is Ctrl+C typed into the terminal (`0x03`): the terminal
   turns it into `SIGINT` for the foreground program (Unix) or a Ctrl+C
   event (ConPTY), as in any terminal; a program in raw mode receives it as
-  a key. Windows PowerShell does not act on it while it is still looking
-  for the module of a command it runs (the first use of a cmdlet, which
-  took 12 to 43 s in CI before sessions kept `PSModulePath`; an interrupt
-  sent then did not end it within 15 s). Run alone, a session
-  whose `Start-Sleep` is already running ended within 70 ms of Ctrl+C;
-  while the rest of the terminal suite ran next to it, it did not end
-  within 20 s, which is why Windows is still off (above).
+  a key. On Windows a program ignores that Ctrl+C event if it inherited
+  the "ignore Ctrl+C" attribute (`ConsoleFlags` bit 0 of its process
+  parameters), which a process started with `CREATE_NEW_PROCESS_GROUP`
+  has and passes on, as the agent the app and the launcher start does.
+  So the agent clears its own attribute
+  (`SetConsoleCtrlHandler(NULL, FALSE)`) before it starts a session's
+  program; without that, Windows PowerShell in CI never ended on
+  Interrupt (its `ConsoleFlags` were 7, with the reset 6). Windows
+  PowerShell also does not act on Ctrl+C while it is still looking for the
+  module of a command it runs (the first use of a cmdlet, which took 12 to
+  43 s in CI before sessions kept `PSModulePath`).
 
 Per session the agent runs three threads: the reader (output, filtered and
 kept), the writer (input, so a program that does not read never blocks a
@@ -302,9 +301,9 @@ or output. History never holds a command's output.
 An **Interactive Terminal** node starts its command as a session under the
 gates of `terminal.run`: *Allow sessions* (`allowSessions`,
 `terminal-sessions-off`), the same judge as Run Command (allow-list,
-denied classes, the shell rule, consent bound to the file shown), not on
-Windows yet (`terminal-unsupported`). The run waits for the session
-(`terminalSessionId` on the paused run); when the program exits the agent
+denied classes, the shell rule, consent bound to the file shown). The run
+waits for the session (`terminalSessionId` on the paused run); when the
+program exits the agent
 continues the run with its exit code (`sessionEnded`, never an answer the
 app may send, like `timedOut` and `event`). Sessions end with the agent:
 after a restart the run asks instead (retry starts a new session, or mark
