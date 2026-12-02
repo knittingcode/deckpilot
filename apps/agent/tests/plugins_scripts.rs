@@ -357,7 +357,7 @@ async fn an_untrusted_script_never_runs() {
 /// 4,096 calls in all (`runtime.hostCalls`), `script.load` the first,
 /// whatever the broker's rate limit refused on the way; then the host
 /// answers `throttled` with the script code `limit` itself, and the run
-/// ends normally (the host is not stopped).
+/// ends normally (`ok`: the host is not stopped).
 ///
 /// The repeated call is `script.sleep` of 0 ms, a call that waits on the
 /// agent and so starts a new segment of the continuous-CPU deadline
@@ -370,22 +370,26 @@ async fn an_untrusted_script_never_runs() {
 /// trap).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_call_budget_holds() {
-    let f = fixture(
-        "plugins-scripts-budget",
-        None,
-        |_| json!({"repeat": {"request": {"op": "script.sleep", "args": {"ms": 0}}, "times": 5000, "until": "limit"}}),
-    );
+    let f = fixture("plugins-scripts-budget", None, |_| {
+        json!({
+            "calls": [{"op": "script.log", "args": {"level": "info", "message": "x"}}],
+            "repeat": {"request": {"op": "script.sleep", "args": {"ms": 0}}, "times": 5000, "until": "limit"},
+        })
+    });
     let agent = f.env.start().await;
     agent.seeded().await;
     agent.enable().await;
+    // `script.load`, one `script.log`, then the sleeps: the budget's
+    // answer is the 4,096th repeated reply less the log.
     let ran = result(&run(&agent, f.trusted).await);
-    assert_eq!(ran["repeated"], 4096, "{}", ran["last"]);
+    assert_eq!(ran["replies"][0], json!({"ok": null}), "{}", ran["replies"]);
+    assert_eq!(ran["repeated"], 4095, "{}", ran["last"]);
     assert_eq!(ran["last"]["error"]["code"], "throttled", "{}", ran["last"]);
     assert_eq!(script_code(&ran["last"]), "limit");
-    // The host lived: the next run is served by it, within the budget
-    // again (the budget is per invocation).
+    // The budget is per invocation: the next run gets all of it again.
     let again = result(&run(&agent, f.trusted).await);
-    assert_eq!(again["repeated"], 4096, "{}", again["last"]);
+    assert_eq!(again["repeated"], 4095, "{}", again["last"]);
+    assert_eq!(script_code(&again["last"]), "limit");
     agent.stop().await;
 }
 
