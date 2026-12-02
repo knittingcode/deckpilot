@@ -145,6 +145,11 @@ for a session the app starts and one a key starts (`terminal.run`)
   name asked for, the path found and the file it is. A program that starts
   such a tool itself (a listed shell typing `sudo`) is not inspected: the
   list of executables is what the user vouches for.
+- **Never** either: a program whose path (as found, or the file it is)
+  holds a control character, such as a line break, or an invisible
+  formatting character (`terminal.denied`); allowing it would add other
+  lines to the allow-list or show the user another path than the one
+  allowed.
 
 - **The program** is an absolute path to an existing file, or a name looked
   up on the agent's `PATH` — the rule of `system.run-command`
