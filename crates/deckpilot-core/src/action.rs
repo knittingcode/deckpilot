@@ -74,7 +74,7 @@ pub enum ParameterKind {
         /// The parameter also takes a path on this computer (for a program,
         /// also a name on `PATH`) as text, chosen in the action itself
         /// instead of a resource: `terminal.run`'s *System program* and
-        /// *Local folder* (`docs/terminal.md`). The value's type tells the
+        /// *Folder on this computer* (`docs/terminal.md`). The value's type tells the
         /// modes apart (`text` or `template` here, `resource` with `fixed`
         /// or `projectRole`), so values saved before keep their meaning and
         /// a resource key is never read as a path. Only DeckPilot's own
@@ -693,6 +693,17 @@ fn check_template(
     }
     let parts = parse_expression(template).map_err(|error| invalid(error.to_string()))?;
     for part in parts {
+        // A path on this computer is the user's choice or a variable's,
+        // never another step's output (as a whole-value reference or a
+        // mapping could not fill a resource either).
+        if let ExpressionPart::Reference(VariableRef::Step(_)) = &part
+            && matches!(kind, ParameterKind::Resource { .. })
+        {
+            return Err(invalid(
+                "a node output cannot fill a program or folder; choose it here or use a variable"
+                    .into(),
+            ));
+        }
         if let ExpressionPart::Reference(reference) = part
             && let Some(found) = static_type(&reference)
             && matches!(
@@ -752,12 +763,30 @@ fn check_local_path(spec: &ParameterSpec, text: &str) -> Result<(), ParameterErr
             "the path must be at most {MAX_LOCAL_PATH} bytes"
         )));
     }
-    if text.chars().any(char::is_control) {
+    if text
+        .chars()
+        .any(|c| c.is_control() || is_invisible_format(c))
+    {
         return Err(invalid(
-            "the path must be one line without control characters",
+            "the path must be one line without control or invisible formatting characters",
         ));
     }
     Ok(())
+}
+
+/// Invisible characters that change how text reads without being seen
+/// (zero-width spaces and joiners, bidirectional overrides and isolates,
+/// the byte order mark): a path shown for consent must read as it is.
+pub fn is_invisible_format(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061C}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{FEFF}'
+    )
 }
 
 fn check_lines(
@@ -1165,11 +1194,24 @@ mod local_path_tests {
         ));
         assert!(local().normalize(&template).is_ok());
         assert!(plain().normalize(&template).is_err());
+        // Never another step's output.
+        let step = program(ParameterValue::Template(
+            "{{ steps.fetch.output.body }}".into(),
+        ));
+        assert!(local().normalize(&step).is_err());
     }
 
     #[test]
     fn a_path_is_one_line_of_bounded_length() {
-        for bad in ["", "   ", "/bin/sh\n-c", "/bin/sh\0", "/bin/\tsh"] {
+        for bad in [
+            "",
+            "   ",
+            "/bin/sh\n-c",
+            "/bin/sh\0",
+            "/bin/\tsh",
+            "/tmp/\u{202E}hsab",
+            "/usr/bin/ba\u{200B}sh",
+        ] {
             assert!(
                 local()
                     .normalize(&program(ParameterValue::Text(bad.into())))

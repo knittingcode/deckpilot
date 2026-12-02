@@ -1307,6 +1307,13 @@ mod project_command {
         system_start: deckpilot_core::ActionInstanceId,
         /// Runs `system_start`; started in one project, it keeps it.
         system_workflow: deckpilot_core::WorkflowId,
+        /// System program bash with `-lc` and an undefined variable.
+        system_missing: deckpilot_core::ActionInstanceId,
+        /// The owner's command in the Working folder
+        /// `{{ projects.current.workdir }}`.
+        system_folder: deckpilot_core::ActionInstanceId,
+        /// What `{{ projects.current.workdir }}` is: a folder with a space.
+        workdir: PathBuf,
     }
 
     impl Fixture {
@@ -1359,10 +1366,61 @@ mod project_command {
         }
     }
 
+    /// The login shell the tests start (`bash -lc …`) reads the system's
+    /// profile, which may put its own folders before the test's: a real
+    /// `bonprix` there would run instead of the mock. Refuse to go on.
+    fn no_real_bonprix() {
+        let mut folders: Vec<PathBuf> = std::fs::read_to_string("/etc/paths")
+            .unwrap_or_default()
+            .lines()
+            .map(PathBuf::from)
+            .collect();
+        for folder in [
+            "/usr/local/bin",
+            "/usr/local/sbin",
+            "/opt/homebrew/bin",
+            "/usr/bin",
+            "/bin",
+            "/usr/sbin",
+            "/sbin",
+        ] {
+            folders.push(PathBuf::from(folder));
+        }
+        if let Ok(entries) = std::fs::read_dir("/etc/paths.d") {
+            for entry in entries.flatten() {
+                folders.extend(
+                    std::fs::read_to_string(entry.path())
+                        .unwrap_or_default()
+                        .lines()
+                        .map(PathBuf::from),
+                );
+            }
+        }
+        if let Some(found) = folders
+            .iter()
+            .map(|folder| folder.join("bonprix"))
+            .find(|path| path.exists())
+        {
+            panic!(
+                "{} is on this computer's login PATH; these tests start `bash -lc bonprix …` \
+                 and would run it instead of their mock",
+                found.display()
+            );
+        }
+    }
+
     #[allow(clippy::too_many_lines)] // The scenario's actions, one each.
     fn fixture(name: &str) -> Fixture {
+        no_real_bonprix();
         let dir = support::TempDir::new(&format!("{name}-bin"));
         let script = bonprix(dir.path());
+        // The login shell's own profile files are the test's (none), never
+        // the user's, which could change PATH or run anything.
+        let home = dir.path().join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let workdir = dir.path().join("my work");
+        std::fs::create_dir_all(&workdir).unwrap();
+        let workdir = workdir.canonicalize().unwrap();
         let mut profile = Profile::new("Work");
         for (code, command, start) in [
             (
@@ -1537,6 +1595,31 @@ mod project_command {
             ),
         );
         let system_workflow_id = system_workflow.id;
+        let system_missing = first_party::instance(
+            &mut profile,
+            "terminal",
+            "run",
+            &[
+                ("program", system_program()),
+                (
+                    "arguments",
+                    template("-lc\n{{ projects.current.unknown_command }}"),
+                ),
+            ],
+        );
+        let system_folder = first_party::instance(
+            &mut profile,
+            "terminal",
+            "run",
+            &[
+                ("program", system_program()),
+                ("arguments", text(SYSTEM_ARGUMENTS)),
+                (
+                    "workingDirectory",
+                    template("{{ projects.current.workdir }}"),
+                ),
+            ],
+        );
         profile.workflows.push(system_workflow);
         let mut layout = DeviceLayout::new("Main", deckpilot_device::models::stream_deck_mk2().id);
         layout.pages[0].bindings.push(ControlBinding::new(
@@ -1558,6 +1641,7 @@ mod project_command {
             "PATH".into(),
             format!("{}:{path}", script.parent().unwrap().display()).into(),
         ));
+        env.extra_env.push(("HOME".into(), home.clone().into()));
         let store = support::open_store(&env.paths, &env.key);
         let mut command_definition =
             ProjectVariableDefinition::new(key("command"), ProjectVariableType::Argv);
@@ -1573,6 +1657,11 @@ mod project_command {
         let mut folder_definition =
             ProjectVariableDefinition::new(key("folder"), ProjectVariableType::String);
         folder_definition.default = Some(VariableValue::String("/srv/my projects/shop".into()));
+        let mut workdir_definition =
+            ProjectVariableDefinition::new(key("workdir"), ProjectVariableType::String);
+        workdir_definition.default = Some(VariableValue::String(
+            workdir.to_string_lossy().into_owned(),
+        ));
         let mut blank_definition =
             ProjectVariableDefinition::new(key("blank_command"), ProjectVariableType::String);
         blank_definition.default = Some(VariableValue::String(String::new()));
@@ -1584,6 +1673,7 @@ mod project_command {
                 ProjectVariableDefinition::new(key("token"), ProjectVariableType::SecretRef),
                 start_definition,
                 folder_definition,
+                workdir_definition,
                 blank_definition,
             ])
             .unwrap();
@@ -1646,6 +1736,9 @@ mod project_command {
             system,
             system_start,
             system_workflow: system_workflow_id,
+            system_missing,
+            system_folder,
+            workdir,
         }
     }
 
@@ -2239,17 +2332,17 @@ mod project_command {
         let agent = started(&f).await;
         let mut client = app(&f).await;
         press(&agent, 1).await;
-        let session = pressed_session(&agent, &mut client, &f).await;
+        let pressed = pressed_session(&agent, &mut client, &f).await;
         // Exactly the owner's invocation: argv[0] the program as chosen,
         // the command line one argument.
-        assert_eq!(session.program, bash.to_string_lossy());
-        assert_eq!(session.args, ["-lc", "bonprix start fr --allow-local-cert"]);
+        assert_eq!(pressed.program, bash.to_string_lossy());
+        assert_eq!(pressed.args, ["-lc", "bonprix start fr --allow-local-cert"]);
         assert_eq!(
-            session.origin,
+            pressed.origin,
             deckpilot_ipc::terminal::TerminalOrigin::Action
         );
         // Its output shows, and it takes the user's input.
-        let id = session.id;
+        let id = pressed.id;
         attach(&mut client, id).await;
         let mut seen = Seen::default();
         until_text(
@@ -2270,6 +2363,25 @@ mod project_command {
         .await;
         let exit = until_exit(&mut client, id, &mut seen).await;
         assert_eq!(exit.code, Some(0), "{exit:?}");
+        // The same in the Working folder a project variable names.
+        let id = session(&run(&agent, f.system_folder).await);
+        let started = sessions(&mut client)
+            .await
+            .into_iter()
+            .find(|s| s.id == id)
+            .unwrap();
+        assert_eq!(started.cwd, f.workdir.to_string_lossy());
+        assert_eq!(started.args, ["-lc", "bonprix start fr --allow-local-cert"]);
+        printed(&mut client, id, "argv:[start][fr][--allow-local-cert]").await;
+        // A variable without a value fails before anything starts.
+        let before = sessions(&mut client).await.len();
+        let result = run(&agent, f.system_missing).await;
+        assert_eq!(
+            result.code.as_deref(),
+            Some("reference-missing"),
+            "{result:?}"
+        );
+        assert_eq!(sessions(&mut client).await.len(), before, "nothing started");
         // The audit names the program, never the command line.
         let audit = audit(&f);
         assert!(audit.contains("bash"), "{audit}");

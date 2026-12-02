@@ -40,6 +40,7 @@ import {
   PROGRAM_MODES,
   type ProgramMode,
   discoverExecutables,
+  hasHiddenCharacters,
   programMode,
   projectRoles,
   resolveResource,
@@ -190,6 +191,7 @@ export function LocalResourceField({
   value,
   onChange,
   textControl,
+  picker,
 }: {
   id: string
   label: string
@@ -197,6 +199,8 @@ export function LocalResourceField({
   value: ParameterValue
   onChange: (value: ParameterValue) => void
   textControl: (value: { type: "text" | "template"; value: string }) => ReactNode
+  /** Picks a resource variable instead (the resource modes). */
+  picker?: ReactNode
 }) {
   const { t } = useTranslation()
   const mode = programMode(value) ?? "system"
@@ -210,30 +214,33 @@ export function LocalResourceField({
   const modeLabels = folder ? FOLDER_MODE_LABELS : PROGRAM_MODE_LABELS
   return (
     <div className="grid min-w-0 gap-2" data-slot="terminal-program" data-mode={mode}>
-      <Select
-        value={mode}
-        onValueChange={(next) => {
-          onChange(switchMode(next as ProgramMode, remembered.current))
-        }}
-      >
-        <SelectTrigger
-          aria-label={t(
-            folder
-              ? "workspace:terminal.programModes.folderModeLabel"
-              : "workspace:terminal.programModes.modeLabel",
-          )}
-          className="w-64 max-w-full"
+      <div className="flex min-w-0 flex-wrap items-center gap-1">
+        <Select
+          value={mode}
+          onValueChange={(next) => {
+            onChange(switchMode(next as ProgramMode, remembered.current))
+          }}
         >
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {PROGRAM_MODES.map((option) => (
-            <SelectItem key={option} value={option}>
-              {t(modeLabels[option])}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+          <SelectTrigger
+            aria-label={t(
+              folder
+                ? "workspace:terminal.programModes.folderModeLabel"
+                : "workspace:terminal.programModes.modeLabel",
+            )}
+            className="w-64 max-w-full"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {PROGRAM_MODES.map((option) => (
+              <SelectItem key={option} value={option}>
+                {t(modeLabels[option])}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {value.type === "resource" && picker}
+      </div>
       {(value.type === "text" || value.type === "template") && (
         <SystemMode
           id={id}
@@ -549,6 +556,9 @@ export function ProgramStatus({
       break
   }
   const { path, allowed, denied } = check.program
+  if (hasHiddenCharacters(path)) {
+    return <Problem>{t("workspace:terminal.programModes.status.hidden")}</Problem>
+  }
   if (denied) {
     return (
       <Problem>

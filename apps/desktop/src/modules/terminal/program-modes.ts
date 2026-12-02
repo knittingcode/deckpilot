@@ -8,14 +8,7 @@
 // values saved before keep their meaning, and switching modes never reads a
 // resource key as a path or a path as a key.
 
-import type {
-  MachineResourceBinding,
-  ParameterKind,
-  ParameterSpec,
-  ParameterValue,
-  Project,
-  TerminalProgram,
-} from "@/lib/types"
+import type { MachineResourceBinding, ParameterValue, Project, TerminalProgram } from "@/lib/types"
 
 /** `terminal.run`. */
 export const TERMINAL_RUN = "terminal.run"
@@ -23,11 +16,6 @@ export const TERMINAL_RUN = "terminal.run"
 export type ProgramMode = "system" | "projectResource" | "fixedResource"
 
 export const PROGRAM_MODES: ProgramMode[] = ["system", "projectResource", "fixedResource"]
-
-/** A resource parameter that also takes a path on this computer as text. */
-export function takesLocalPath(kind: ParameterKind): boolean {
-  return kind.type === "resource" && kind.local_path === true
-}
 
 /** The mode a saved value is in; `null` for a whole-value variable. */
 export function programMode(value: ParameterValue): ProgramMode | null {
@@ -72,6 +60,23 @@ export function programName(path: string): string {
   return parts[parts.length - 1] ?? path
 }
 
+/** An absolute path on macOS, Linux or Windows. */
+export function isAbsolutePath(path: string): boolean {
+  return /^\//.test(path) || /^[A-Za-z]:[\\/]/.test(path) || /^\\\\/.test(path)
+}
+
+/**
+ * Characters a path shown for consent must not hold: control characters
+ * and invisible formatting (zero-width, bidirectional overrides), as the
+ * agent refuses them in a typed path (`is_invisible_format`).
+ */
+export function hasHiddenCharacters(path: string): boolean {
+  // eslint-disable-next-line no-control-regex
+  return /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/.test(
+    path,
+  )
+}
+
 /** One entry of the allowed executables, as the agent resolved it. */
 export interface AllowedExecutable {
   /** As listed in Settings › Terminal. */
@@ -99,7 +104,8 @@ export async function discoverExecutables(
   entries: string[],
   resolve: (program: string) => Promise<TerminalProgram | undefined>,
 ): Promise<AllowedExecutable[]> {
-  const unique = [...new Set(entries.map((entry) => entry.trim()).filter((e) => e !== ""))]
+  // The agent's effective list: absolute paths only (`allowed_list`).
+  const unique = [...new Set(entries.map((entry) => entry.trim()).filter(isAbsolutePath))]
   const resolved = await Promise.all(
     unique.map(async (entry) => {
       try {
@@ -118,7 +124,7 @@ export async function discoverExecutables(
       entry,
       name: programName(entry),
       path: program.path,
-      status: program.denied ? "denied" : "available",
+      status: program.denied ? "denied" : program.allowed ? "available" : "unavailable",
       ...(program.denied ? { denied: program.denied } : {}),
       link: program.path !== entry,
       ...(duplicateOf !== undefined ? { duplicateOf } : {}),
@@ -164,11 +170,6 @@ export function resolveResource(
 /** The roles the profile's projects assign, for suggestions. */
 export function projectRoles(projects: Project[]): string[] {
   return [...new Set(projects.flatMap((p) => Object.keys(p.resources)))].sort()
-}
-
-/** Whether `spec` of `actionType` is the Program of Run in terminal. */
-export function isTerminalProgram(actionType: string | undefined, spec: ParameterSpec): boolean {
-  return actionType === TERMINAL_RUN && spec.key === "program"
 }
 
 /** What a status of a reference shows in the preview. */

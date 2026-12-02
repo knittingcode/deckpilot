@@ -141,10 +141,10 @@ on this computer. Only `terminal.run`'s `program` and `workingDirectory`
 set it. The mode is the type of the saved value (`text` or `template` for
 a System program or a folder written as a path, `resource` with `fixed`
 or `projectRole` as before), so existing values deserialize and run
-unchanged, and no resource key is read as a path. An older agent (0.19.x
-and before) refuses such a text value as the wrong type when the action
-runs ("expects a resource") and runs nothing; actions with a resource are
-unaffected either way. The editor finds the allowed executables with the
+unchanged, and no resource key is read as a path. An older version (0.19.x
+and before) treats such a text value as the wrong type ("expects a
+resource"): the action is reported as invalid and runs nothing; actions
+with a resource are unaffected either way. The editor finds the allowed executables with the
 existing `resolveTerminalProgram` (protocol 23), one request per entry of
 the allow-list, so it needs no new request.
 

@@ -5,14 +5,21 @@
 // a reference without a value shows as an error, never as text that looks
 // like a valid argument.
 
+import { useContext } from "react"
+
 import { type TranslationKey, useTranslation } from "@/i18n"
+import { AppContext } from "@/lib/app-context"
 import { useReferencePreviews } from "@/components/variable-picker/use-variables"
 import { useVariableScope } from "@/components/variable-picker/scope"
 import type { ParameterValue, ReferenceStatus } from "@/lib/types"
 import { formatValue, templateReferences } from "@/lib/variables"
 
+import { TERMINAL_MODULE } from "./model"
 import { useProgramCheck, useTerminalPlace } from "./program-field"
 import { type PreviewStatus, previewItems, resolveResource } from "./program-modes"
+
+/** The module setting that lets keys start sessions (`allowSessions`). */
+const ALLOW_SESSIONS = "allowSessions"
 
 const TEXT_KIND = { type: "text", multiline: true } as const
 
@@ -65,8 +72,20 @@ export function TerminalRunPreview({ values }: { values: Record<string, Paramete
     return part.items
   }
 
+  const live = Boolean(scope?.live)
+  /** A path from variables that does not resolve here (or cannot be asked). */
+  const pending = (references: string[]): Note =>
+    live
+      ? {
+          tone: "error",
+          text: t("workspace:terminal.programModes.preview.unresolved", {
+            reference: `{{ ${references[0] ?? ""} }}`,
+          }),
+        }
+      : { tone: "muted", text: t("workspace:terminal.programModes.preview.fromVariables") }
   let programText: string | null = null
   let programProblem: string | null = null
+  let programNote: Note | null = null
   let args: string[]
   if (fromCommand) {
     const items = collect(previewItems(command, true, status, redacted))
@@ -75,7 +94,10 @@ export function TerminalRunPreview({ values }: { values: Record<string, Paramete
   } else {
     args = collect(previewItems(values.arguments, true, status, redacted))
     if (program?.type === "text" || program?.type === "template") {
-      programText = collect(previewItems(program, false, status, redacted))[0] ?? null
+      const part = previewItems(program, false, status, redacted)
+      collect(part)
+      if (part.unresolved.length > 0) programNote = pending(part.unresolved)
+      else programText = part.items[0] ?? null
     } else if (program?.type === "resource" && place) {
       const resolution = resolveResource(program, place.project, place.bindings)
       if (resolution.status === "resolved") programText = resolution.value
@@ -94,8 +116,13 @@ export function TerminalRunPreview({ values }: { values: Record<string, Paramete
   }
   let folderText: string | null = null
   let folderProblem: string | null = null
+  let folderNote: Note | null = null
   if (folder?.type === "text" || folder?.type === "template") {
-    folderText = collect(previewItems(folder, false, status, redacted))[0] ?? null
+    const part = previewItems(folder, false, status, redacted)
+    collect(part)
+    // Never shown as the home folder: the run would fail instead.
+    if (part.unresolved.length > 0) folderNote = pending(part.unresolved)
+    else folderText = part.items[0] ?? null
   } else if (folder?.type === "resource" && place) {
     const resolution = resolveResource(folder, place.project, place.bindings)
     if (resolution.status === "resolved") folderText = resolution.value
@@ -129,6 +156,11 @@ export function TerminalRunPreview({ values }: { values: Record<string, Paramete
             ? null
             : "unknown"
   const loading = previews.loading && references.length > 0
+  // Keys start sessions only once allowed on this computer.
+  const terminal = useContext(AppContext)?.modules.find((m) => m.id === TERMINAL_MODULE)
+  const allowSessions = terminal?.configValues[ALLOW_SESSIONS]
+  const sessionsOff =
+    terminal !== undefined && !(allowSessions?.type === "boolean" && allowSessions.value)
 
   return (
     <section
@@ -143,6 +175,8 @@ export function TerminalRunPreview({ values }: { values: Record<string, Paramete
         <Row label={t("workspace:terminal.programModes.preview.program")}>
           {programProblem ? (
             <span className="text-destructive">{programProblem}</span>
+          ) : programNote ? (
+            <NoteText note={programNote} />
           ) : programText ? (
             <code className="break-all" data-testid="preview-program">
               {check?.status === "checked" ? check.program.path : programText}
@@ -172,6 +206,8 @@ export function TerminalRunPreview({ values }: { values: Record<string, Paramete
         <Row label={t("workspace:terminal.programModes.preview.folder")}>
           {folderProblem ? (
             <span className="text-destructive">{folderProblem}</span>
+          ) : folderNote ? (
+            <NoteText note={folderNote} />
           ) : folderText ? (
             <code className="break-all">{folderText}</code>
           ) : (
@@ -200,6 +236,11 @@ export function TerminalRunPreview({ values }: { values: Record<string, Paramete
             })}
           </p>
         ))}
+      {sessionsOff && (
+        <p className="text-xs text-destructive" role="alert">
+          {t("workspace:terminal.programModes.preview.sessionsOff")}
+        </p>
+      )}
       {place?.project && (
         <p className="text-xs text-muted-foreground">
           {t("workspace:terminal.programModes.preview.projectNote", {
@@ -208,6 +249,19 @@ export function TerminalRunPreview({ values }: { values: Record<string, Paramete
         </p>
       )}
     </section>
+  )
+}
+
+interface Note {
+  tone: "error" | "muted"
+  text: string
+}
+
+function NoteText({ note }: { note: Note }) {
+  return (
+    <span className={note.tone === "error" ? "text-destructive" : "text-muted-foreground"}>
+      {note.text}
+    </span>
   )
 }
 

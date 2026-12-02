@@ -176,6 +176,16 @@ export function ParameterField({
           folder={spec.kind.kind === "directory"}
           value={value}
           onChange={onChange}
+          picker={
+            <VariablePicker
+              kind={spec.kind}
+              fieldLabel={spec.label}
+              label={t("actions:parameters.useVariable", { label: spec.label })}
+              onPick={(reference) => {
+                onChange({ type: "reference", value: reference })
+              }}
+            />
+          }
           textControl={(text) => (
             <Control
               id={id}

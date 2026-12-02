@@ -991,7 +991,8 @@
         "bound": "On this computer: {{value}}",
         "noProject": "No project is active, so there is no resource to use.",
         "roleMissing": "The active project {{project}} has no resource for “{{role}}”. Nothing else is used in its place.",
-        "unbound": "“{{key}}” is not bound on this computer (Settings › Resources). Nothing else is used in its place."
+        "unbound": "“{{key}}” is not bound on this computer (Settings › Resources). Nothing else is used in its place.",
+        "hidden": "This path holds control or invisible characters, so it is not shown for consent and cannot be allowed."
       },
       "allow": "Allow…",
       "allowTitle": "Allow {{path}} in terminal sessions?",
@@ -1017,7 +1018,9 @@
           "notFound": "Not found",
           "unknown": "Checked when it runs"
         },
-        "projectNote": "For the active project {{project}}."
+        "projectNote": "For the active project {{project}}.",
+        "sessionsOff": "Keys may not start terminal sessions on this computer yet (Settings › Modules › Terminal).",
+        "fromVariables": "Resolved from variables when the action runs."
       },
       "parameters": {
         "program": {

@@ -25,8 +25,10 @@ import { agentConnection, profileView } from "@/test/fixtures"
 import { renderWithApp } from "@/test/render"
 import { type FakeVariable, fakeVariableAgent } from "@/test/variables"
 
+import { withAllowed } from "./model"
 import {
   discoverExecutables,
+  hasHiddenCharacters,
   emptyOf,
   previewItems,
   programMode,
@@ -94,6 +96,8 @@ describe("program modes, the model", () => {
         "/usr/bin/sudo",
         "/usr/bin/bash",
         "",
+        // Not absolute: the agent's list ignores it, so it is not offered.
+        "python3",
       ],
       resolve,
     )
@@ -138,6 +142,18 @@ describe("program modes, the model", () => {
         link: false,
       },
     ])
+  })
+
+  it("never allows a path that holds hidden characters", () => {
+    expect(hasHiddenCharacters("/usr/bin/bash")).toBe(false)
+    expect(hasHiddenCharacters("/srv/my projects/bin/tool")).toBe(false)
+    for (const path of ["/tmp/d\n/usr/bin/zsh", "/tmp/\u202ehsab", "/usr/bin/ba\u200bsh"]) {
+      expect(hasHiddenCharacters(path)).toBe(true)
+      expect(() => withAllowed({}, path)).toThrow()
+    }
+    expect(withAllowed({}, "/usr/bin/bash")).toEqual({
+      executableAllowList: { type: "text", value: "/usr/bin/bash" },
+    })
   })
 
   it("resolves a role through the active project only, and a key through its binding only", () => {
@@ -510,6 +526,59 @@ describe("Run in terminal: the Program in the action editor", () => {
       })
     })
     expect(context.setModules).toHaveBeenCalled()
+  })
+
+  it("shows a folder from an unresolved variable as an error, never as the home folder", async () => {
+    renderEditor(
+      saved({
+        program: { type: "text", value: "/usr/bin/bash" },
+        workingDirectory: {
+          type: "template",
+          value: "{{ projects.current.repositories.www.path }}",
+        },
+      }),
+    )
+    expect(
+      await within(preview()).findByText(
+        "{{ projects.current.repositories.www.path }} does not resolve here; the action would fail before it starts.",
+        { selector: "span" },
+      ),
+    ).toBeInTheDocument()
+    expect(within(preview()).queryByText("Your home folder")).not.toBeInTheDocument()
+  })
+
+  it("says when keys may not start sessions on this computer", async () => {
+    const allowed = terminalModule(["/usr/bin/bash"])
+    const modules = [
+      {
+        ...allowed,
+        configValues: {
+          ...allowed.configValues,
+          allowSessions: { type: "boolean", value: false },
+        },
+      } satisfies ModuleInfo,
+    ]
+    api.getProfile.mockResolvedValue(profileView({ projects: [plg] }, { activeProjectId: plg.id }))
+    renderWithApp(
+      <DialogProvider>
+        <ActionEditor
+          profileId="profile-1"
+          modules={modules}
+          projects={[plg]}
+          action={saved({ program: { type: "text", value: "/usr/bin/bash" } })}
+          references={[]}
+          canRun={false}
+          onSaved={vi.fn()}
+          onDeleted={vi.fn()}
+        />
+      </DialogProvider>,
+      { modules },
+    )
+    expect(
+      await screen.findByText(
+        "Keys may not start terminal sessions on this computer yet (Settings › Modules › Terminal).",
+      ),
+    ).toBeInTheDocument()
   })
 
   it("reports a missing program before it is saved", async () => {

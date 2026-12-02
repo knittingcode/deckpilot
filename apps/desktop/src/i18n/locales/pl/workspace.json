@@ -1007,7 +1007,8 @@
         "bound": "Na tym komputerze: {{value}}",
         "noProject": "Żaden projekt nie jest aktywny, więc nie ma zasobu do użycia.",
         "roleMissing": "Aktywny projekt {{project}} nie ma zasobu dla roli „{{role}}”. Nic innego nie zostanie użyte w zamian.",
-        "unbound": "„{{key}}” nie jest przypisany na tym komputerze (Ustawienia › Zasoby). Nic innego nie zostanie użyte w zamian."
+        "unbound": "„{{key}}” nie jest przypisany na tym komputerze (Ustawienia › Zasoby). Nic innego nie zostanie użyte w zamian.",
+        "hidden": "Ta ścieżka zawiera znaki sterujące lub niewidoczne, więc nie można na nią zezwolić."
       },
       "allow": "Zezwól…",
       "allowTitle": "Zezwolić na {{path}} w sesjach terminala?",
@@ -1033,7 +1034,9 @@
           "notFound": "Nie znaleziono",
           "unknown": "Sprawdzane przy uruchomieniu"
         },
-        "projectNote": "Dla aktywnego projektu {{project}}."
+        "projectNote": "Dla aktywnego projektu {{project}}.",
+        "sessionsOff": "Klawisze nie mogą jeszcze uruchamiać sesji terminala na tym komputerze (Ustawienia › Moduły › Terminal).",
+        "fromVariables": "Ustalane ze zmiennych przy uruchomieniu akcji."
       },
       "parameters": {
         "program": {

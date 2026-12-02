@@ -463,7 +463,8 @@ key is never read as a path, nor a path as a key; switching back within
 the editor restores what that mode held.
 
 - **System program**: a searchable list of the **allowed executables**
-  (Settings › Modules › Terminal), each with its name, the file it is
+  (Settings › Modules › Terminal; the absolute paths, which are the
+  entries the agent uses), each with its name, the file it is
   (links followed), whether it is missing, never runs (`denied`) or is the
   same file as another entry; the editor asks the agent about each listed
   entry with `resolveTerminalProgram` and looks nowhere else (no scan of
@@ -474,7 +475,15 @@ the editor restores what that mode held.
   and then adds exactly the file the agent named to the allowed
   executables, the same consent as the Terminals page's *Allow and start*
   (it never touches the shells that may receive values of variables).
-  Nothing is allowed silently.
+  Nothing is allowed silently, and a path with a line break, a control or
+  an invisible formatting character (bidirectional overrides, zero-width
+  spaces) is never offered: it could add other lines to the list or read
+  as another path. A typed path with such a character is refused when the
+  action is saved.
+- A System program or folder may come from a variable (a template), never
+  from another workflow step's output: such a template is refused when
+  saved, and at run time too. The Program from a template is not the
+  user's own choice for the shell opt-in.
 - **Active project resource**: as before. A project without the role, or
   no active project, fails the run (`resource-role-missing`,
   `no-active-project`): no other project's resource and no other binding
@@ -502,10 +511,15 @@ created, and the home folder is used only when the field is empty.
 **Preview.** Under the parameters, *Runs with* shows the program the mode
 resolves to for the active project, each argument on its own line (whole,
 spaces kept), the working folder and the permission (allowed, not
-allowed, never runs, not found). Sensitive values show as hidden; a
-reference without a value is an error under the preview, never shown as an
-argument that looks valid. The Terminals page shows what the agent
-started.
+allowed, never runs, not found), and says when keys may not start sessions
+on this computer. Sensitive values show as hidden; a reference without a
+value is an error, never shown as an argument that looks valid, and a
+folder from such a reference never as the home folder. The Terminals page
+shows what the agent started.
+
+A workflow file (`.workflow.json`) leaves out an action node's Working
+folder typed as a path, as it leaves out its program and arguments; one
+from a variable stays.
 
 Residual: the agent resolves and judges the program right before it
 starts it, comparing the file a link points to with the allowed files; a

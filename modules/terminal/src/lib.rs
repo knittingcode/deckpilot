@@ -9,7 +9,8 @@
 //!
 //! Safety, as for `system.run-command`:
 //!
-//! - The Program is chosen one of three ways ([`ProgramMode`]): a *System
+//! - The Program is chosen one of three ways, told by the type of its
+//!   saved value (`docs/terminal.md`, "Program modes"): a *System
 //!   program* written in the action (an absolute path or a name on `PATH`,
 //!   saved as text), the resource the *active project* assigns to a role,
 //!   or a *fixed resource* bound on this computer. Whichever it is, only an
@@ -329,7 +330,8 @@ impl VariableShells {
 }
 
 /// `terminal.run`: starts a program (a System program, the active
-/// project's resource or a fixed resource, [`ProgramMode`]), with
+/// project's resource or a fixed resource: the type of the saved value
+/// tells which), with
 /// arguments, in a terminal session.
 #[derive(Debug)]
 pub struct Run {
@@ -490,6 +492,7 @@ impl Run {
                 ));
             }
         }
+        no_step_output(context)?;
         let given = |key: &str| parameters.text(key).is_some_and(|t| !t.trim().is_empty());
         let from_command = given("command");
         let (value, program, args, interpolated) = if from_command {
@@ -541,35 +544,26 @@ impl Run {
     }
 }
 
-/// How the Program of `terminal.run` is chosen, told by the type of its
-/// saved value: nothing in the value is ever reinterpreted (a resource key
-/// is never read as a path, nor a path as a key).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ProgramMode {
-    /// Text (or a template): an executable on this computer, an absolute
-    /// path or a name on `PATH`.
-    System,
-    /// `ResourceRef::ProjectRole`: what the active project assigns to the
-    /// role, never another project's.
-    ProjectResource,
-    /// `ResourceRef::Fixed`: the resource bound on this computer.
-    FixedResource,
-}
-
-impl ProgramMode {
-    /// The mode of a saved (or resolved) Program value; `None` when there
-    /// is none (Command names the program) or it is of no Program type.
-    pub fn of(value: Option<&ParameterValue>) -> Option<Self> {
-        use deckpilot_core::ResourceRef;
-        match value? {
-            ParameterValue::Text(_) | ParameterValue::Template(_) => Some(Self::System),
-            ParameterValue::Resource(ResourceRef::ProjectRole { .. }) => {
-                Some(Self::ProjectResource)
-            }
-            ParameterValue::Resource(ResourceRef::Fixed { .. }) => Some(Self::FixedResource),
-            _ => None,
+/// The program and its folder are the user's choice or a variable's, never
+/// another step's output (refused when the action is saved too).
+fn no_step_output(context: &ExecutionContext<'_>) -> Result<(), ActionResult> {
+    for key in ["program", "workingDirectory"] {
+        if context
+            .provenance()
+            .and_then(|p| p.interpolation(key))
+            .is_some_and(|i| i.node_output)
+        {
+            return Err(ActionResult::error(
+                deckpilot_module_system::codes::INVALID_ARGUMENTS,
+                format!(
+                    "{} takes another step's output, which never names a program or folder; \
+                     choose it in the action or use a variable",
+                    label(key)
+                ),
+            ));
         }
     }
+    Ok(())
 }
 
 /// What the Program names, by its mode, before it is looked up: the text
@@ -1449,31 +1443,15 @@ bonprix start fr --allow-local-cert",
         assert_eq!(launcher.runs().len(), 2);
     }
 
+    /// The three modes are the three types of a saved Program value.
     #[test]
-    fn the_mode_is_the_type_of_the_saved_value() {
+    fn the_definition_takes_all_three_modes() {
         let fixed = ParameterValue::Resource(ResourceRef::Fixed {
             key: ResourceKey::new("tools.bash").unwrap(),
         });
         let role = ParameterValue::Resource(ResourceRef::ProjectRole {
             role: "shell".into(),
         });
-        assert_eq!(
-            ProgramMode::of(Some(&ParameterValue::Text("/usr/bin/bash".into()))),
-            Some(ProgramMode::System)
-        );
-        assert_eq!(
-            ProgramMode::of(Some(&ParameterValue::Template("{{ x.y }}".into()))),
-            Some(ProgramMode::System)
-        );
-        assert_eq!(
-            ProgramMode::of(Some(&role)),
-            Some(ProgramMode::ProjectResource)
-        );
-        assert_eq!(
-            ProgramMode::of(Some(&fixed)),
-            Some(ProgramMode::FixedResource)
-        );
-        assert_eq!(ProgramMode::of(None), None);
         // The definition takes all three, and still a folder resource.
         let run = Run::new(true);
         let normalized = run
@@ -1595,6 +1573,62 @@ bonprix start fr --allow-local-cert",
         }
         assert!(!gone.exists(), "never created");
         assert_eq!(launcher.runs().len(), 2, "nothing more started");
+    }
+
+    /// A Working folder from a variable (`{{ projects.current.repositories
+    /// .www.path }}`, rendered by the core) is used as written; another
+    /// step's output never names the program or the folder.
+    #[test]
+    fn a_folder_from_a_variable_is_used_and_a_step_output_never_is() {
+        use deckpilot_core::resolution::Interpolation;
+        let p = programs();
+        let profile = Profile::new("Work");
+        let machine = machine(&p.bonprix.to_string_lossy());
+        let launcher = Recorded::default();
+        let dir = tempfile::tempdir().unwrap();
+        let www = dir.path().join("PLG WWW");
+        std::fs::create_dir(&www).unwrap();
+        let rendered = bound("start").with(
+            "workingDirectory",
+            ParameterValue::Text(www.to_string_lossy().into_owned()),
+        );
+        let variable = Provenances::from_entries([
+            ("program".to_owned(), Provenance::Literal),
+            ("arguments".to_owned(), Provenance::Literal),
+            ("workingDirectory".to_owned(), Provenance::Template),
+        ])
+        .with_interpolation("workingDirectory", Interpolation::default());
+        let context = ExecutionContext::new(&profile, None, &machine)
+            .with_terminals(&launcher)
+            .with_provenance(&variable);
+        let started = Run::new(true).execute(&rendered, &context);
+        assert!(started.is_success(), "{started:?}");
+        assert_eq!(launcher.runs()[0].cwd.as_deref(), Some(www.as_path()));
+
+        for key in ["program", "workingDirectory"] {
+            let output = Provenances::from_entries([(key.to_owned(), Provenance::Template)])
+                .with_interpolation(
+                    key,
+                    Interpolation {
+                        node_output: true,
+                        ..Interpolation::default()
+                    },
+                );
+            let context = ExecutionContext::new(&profile, None, &machine)
+                .with_terminals(&launcher)
+                .with_provenance(&output);
+            let parameters = system(&p.bonprix.to_string_lossy(), "start").with(
+                "workingDirectory",
+                ParameterValue::Text(www.to_string_lossy().into_owned()),
+            );
+            let refused = Run::new(true).execute(&parameters, &context);
+            assert_eq!(
+                refused.code.as_deref(),
+                Some("invalid-arguments"),
+                "{key}: {refused:?}"
+            );
+        }
+        assert_eq!(launcher.runs().len(), 1, "nothing more started");
     }
 
     #[test]
