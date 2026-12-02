@@ -10,7 +10,9 @@
 //! - [`session_of`]: the login session of a process;
 //! - [`elevated`]: whether this process runs elevated;
 //! - [`keep_std_handles_from_children`]: this process's standard output
-//!   and error are no longer inherited by every program it starts.
+//!   and error are no longer inherited by every program it starts;
+//! - [`pass_ctrl_c_to_children`]: the programs this process starts act on
+//!   Ctrl+C again, even if it was started to ignore it.
 //!
 //! Every handle is closed by [`Handle`]'s `Drop`.
 #![allow(unsafe_code)]
@@ -25,7 +27,9 @@ use windows_sys::Win32::Security::{
     GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
 };
 use windows_sys::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
-use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE};
+use windows_sys::Win32::System::Console::{
+    GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetConsoleCtrlHandler,
+};
 use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32,
@@ -254,6 +258,20 @@ pub fn keep_std_handles_from_children() {
         // inherit flag changes. A failure leaves it as it was.
         unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) };
     }
+}
+
+/// Clears this process's "ignore Ctrl+C" attribute
+/// (`SetConsoleCtrlHandler(NULL, FALSE)`), which every program it starts
+/// inherits. A process started with `CREATE_NEW_PROCESS_GROUP` has it set,
+/// as the agent has when the app or the launcher starts it, and so may a
+/// process whose parent had it (CI: the agent's tests in some jobs). With
+/// it, a terminal session's program ignores the Ctrl+C its pseudo console
+/// sends. The agent has no console of its own, so it receives no Ctrl+C
+/// because of this. Returns whether the call succeeded.
+pub fn pass_ctrl_c_to_children() -> bool {
+    // SAFETY: no handler routine is passed; only this process's attribute
+    // changes.
+    unsafe { SetConsoleCtrlHandler(None, 0) != 0 }
 }
 
 #[cfg(test)]

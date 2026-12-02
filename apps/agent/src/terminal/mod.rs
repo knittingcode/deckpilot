@@ -721,6 +721,12 @@ impl Terminals {
             .openpty(pty_size(start.size))
             .map_err(|e| failed("the terminal could not be opened", &e))?;
         let command = session_command(program, cwd, start);
+        // The program inherits whether Ctrl+C is ignored, and an agent the
+        // app started in a new process group ignores it (Windows).
+        #[cfg(windows)]
+        if !deckpilot_apps::native_windows::pass_ctrl_c_to_children() {
+            warn!("Ctrl+C may not reach a terminal session's program");
+        }
         let mut child = pair
             .slave
             .spawn_command(command)
