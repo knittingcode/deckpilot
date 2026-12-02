@@ -2,7 +2,9 @@ packages:
   - apps/*
 
 overrides:
-  # GHSA-g3hv-75wg-m249 (pattern amplification DoS in minimatch, fixed in
-  # 11.0.1). Only ESLint and typescript-eslint use minimatch, in development;
-  # their ranges still ask for ^10. Remove once they accept a fixed version.
-  "minimatch@>=7.0.0 <11.0.1": 11.0.5
+  # GHSA-g3hv-75wg-m249 (pattern amplification DoS, fixed in 11.0.1),
+  # GHSA-cf2h-pxjq-68xw (quadratic compile time, fixed in 11.0.7) and
+  # GHSA-c859-jr93-m5j4 (escape() mismatch, fixed in 11.0.8). Only ESLint and
+  # typescript-eslint use minimatch, in development; their ranges still ask
+  # for ^10. Remove once they accept a fixed version.
+  "minimatch@>=7.0.0 <11.0.8": 11.0.9
