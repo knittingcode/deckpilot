@@ -133,6 +133,63 @@ export function templateReferences(template: string): TemplateReferences {
   }
 }
 
+/** One segment of a reference's path: letters, digits, `_` and `-`. */
+const SEGMENT = /^[A-Za-z0-9_-]+$/
+
+/**
+ * Whether `reference` (without braces) is well formed: a known root and
+ * dotted segments, as the agent's grammar reads it (`VariableRef::parse`).
+ * Whether the variable exists is the agent's to say.
+ */
+export function isWellFormedReference(reference: string): boolean {
+  const trimmed = reference.trim()
+  return (
+    referenceRoot(trimmed) !== null && trimmed.split(".").every((segment) => SEGMENT.test(segment))
+  )
+}
+
+/**
+ * Whether typed or pasted text means its `{{ … }}` as variables: it holds
+ * at least one well-formed reference. Such text is saved as a template;
+ * other braces (`{{`, `{{ }}`, `{{ not a reference }}`) stay text.
+ */
+export function hasWellFormedReference(text: string): boolean {
+  if (!text.includes("{{")) return false
+  let rest = text
+  for (;;) {
+    const start = rest.indexOf("{{")
+    if (start < 0) return false
+    const after = rest.slice(start + 2)
+    const end = after.indexOf("}}")
+    if (end < 0) return false
+    if (isWellFormedReference(after.slice(0, end))) return true
+    rest = after
+  }
+}
+
+/**
+ * How text typed or pasted into a text or list parameter is saved
+ * (docs/terminal.md, "Variables in arguments"):
+ *
+ * - text with a well-formed reference is a template, so the reference
+ *   resolves when the action runs: typing `{{ projects.current.key }}`
+ *   is the same as picking it;
+ * - a template stays one while it has `{{` (a reference being typed);
+ * - text that already held a well-formed reference as plain text stays
+ *   plain text: the user chose “Use as literal text”, or it was saved so
+ *   before 0.19.1 (the editor offers “Use as variables” for it);
+ * - anything else is plain text.
+ */
+export function typedValueType(
+  previous: { type: "text" | "template"; value: string },
+  text: string,
+  inserted: boolean,
+): "text" | "template" {
+  if (previous.type === "template" || inserted) return text.includes("{{") ? "template" : "text"
+  if (hasWellFormedReference(previous.value)) return "text"
+  return hasWellFormedReference(text) ? "template" : "text"
+}
+
 /** Where an autocomplete started by typing `{{` is, and what was typed after it. */
 export interface Autocomplete {
   /** Index of the `{{`. */
@@ -535,6 +592,50 @@ export function formatValue(value: VariableValue): string {
     case "argv":
       return formatArgv(value.value)
   }
+}
+
+/**
+ * `effective.template` with each well-formed reference replaced by its
+ * previewed value, sensitive ones by `redacted`; a one-per-line value as
+ * its items (an item with a space quoted, so the split shows). `null`
+ * while a reference has no value to show.
+ */
+export function effectiveValue(
+  effective: { template: string; lines: boolean },
+  status: (reference: string) => ReferenceStatus | undefined,
+  texts: { redacted: string },
+): string | null {
+  const render = (text: string): string | null => {
+    let out = ""
+    let rest = text
+    for (;;) {
+      const start = rest.indexOf("{{")
+      if (start < 0) return out + rest
+      const after = rest.slice(start + 2)
+      const end = after.indexOf("}}")
+      if (end < 0) return out + rest
+      const reference = after.slice(0, end).trim()
+      if (!isWellFormedReference(reference)) {
+        out += rest.slice(0, start + 2)
+        rest = after
+        continue
+      }
+      const current = status(reference)
+      if (current?.status === "resolved") out += rest.slice(0, start) + formatValue(current.value)
+      else if (current?.status === "redacted") out += rest.slice(0, start) + texts.redacted
+      else return null
+      rest = after.slice(end + 2)
+    }
+  }
+  if (!effective.lines) return render(effective.template)
+  const items: string[] = []
+  for (const line of effective.template.split("\n")) {
+    if (line.trim() === "") continue
+    const item = render(line)
+    if (item === null) return null
+    items.push(item)
+  }
+  return formatArgv(items)
 }
 
 /** A command's items in one line; an item with a space is quoted, so the split shows. */

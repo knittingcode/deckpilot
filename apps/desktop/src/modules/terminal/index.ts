@@ -19,4 +19,9 @@ export const terminalModule: FrontendModule = {
     },
   },
   statusItems: [TerminalNotices],
+  // The generated settings, and the shells that may receive values of
+  // variables, added only after a warning.
+  settings: lazy(() =>
+    import("./terminal-settings").then((m) => ({ default: m.TerminalSettings })),
+  ),
 }

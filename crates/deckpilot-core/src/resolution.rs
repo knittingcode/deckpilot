@@ -477,15 +477,47 @@ pub enum Provenance {
     Mapped,
 }
 
+/// What went into a parameter filled by a reference or a template, for
+/// handlers that must know more than [`Provenance`] says (`terminal.run`,
+/// `docs/terminal.md`). Never a value: only what kind of values.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)] // Independent facts, each a yes or no.
+pub struct Interpolation {
+    /// A value of a sensitive variable went into it.
+    pub sensitive: bool,
+    /// A node's output (`steps.…`, `workflow.vars.…`) went into it.
+    pub node_output: bool,
+    /// Every value stands alone: a whole-value reference, or a template in
+    /// which each reference is a whole line by itself (spaces around it
+    /// aside), so no value was joined with written text or another value.
+    pub whole_items: bool,
+}
+
 /// The [`Provenance`] of each parameter by key; a key it does not name
 /// has none (for example a value the handler filled in itself).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Provenances(BTreeMap<String, Provenance>);
+pub struct Provenances {
+    sources: BTreeMap<String, Provenance>,
+    interpolations: BTreeMap<String, Interpolation>,
+}
 
 impl Provenances {
     /// Where the value of `key` came from.
     pub fn get(&self, key: &str) -> Option<Provenance> {
-        self.0.get(key).copied()
+        self.sources.get(key).copied()
+    }
+
+    /// What went into `key`, when a reference or a template filled it.
+    pub fn interpolation(&self, key: &str) -> Option<Interpolation> {
+        self.interpolations.get(key).copied()
+    }
+
+    /// The same with what went into `key` (tests and callers that resolve
+    /// on their own).
+    #[must_use]
+    pub fn with_interpolation(mut self, key: &str, interpolation: Interpolation) -> Self {
+        self.interpolations.insert(key.to_owned(), interpolation);
+        self
     }
 
     /// Whether the value of `key` is one the user wrote as it is.
@@ -495,7 +527,10 @@ impl Provenances {
 
     /// The provenance of each key, as given.
     pub fn from_entries(entries: impl IntoIterator<Item = (String, Provenance)>) -> Self {
-        Self(entries.into_iter().collect())
+        Self {
+            sources: entries.into_iter().collect(),
+            interpolations: BTreeMap::new(),
+        }
     }
 
     /// The same with every key of `overrides` as [`Provenance::Mapped`]:
@@ -503,7 +538,7 @@ impl Provenances {
     #[must_use]
     pub fn mapped(mut self, overrides: &ActionParameters) -> Self {
         for (key, _) in overrides.iter() {
-            self.0.insert(key.clone(), Provenance::Mapped);
+            self.sources.insert(key.clone(), Provenance::Mapped);
         }
         self
     }
@@ -600,7 +635,7 @@ pub fn resolve_parameters(
             ParameterValue::Template(_) => Provenance::Template,
             _ => Provenance::Literal,
         };
-        provenance.0.insert(key.clone(), source);
+        provenance.sources.insert(key.clone(), source);
         if value.is_literal() {
             continue;
         }
@@ -616,21 +651,33 @@ pub fn resolve_parameters(
                 "parameter `{key}` names a script: only a script chosen for the action can fill it"
             )]));
         }
+        let mut interpolation = Interpolation::default();
         let outcome = match &value {
-            ParameterValue::Reference(reference) => resolve_reference(
+            ParameterValue::Reference(reference) => {
+                interpolation.whole_items = true;
+                resolve_reference(
+                    &key,
+                    &spec.kind,
+                    reference,
+                    resolver,
+                    context,
+                    profile,
+                    &mut redactor,
+                    &mut interpolation,
+                )
+            }
+            ParameterValue::Template(template) => render_template(
                 &key,
                 &spec.kind,
-                reference,
+                template,
                 resolver,
                 context,
-                profile,
                 &mut redactor,
+                &mut interpolation,
             ),
-            ParameterValue::Template(template) => {
-                render_template(&key, &spec.kind, template, resolver, context, &mut redactor)
-            }
             _ => unreachable!("literal values are skipped"),
         };
+        provenance.interpolations.insert(key.clone(), interpolation);
         match outcome {
             Ok(value) => literal = literal.with(key, value),
             Err(mut problems) => errors.append(&mut problems),
@@ -666,6 +713,7 @@ pub fn resolve_parameters(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn resolve_reference(
     key: &str,
     kind: &ParameterKind,
@@ -674,13 +722,16 @@ fn resolve_reference(
     context: &ResolutionContext,
     profile: &Profile,
     redactor: &mut Redactor,
+    interpolation: &mut Interpolation,
 ) -> Result<ParameterValue, Vec<ReferenceError>> {
     let resolution = resolver.resolve(reference, context);
+    interpolation.node_output |= matches!(reference, VariableRef::Step(_));
     if let Resolution::Value {
         value, sensitive, ..
     } = &resolution
         && *sensitive
     {
+        interpolation.sensitive = true;
         redactor.add_value(value);
     }
     // Node outputs are text, converted to the parameter's kind as mapped
@@ -714,6 +765,22 @@ fn resolve_reference(
         return Err(vec![line_break(key, reference)]);
     }
     Ok(value)
+}
+
+/// Whether every reference of `template` is a line by itself (spaces
+/// around it aside): one item of a one-per-line parameter each, never
+/// joined with written text or another reference.
+fn references_stand_alone(template: &str) -> bool {
+    template.lines().all(|line| {
+        let Ok(parts) = parse_expression(line.trim()) else {
+            return false;
+        };
+        let references = parts
+            .iter()
+            .filter(|part| matches!(part, ExpressionPart::Reference(_)))
+            .count();
+        references == 0 || (references == 1 && parts.len() == 1)
+    })
 }
 
 /// A line break or NUL, which would split a value into several items of a
@@ -765,6 +832,7 @@ fn render_template(
     resolver: &dyn VariableResolver,
     context: &ResolutionContext,
     redactor: &mut Redactor,
+    interpolation: &mut Interpolation,
 ) -> Result<ParameterValue, Vec<ReferenceError>> {
     let text_kind = ParameterKind::Text {
         multiline: true,
@@ -774,6 +842,7 @@ fn render_template(
         // Validated by normalize: let it report the template.
         return Ok(ParameterValue::Template(template.to_owned()));
     };
+    interpolation.whole_items = references_stand_alone(template);
     let mut text = String::new();
     let mut errors = Vec::new();
     for part in parts {
@@ -781,11 +850,13 @@ fn render_template(
             ExpressionPart::Text(literal) => text.push_str(&literal),
             ExpressionPart::Reference(reference) => {
                 let resolution = resolver.resolve(&reference, context);
+                interpolation.node_output |= matches!(reference, VariableRef::Step(_));
                 if let Resolution::Value {
                     value, sensitive, ..
                 } = &resolution
                     && *sensitive
                 {
+                    interpolation.sensitive = true;
                     redactor.add_value(value);
                 }
                 match bind(key, &text_kind, &reference, resolution) {

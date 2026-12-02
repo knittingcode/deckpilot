@@ -945,6 +945,22 @@
     "allowAndStart": "Zezwól i uruchom",
     "allowFailed": "Program nie został dozwolony",
     "denied": "{{path}} nigdy nie działa w sesji terminala: programy działające jako inny użytkownik i środowiska kontenerów są niedozwolone, nawet gdy są na liście.",
-    "unavailable": "Sesje terminala nie są jeszcze dostępne w systemie Windows."
+    "unavailable": "Sesje terminala nie są jeszcze dostępne w systemie Windows.",
+    "variableShells": {
+      "title": "Powłoki, które mogą otrzymywać wartości zmiennych",
+      "description": "Domyślnie wyłączone. Uruchom w terminalu nigdy nie przekazuje wartości zmiennych do powłoki, chyba że wymienisz ją tutaj. Wymieniona powłoka, wybrana jako Program, uruchamia taką wartość jako polecenie, na przykład bash -lc z poleceniem startowym projektu.",
+      "warning": "Każdy, kto może zmienić te wartości (zmienne projektu, zmienne współdzielone, ustawienia zaimportowanego profilu na tym komputerze), może wtedy uruchomić dowolne polecenie jako Ty. Każda wartość jest przekazywana jako jeden cały argument, nigdy nie jest dzielona ani cytowana.",
+      "none": "Brak. Wartości zmiennych nigdy nie trafiają do powłoki.",
+      "remove": "Przestań przekazywać wartości zmiennych do {{path}}",
+      "notAllowed": "Nie ma jej na liście Dozwolone programy, więc nic nie otrzymuje.",
+      "candidates": "Dozwolone programy",
+      "allow": "Zezwól na wartości zmiennych",
+      "noCandidates": "Najpierw dodaj powłokę do listy Dozwolone programy.",
+      "confirmTitle": "Pozwolić {{path}} otrzymywać wartości zmiennych?",
+      "confirmDescription": "{{path}} uruchomi jako polecenia wartości zmiennych przekazane mu jako Argumenty, z Twoimi uprawnieniami. Rób to tylko dla wartości, nad którymi masz kontrolę.",
+      "confirm": "Zezwól",
+      "saved": "Zapisano ustawienia terminala",
+      "notSaved": "Nie zapisano ustawień terminala"
+    }
   }
 }

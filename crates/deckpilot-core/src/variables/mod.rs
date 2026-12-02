@@ -42,7 +42,7 @@ pub use display::{
 };
 pub use expression::{
     ExpressionError, ExpressionPart, SystemVariable, VariableRef, parse_expression,
-    references_in_expression,
+    references_in_expression, written_references,
 };
 pub use registry::{
     ALIASES, ContextDevice, DeclaredScope, Deprecation, LiveState, MODULE_NAMESPACES,

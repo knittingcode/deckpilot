@@ -108,6 +108,31 @@ export function refusalReason(error: unknown): string | undefined {
 export const TERMINAL_MODULE = "terminal"
 export const ALLOWED_EXECUTABLES = "executableAllowList"
 
+/**
+ * The shells that may receive values of variables (docs/terminal.md):
+ * machine-local, off by default, only ever set from Settings › Terminal
+ * after a warning.
+ */
+export const VARIABLE_SHELLS = "variableShellAllowList"
+
+/** The non-empty lines of a one-per-line setting. */
+export function settingLines(config: ActionParameters, key: string): string[] {
+  const value = config[key]
+  return value?.type === "text"
+    ? value.value
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => line !== "")
+    : []
+}
+
+/** The module settings with `shells` as the shells that may receive values of variables. */
+export function withVariableShells(config: ActionParameters, shells: string[]): ActionParameters {
+  const next = Object.fromEntries(Object.entries(config).filter(([key]) => key !== VARIABLE_SHELLS))
+  if (shells.length > 0) next[VARIABLE_SHELLS] = { type: "text", value: shells.join("\n") }
+  return next
+}
+
 /** The module settings with `path` added to the allowed executables. */
 export function withAllowed(config: ActionParameters, path: string): ActionParameters {
   const current = config[ALLOWED_EXECUTABLES]

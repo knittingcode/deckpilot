@@ -24,6 +24,7 @@ import {
   serializePairs,
 } from "@/lib/structured"
 import { useEditingProfile } from "@/hooks/use-profile"
+import { ReferenceInput } from "@/components/variable-picker/reference-input"
 import type { CredentialInfo, StoredScript } from "@/lib/types"
 
 /**
@@ -36,6 +37,7 @@ export function ListField({
   itemLabel: givenItemLabel,
   maxItems,
   maxLength,
+  references = false,
   onChange,
 }: {
   id: string
@@ -43,7 +45,13 @@ export function ListField({
   itemLabel?: string
   maxItems?: number
   maxLength?: number
-  onChange: (value: string) => void
+  /**
+   * Items take `{{ … }}` references: typing `{{` offers the variables, and
+   * a button beside each item inserts one (a reference is one item, never
+   * split). `onChange` then says whether a reference was inserted.
+   */
+  references?: boolean
+  onChange: (value: string, inserted?: boolean) => void
 }) {
   const { t } = useTranslation()
   const itemLabel = givenItemLabel ?? t("actions:fields.item")
@@ -58,10 +66,10 @@ export function ListField({
       setItems(parseLines(value))
     }
   }, [value])
-  const update = (next: string[]) => {
+  const update = (next: string[], inserted = false) => {
     setItems(next)
     emitted.current = serializeLines(next.filter((item) => item.trim() !== ""))
-    onChange(emitted.current)
+    onChange(emitted.current, inserted)
   }
   const kept = items.filter((item) => item.trim() !== "")
   const tooMany = maxItems !== undefined && kept.length > maxItems
@@ -83,18 +91,41 @@ export function ListField({
               <span className="w-5 shrink-0 text-right font-mono text-xs text-muted-foreground">
                 {index + 1}
               </span>
-              <Input
-                aria-label={t("actions:fields.numbered", { label: itemLabel, number: index + 1 })}
-                aria-invalid={tooLong || item.trim() === "" ? true : undefined}
-                className="font-mono"
-                value={item}
-                onChange={(e) => {
-                  // One item never spans lines: a pasted line break is a space.
-                  const next = [...items]
-                  next[index] = e.target.value.replace(/[\r\n]+/g, " ")
-                  update(next)
-                }}
-              />
+              {references ? (
+                <div className="min-w-0 flex-1">
+                  <ReferenceInput
+                    aria-label={t("actions:fields.numbered", {
+                      label: itemLabel,
+                      number: index + 1,
+                    })}
+                    aria-invalid={tooLong || item.trim() === "" ? true : undefined}
+                    fieldLabel={t("actions:fields.numbered", {
+                      label: itemLabel,
+                      number: index + 1,
+                    })}
+                    className="font-mono"
+                    value={item}
+                    onChange={(text, inserted) => {
+                      const next = [...items]
+                      next[index] = text.replace(/[\r\n]+/g, " ")
+                      update(next, inserted)
+                    }}
+                  />
+                </div>
+              ) : (
+                <Input
+                  aria-label={t("actions:fields.numbered", { label: itemLabel, number: index + 1 })}
+                  aria-invalid={tooLong || item.trim() === "" ? true : undefined}
+                  className="font-mono"
+                  value={item}
+                  onChange={(e) => {
+                    // One item never spans lines: a pasted line break is a space.
+                    const next = [...items]
+                    next[index] = e.target.value.replace(/[\r\n]+/g, " ")
+                    update(next)
+                  }}
+                />
+              )}
               <Button
                 type="button"
                 variant="ghost"

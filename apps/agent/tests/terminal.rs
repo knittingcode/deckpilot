@@ -1091,6 +1091,30 @@ mod project_command {
         ParameterValue::Reference(deckpilot_core::variables::VariableRef::parse(text).unwrap())
     }
 
+    /// The `bash` the agent finds on `PATH`, as the file it is.
+    fn bash() -> PathBuf {
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+            .map(|dir| dir.join("bash"))
+            .find(|candidate| candidate.is_file())
+            .expect("bash on PATH")
+            .canonicalize()
+            .unwrap()
+    }
+
+    fn text(text: &str) -> ParameterValue {
+        ParameterValue::Text(text.into())
+    }
+
+    fn resource(key: &str) -> ParameterValue {
+        ParameterValue::Resource(ResourceRef::Fixed {
+            key: ResourceKey::new(key).unwrap(),
+        })
+    }
+
+    /// The reported configuration: Program `bash`, Arguments `-lc` and
+    /// `{{ projects.current.start_command }}`.
+    const START_ARGUMENTS: &str = "-lc\n{{ projects.current.start_command }}";
+
     struct Fixture {
         env: Env,
         profile: Profile,
@@ -1102,6 +1126,27 @@ mod project_command {
         secret: deckpilot_core::ActionInstanceId,
         line_break: deckpilot_core::ActionInstanceId,
         workflow: deckpilot_core::WorkflowId,
+        /// `bash -lc {{ projects.current.start_command }}`, saved as a
+        /// template (a variable).
+        start: deckpilot_core::ActionInstanceId,
+        /// The same saved as plain text, as the 0.19.0 editor did.
+        start_as_text: deckpilot_core::ActionInstanceId,
+        /// `bonprix` with `{{ projects.current.start_command }}` and
+        /// `{{ projects.current.folder }}`, one argument each.
+        whole: deckpilot_core::ActionInstanceId,
+        /// `bonprix start --plain`, no variables.
+        plain: deckpilot_core::ActionInstanceId,
+        /// `{{ projects.current.unknown_command }}`: not defined.
+        missing: deckpilot_core::ActionInstanceId,
+        /// An unclosed `{{`.
+        unclosed: deckpilot_core::ActionInstanceId,
+        /// `{{ project.current.start_command }}`: no such root.
+        misspelt: deckpilot_core::ActionInstanceId,
+        /// `{{ projects.current.token }}` (a secret reference) as an
+        /// argument.
+        secret_argument: deckpilot_core::ActionInstanceId,
+        /// Asks, then runs `start`.
+        start_workflow: deckpilot_core::WorkflowId,
     }
 
     impl Fixture {
@@ -1117,20 +1162,37 @@ mod project_command {
         /// The `terminal` module's settings: keys allowed or not, and the
         /// allowed executables.
         fn settings(&self, keys: bool, allowed: &[&Path]) {
+            self.settings_with_shells(keys, allowed, &[]);
+        }
+
+        /// With the shells that may receive values of variables.
+        fn settings_with_shells(&self, keys: bool, allowed: &[&Path], shells: &[&Path]) {
             let store = support::open_store(&self.env.paths, &self.env.key);
-            let list = allowed
-                .iter()
-                .map(|p| p.to_string_lossy().into_owned())
-                .collect::<Vec<_>>()
-                .join("\n");
+            let lines = |paths: &[&Path]| {
+                paths
+                    .iter()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            let mut config = ActionParameters::new()
+                .with(terminal::ALLOW_SESSIONS, ParameterValue::Boolean(keys))
+                .with(
+                    terminal::ALLOWED_EXECUTABLES,
+                    ParameterValue::Text(lines(allowed)),
+                );
+            if !shells.is_empty() {
+                config = config.with(
+                    terminal::VARIABLE_SHELLS,
+                    ParameterValue::Text(lines(shells)),
+                );
+            }
             store
                 .set_module_state(
                     &terminal::module_id(),
                     &ModuleSettings {
                         enabled: true,
-                        config: ActionParameters::new()
-                            .with(terminal::ALLOW_SESSIONS, ParameterValue::Boolean(keys))
-                            .with(terminal::ALLOWED_EXECUTABLES, ParameterValue::Text(list)),
+                        config,
                     },
                 )
                 .unwrap();
@@ -1142,17 +1204,69 @@ mod project_command {
         let dir = support::TempDir::new(&format!("{name}-bin"));
         let script = bonprix(dir.path());
         let mut profile = Profile::new("Work");
-        for (code, command) in [
-            ("PLG", Some(["bonprix", "start", "--plg"])),
-            ("FRG", Some(["bonprix", "start", "--frg"])),
-            ("Shared", None),
+        for (code, command, start) in [
+            (
+                "PLG",
+                Some(["bonprix", "start", "--plg"]),
+                Some("bonprix start --plg"),
+            ),
+            (
+                "FRG",
+                Some(["bonprix", "start", "--frg"]),
+                Some("bonprix start --frg"),
+            ),
+            ("Shared", None, None),
         ] {
             let mut project = Project::new(ProjectKey::new(code).unwrap(), code);
             if let Some(command) = command {
                 project.variables.insert(key("command"), argv(&command));
             }
+            if let Some(start) = start {
+                project
+                    .variables
+                    .insert(key("start_command"), VariableValue::String(start.into()));
+            }
             profile.projects.push(project);
         }
+        let bash_run = |profile: &mut Profile, arguments: ParameterValue| {
+            first_party::instance(
+                profile,
+                "terminal",
+                "run",
+                &[("program", resource("bash")), ("arguments", arguments)],
+            )
+        };
+        let bonprix_run = |profile: &mut Profile, arguments: ParameterValue| {
+            first_party::instance(
+                profile,
+                "terminal",
+                "run",
+                &[("program", resource("bonprix")), ("arguments", arguments)],
+            )
+        };
+        let start = bash_run(&mut profile, template(START_ARGUMENTS));
+        let start_as_text = bash_run(&mut profile, text(START_ARGUMENTS));
+        let whole = bonprix_run(
+            &mut profile,
+            template("{{ projects.current.start_command }}\n{{ projects.current.folder }}"),
+        );
+        let plain = bonprix_run(&mut profile, text("start\n--plain"));
+        let missing = bonprix_run(
+            &mut profile,
+            template("start\n{{ projects.current.unknown_command }}"),
+        );
+        let unclosed = bonprix_run(
+            &mut profile,
+            template("start\n{{ projects.current.start_command"),
+        );
+        let misspelt = bonprix_run(
+            &mut profile,
+            template("start\n{{ project.current.start_command }}"),
+        );
+        let secret_argument = bonprix_run(
+            &mut profile,
+            template("start\n{{ projects.current.token }}"),
+        );
         let command = first_party::instance(
             &mut profile,
             "terminal",
@@ -1202,6 +1316,23 @@ mod project_command {
         );
         let workflow_id = workflow.id;
         profile.workflows.push(workflow);
+        let start_workflow = support::graph_workflow(
+            "Ask, then start",
+            support::graph(
+                &json!([
+                    {"id": "start", "type": "trigger"},
+                    {"id": "first", "type": "question", "label": "Go?", "prompt": "Go on?",
+                     "answer": {"type": "yesNo"}},
+                    {"id": "run", "type": "action", "action": start},
+                ]),
+                &json!([
+                    {"from": "start", "to": "first"},
+                    {"from": "first", "port": "true", "to": "run"},
+                ]),
+            ),
+        );
+        let start_workflow_id = start_workflow.id;
+        profile.workflows.push(start_workflow);
         let mut layout = DeviceLayout::new("Main", deckpilot_device::models::stream_deck_mk2().id);
         layout.pages[0].bindings.push(ControlBinding::new(
             ControlId::Key { index: 0 },
@@ -1224,12 +1355,22 @@ mod project_command {
         let mut shell_definition =
             ProjectVariableDefinition::new(key("shell"), ProjectVariableType::Argv);
         shell_definition.default = Some(argv(&["/bin/sh", "-c", "echo injected"]));
+        // The start command as text: PLG and FRG their own, Shared the
+        // default.
+        let mut start_definition =
+            ProjectVariableDefinition::new(key("start_command"), ProjectVariableType::String);
+        start_definition.default = Some(VariableValue::String("bonprix status".into()));
+        let mut folder_definition =
+            ProjectVariableDefinition::new(key("folder"), ProjectVariableType::String);
+        folder_definition.default = Some(VariableValue::String("/srv/my projects/shop".into()));
         store
             .save_project_variable_definitions(vec![
                 ProjectVariableDefinition::environment(),
                 command_definition,
                 shell_definition,
                 ProjectVariableDefinition::new(key("token"), ProjectVariableType::SecretRef),
+                start_definition,
+                folder_definition,
             ])
             .unwrap();
         profile.default_project = Some(profile.projects[1].id);
@@ -1243,6 +1384,12 @@ mod project_command {
             key: ResourceKey::new("bonprix").unwrap(),
             kind: ResourceKind::Other,
             value: script.to_string_lossy().into_owned(),
+        });
+        // As the user bound it: a name on PATH.
+        machine.set_binding(MachineResourceBinding {
+            key: ResourceKey::new("bash").unwrap(),
+            kind: ResourceKind::Other,
+            value: "bash".into(),
         });
         store.save_machine_config(&machine).unwrap();
         // A shared variable whose text may hold a line break.
@@ -1272,6 +1419,15 @@ mod project_command {
             secret,
             line_break,
             workflow: workflow_id,
+            start,
+            start_as_text,
+            whole,
+            plain,
+            missing,
+            unclosed,
+            misspelt,
+            secret_argument,
+            start_workflow: start_workflow_id,
         }
     }
 
@@ -1500,6 +1656,270 @@ mod project_command {
         };
         assert_eq!(sessions, Vec::new(), "nothing started");
         assert!(!audit(&f).contains("\"started\""), "{}", audit(&f));
+        agent.stop().await;
+    }
+
+    /// The arguments of the session `id`, as the agent started it.
+    async fn arguments(app: &mut AgentClient, id: u64) -> Vec<String> {
+        let Response::TerminalSessions { sessions } =
+            app.request(Request::ListTerminals).await.unwrap()
+        else {
+            panic!()
+        };
+        sessions
+            .into_iter()
+            .find(|s| s.id == id)
+            .unwrap_or_else(|| panic!("no session {id}"))
+            .args
+    }
+
+    async fn sessions(app: &mut AgentClient) -> Vec<deckpilot_ipc::terminal::TerminalSession> {
+        let Response::TerminalSessions { sessions } =
+            app.request(Request::ListTerminals).await.unwrap()
+        else {
+            panic!()
+        };
+        sessions
+    }
+
+    /// The 0.19.0 regression: `bash -lc {{ projects.current.start_command }}`
+    /// saved as plain text ran `/usr/bin/bash -lc '{{ projects…'` and failed
+    /// with `{{: command not found`. Text written as it is that holds a
+    /// reference is refused before anything starts, and says how to fix it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_reference_saved_as_plain_text_is_refused_before_anything_starts() {
+        let f = fixture("terminal-literal-reference");
+        let bash = bash();
+        f.settings(true, &[&f.script, &bash]);
+        let agent = started(&f).await;
+        let result = run(&agent, f.start_as_text).await;
+        assert_eq!(
+            result.code.as_deref(),
+            Some("terminal-literal-reference"),
+            "{result:?}"
+        );
+        assert!(
+            result
+                .message
+                .contains("{{ projects.current.start_command }}")
+                && result.message.contains("Use as variables"),
+            "{result:?}"
+        );
+        let mut app = app(&f).await;
+        assert_eq!(sessions(&mut app).await, Vec::new(), "nothing started");
+        assert!(!audit(&f).contains("\"started\""), "{}", audit(&f));
+        agent.stop().await;
+    }
+
+    /// The reported configuration, saved as a variable: refused without the
+    /// shell opt-in (the message names the setting); with it, each project
+    /// runs its own start command as exactly one argument of bash, Shared
+    /// its default; a switch changes the next run, and a running workflow
+    /// keeps the project it started in.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[allow(clippy::too_many_lines)] // One scenario, step by step.
+    async fn a_project_s_start_command_runs_in_an_opted_in_shell() {
+        let f = fixture("terminal-start-command");
+        let bash = bash();
+        f.settings(true, &[&f.script, &bash]);
+        let agent = started(&f).await;
+        agent
+            .ok(Request::SelectProject {
+                project: f.project("PLG"),
+            })
+            .await;
+        let refused = run(&agent, f.start).await;
+        assert_eq!(
+            refused.code.as_deref(),
+            Some(terminal::codes::SHELL_INTERPOLATION),
+            "{refused:?}"
+        );
+        assert!(
+            refused.message.contains(terminal::VARIABLE_SHELLS),
+            "{refused:?}"
+        );
+        let mut client = app(&f).await;
+        assert_eq!(sessions(&mut client).await, Vec::new(), "nothing started");
+        agent.stop().await;
+
+        // Listed as a shell that may receive values of variables, but not
+        // as an allowed executable: still refused.
+        f.settings_with_shells(true, &[&f.script], &[&bash]);
+        let agent = started(&f).await;
+        let refused = run(&agent, f.start).await;
+        assert_eq!(
+            refused.code.as_deref(),
+            Some(terminal::codes::SHELL_INTERPOLATION),
+            "{refused:?}"
+        );
+        let mut client = app(&f).await;
+        assert_eq!(sessions(&mut client).await, Vec::new(), "nothing started");
+        agent.stop().await;
+
+        f.settings_with_shells(true, &[&f.script, &bash], &[&bash]);
+        let agent = started(&f).await;
+        let mut client = app(&f).await;
+        // PLG (active since the first start).
+        let id = session(&run(&agent, f.start).await);
+        assert_eq!(
+            arguments(&mut client, id).await,
+            ["-lc", "bonprix start --plg"]
+        );
+        printed(&mut client, id, "argv:[start][--plg]").await;
+        // FRG after a switch.
+        agent
+            .ok(Request::SelectProject {
+                project: f.project("FRG"),
+            })
+            .await;
+        let id = session(&run(&agent, f.start).await);
+        assert_eq!(
+            arguments(&mut client, id).await,
+            ["-lc", "bonprix start --frg"]
+        );
+        printed(&mut client, id, "argv:[start][--frg]").await;
+        // Shared inherits the default.
+        agent
+            .ok(Request::SelectProject {
+                project: f.project("Shared"),
+            })
+            .await;
+        let id = session(&run(&agent, f.start).await);
+        assert_eq!(arguments(&mut client, id).await, ["-lc", "bonprix status"]);
+        printed(&mut client, id, "argv:[status]").await;
+
+        // A workflow started in FRG keeps FRG while it waits.
+        agent
+            .ok(Request::SelectProject {
+                project: f.project("FRG"),
+            })
+            .await;
+        let execution = match agent
+            .ok(Request::StartWorkflow {
+                workflow: f.start_workflow,
+            })
+            .await
+        {
+            Response::ExecutionStarted { execution } => execution.id,
+            other => panic!("unexpected {other:?}"),
+        };
+        let waiting = agent.finished(execution).await;
+        assert_eq!(
+            waiting.summary.state,
+            deckpilot_core::ExecutionState::Waiting,
+            "{waiting:#?}"
+        );
+        agent
+            .ok(Request::SelectProject {
+                project: f.project("PLG"),
+            })
+            .await;
+        client
+            .request(Request::AnswerInteraction {
+                execution,
+                node: NodeId::new("first").unwrap(),
+                answer: Answer::YesNo { value: true },
+            })
+            .await
+            .unwrap();
+        let record = agent.finished(execution).await;
+        let node = first_party::node(&record, "run");
+        let id: u64 = node.output["session"]
+            .parse()
+            .unwrap_or_else(|_| panic!("{record:#?}"));
+        assert_eq!(
+            arguments(&mut client, id).await,
+            ["-lc", "bonprix start --frg"]
+        );
+        printed(&mut client, id, "argv:[start][--frg]").await;
+
+        // The stored plain text stays refused, opt-in or not.
+        let result = run(&agent, f.start_as_text).await;
+        assert_eq!(
+            result.code.as_deref(),
+            Some(terminal::codes::LITERAL_REFERENCE),
+            "{result:?}"
+        );
+        // The audit names the program, never an argument.
+        let audit = audit(&f);
+        assert!(
+            !audit.contains("--plg") && !audit.contains("--frg"),
+            "{audit}"
+        );
+        agent.stop().await;
+    }
+
+    /// Values of variables into a program that is no shell: one value, one
+    /// argument, spaces and a path with spaces included; actions without
+    /// variables run as before; a missing variable, an unclosed `{{`, a
+    /// misspelt root and a secret fail before anything starts, each with a
+    /// message that says what to do and never a value.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn variables_fill_arguments_whole_and_failures_start_nothing() {
+        let f = fixture("terminal-whole-arguments");
+        f.settings(true, &[&f.script]);
+        let agent = started(&f).await;
+        let mut app = app(&f).await;
+        agent
+            .ok(Request::SelectProject {
+                project: f.project("PLG"),
+            })
+            .await;
+        let id = session(&run(&agent, f.whole).await);
+        assert_eq!(
+            arguments(&mut app, id).await,
+            ["bonprix start --plg", "/srv/my projects/shop"]
+        );
+        printed(
+            &mut app,
+            id,
+            "argv:[bonprix start --plg][/srv/my projects/shop]",
+        )
+        .await;
+        let id = session(&run(&agent, f.plain).await);
+        printed(&mut app, id, "argv:[start][--plain]").await;
+        let started_so_far = sessions(&mut app).await.len();
+
+        let result = run(&agent, f.missing).await;
+        assert_eq!(
+            result.code.as_deref(),
+            Some("reference-missing"),
+            "{result:?}"
+        );
+        assert!(
+            result
+                .message
+                .contains("{{ projects.current.unknown_command }} has no value"),
+            "{result:?}"
+        );
+        assert!(
+            result.message.contains("Projects › Variables"),
+            "{result:?}"
+        );
+        let result = run(&agent, f.unclosed).await;
+        assert!(!result.is_success(), "{result:?}");
+        assert!(result.message.contains("not closed"), "{result:?}");
+        let result = run(&agent, f.misspelt).await;
+        assert!(!result.is_success(), "{result:?}");
+        assert!(
+            result
+                .message
+                .contains("`project.current.start_command` is not a reference"),
+            "{result:?}"
+        );
+        // A secret reference never becomes an argument.
+        let result = run(&agent, f.secret_argument).await;
+        assert!(!result.is_success(), "{result:?}");
+        assert!(result.message.contains("token"), "{result:?}");
+        // Without the opt-in, a shell named by a variable stays refused, and
+        // the start command never reaches bash.
+        let result = run(&agent, f.start).await;
+        assert!(!result.is_success(), "{result:?}");
+        assert_eq!(
+            sessions(&mut app).await.len(),
+            started_so_far,
+            "nothing more started"
+        );
         agent.stop().await;
     }
 }

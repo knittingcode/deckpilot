@@ -17,6 +17,7 @@ import {
 import { ReferenceDiagnostics } from "@/components/variable-picker/reference-diagnostics"
 import { ReferenceInput } from "@/components/variable-picker/reference-input"
 import { ReferenceValueField } from "@/components/variable-picker/reference-value"
+import { useVariableScope } from "@/components/variable-picker/scope"
 import { VariablePicker } from "@/components/variable-picker/variable-picker"
 import { useTranslation } from "@/i18n"
 import { MachineResourceField } from "@/components/machine-resource-field"
@@ -45,7 +46,12 @@ import type {
   ResourceRef,
   Workflow,
 } from "@/lib/types"
-import { TEMPLATE_KIND, templateReferences } from "@/lib/variables"
+import {
+  TEMPLATE_KIND,
+  hasWellFormedReference,
+  templateReferences,
+  typedValueType,
+} from "@/lib/variables"
 
 /**
  * Form control for one action parameter, chosen from its declared kind.
@@ -266,35 +272,28 @@ function Control({
   onChange: (value: ParameterValue) => void
 }) {
   const { t } = useTranslation()
+  // References are saved only where the agent resolves them (not in module
+  // settings, nor without an agent that can run them).
+  const live = Boolean(useVariableScope()?.live)
   const kind = spec.kind
   if (kind.type === "text" && (value.type === "text" || value.type === "template")) {
-    const template = value.type === "template"
-    const { references, unclosed } = template
-      ? templateReferences(value.value)
-      : { references: [], unclosed: false }
     return (
-      <>
-        <ReferenceInput
-          id={id}
-          value={value.value}
-          fieldLabel={spec.label}
-          multiline={kind.multiline}
-          maxLength={kind.maxLength}
-          aria-invalid={unclosed || undefined}
-          onChange={(text, inserted) => {
-            // Only a value that is a template is read for references;
-            // `{{` typed into plain text stays literal text.
-            const asTemplate = (template || inserted) && text.includes("{{")
-            onChange({ type: asTemplate ? "template" : "text", value: text })
-          }}
-        />
-        <ReferenceDiagnostics
-          references={references}
-          kind={TEMPLATE_KIND}
-          unclosed={unclosed}
-          literalBraces={!template && value.value.includes("{{")}
-        />
-      </>
+      <TemplateText
+        value={value}
+        live={live}
+        onChange={onChange}
+        render={(edit, invalid) => (
+          <ReferenceInput
+            id={id}
+            value={value.value}
+            fieldLabel={spec.label}
+            multiline={kind.multiline}
+            maxLength={kind.maxLength}
+            aria-invalid={invalid || undefined}
+            onChange={edit}
+          />
+        )}
+      />
     )
   }
   if (kind.type === "integer" && value.type === "integer") {
@@ -361,17 +360,24 @@ function Control({
       />
     )
   }
-  if (kind.type === "lines" && value.type === "text") {
+  if (kind.type === "lines" && (value.type === "text" || value.type === "template")) {
     return (
-      <ListField
-        id={id}
-        value={value.value}
-        itemLabel={kind.itemLabel}
-        maxItems={kind.maxItems}
-        maxLength={kind.maxLength}
-        onChange={(text) => {
-          onChange({ type: "text", value: text })
-        }}
+      <TemplateText
+        value={value}
+        live={live}
+        lines
+        onChange={onChange}
+        render={(edit) => (
+          <ListField
+            id={id}
+            value={value.value}
+            itemLabel={kind.itemLabel}
+            maxItems={kind.maxItems}
+            maxLength={kind.maxLength}
+            references={live}
+            onChange={edit}
+          />
+        )}
       />
     )
   }
@@ -430,6 +436,68 @@ function Control({
     )
   }
   return <p className="text-sm text-destructive">{t("actions:parameters.unsupported")}</p>
+}
+
+/**
+ * A text or one-per-line value that may hold `{{ … }}` references, how it
+ * is saved ([`typedValueType`]) and its diagnostics: each reference's
+ * value for the scope, the value the action runs with, and a one-click
+ * switch between variables and literal text.
+ */
+function TemplateText({
+  value,
+  live,
+  lines = false,
+  onChange,
+  render,
+}: {
+  value: { type: "text" | "template"; value: string }
+  live: boolean
+  /** One item per line (the reference fills an item, never splits it). */
+  lines?: boolean
+  onChange: (value: ParameterValue) => void
+  render: (edit: (text: string, inserted?: boolean) => void, invalid: boolean) => React.ReactNode
+}) {
+  const template = value.type === "template"
+  const { references, unclosed } = template
+    ? templateReferences(value.value)
+    : { references: [], unclosed: false }
+  const literalReferences = !template && live && hasWellFormedReference(value.value)
+  return (
+    <>
+      {render((text, inserted = false) => {
+        // Without an agent that resolves them, typed text stays text.
+        const type = live || template || inserted ? typedValueType(value, text, inserted) : "text"
+        onChange({ type, value: text })
+      }, unclosed)}
+      <ReferenceDiagnostics
+        references={references}
+        kind={TEMPLATE_KIND}
+        unclosed={unclosed}
+        literalBraces={!template && value.value.includes("{{")}
+        onUseAsVariables={
+          literalReferences
+            ? () => {
+                onChange({ type: "template", value: value.value })
+              }
+            : undefined
+        }
+        onUseAsText={
+          template
+            ? () => {
+                onChange({ type: "text", value: value.value })
+              }
+            : undefined
+        }
+        // A text that is one reference shows its value above already.
+        effective={
+          template && (lines || !/^\{\{[^{}]*\}\}$/.test(value.value.trim()))
+            ? { template: value.value, lines }
+            : undefined
+        }
+      />
+    </>
+  )
 }
 
 /** Select value standing for "no project set", i.e. the current project. */
