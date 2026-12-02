@@ -26,7 +26,7 @@ use deckpilot_core::script::Script;
 use deckpilot_core::script_grants::{FsAccess, FsRoot, FsScope, ScriptGrants};
 use deckpilot_core::{ActionInstanceId, ParameterValue, Profile, ScriptId};
 use deckpilot_ipc::plugins::{
-    BundledClass, BundledStatus, PermissionStatus, PermissionTier, PluginState,
+    BundledClass, BundledStatus, PermissionStatus, PermissionTier, PluginState, reason,
 };
 use deckpilot_ipc::{ClientError, Request, Response};
 use deckpilot_plugin_bundled::BundleClass;
@@ -168,6 +168,11 @@ async fn a_fresh_install_waits_for_consent_and_runs_nothing_before_it() {
                 );
             } else {
                 assert_eq!(permission.tier, PermissionTier::Low, "{permission:?}");
+                assert_eq!(
+                    permission.status,
+                    PermissionStatus::Granted,
+                    "the low tier is derived at install: {permission:?}"
+                );
             }
         }
         let Response::BundledPlugins { plugins } = agent.ok(Request::ListBundledPlugins).await
@@ -212,7 +217,10 @@ async fn a_fresh_install_waits_for_consent_and_runs_nothing_before_it() {
         })
         .await
     {
-        Err(ClientError::Agent(_)) => {}
+        Err(ClientError::Agent(e)) => {
+            assert_eq!(e.reason.as_deref(), Some(reason::CONSENT_REQUIRED), "{e:?}");
+            assert!(e.message.contains("scripts"), "{e:?}");
+        }
         other => panic!("enabling without consent must be refused: {other:?}"),
     }
     assert_eq!(agent.summary().await.unwrap().state, PluginState::Disabled);

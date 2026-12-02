@@ -344,8 +344,15 @@ jobs:
           # (apps/agent/tests/support/official.rs checks it too).
           for dir in "$RUNNER_TEMP"/bundle-release/bundled/deckpilot.*; do
             id=$(basename "$dir")
-            [ ! -e "$dir/vendored-c.json" ] || { echo "::error::$id ships vendored-c.json"; exit 1; }
-            diff -r -x plugin.wasm -x vendored-c.json "$dir" "plugins/first-party/contracts/$id"
+            [ -z "$(find "$dir" -name vendored-c.json)" ] || { echo "::error::$id ships vendored-c.json"; exit 1; }
+            contract="plugins/first-party/contracts/$id"
+            if [ "$id" = deckpilot.scripts ]; then
+              # Only the top-level record, only for the plugin that links C code.
+              [ -f "$contract/vendored-c.json" ] || { echo "::error::$contract keeps no vendored-c.json"; exit 1; }
+              contract="$RUNNER_TEMP/contract-$id"
+              rm -rf "$contract"; cp -R "plugins/first-party/contracts/$id" "$contract"; rm "$contract/vendored-c.json"
+            fi
+            diff -r -x plugin.wasm "$dir" "$contract"
           done
           [ "$(ls plugins/first-party/contracts | wc -l | tr -d ' ')" = "$(jq '.plugins | length' plugins/first-party/bundled.json | tr -d '\r')" ]
           # Each build pins every plugin of both lists (build.sh checks it
