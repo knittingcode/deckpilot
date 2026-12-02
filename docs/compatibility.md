@@ -575,10 +575,13 @@ and three nullable or defaulted columns of `workflow_waiting_runs`
 (`revision`, `phase` `paused`/`running`, `event_source`). The migration
 publishes revision 1 of every workflow of every profile, the definition
 the profile holds; no profile document is rewritten. It runs after an
-encrypted backup (`backups/deckpilot-schema19-*.db`). **Older builds refuse
+encrypted backup named after the schema the database had before the
+upgrade: `backups/deckpilot-schema18-*.db` for an upgrade from 0.18.0,
+which goes from 18 to 20 in one step (one backup), or
+`backups/deckpilot-schema19-*.db` from a schema 19 database. **Older builds refuse
 a schema 20 database** with `UnsupportedSchema`. **Rollback** is the
 pre-migration backup; it holds no revisions, drafts or remembered event
-occurrences, and runs that paused on 0.19 continue as they did before
+occurrences, and runs that paused on schema 19 continue as they did before
 (paused runs of before upgrade as `paused`, without a revision). Run
 snapshots are version 3 (versions 1 and 2 still continue). Exports with
 decision workflows (a graph of format 2, business states, an icon or a
@@ -612,8 +615,10 @@ Schema **19** (0.19.0, with 20), after 18: project variables
 "Project variables"). The migration is additive: two new tables
 (`project_variables`, `project_variable_values`) and one row, the built-in
 `environment` definition; no existing row is read or rewritten. It runs
-after an encrypted backup (`backups/deckpilot-schema18-*.db`, or the
-older schema's when several steps run in one upgrade). **Older builds
+after an encrypted backup named after the schema the database had before
+the upgrade (`backups/deckpilot-schema18-*.db` from 0.18.0, where 19 and
+20 run in one upgrade after that one backup; an older schema's name when
+more steps run). **Older builds
 refuse a schema 19 database** with `UnsupportedSchema` and change nothing.
 **Rollback** is the pre-migration backup; it holds no project variables.
 Exports with project variables are **payload version 7** (an export
