@@ -12,6 +12,7 @@
     "errors:module.*",
     "errors:catalog.*",
     "errors:repository.*",
+    "errors:projectVariables.*",
     "errors:profile.*",
     "errors:projectContext.*",
     "errors:agent.*",

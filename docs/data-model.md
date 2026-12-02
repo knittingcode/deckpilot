@@ -380,6 +380,69 @@ from the page as Terminal sessions (`terminal_start`, docs/terminal.md),
 where the agent's allowed executables and the user's consent apply; the
 page offers them on macOS and Linux only.
 
+### Project variables
+
+Values a user defines once and sets per project, read as
+`{{ projects.current.<key> }}` in the context's project
+(`crates/deckpilot-core/src/variables/project_variables.rs`; resolution in
+[variables.md](variables.md) §2.9).
+
+A **definition** is database-wide (like shared variables and plugin
+settings), at most 64:
+
+| Field | Rule |
+|---|---|
+| `key` | `^[a-z][a-z0-9_]{0,31}$`, unique; not `id`, `key`, `name`, `repositories`, `repository`, `remote`, `environment`, `current`, `profile`, `variables` |
+| `label` | 1–64 characters, trimmed |
+| `description` | optional, at most 512 characters |
+| `valueType` | `{"type": "string" \| "integer" \| "boolean" \| "argv" \| "secretRef"}` |
+| `default` | optional, a value of the type that passes the validation |
+| `required` | an effective value must exist for a reference to resolve |
+| `validation` | optional, per type: `maxLength`, `pattern` (a `regex`-crate expression, at most 256 characters, matched anywhere: anchor it), `choices` (string); `min`, `max` (integer); `maxItems` (argv) |
+| `builtin` | only the built-in `environment` (a string, default `""`), stored by migration 19; it cannot be removed, renamed or retyped |
+
+Values: a string is single-line (no control character but tab), at most
+4096 bytes, and an empty string is a value. An `argv` value is a program
+and its arguments, 1–64 items of 1–4096 characters without control
+characters. A `secretRef` value is a credential's name, never the secret.
+Values are literals: never expanded again.
+
+A project's **own values** are `Project::variables` (JSON `variables`, by
+key, left out when empty): an entry is an override, its absence inherits
+the default. The **effective value** is the override, else the default;
+it is *overridden*, *inherited*, *missing* (neither) or *invalid* (it no
+longer fits the definition, whose type or rules changed; it never falls
+back to the default).
+
+**Storage (schema 19).** Two tables: `project_variables` (definitions) and
+`project_variable_values` (`profile_id`, `project_id`, `key`, `value`),
+deleted with their project, profile or definition. A profile's save writes
+its projects' own values (one of a key that is no longer defined is
+dropped); definitions are never read or written with a profile
+(`SqliteStore::project_variable_definitions`,
+`save_project_variable_definitions`). The agent puts them into the profile
+it runs (`Profile::project_variables`), so a run holds them as they were
+when it started.
+
+**Export and import (payload version 7).** Definitions travel once
+(`projectVariables`, left out while only the untouched built-in one
+exists), each project's own values with the project. `argv` defaults and
+values are machine-local: never exported, dropped on import, so an
+imported file never names a program. An import never replaces a local
+definition (its type and rules win), adds new ones while there is room,
+and skips (and reports) every project value whose variable does not exist
+here or that does not fit it.
+
+**App commands (Tauri).** `list_project_variables`,
+`save_project_variables` (all definitions, in order, checked as a whole),
+`project_variable_values` (the state of every variable in one project) and
+`set_project_variable_value` (`null` removes the override); errors are
+`projectVariables.<code>` (`invalidKey`, `reservedKey`, `duplicateKey`,
+`tooMany`, `invalidType`, `invalidLabel`, `invalidDescription`,
+`invalidDefault`, `invalidValidation`, `invalidValue`, `builtin`,
+`unknownVariable`, `unknownProject`). Every command needs the Projects
+plugin; a change makes the agent reload.
+
 ## Scripts
 
 The scripts of a profile (the Scripts plugin, `docs/scripts-bridge.md`),
@@ -1254,6 +1317,11 @@ unchanged.
 - **Migration 17** adds `workflow_waiting_runs`: workflow runs paused at a
   question, checklist or wait ([workflow-graphs.md](workflow-graphs.md#interactive-nodes)).
   Additive: a new, empty table. Execution records may be `waiting`.
+- **Migration 20** adds `workflow_revisions` (revision 1 of every workflow
+  is published), `workflow_trigger_events`, and `revision`, `phase` and
+  `event_source` to `workflow_waiting_runs`
+  ([workflow-graphs.md](workflow-graphs.md)). Additive: no document is
+  rewritten.
 
 Since version 0.4 the database is encrypted with SQLCipher; see
 [security.md](security.md). Every upgrade of an existing database is
@@ -1295,7 +1363,9 @@ again. Restoring the named backup returns to the previous state.
 | `library_actions`, `profile_actions`, `layout_actions` | Action instances, what each profile shows (and has of its own), what each layout uses |
 | `library_icons`, `profile_icons`, `layout_icons` | Key icons, the same way |
 | `device_layouts` | The layout a device switched to, per profile (runtime state of this computer) |
-| `workflow_waiting_runs` | Paused workflow runs (runtime state): the definition they started with and its version, their snapshot with answers and checklist ticks, origin, when a Wait is due; deleted with the profile and when the run ends; never exported |
+| `workflow_waiting_runs` | Paused workflow runs (runtime state): the definition they started with and its version, their snapshot with answers and checklist ticks, origin, when a Wait (or a Wait for Event's timeout) is due, the revision they run, their phase (`paused`, or `running`: the checkpoint written before and after a node that acts, so a run that stopped mid-way waits again and that node asks the user), the event they wait for; deleted with the profile and when the run ends; test runs are discarded at the next start; never exported |
+| `workflow_revisions` | Every published revision of a workflow (immutable; restoring one publishes a copy) and at most one draft (revision 0); the profile document holds the published head; kept: the newest 50, the head and every revision a stored run uses; deleted with the profile; never exported |
+| `workflow_trigger_events` | Event occurrences that already started a workflow, by trigger (`<workflow>/<index>/<source>`), so a repeated or replayed occurrence starts it once, also after a restart; kept one day; never exported |
 
 Constraints keep projects inside their profile:
 

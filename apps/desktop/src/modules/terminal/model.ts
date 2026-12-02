@@ -121,3 +121,21 @@ export const NO_LINKS = {
   activate: () => {},
   allowNonHttpProtocols: false,
 }
+
+/**
+ * A session another view asked the Terminals page to show (a workflow run's
+ * terminal session): the page selects it when it next lists the sessions,
+ * once. Lives for this window only.
+ */
+let requestedSession: number | null = null
+
+export function requestTerminalSession(session: number) {
+  requestedSession = session
+}
+
+/** The requested session, if `sessions` has it; the request is used up either way. */
+export function takeRequestedSession(sessions: { id: number }[]): number | null {
+  const session = requestedSession
+  requestedSession = null
+  return session !== null && sessions.some((s) => s.id === session) ? session : null
+}

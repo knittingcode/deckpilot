@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use deckpilot_core::variables::project_variables::ProjectVariableDefinition;
 use deckpilot_core::variables::{ScopeKey, VariableDefinition, VariableKey, VariableValue};
 use deckpilot_core::{
     ActionParameters, ModuleRegistry, ParameterValue, Profile, ProfileId, ResourceKey,
@@ -35,7 +36,25 @@ use crate::{PortabilityError, archive};
 /// Version 6 marks an export with scripts ([`Payload::scripts`]): a release
 /// that reads at most 5 refuses it instead of dropping them. An export
 /// without scripts keeps its version.
-pub const PAYLOAD_VERSION: u32 = 6;
+/// Version 7 marks an export with project variables
+/// ([`Payload::project_variables`], or a project's own values,
+/// `Project::variables`): a release that reads at most 6 refuses it
+/// instead of dropping them. An export without them keeps its version.
+/// Version 8 marks an export with decision workflows (a graph of format 2,
+/// business states, an icon, or a disabled workflow; see
+/// [`uses_decision_workflows`]): a release that reads at most 7 refuses it
+/// instead of importing workflows it cannot run. An export without them
+/// keeps its version. Revisions, drafts, paused runs and this computer's
+/// command settings (the allow-list, *Allow running commands*) are never
+/// exported.
+pub const PAYLOAD_VERSION: u32 = 8;
+
+/// The version of an export with project variables and no decision
+/// workflows.
+pub const PAYLOAD_VERSION_WITH_PROJECT_VARIABLES: u32 = 7;
+
+/// The version of an export with scripts and no project variables.
+pub const PAYLOAD_VERSION_WITH_SCRIPTS: u32 = 6;
 
 /// The version of an export without scripts whose projects have
 /// repositories.
@@ -53,11 +72,32 @@ pub const PAYLOAD_VERSION_WITH_LIBRARY: u32 = 3;
 /// [`Payload::library`] is empty.
 pub const PAYLOAD_VERSION_WITHOUT_LIBRARY: u32 = 2;
 
+/// Whether a workflow of `profiles` needs payload version 8: a graph of
+/// format 2 or newer (decision nodes), business states, an icon, or a
+/// disabled workflow.
+pub fn uses_decision_workflows(profiles: &[Profile]) -> bool {
+    profiles
+        .iter()
+        .flat_map(|profile| &profile.workflows)
+        .any(|workflow| {
+            has_decision_graph(workflow) || workflow.icon.is_some() || !workflow.enabled
+        })
+}
+
+/// Whether `workflow` runs decision nodes (a graph that needs format 2 or
+/// newer) or has business states.
+pub fn has_decision_graph(workflow: &deckpilot_core::Workflow) -> bool {
+    workflow.graph.as_ref().is_some_and(|graph| {
+        graph.version.max(graph.required_version()) >= deckpilot_core::graph::GRAPH_VERSION
+    }) || workflow.states.is_some()
+}
+
 /// The version an export is written as: the oldest that holds it.
 pub fn payload_version(
     profiles: &[Profile],
     library: &LibraryExport,
     scripts: &[ExportedScript],
+    project_variables: &[ProjectVariableDefinition],
 ) -> u32 {
     let labelled = |layouts: &[deckpilot_core::DeviceLayout]| {
         layouts.iter().any(|layout| {
@@ -78,8 +118,17 @@ pub fn payload_version(
         .iter()
         .flat_map(|profile| &profile.projects)
         .any(|project| !project.repositories.is_empty() || project.default_repository.is_some());
-    if !scripts.is_empty() {
+    let with_project_variables = !project_variables.is_empty()
+        || profiles
+            .iter()
+            .flat_map(|profile| &profile.projects)
+            .any(|project| !project.variables.is_empty());
+    if uses_decision_workflows(profiles) {
         PAYLOAD_VERSION
+    } else if with_project_variables {
+        PAYLOAD_VERSION_WITH_PROJECT_VARIABLES
+    } else if !scripts.is_empty() {
+        PAYLOAD_VERSION_WITH_SCRIPTS
     } else if with_repositories {
         PAYLOAD_VERSION_WITH_REPOSITORIES
     } else if profiles.iter().any(|profile| labelled(&profile.layouts))
@@ -167,6 +216,13 @@ pub struct Payload {
     /// never runs until the user reviews it. Payload version 6.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub scripts: Vec<ExportedScript>,
+    /// The project variables' definitions (database-wide), without
+    /// machine-local defaults (`argv`): absent when only the built-in
+    /// `environment` exists, as a new installation has it. Each project's
+    /// own values travel with the project (`Project::variables`), without
+    /// `argv` values. Payload version 7.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub project_variables: Vec<ProjectVariableDefinition>,
 }
 
 /// One script of an exported profile ([`Payload::scripts`]).
@@ -280,12 +336,15 @@ fn export_variables(
 /// only repository is the one its `repository` role stands for (and is its
 /// default) leaves it out, since the importer derives the same one again;
 /// remotes leave out `connectionId`, IDE settings their `executable` and
-/// `args`, and repositories their commands, which are machine-local
+/// `args`, repositories their commands, and projects their `argv` values
+/// of project variables, which are machine-local
 /// ([`deckpilot_core::Project::make_portable`]; an import drops them
 /// too). Paths are never in a project (they are machine bindings); a
 /// working directory is relative to one, so it travels, as does an IDE's
 /// kind.
 pub fn portable_projects(profile: &mut Profile) {
+    // Database-wide, exported once ([`Payload::project_variables`]).
+    profile.project_variables.clear();
     for project in &mut profile.projects {
         let derived = project.derived_repository();
         if derived.is_some_and(|derived| {
@@ -297,6 +356,23 @@ pub fn portable_projects(profile: &mut Profile) {
         }
         project.make_portable();
     }
+}
+
+/// The project variables' definitions as an export carries them
+/// ([`Payload::project_variables`]): none when only the untouched built-in
+/// one exists.
+fn export_project_variables(
+    store: &SqliteStore,
+) -> Result<Vec<ProjectVariableDefinition>, PortabilityError> {
+    let mut definitions: Vec<ProjectVariableDefinition> = store
+        .project_variable_definitions()?
+        .iter()
+        .map(ProjectVariableDefinition::portable)
+        .collect();
+    if definitions == [ProjectVariableDefinition::environment()] {
+        definitions.clear();
+    }
+    Ok(definitions)
 }
 
 /// Resource keys of the repositories of `profile` (with the derived one).
@@ -383,6 +459,11 @@ pub fn export(
         }
         if let Some(mut profile) = store.load_profile(summary.id)? {
             portable_projects(&mut profile);
+            // Run Command programs and arguments are this computer's
+            // (like repository commands): never exported.
+            for workflow in &mut profile.workflows {
+                crate::workflow_file::strip_commands(workflow);
+            }
             selected.push(profile);
         }
     }
@@ -421,6 +502,7 @@ pub fn export(
         }
     }
     let variables = export_variables(store, &selected, options.app_settings)?;
+    let project_variables = export_project_variables(store)?;
     // Everything is exported: also the layouts no profile uses.
     let mut library = LibraryExport::default();
     if profiles.is_none() {
@@ -458,7 +540,8 @@ pub fn export(
     }
     Ok(Payload {
         variables,
-        version: payload_version(&selected, &library, &scripts),
+        version: payload_version(&selected, &library, &scripts, &project_variables),
+        project_variables,
         scripts,
         library,
         exported_at,

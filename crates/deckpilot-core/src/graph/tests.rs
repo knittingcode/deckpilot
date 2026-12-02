@@ -205,6 +205,7 @@ impl Fixture {
                             kind: ValueKind::Text,
                             always: true,
                             sensitive: false,
+                            sensitivity: crate::graph::Sensitivity::Secret,
                         }],
                         retry_safe: true,
                         idempotent: true,
@@ -331,6 +332,7 @@ fn action(id: &str, action: crate::ActionInstanceId) -> Node {
     node(
         id,
         NodeKind::Action {
+            confirm: None,
             action,
             overrides: crate::ActionParameters::new(),
             mappings: BTreeMap::new(),
@@ -1011,7 +1013,7 @@ fn validation_reports_problems_on_the_affected_nodes() {
                     predicate: Predicate::ActiveProject { key: "NOPE".into() },
                 },
             ),
-            node("orphan", NodeKind::Stop),
+            node("orphan", NodeKind::stop()),
         ],
         vec![
             edge("start", Port::Out, "b"),
@@ -2709,4 +2711,6 @@ fn a_node_output_never_chooses_a_script() {
     // refuses such a mapping too, for a graph that was never checked).
     assert!(issues.iter().any(|i| i.severity == IssueSeverity::Error));
 }
+mod decision;
 mod interactive;
+mod model;

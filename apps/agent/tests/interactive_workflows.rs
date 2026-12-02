@@ -338,7 +338,10 @@ async fn wait_logged(parts: &[&str]) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_schedule_does_not_pile_up_paused_runs_and_unanswered_runs_expire() {
+/// Decision 2 (scenario G): a schedule never starts a workflow while a
+/// run of it waits, so paused runs do not pile up; by hand it starts up
+/// to four paused runs, then `workflowPaused`. Unanswered runs expire.
+async fn existing_workflow_one_paused_run_rule_for_triggers() {
     use deckpilot_core::trigger::{Schedule, WorkflowTrigger};
     let mut profile = Profile::new("Work");
     let mut asking = graph_workflow(
@@ -389,12 +392,24 @@ async fn a_schedule_does_not_pile_up_paused_runs_and_unanswered_runs_expire() {
     wait_logged(&["Every minute", "waits for an answer"]).await;
     offset.fetch_add(61, Ordering::SeqCst);
     assert_eq!(agent.runs(asking.id).await.len(), 1);
-    // A manual start too, with its stable reason.
+    // By hand it starts while one waits, up to four paused runs.
+    for _ in 0..3 {
+        let run = agent.start_workflow(asking.id).await.unwrap();
+        assert_eq!(
+            agent.wait_finished(run.id).await.summary.state,
+            ExecutionState::Waiting
+        );
+    }
+    // The fifth is refused, with its stable reason.
     let refused = agent.start_workflow(asking.id).await.unwrap_err();
     assert!(
         format!("{refused:?}").contains("workflowPaused"),
         "{refused:?}"
     );
+    // The schedule still does not start it.
+    offset.fetch_add(61, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(agent.runs(asking.id).await.len(), 4);
 
     // Nobody answers for 31 days: the run is cancelled as expired.
     offset.fetch_add(31 * 24 * 3600, Ordering::SeqCst);
@@ -461,6 +476,9 @@ async fn no_more_than_64_runs_of_a_profile_wait() {
                     due_at: None,
                     created_at: now,
                     updated_at: now,
+                    revision: None,
+                    phase: deckpilot_storage::waiting_runs::RunPhase::Paused,
+                    event_source: None,
                 })
                 .unwrap();
         }

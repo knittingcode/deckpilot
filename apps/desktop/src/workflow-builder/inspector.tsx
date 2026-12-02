@@ -21,6 +21,7 @@ import type {
   GraphNode,
   ParameterSpec,
   Project,
+  StateMachine,
   ValueKind,
   WorkflowGraph,
 } from "@/lib/types"
@@ -28,11 +29,16 @@ import type {
 import { FLOW_DESCRIPTION, FLOW_TITLE } from "./catalog"
 import { Field, Section } from "./inspector-fields"
 import { InteractiveEditor } from "./inspector-interactive"
+import { DynamicChoiceEditor, WaitEventEditor } from "./inspector-decision"
+import { BuildUrlEditor, CommandEditor, ConfirmFields } from "./inspector-command"
+import { TransitionEditor } from "./states-editor"
+import { useDecisionWorkflows } from "./decision-support"
 import { PredicateFields } from "./predicate-fields"
 import type { NodeRun } from "./node-view"
 import { NodeRunReport } from "./run-panel"
 import { type Lookup, actionOf, formatMs } from "./describe"
 import { MappingEditor } from "./mapping-editor"
+import { issueHint } from "./problems"
 import { VARIABLE_PICKER } from "./variable-reference"
 import {
   type OutputOption,
@@ -79,6 +85,9 @@ export function IssueList({
           <span>
             {issue.node && <span className="font-mono">{issue.node}: </span>}
             {text(issue)}
+            {issueHint(issue) && (
+              <span className="block text-muted-foreground">{issueHint(issue)}</span>
+            )}
           </span>
         </li>
       ))}
@@ -107,6 +116,52 @@ export interface InspectorProps {
   run?: NodeRun
   /** Outputs of the shown run per node, for mapping previews. */
   values?: Record<string, Record<string, string>>
+  /** The workflow's business states, for Transition nodes. */
+  states?: StateMachine
+}
+
+function StopEditor({ node, onChange }: InspectorProps) {
+  const { t } = useTranslation()
+  const decisions = useDecisionWorkflows()
+  if (node.type !== "stop") return null
+  // An outcome and a message need graph format 2: offered with an agent
+  // that runs it, and kept (shown) when the node has them.
+  if (!decisions && !node.outcome && !node.message) return null
+  return (
+    <Section title={t("workflows:node.title.stop")}>
+      <Field label={t("workflows:decision.stop.outcome")} htmlFor="stop-outcome">
+        <Select
+          value={node.outcome ?? "succeeded"}
+          onValueChange={(outcome) => {
+            onChange((n) =>
+              n.type === "stop"
+                ? { ...n, outcome: outcome === "failed" ? "failed" : undefined }
+                : n,
+            )
+          }}
+        >
+          <SelectTrigger id="stop-outcome" className="w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="succeeded">{t("workflows:decision.stop.succeeded")}</SelectItem>
+            <SelectItem value="failed">{t("workflows:decision.stop.failed")}</SelectItem>
+          </SelectContent>
+        </Select>
+      </Field>
+      <Field label={t("workflows:decision.stop.message")} htmlFor="stop-message">
+        <Input
+          id="stop-message"
+          value={node.message ?? ""}
+          maxLength={500}
+          onChange={(e) => {
+            const message = e.target.value
+            onChange((n) => (n.type === "stop" ? { ...n, message: message || undefined } : n))
+          }}
+        />
+      </Field>
+    </Section>
+  )
 }
 
 /** Configuration of the selected node. */
@@ -178,6 +233,19 @@ function KindEditor(props: InspectorProps) {
     case "checklist":
     case "wait":
       return <InteractiveEditor {...props} />
+    case "dynamicChoice":
+      return <DynamicChoiceEditor {...props} />
+    case "command":
+    case "terminal":
+      return <CommandEditor {...props} />
+    case "buildUrl":
+      return <BuildUrlEditor {...props} />
+    case "waitEvent":
+      return <WaitEventEditor {...props} />
+    case "transition":
+      return <TransitionEditor {...props} />
+    case "stop":
+      return <StopEditor {...props} />
     case "loop":
       return (
         <Section title={t("workflows:node.title.loop")}>
@@ -275,6 +343,7 @@ function setParameterMode(
 
 function ActionEditor({ graph, node, lookup, projects, values, onChange }: InspectorProps) {
   const { t } = useTranslation()
+  const decisions = useDecisionWorkflows()
   if (node.type !== "action") return null
   const { action, type } = actionOf(node, lookup)
   // A saved node whose action does not work in a workflow: kept as saved,
@@ -443,9 +512,28 @@ function ActionEditor({ graph, node, lookup, projects, values, onChange }: Inspe
             <SelectContent>
               <SelectItem value="stop">{t("workflows:inspector.failure.stop")}</SelectItem>
               <SelectItem value="continue">{t("workflows:inspector.failure.continue")}</SelectItem>
+              {(decisions || policy.onError === "ask") && (
+                <SelectItem value="ask">{t("workflows:inspector.failure.ask")}</SelectItem>
+              )}
             </SelectContent>
           </Select>
         </Field>
+        {(decisions || node.confirm) && (
+          <ConfirmFields
+            id="node"
+            prompt={node.confirm?.prompt}
+            defaultPrompt={t("workflows:decision.confirm.actionDefault", {
+              action: action?.name ?? "",
+            })}
+            onChange={(prompt) => {
+              onChange((n) =>
+                n.type === "action"
+                  ? { ...n, confirm: prompt === undefined ? undefined : { prompt } }
+                  : n,
+              )
+            }}
+          />
+        )}
         <div className="grid grid-cols-2 gap-2">
           <Field
             label={t("workflows:inspector.failure.retries")}
@@ -662,6 +750,7 @@ function withValue(
 /** A sub-workflow: the workflow it runs, its inputs and failure handling. */
 function CallEditor({ graph, node, lookup, values, loopTargets, onChange }: InspectorProps) {
   const { t } = useTranslation()
+  const decisions = useDecisionWorkflows()
   if (node.type !== "call") return null
   const callee = lookup.workflows.find((w) => w.id === node.workflow)
   const outputs = outputOptions(graph, node.id, lookup)
@@ -779,6 +868,9 @@ function CallEditor({ graph, node, lookup, values, loopTargets, onChange }: Insp
             <SelectContent>
               <SelectItem value="stop">{t("workflows:inspector.failure.stop")}</SelectItem>
               <SelectItem value="continue">{t("workflows:inspector.failure.continue")}</SelectItem>
+              {(decisions || policy.onError === "ask") && (
+                <SelectItem value="ask">{t("workflows:inspector.failure.ask")}</SelectItem>
+              )}
             </SelectContent>
           </Select>
         </Field>

@@ -202,6 +202,10 @@ export function assignableTo(type: VariableType, kind: ParameterKind): boolean {
     case "map":
       // Structured values pass whole only where JSON is expected.
       return kind.type === "code" && kind.language === "json"
+    case "argv":
+      // A command fills a one-argument-per-line parameter whole, one line
+      // per item; it never renders as text.
+      return kind.type === "lines"
   }
 }
 
@@ -236,6 +240,7 @@ const TYPE_LABEL: Record<VariableType["type"], TranslationKey> = {
   secretRef: "editor:variableText.type.secretRef",
   object: "editor:variableText.type.object",
   map: "editor:variableText.type.map",
+  argv: "editor:variableText.type.argv",
 }
 
 /** A value type in words, in the window's language. */
@@ -418,6 +423,16 @@ const MISSING: Record<MissingReason, TranslationKey> = {
   unknownMember: "editor:variableText.missing.unknownMember",
   repositoryNotInProject: "editor:variableText.missing.repositoryNotInProject",
   noDefaultRepository: "editor:variableText.missing.noDefaultRepository",
+  requiredWithoutValue: "editor:variableText.missing.requiredWithoutValue",
+  invalidValue: "editor:variableText.missing.invalidValue",
+}
+
+/** The key of a project variable `reference` names (`projects.current.<key>`), if it does. */
+function projectVariableKey(reference: string | undefined): string | undefined {
+  const match = /^(?:plugins\.deckpilot\.)?projects\.current\.([a-z][a-z0-9_]*)$/.exec(
+    reference?.trim() ?? "",
+  )
+  return match?.[1]
 }
 
 export type StatusTone = "ok" | "info" | "error"
@@ -428,8 +443,11 @@ export interface StatusDescription {
   detail?: string
 }
 
-/** How a status is shown, in the window's language. Never contains a value. */
-export function describeStatus(status: ReferenceStatus): StatusDescription {
+/**
+ * How a status is shown, in the window's language. Never contains a value.
+ * With `reference`, an unknown project variable says where to define it.
+ */
+export function describeStatus(status: ReferenceStatus, reference?: string): StatusDescription {
   switch (status.status) {
     case "resolved":
       return { tone: "ok", label: i18n.t("editor:variableText.status.resolved") }
@@ -456,7 +474,12 @@ export function describeStatus(status: ReferenceStatus): StatusDescription {
       return {
         tone: "error",
         label: i18n.t("editor:variableText.status.missing"),
-        detail: i18n.t(MISSING[status.reason]),
+        detail:
+          status.reason === "unknownVariable" && projectVariableKey(reference)
+            ? i18n.t("editor:variableText.missing.unknownProjectVariable", {
+                key: projectVariableKey(reference),
+              })
+            : i18n.t(MISSING[status.reason]),
       }
     case "typeMismatch":
       return {
@@ -509,7 +532,14 @@ export function formatValue(value: VariableValue): string {
       return i18n.t("editor:variableText.status.structured", { count: 1 })
     case "map":
       return i18n.t("editor:variableText.status.structured", { count: value.value.entries.length })
+    case "argv":
+      return formatArgv(value.value)
   }
+}
+
+/** A command's items in one line; an item with a space is quoted, so the split shows. */
+export function formatArgv(items: string[]): string {
+  return items.map((item) => (/\s/.test(item) ? JSON.stringify(item) : item)).join(" ")
 }
 
 const SOURCE_LABEL: Record<VariableScope, TranslationKey> = {

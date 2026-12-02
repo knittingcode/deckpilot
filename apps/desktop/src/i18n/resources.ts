@@ -15,6 +15,7 @@ import enNotifications from "./locales/en/notifications.json"
 import enPermissions from "./locales/en/permissions.json"
 import enPlugins from "./locales/en/plugins.json"
 import enSecurity from "./locales/en/security.json"
+import enRuns from "./locales/en/runs.json"
 import enSettings from "./locales/en/settings.json"
 import enWorkflows from "./locales/en/workflows.json"
 import enWorkspace from "./locales/en/workspace.json"
@@ -31,6 +32,7 @@ import plNotifications from "./locales/pl/notifications.json"
 import plPermissions from "./locales/pl/permissions.json"
 import plPlugins from "./locales/pl/plugins.json"
 import plSecurity from "./locales/pl/security.json"
+import plRuns from "./locales/pl/runs.json"
 import plSettings from "./locales/pl/settings.json"
 import plWorkflows from "./locales/pl/workflows.json"
 import plWorkspace from "./locales/pl/workspace.json"
@@ -47,6 +49,7 @@ export const en = {
   editor: enEditor,
   actions: enActions,
   workflows: enWorkflows,
+  runs: enRuns,
   workspace: enWorkspace,
   marketplace: enMarketplace,
   plugins: enPlugins,
@@ -66,6 +69,7 @@ const pl = {
   editor: plEditor,
   actions: plActions,
   workflows: plWorkflows,
+  runs: plRuns,
   workspace: plWorkspace,
   marketplace: plMarketplace,
   plugins: plPlugins,

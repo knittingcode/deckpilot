@@ -1520,6 +1520,206 @@ fn a_bundled_update_with_the_same_declared_permissions_applies_without_granting(
     assert_eq!(manager.check_consistency().unwrap(), vec![]);
 }
 
+/// A bundled plugin's permissions with `resources` (paths, and `open` when
+/// `open`), at plugin API 1.9, and notifications with `notifications`.
+fn with_resources(
+    plugin: &PluginId,
+    version: &str,
+    open: bool,
+    notifications: bool,
+) -> deckpilot_plugin_package::VerifiedPackage {
+    let mut permissions = if notifications {
+        with_notifications()
+    } else {
+        base_permissions()
+    };
+    let mut resources = json!({
+        "kind": "resources",
+        "paths": true,
+        "justification": "Finds the project's folders."
+    });
+    if open {
+        resources["open"] = json!(true);
+    }
+    permissions.push(resources);
+    common::bundled_package_with(plugin.as_str(), version, &permissions, |manifest| {
+        manifest["engines"]["pluginApi"] = json!("^1.9");
+    })
+}
+
+/// An enabled bundled plugin, everything it declares granted by the user.
+fn enabled_with_resources(manager: &mut PluginManager, plugin: &PluginId) {
+    let old = with_resources(plugin, "1.0.0", false, false);
+    manager
+        .install(
+            &old,
+            &InstallSource::Bundled,
+            &Consent::none("bundled:0.17.0"),
+        )
+        .unwrap();
+    manager
+        .grant(plugin, &Consent::all(&grants_of(&old), "user:test"))
+        .unwrap();
+    manager.enable(plugin).unwrap();
+}
+
+/// An enabled bundled plugin meets a newer bundled version whose only
+/// change widens a permission the user granted (`resources` gains `open`):
+/// the update follows the app, the plugin stays enabled with exactly the
+/// grants it had, the widened scope is not granted (it waits for the user,
+/// and does not keep the plugin from running or enabling), and granting it
+/// later grants exactly it.
+#[test]
+fn a_bundled_update_widening_a_granted_permission_applies_without_granting_it() {
+    let env = Env::new();
+    let mut manager = env.open();
+    let plugin = PluginId::parse("deckpilot.github-prs").unwrap();
+    enabled_with_resources(&mut manager, &plugin);
+    let before = grant_rows(&manager, &plugin);
+    let open: GrantKey = "resources:open".parse().unwrap();
+
+    let new = with_resources(&plugin, "1.1.0", true, false);
+    let outcome = manager.update(&new, &InstallSource::Bundled).unwrap();
+    assert!(
+        matches!(outcome, UpdateOutcome::AwaitingConsent { .. }),
+        "{outcome:?}"
+    );
+    let applied = manager.apply_bundled_update_unchanged(&plugin).unwrap();
+    assert_eq!(applied.map(|v| v.to_string()).as_deref(), Some("1.1.0"));
+    let record = manager.store().plugin(&plugin).unwrap().unwrap();
+    assert_eq!(record.active().unwrap().version.to_string(), "1.1.0");
+    assert!(record.staged().is_none());
+    assert_eq!(record.state, PluginState::Enabled);
+    let rows = grant_rows(&manager, &plugin);
+    assert_eq!(
+        rows.iter()
+            .filter(|row| !before.contains(row))
+            .map(|(key, status, by)| (key.as_str(), *status, by.as_str()))
+            .collect::<Vec<_>>(),
+        [(
+            "resources:open",
+            GrantStatus::Revoked,
+            deckpilot_plugin_store::WIDENING_PENDING
+        )],
+        "nothing granted; the widened scope waits"
+    );
+    // It still enables (after the agent turned it off, say).
+    manager.disable(&plugin).unwrap();
+    manager.enable(&plugin).unwrap();
+
+    // The user grants exactly the widened scope.
+    manager
+        .grant(&plugin, &Consent::of([open.clone()], "user:test"))
+        .unwrap();
+    let after = grant_rows(&manager, &plugin);
+    assert_eq!(
+        after
+            .iter()
+            .filter(|row| !before.contains(row))
+            .map(|(key, status, _)| (key.as_str(), *status))
+            .collect::<Vec<_>>(),
+        [("resources:open", GrantStatus::Granted)]
+    );
+    assert_eq!(manager.check_consistency().unwrap(), vec![]);
+}
+
+/// After a widening follows the app, a later bundled update declaring the
+/// same permissions applies as before and keeps the pending row (still
+/// not granted). Granted and then revoked by the user, the widened scope
+/// does not stop the plugin either: it enables and runs without it.
+#[test]
+fn a_pending_widening_survives_a_later_update_and_a_revoke_does_not_block() {
+    let env = Env::new();
+    let mut manager = env.open();
+    let plugin = PluginId::parse("deckpilot.github-prs").unwrap();
+    enabled_with_resources(&mut manager, &plugin);
+    let open: GrantKey = "resources:open".parse().unwrap();
+    let widened = with_resources(&plugin, "1.1.0", true, false);
+    manager.update(&widened, &InstallSource::Bundled).unwrap();
+    manager
+        .apply_bundled_update_unchanged(&plugin)
+        .unwrap()
+        .unwrap();
+    let pending = grant_rows(&manager, &plugin);
+
+    let later = with_resources(&plugin, "1.2.0", true, false);
+    let outcome = manager.update(&later, &InstallSource::Bundled).unwrap();
+    if matches!(outcome, UpdateOutcome::AwaitingConsent { .. }) {
+        assert_eq!(
+            manager
+                .apply_bundled_update_unchanged(&plugin)
+                .unwrap()
+                .map(|v| v.to_string())
+                .as_deref(),
+            Some("1.2.0")
+        );
+    }
+    let record = manager.store().plugin(&plugin).unwrap().unwrap();
+    assert_eq!(record.active().unwrap().version.to_string(), "1.2.0");
+    assert_eq!(record.state, PluginState::Enabled);
+    assert_eq!(grant_rows(&manager, &plugin), pending, "still pending");
+
+    // Granted, then revoked by the user: it still enables.
+    manager
+        .grant(&plugin, &Consent::of([open.clone()], "user:test"))
+        .unwrap();
+    manager.revoke(&plugin, &open, "user:test").unwrap();
+    manager.disable(&plugin).unwrap();
+    manager.enable(&plugin).unwrap();
+    assert!(
+        manager
+            .store()
+            .grants(&plugin)
+            .unwrap()
+            .iter()
+            .any(|g| g.key == open && g.status == GrantStatus::Revoked)
+    );
+}
+
+/// Anything but a pure widening of a granted permission stays staged: a
+/// new kind of permission, and a widening of a permission the user did not
+/// grant.
+#[test]
+fn a_bundled_update_with_a_new_kind_or_an_ungranted_widening_stays_staged() {
+    let env = Env::new();
+    let mut manager = env.open();
+    let plugin = PluginId::parse("deckpilot.github-prs").unwrap();
+    enabled_with_resources(&mut manager, &plugin);
+    let before = grant_rows(&manager, &plugin);
+    // A new kind (notifications), with the widening.
+    let new = with_resources(&plugin, "1.1.0", true, true);
+    let outcome = manager.update(&new, &InstallSource::Bundled).unwrap();
+    assert!(
+        matches!(outcome, UpdateOutcome::AwaitingConsent { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        manager.apply_bundled_update_unchanged(&plugin).unwrap(),
+        None
+    );
+    let record = manager.store().plugin(&plugin).unwrap().unwrap();
+    assert_eq!(record.active().unwrap().version.to_string(), "1.0.0");
+    assert_eq!(record.staged().unwrap().version.to_string(), "1.1.0");
+    assert_eq!(grant_rows(&manager, &plugin), before);
+    manager.decline_update(&plugin).unwrap();
+
+    // The widened permission itself is not granted: no follow.
+    let resources: GrantKey = "resources".parse().unwrap();
+    manager
+        .revoke(&plugin, &resources, "user:test")
+        .unwrap_or_else(|e| panic!("{e}"));
+    let new = with_resources(&plugin, "1.2.0", true, false);
+    let outcome = manager.update(&new, &InstallSource::Bundled).unwrap();
+    assert!(
+        matches!(outcome, UpdateOutcome::AwaitingConsent { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        manager.apply_bundled_update_unchanged(&plugin).unwrap(),
+        None
+    );
+}
+
 /// A bundled update that declares a new permission stays staged: it is
 /// never applied without the user's consent.
 #[test]

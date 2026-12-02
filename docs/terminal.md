@@ -230,6 +230,53 @@ for an exit `endedAt`, `code` or `signal` and whether it was stopped
 (typed or secure), environment values or output. At 1 MiB the file moves
 to `terminal-audit.1.jsonl` (one older file is kept).
 
+## Run Command nodes of workflows
+
+A workflow's Run Command node (`docs/workflow-graphs.md`) runs under the
+same policy, in the agent (`apps/agent/src/service/commands.rs`):
+
+1. Nothing runs while *Allow running commands* (Settings › System,
+   `allowCommands`, this computer only) is off: `permission-commands-off`.
+2. The program resolves as above; a denied class never runs and is never
+   offered for consent (`command-denied-class`).
+3. A shell or a program that runs what it is given
+   (`deckpilot_core::script_grants`) never takes an argument that came from
+   a variable or an earlier node (`command-shell-interpolation`), judged on
+   the file it resolves to.
+4. A program not on the allow-list pauses the run with a consent question
+   that names the executable (never the arguments). Allowing it adds exactly
+   the file the question showed — the same path, size and modification
+   time — to `executableAllowList` and runs it; if the program now resolves
+   to another file (a link repointed, an update), the run asks again about
+   that one.
+5. The folder is an existing absolute folder (as for terminal sessions),
+   or the home folder (`command-invalid-folder`).
+6. It runs without a shell, with the minimal environment, its output kept
+   up to the node's limit (`truncated`), stopped at its timeout or when the
+   run is cancelled.
+
+Before a Run Command node (or another node that acts) starts, the run's
+progress is stored; if it cannot be, the node does not start and the run
+asks (retry or cancel, `checkpoint-failed`).
+
+Each start, refusal, exit, timeout (`timedOut`), cancellation
+(`cancelled`) and consent answer (`consented`, `declined`) is an audit
+record with `origin` `workflowCommand`, the `workflow`, `execution` and
+`node` ids, the executable, the folder and the exit code; never arguments
+or output. History never holds a command's output.
+`system.run-command` keeps its own rules (decision 3).
+
+An **Interactive Terminal** node starts its command as a session under the
+gates of `terminal.run`: *Allow sessions* (`allowSessions`,
+`terminal-sessions-off`), the same judge as Run Command (allow-list,
+denied classes, the shell rule, consent bound to the file shown), not on
+Windows yet (`terminal-unsupported`). The run waits for the session
+(`terminalSessionId` on the paused run); when the program exits the agent
+continues the run with its exit code (`sessionEnded`, never an answer the
+app may send, like `timedOut` and `event`). Sessions end with the agent:
+after a restart the run asks instead (retry starts a new session, or mark
+as done) and never starts one by itself.
+
 ## IPC (protocol 23)
 
 Only desktop clients use the requests (`terminal.desktopOnly` otherwise) and
@@ -270,15 +317,28 @@ messages nor the event; see [Compatibility](compatibility.md).
 
 ## `terminal.run`
 
-The `terminal` module's action, *Run in terminal*: `program` (a resource
-bound on this computer), `arguments` (one per line, nothing split or
-interpreted), `workingDirectory` (a folder resource; the home folder when
-empty) and `title`. It starts a session (origin `action`) and succeeds at
-once with its id (output `session`); it does not wait for the program. The
-same rules as for the app apply, plus those of `system.run-command`:
+The `terminal` module's action, *Run in terminal*: either `command` (the
+program, then its arguments, one item per line) or `program` (a resource
+bound on this computer) with `arguments` (one per line, nothing split or
+interpreted); then `workingDirectory` (a folder resource; the home folder
+when empty) and `title`. It starts a session (origin `action`) and
+succeeds at once with its id (output `session`); it does not wait for the
+program. The same rules as for the app apply, plus those of
+`system.run-command`:
 
-- The program must be a resource **bound on this computer**: an imported
-  profile cannot name one; and it must be an allowed executable (above).
+- **`command`** (decision OD-3) is a list: its first item is the program
+  (an absolute path or a name on `PATH`), the others its arguments, each
+  passed as it is. It is meant for a project variable of type `argv`,
+  `{{ projects.current.command }}`: FRG's `bonprix start --frg` starts
+  `bonprix` with the two arguments `start` and `--frg`. It goes with
+  neither `program` nor `arguments` (`invalid-arguments` otherwise). `argv`
+  values are machine-local (never exported, dropped on import), so an
+  imported profile cannot name a program this way either.
+- Whatever names it, the program must be an **allowed executable**
+  (above): the allow-list, the programs that never run and the audit
+  (which names the program, never an argument) apply to the file it
+  resolves to. With `program`, it must also be a resource **bound on this
+  computer**. A variable grants nothing.
 - Keys start sessions only after the user allowed it on this computer:
   Settings › Modules › Terminal, *Allow keys to start terminal sessions*
   (`allowSessions`, off by default, machine-specific, never exported or
@@ -286,10 +346,31 @@ same rules as for the app apply, plus those of `system.run-command`:
   `terminal-sessions-disabled`. The user's own configuration (the key, its
   program binding, this setting and the allowed executables) is the
   consent; nothing else asks.
+- **No values into a shell** (`terminal-shell-interpolation`): when the
+  program is a shell or a program that runs any program it is given (an
+  interpreter, `env`, `xargs`, …), its `command` or `arguments` must be
+  written as they are; a value from a variable, a template or another
+  workflow step is refused before anything starts. A shell with arguments
+  the user wrote keeps working as before.
+- **Secrets** (`secretRef` variables) never fill `command` or `arguments`:
+  they fill a credential parameter only (`reference-type`).
 - Other failures: `terminal-start-failed` (the agent refused the start:
-  program, folder, session limit), `terminal-unavailable` (the action ran
-  outside the agent), and `system.run-command`'s `invalid-path`,
-  `not-found` and `invalid-arguments`.
+  program not allowed, folder, session limit), `terminal-unavailable` (the
+  action ran outside the agent), and `system.run-command`'s
+  `invalid-path`, `not-found` and `invalid-arguments`.
+- **Line breaks in values** (decision OD-6): a variable's value that
+  contains a line break (or NUL) never fills `arguments` or `command`,
+  whether it is referenced whole or inside a template: the run fails with
+  `reference-type` ("… has a line break, which would add items …") instead
+  of passing arguments nobody wrote. This also applies to shared variables
+  (a behaviour change) and to every other one-item-per-line parameter. A
+  project variable of type `argv` fills them item by item; its items never
+  contain a line break. **Node outputs** (a plugin's, a web request's, a
+  program's) with a line break or NUL are refused the same way, whole or
+  inside a template, wherever they would become arguments of a program a
+  workflow starts (`terminal.run`, the system's commands); the message
+  names the output, never its value. What the user writes on several
+  lines stays several arguments.
 
 ## Not yet
 

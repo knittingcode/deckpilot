@@ -604,7 +604,8 @@
       "secretRef": "credential name",
       "object": "structured value",
       "map": "structured values by key",
-      "resourceOfKind": "resource ({{kind}})"
+      "resourceOfKind": "resource ({{kind}})",
+      "argv": "a command: a program and its arguments"
     },
     "scope": {
       "global": "global",
@@ -670,7 +671,10 @@
       "otherProfile": "The value belongs to another profile.",
       "unknownMember": "It has no such member.",
       "repositoryNotInProject": "The project has no repository with that key.",
-      "noDefaultRepository": "The project has several repositories and none is the default."
+      "noDefaultRepository": "The project has several repositories and none is the default.",
+      "requiredWithoutValue": "The project variable is required, and the project has no value.",
+      "invalidValue": "The project's value does not fit the project variable.",
+      "unknownProjectVariable": "No project variable “{{key}}” is defined. Define it in Projects › Variables."
     },
     "status": {
       "resolved": "Resolved",

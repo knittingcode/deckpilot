@@ -75,6 +75,7 @@ export function currentPlatform(
   userAgent: string = typeof navigator === "undefined" ? "" : navigator.userAgent,
 ): Platform {
   if (/Mac/i.test(userAgent)) return "macos"
-  if (/Win/i.test(userAgent)) return "windows"
+  // "Windows NT", "Win64": not the "win" in "darwin".
+  if (/\bWin(dows|32|64)\b/.test(userAgent)) return "windows"
   return "linux"
 }

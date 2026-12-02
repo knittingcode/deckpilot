@@ -14,5 +14,8 @@ deckpilot-core.workspace = true
 # (`deckpilot_module_system::support`), so both actions accept the same.
 deckpilot-module-system.workspace = true
 
+[dev-dependencies]
+tempfile.workspace = true
+
 [lints]
 workspace = true

@@ -14,6 +14,7 @@ pub mod catalog;
 pub mod display;
 pub mod doubles;
 pub mod expression;
+pub mod project_variables;
 pub mod registry;
 pub mod resolution;
 pub mod shape;
@@ -51,10 +52,10 @@ pub use registry::{
     module_variable_alias,
 };
 pub use resolution::{
-    DeviceContext, ExecutionDependencies, MissingReason, PreviewItem, ProjectResolver,
-    ProjectSource, ReferenceError, ReferencePreview, ReferenceProblem, ReferenceStatus, Resolution,
-    ResolutionContext, ResolutionPhase, ResourceResolver, ValueSource, VariableResolver, bind,
-    current_descriptor, preview, preview_reference, select_value,
+    DeviceContext, ExecutionDependencies, MissingReason, PROJECT_VARIABLES_PROTOCOL, PreviewItem,
+    ProjectResolver, ProjectSource, ReferenceError, ReferencePreview, ReferenceProblem,
+    ReferenceStatus, Resolution, ResolutionContext, ResolutionPhase, ResourceResolver, ValueSource,
+    VariableResolver, bind, current_descriptor, preview, preview_reference, select_value,
 };
 pub use shape::{
     Filesystem, FolderProbe, MapEntry, MapValue, Member, MemberPath, MemberTarget, MemberValue,
@@ -94,6 +95,10 @@ pub enum VariableType {
     Map {
         of: Shape,
     },
+    /// A program and its arguments, one item each (project variables
+    /// only, since protocol 25; older clients see `json`). Never text: it
+    /// fills a one-argument-per-line parameter whole, one line per item.
+    Argv,
 }
 
 impl VariableType {
@@ -110,6 +115,7 @@ impl VariableType {
             Self::SecretRef => "secretRef",
             Self::Object { .. } => "object",
             Self::Map { .. } => "map",
+            Self::Argv => "argv",
         }
     }
 
@@ -131,7 +137,8 @@ impl VariableType {
             | (Self::Integer, ParameterKind::Integer { .. })
             | (Self::Boolean, ParameterKind::Boolean)
             | (Self::ProjectId, ParameterKind::Project)
-            | (Self::String, ParameterKind::Choice { .. }) => true,
+            | (Self::String, ParameterKind::Choice { .. })
+            | (Self::Argv, ParameterKind::Lines { .. }) => true,
             (Self::Resource { kind: have }, ParameterKind::Resource { kind: want }) => {
                 have.is_none() || want.is_none() || have == *want
             }
@@ -175,6 +182,9 @@ pub enum VariableValue {
     Object(ObjectValue),
     /// A value of [`VariableType::Map`].
     Map(MapValue),
+    /// A value of [`VariableType::Argv`]: items without line breaks
+    /// (checked by the project variable that holds it).
+    Argv(Vec<String>),
 }
 
 impl VariableValue {
@@ -192,6 +202,7 @@ impl VariableValue {
                 shape: object.shape,
             },
             Self::Map(map) => VariableType::Map { of: map.shape },
+            Self::Argv(_) => VariableType::Argv,
         }
     }
 
@@ -206,8 +217,9 @@ impl VariableValue {
     }
 
     /// The value inserted into a text template. `None` for values that are
-    /// not text: resources, secret references, which never become text, and
-    /// structured values, which are read member by member.
+    /// not text: resources, secret references, which never become text,
+    /// structured values, which are read member by member, and `argv`,
+    /// which only fills a one-argument-per-line parameter whole.
     pub fn render_text(&self) -> Option<String> {
         match self {
             Self::String(text) => Some(text.clone()),
@@ -216,7 +228,11 @@ impl VariableValue {
             Self::ProjectId(id) => Some(id.to_string()),
             Self::ProfileId(id) => Some(id.to_string()),
             Self::Json(json) => Some(json.to_string()),
-            Self::Resource(_) | Self::SecretRef(_) | Self::Object(_) | Self::Map(_) => None,
+            Self::Resource(_)
+            | Self::SecretRef(_)
+            | Self::Object(_)
+            | Self::Map(_)
+            | Self::Argv(_) => None,
         }
     }
 
@@ -252,6 +268,10 @@ impl VariableValue {
             }
             (Self::SecretRef(id), ParameterKind::Credential) => {
                 ParameterValue::Text(id.as_str().to_owned())
+            }
+            // One line per item; items never hold a line break.
+            (Self::Argv(items), ParameterKind::Lines { .. }) => {
+                ParameterValue::Text(items.join("\n"))
             }
             (Self::Object(_) | Self::Map(_), ParameterKind::Code { .. }) => {
                 ParameterValue::Text(self.structured_json()?.to_string())
@@ -469,6 +489,9 @@ pub enum DefinitionIssue {
     /// Structured types are the host's only (`object`, `map`).
     #[error("`{0}` cannot hold structured values: only DeckPilot provides them")]
     Structured(VariableKey),
+    /// `argv` is for project variables only (machine-local there).
+    #[error("`{0}` cannot hold a program and its arguments: use a project variable")]
+    ProjectOnly(VariableKey),
 }
 
 impl VariableDefinition {
@@ -494,6 +517,9 @@ impl VariableDefinition {
         if self.value_type.is_structured() {
             issues.push(DefinitionIssue::Structured(self.key.clone()));
         }
+        if self.value_type == VariableType::Argv {
+            issues.push(DefinitionIssue::ProjectOnly(self.key.clone()));
+        }
         if let Some(default) = &self.default
             && let Err(issue) = self.check_type(default)
         {
@@ -510,6 +536,9 @@ impl VariableDefinition {
     ) -> Result<(), DefinitionIssue> {
         if self.value_type.is_structured() || value.value_type().is_structured() {
             return Err(DefinitionIssue::Structured(self.key.clone()));
+        }
+        if self.value_type == VariableType::Argv || value.value_type() == VariableType::Argv {
+            return Err(DefinitionIssue::ProjectOnly(self.key.clone()));
         }
         if !self.scopes.contains(&scope.scope()) {
             return Err(DefinitionIssue::ScopeNotAllowed {
@@ -533,6 +562,8 @@ impl VariableDefinition {
     }
 }
 
+#[cfg(test)]
+mod project_variables_resolution_tests;
 #[cfg(test)]
 pub(crate) mod structured_tests;
 #[cfg(test)]

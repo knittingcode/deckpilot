@@ -43,6 +43,7 @@ pub mod stream;
 pub mod terminal;
 pub mod token;
 pub mod work_session;
+pub mod workflows;
 
 pub use client::{AgentClient, ClientError, MessageReceiver, RequestWriter};
 pub use endpoint::Endpoint;

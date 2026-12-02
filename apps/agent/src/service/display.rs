@@ -132,12 +132,13 @@ impl Agent {
         let profile = self.context_profile(context.profile)?;
         let context = client_display_context(&self.preview_context(context));
         let registry = self.runtime.engine().variable_registry();
-        let entries = catalog(
+        let mut entries = catalog(
             registry,
             &self.current_variables(context.profile)?,
             &context,
             false,
         );
+        entries.extend(registry.project_variable_catalog(&profile, &context));
         // Structured variables for their display-safe members only (the
         // current project's repositories' names and keys, never a path or
         // an id), with the repositories' keys: the app composes the member

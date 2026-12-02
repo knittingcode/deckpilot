@@ -115,9 +115,19 @@ pub struct EventSource {
     pub label: &'static str,
 }
 
-/// The event sources this build knows. Empty until a source reports real
-/// occurrences (see `docs/workflow-graphs.md`, "Event triggers").
-pub const EVENT_SOURCES: &[EventSource] = &[];
+/// The event sources this build knows (see `docs/workflow-graphs.md`,
+/// "Event triggers").
+///
+/// - `calls.meetingEnded`: the user pressed *Meeting ended (manual)*
+///   (`deck.meeting-ended`). The only "meeting ended" DeckPilot reports:
+///   nothing infers it (`docs/calls.md`, "Meeting ended (manual)").
+pub const EVENT_SOURCES: &[EventSource] = &[EventSource {
+    id: MEETING_ENDED_SOURCE,
+    label: "Meeting ended (manual)",
+}];
+
+/// The event the *Meeting ended (manual)* key reports.
+pub const MEETING_ENDED_SOURCE: &str = "calls.meetingEnded";
 
 /// Whether `id` has the shape of an event source: two to four segments of
 /// letters and digits separated by `.`, each starting with a lowercase
@@ -520,8 +530,9 @@ impl Workflow {
 }
 
 /// Occurrences of events already seen, so the same occurrence starts a
-/// workflow once. Kept in memory by the agent: an occurrence reported again
-/// after the agent restarted counts as new.
+/// workflow once. The agent's memory while its database is locked; it
+/// otherwise keeps them in the database (`workflow_trigger_events`), across
+/// restarts.
 #[derive(Debug, Clone, Default)]
 pub struct EventDedupe {
     /// `(scope, occurrence id)` → when it was first seen (ms since epoch).

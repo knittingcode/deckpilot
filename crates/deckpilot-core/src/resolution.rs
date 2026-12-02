@@ -60,6 +60,11 @@ pub struct Invocation {
     /// node. `None` for a run from the app or a plugin's Test run, which is
     /// never checked.
     pub context: Option<crate::ActionContext>,
+    /// The workflow revision the run started on (`workflow.revision`).
+    pub revision: Option<u32>,
+    /// A test run's mocks and settings ([`crate::graph::test_mode`]):
+    /// nodes that act are mocked or skipped.
+    pub test: Option<crate::graph::test_mode::TestMode>,
 }
 
 impl Invocation {
@@ -119,6 +124,8 @@ impl Invocation {
             workflow: self.workflow,
             execution: self.execution,
             phase: ResolutionPhase::Execution,
+            business_state: None,
+            revision: None,
         }
     }
 }
@@ -210,6 +217,16 @@ pub fn system_value(
             _ if preview => Resolution::UnavailableUntilRuntime,
             Some(execution) => value(VariableValue::String(execution.to_string())),
             None => Resolution::Missing(MissingReason::NoExecution),
+        },
+        SystemVariable::WorkflowState => match &context.business_state {
+            _ if preview => Resolution::UnavailableUntilRuntime,
+            Some(state) => value(VariableValue::String(state.clone())),
+            None => Resolution::Missing(MissingReason::NoValue),
+        },
+        SystemVariable::WorkflowRevision => match context.revision {
+            _ if preview => Resolution::UnavailableUntilRuntime,
+            Some(revision) => value(VariableValue::Integer(i64::from(revision))),
+            None => Resolution::Missing(MissingReason::NoValue),
         },
         SystemVariable::WorkSessionId
         | SystemVariable::WorkSessionState
@@ -610,7 +627,7 @@ pub fn resolve_parameters(
                 &mut redactor,
             ),
             ParameterValue::Template(template) => {
-                render_template(&key, template, resolver, context, &mut redactor)
+                render_template(&key, &spec.kind, template, resolver, context, &mut redactor)
             }
             _ => unreachable!("literal values are skipped"),
         };
@@ -679,7 +696,38 @@ fn resolve_reference(
     {
         return Ok(value);
     }
-    bind(key, kind, reference, resolution).map_err(|error| vec![error])
+    // One item per line: a value's line break would add items (decision
+    // OD-6). An `argv` value fills it item by item and has none in them.
+    let one_per_line = matches!(kind, ParameterKind::Lines { .. })
+        && !matches!(
+            &resolution,
+            Resolution::Value {
+                value: VariableValue::Argv(_),
+                ..
+            }
+        );
+    let value = bind(key, kind, reference, resolution).map_err(|error| vec![error])?;
+    if one_per_line
+        && let ParameterValue::Text(text) = &value
+        && has_line_break(text)
+    {
+        return Err(vec![line_break(key, reference)]);
+    }
+    Ok(value)
+}
+
+/// A line break or NUL, which would split a value into several items of a
+/// one-per-line parameter.
+pub(crate) fn has_line_break(text: &str) -> bool {
+    text.contains(['\n', '\r', '\0'])
+}
+
+fn line_break(key: &str, reference: &VariableRef) -> ReferenceError {
+    ReferenceError {
+        parameter: Some(key.to_owned()),
+        reference: reference.to_string(),
+        problem: crate::variables::ReferenceProblem::LineBreak,
+    }
 }
 
 /// A node output (text) as a value of `kind`, like a mapped value;
@@ -712,6 +760,7 @@ fn convert_output(kind: &ParameterKind, text: &str, profile: &Profile) -> Option
 
 fn render_template(
     key: &str,
+    kind: &ParameterKind,
     template: &str,
     resolver: &dyn VariableResolver,
     context: &ResolutionContext,
@@ -740,6 +789,14 @@ fn render_template(
                     redactor.add_value(value);
                 }
                 match bind(key, &text_kind, &reference, resolution) {
+                    // One item per line: a value's line break would add
+                    // items nobody wrote (decision OD-6).
+                    Ok(ParameterValue::Text(rendered))
+                        if matches!(kind, ParameterKind::Lines { .. })
+                            && has_line_break(&rendered) =>
+                    {
+                        errors.push(line_break(key, &reference));
+                    }
                     Ok(ParameterValue::Text(rendered)) => text.push_str(&rendered),
                     Ok(_) => unreachable!("a text parameter receives text"),
                     Err(error) => errors.push(error),

@@ -34,6 +34,7 @@ use crate::instance::{InstanceLock, LockError};
 use crate::render;
 
 pub mod calls;
+mod commands;
 mod deck;
 mod device_retry;
 mod display;
@@ -43,12 +44,14 @@ mod folders;
 mod gestures;
 mod interactions;
 mod live_preview;
+mod meetings;
 #[cfg(feature = "plugins")]
 pub(crate) mod plugin_calls;
 #[cfg(feature = "plugins")]
 pub(crate) mod plugin_projects;
 #[cfg(feature = "plugins")]
 pub(crate) mod plugin_scripts;
+mod revisions;
 mod security;
 mod simulate;
 mod stateful;
@@ -73,6 +76,9 @@ const DEFAULT_BRIGHTNESS: u8 = 60;
 const SERVER_STOP: Duration = Duration::from_secs(2);
 /// How long a stopping agent waits for its terminal sessions to end.
 const TERMINALS_STOP: Duration = Duration::from_secs(3);
+/// How long a stopping agent waits for the programs of workflow commands
+/// it stopped (a polite stop, then a forced one after 2 s).
+const COMMANDS_STOP: Duration = Duration::from_secs(5);
 /// Detached actions (plugin actions from keys and `runAction`) that may run
 /// at the same time; more are refused at once. Each plugin also queues at
 /// most a few invocations for its host.
@@ -193,7 +199,21 @@ pub(crate) enum Command {
     HostEvent {
         source: String,
         id: String,
+        /// What the source says about the occurrence (a Wait for Event's
+        /// `match`); never secrets.
+        fields: std::collections::BTreeMap<String, String>,
     },
+    /// A run's snapshot before or after a node that acts
+    /// ([`commands::Journal`]); `stored` is answered with whether it is
+    /// stored.
+    Checkpoint {
+        execution: deckpilot_core::ExecutionId,
+        snapshot: Box<deckpilot_core::graph::RunSnapshot>,
+        stored: std::sync::mpsc::Sender<bool>,
+    },
+    /// The user allowed this executable for a workflow's Run Command: it
+    /// joins the terminal allow-list in the database.
+    AllowExecutable(std::path::PathBuf),
     /// Panic in the main loop (tests: a fatal agent failure ends the
     /// process, `crash.rs`).
     #[cfg(feature = "test-hooks")]
@@ -380,9 +400,21 @@ impl AgentHandle {
     /// once per occurrence (`docs/workflow-graphs.md`, "Event triggers").
     /// Only for occurrences that really happened.
     pub fn host_event(&self, source: impl Into<String>, id: impl Into<String>) {
+        self.host_event_with(source, id, std::collections::BTreeMap::new());
+    }
+
+    /// [`AgentHandle::host_event`] with what the source says about the
+    /// occurrence (fields a Wait for Event's `match` compares).
+    pub fn host_event_with(
+        &self,
+        source: impl Into<String>,
+        id: impl Into<String>,
+        fields: std::collections::BTreeMap<String, String>,
+    ) {
         let _ = self.commands.send(Command::HostEvent {
             source: source.into(),
             id: id.into(),
+            fields,
         });
     }
 
@@ -893,6 +925,8 @@ pub struct Agent {
     executions: executions::Executions,
     /// Schedules and lifecycle events that start workflows.
     triggers: triggers::Triggers,
+    /// *Meeting ended (manual)* presses (`meetings.rs`).
+    manual_ends: meetings::ManualEnds,
     /// Live key states from module providers.
     states: states::ButtonStates,
     /// What each connection watches with `watchKeyStates`: a profile and
@@ -1078,6 +1112,7 @@ impl Agent {
             last_unlock_prompt: None,
             executions: executions::Executions::default(),
             triggers: triggers::Triggers::default(),
+            manual_ends: meetings::ManualEnds::default(),
             states: states::ButtonStates::default(),
             key_watches: BTreeMap::new(),
             gestures: gestures::Gestures::default(),
@@ -1250,6 +1285,11 @@ impl Agent {
                         Ok(AgentEvent::SharedVariablesChanged { keys }) => {
                             self.display_variables_changed(&keys);
                         }
+                        // A session ended or was closed: a run waiting
+                        // for it continues now, not at the next check.
+                        Ok(AgentEvent::TerminalsChanged { .. }) => {
+                            self.continue_ended_sessions();
+                        }
                         Err(broadcast::error::RecvError::Lagged(_)) => {
                             self.display_events_lagged();
                         }
@@ -1268,6 +1308,7 @@ impl Agent {
                     self.check_auto_lock();
                     self.expire_cancelled_executions();
                     self.continue_due_waits();
+                    self.continue_ended_sessions();
                     self.tick_schedules();
                     Flow::Continue
                 }
@@ -1308,9 +1349,18 @@ impl Agent {
         self.work_session_shutdown();
         self.states.reset();
         self.interrupt_executions();
-        // Terminal sessions end with the agent that owns them.
+        // Terminal sessions end with the agent that owns them, and so do
+        // the programs of workflow commands: their runs were cancelled
+        // above, which stops each program (and what it started); the agent
+        // waits until they are gone, so none outlives it.
         let terminals = self.handle.terminals.clone();
-        let _ = tokio::task::spawn_blocking(move || terminals.shutdown(TERMINALS_STOP)).await;
+        let _ = tokio::task::spawn_blocking(move || {
+            terminals.shutdown(TERMINALS_STOP);
+            if !terminals.wait_for_commands(COMMANDS_STOP) {
+                warn!("a workflow command did not stop in time");
+            }
+        })
+        .await;
         let _ = self.handle.events.send(AgentEvent::ShuttingDown {
             reason: Some(reason),
         });
@@ -1367,8 +1417,20 @@ impl Agent {
                 self.handle_button_state(update);
                 Flow::Continue
             }
-            Command::HostEvent { source, id } => {
-                self.host_event(&source, &id);
+            Command::HostEvent { source, id, fields } => {
+                self.host_event_with(&source, &id, &fields);
+                Flow::Continue
+            }
+            Command::Checkpoint {
+                execution,
+                snapshot,
+                stored,
+            } => {
+                let _ = stored.send(self.store_checkpoint(execution, *snapshot));
+                Flow::Continue
+            }
+            Command::AllowExecutable(executable) => {
+                self.store_allowed_executable(&executable);
                 Flow::Continue
             }
             #[cfg(feature = "test-hooks")]
@@ -1805,6 +1867,18 @@ impl Agent {
                     .set_checklist_item(execution, &node, &item, checked)?
                     .map(Box::new),
             }),
+            request @ (Request::ListWorkflowRevisions { .. }
+            | Request::GetWorkflowRevision { .. }
+            | Request::SaveWorkflowDraft { .. }
+            | Request::PublishWorkflowDraft { .. }
+            | Request::DiscardWorkflowDraft { .. }
+            | Request::RestoreWorkflowRevision { .. }
+            | Request::SetWorkflowEnabled { .. }
+            | Request::StartWorkflowTest { .. }
+            | Request::RewindInteraction { .. }
+            | Request::GetRunTranscript { .. }
+            | Request::ExportWorkflowFile { .. }
+            | Request::ImportWorkflowFile { .. }) => self.decision_request(request),
             Request::RefreshDevices => {
                 self.refresh_devices();
                 Ok(Response::Ok)
@@ -2160,7 +2234,7 @@ impl Agent {
     fn set_active_profile(&mut self, id: ProfileId) -> Result<(), IpcError> {
         let store = self.store()?;
         let profile = store
-            .load_profile(id)
+            .load_profile_with_project_variables(id)
             .map_err(|e| storage_error(&e))?
             .ok_or_else(|| IpcError::new(ErrorCode::NotFound, "profile does not exist"))?;
         store
@@ -2282,7 +2356,16 @@ impl Agent {
                 .with_live_state(self.variables.clone())
                 .with_variable_registry(Arc::new(self.modules.variables().clone()))
                 .with_projects(self.active_projects.clone())
-                .with_context_warnings(Arc::new(ContextLog)),
+                .with_context_warnings(Arc::new(ContextLog))
+                .with_commands(Arc::new(commands::WorkflowCommands {
+                    allow_commands: self.commands_allowed(),
+                    allow_sessions: self.sessions_allowed(),
+                    terminals: self.handle.terminals.clone(),
+                    commands: self.handle.commands.clone(),
+                }))
+                .with_effects(Arc::new(commands::Journal {
+                    commands: self.handle.commands.clone(),
+                })),
         );
         // Actions, their modules or bindings may have changed: running
         // state calls are cancelled and cached states dropped, and pending
@@ -3210,7 +3293,9 @@ fn load_active(
     let Some(id) = store.active_profile()? else {
         return Ok((None, None));
     };
-    let profile = store.load_profile(id)?;
+    // With the project variables' definitions: what runs resolve
+    // `projects.current.<key>` with.
+    let profile = store.load_profile_with_project_variables(id)?;
     let project = store.active_project(id)?;
     Ok((profile, project))
 }
@@ -3340,6 +3425,70 @@ pub async fn shutdown_signal() {
 }
 
 impl Agent {
+    /// *Allow running commands* (the `system` module's setting, read
+    /// whether the module is on or not): Run Command nodes may run.
+    fn commands_allowed(&self) -> bool {
+        use deckpilot_modules::system;
+        self.modules
+            .modules()
+            .into_iter()
+            .find(|m| m.manifest.id.as_str() == system::MODULE_ID)
+            .and_then(|m| m.config_values.boolean(system::ALLOW_COMMANDS))
+            .unwrap_or(false)
+    }
+
+    /// *Allow sessions* (the `terminal` module's setting): Interactive
+    /// Terminal nodes may start sessions.
+    fn sessions_allowed(&self) -> bool {
+        use deckpilot_modules::terminal;
+        self.modules
+            .modules()
+            .into_iter()
+            .find(|m| m.manifest.id.as_str() == terminal::MODULE_ID)
+            .and_then(|m| m.config_values.boolean(terminal::ALLOW_SESSIONS))
+            .unwrap_or(false)
+    }
+
+    /// Stores `executable` in the terminal allow-list (the user consented
+    /// to it in a workflow run).
+    fn store_allowed_executable(&mut self, executable: &std::path::Path) {
+        use deckpilot_modules::terminal;
+        let Some(store) = self.store.as_ref() else {
+            return;
+        };
+        let Ok(module) = deckpilot_core::ModuleId::new(terminal::MODULE_ID) else {
+            return;
+        };
+        let mut states = match store.module_states() {
+            Ok(states) => states,
+            Err(error) => {
+                warn!(%error, "cannot store the allowed program");
+                return;
+            }
+        };
+        let mut settings = states.remove(&module).unwrap_or_default();
+        let mut list = settings
+            .config
+            .text(terminal::ALLOWED_EXECUTABLES)
+            .unwrap_or_default()
+            .to_owned();
+        let line = executable.to_string_lossy();
+        if list.lines().any(|l| l.trim() == line) {
+            return;
+        }
+        if !list.is_empty() && !list.ends_with('\n') {
+            list.push('\n');
+        }
+        list.push_str(&line);
+        settings.config = settings.config.with(
+            terminal::ALLOWED_EXECUTABLES,
+            deckpilot_core::ParameterValue::Text(list),
+        );
+        if let Err(error) = store.set_module_state(&module, &settings) {
+            warn!(%error, "cannot store the allowed program");
+        }
+    }
+
     /// The executables the user allowed for terminal sessions (the
     /// `terminal` module's setting, read whether the module is on or not).
     fn allowed_executables(&self) -> Vec<std::path::PathBuf> {

@@ -37,14 +37,18 @@ pub fn arguments(text: Option<&str>) -> Result<Vec<String>, Failure> {
             format!("at most {MAX_ARGUMENTS} arguments are allowed"),
         ));
     }
-    if let Some(bad) = lines
+    if let Some(position) = lines
         .iter()
-        .find(|a| a.chars().count() > MAX_ARGUMENT_CHARS || a.contains('\0'))
+        .position(|a| a.chars().count() > MAX_ARGUMENT_CHARS || a.contains('\0'))
     {
-        let preview: String = bad.chars().take(20).collect();
+        // By its position: the value may be a secret or a variable's.
         return Err(fail(
             codes::INVALID_ARGUMENTS,
-            format!("argument “{preview}…” is too long or contains a null character"),
+            format!(
+                "item {} is longer than {MAX_ARGUMENT_CHARS} characters or contains a null \
+                 character",
+                position + 1
+            ),
         ));
     }
     Ok(lines)
@@ -86,6 +90,44 @@ pub fn program(value: &str) -> Result<PathBuf, Failure> {
     })
 }
 
+/// A command line as a list (`argv`, one item per line): item 0 is the
+/// program, by the rule of [`program`], the rest its arguments, each passed
+/// as it is. At most [`MAX_ARGUMENTS`] items, each as [`arguments`] checks
+/// it; empty lines are skipped. Nothing goes through a shell.
+pub fn command(text: Option<&str>) -> Result<(String, PathBuf, Vec<String>), Failure> {
+    let mut items = arguments(text)?;
+    if items.is_empty() {
+        return Err(fail(
+            codes::INVALID_ARGUMENTS,
+            "the command is empty: its first item is the program",
+        ));
+    }
+    let named = items.remove(0);
+    let path = program(&named)?;
+    Ok((named.trim().to_owned(), path, items))
+}
+
+/// Programs that also run or write what their arguments say (one list
+/// with a workflow's Run Command node, kept in the core).
+pub use deckpilot_core::script_grants::RUNS_WHAT_ARGUMENTS_SAY;
+
+/// Whether the program `named` (as written) and found at `path` is a shell
+/// or a program that runs any other program it is given (an interpreter,
+/// `env`, `xargs`…), or one of [`RUNS_WHAT_ARGUMENTS_SAY`], by the name
+/// written, the path found or the file it is: values put into its
+/// arguments can make it run anything
+/// (`deckpilot_core::script_grants::runs_what_arguments_say`).
+pub fn runs_what_it_is_given(named: &str, path: &Path) -> bool {
+    let file = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    [
+        named.to_owned(),
+        path.to_string_lossy().into_owned(),
+        file.to_string_lossy().into_owned(),
+    ]
+    .iter()
+    .any(|name| deckpilot_core::script_grants::runs_what_arguments_say(name))
+}
+
 fn find_on_path(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     let extensions: Vec<String> = if cfg!(windows) && Path::new(name).extension().is_none() {
@@ -121,7 +163,9 @@ mod tests {
         assert_eq!(arguments(None).unwrap(), Vec::<String>::new());
         let many = "a\n".repeat(MAX_ARGUMENTS + 1);
         assert!(arguments(Some(&many)).is_err());
-        assert!(arguments(Some("a\0b")).is_err());
+        let error = arguments(Some("first\nse\0cret")).unwrap_err();
+        assert!(error.message.contains("item 2"), "{}", error.message);
+        assert!(!error.message.contains("cret"), "{}", error.message);
     }
 
     #[test]
@@ -140,5 +184,69 @@ mod tests {
         assert!(program("ls -la").is_err());
         let found = if cfg!(windows) { "cmd" } else { "sh" };
         assert!(program(found).unwrap().is_absolute());
+    }
+
+    #[test]
+    fn a_command_is_its_program_then_its_arguments() {
+        let found = if cfg!(windows) { "cmd" } else { "sh" };
+        let (named, path, args) =
+            command(Some(&format!("{found}\n--flag\n\nvalue with spaces"))).unwrap();
+        assert_eq!(named, found);
+        assert!(path.is_absolute());
+        assert_eq!(args, ["--flag", "value with spaces"]);
+        for bad in [None, Some(""), Some("\n\n")] {
+            assert_eq!(
+                command(bad).unwrap_err().code.as_deref(),
+                Some(codes::INVALID_ARGUMENTS),
+                "{bad:?}"
+            );
+        }
+        assert_eq!(
+            command(Some("bin/tool\nx")).unwrap_err().code.as_deref(),
+            Some(codes::INVALID_PATH)
+        );
+        let many = format!("{found}\n{}", "a\n".repeat(MAX_ARGUMENTS));
+        assert!(command(Some(&many)).is_err());
+    }
+
+    #[test]
+    fn shells_and_programs_that_run_others_are_told_apart() {
+        let path = |p: &str| std::path::PathBuf::from(p);
+        assert!(runs_what_it_is_given("sh", &path("/bin/sh")));
+        assert!(runs_what_it_is_given("bash", &path("/usr/local/bin/bash")));
+        assert!(runs_what_it_is_given("python3", &path("/usr/bin/python3")));
+        assert!(runs_what_it_is_given("env", &path("/usr/bin/env")));
+        assert!(runs_what_it_is_given(
+            "x",
+            &path(r"C:\\Windows\\System32\\cmd.exe")
+        ));
+        assert!(!runs_what_it_is_given(
+            "bonprix",
+            &path("/opt/bonprix/bin/bonprix")
+        ));
+        for also in [
+            "git",
+            "/usr/bin/git",
+            "nodejs",
+            "tar",
+            "rsync",
+            "scp",
+            "awk",
+            "sed",
+            "expect",
+            "tmux",
+            "screen",
+            "script",
+            "pypy3.10",
+            "Rscript",
+            "julia-1.11",
+            r"C:\Program Files\Git\cmd\git.exe",
+        ] {
+            assert!(runs_what_it_is_given(also, &path(also)), "{also}");
+        }
+        assert!(!runs_what_it_is_given(
+            "gitk-viewer",
+            &path("/opt/gitk-viewer")
+        ));
     }
 }

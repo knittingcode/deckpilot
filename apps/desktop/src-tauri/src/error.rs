@@ -38,6 +38,8 @@ pub enum CommandError {
     #[error(transparent)]
     ProjectContext(#[from] ProjectContextError),
     #[error(transparent)]
+    ProjectVariable(#[from] deckpilot_core::variables::project_variables::ProjectVariableError),
+    #[error(transparent)]
     Identifier(#[from] deckpilot_core::IdentifierError),
     #[error(transparent)]
     Agent(#[from] ClientError),
@@ -177,6 +179,7 @@ impl CommandError {
             Self::Catalog(error) => catalog_code(error),
             Self::Profile(error) => profile_code(error),
             Self::ProjectContext(error) => project_context_code(error),
+            Self::ProjectVariable(error) => project_variable_code(error),
             Self::Identifier(error) => (
                 "identifier".to_owned(),
                 params([
@@ -297,6 +300,7 @@ fn storage_code(error: &StorageError) -> (String, Params) {
         E::WorkSessionActive => ("workSessionActive", Params::new()),
         E::VariableInUse(uses) => ("variableInUse", params([("count", uses.len().into())])),
         E::ActionInUse(uses) => ("actionInUse", params([("count", uses.len().into())])),
+        E::ProjectVariable(error) => return project_variable_code(error),
         E::UnknownScript
         | E::ScriptNameTaken(_)
         | E::ScriptRevision(_)
@@ -304,6 +308,36 @@ fn storage_code(error: &StorageError) -> (String, Params) {
         | E::ScriptNotTrusted => script_code(error),
     };
     (format!("storage.{kind}"), values)
+}
+
+/// `projectVariables.<code>`, with the variable's key and, for a value or
+/// a rule, the reason's code (never the value).
+fn project_variable_code(
+    error: &deckpilot_core::variables::project_variables::ProjectVariableError,
+) -> (String, Params) {
+    use deckpilot_core::variables::project_variables::ProjectVariableError as E;
+    let values = match error {
+        E::InvalidKey(key)
+        | E::ReservedKey(key)
+        | E::DuplicateKey(key)
+        | E::InvalidType(key)
+        | E::InvalidLabel(key)
+        | E::InvalidDescription(key)
+        | E::Builtin(key)
+        | E::UnknownVariable(key) => params([("key", key.clone().into())]),
+        E::InvalidDefault { key, reason }
+        | E::InvalidValidation { key, reason }
+        | E::InvalidValue { key, reason } => params([
+            ("key", key.clone().into()),
+            ("reason", reason.code().into()),
+        ]),
+        E::TooMany => params([(
+            "max",
+            deckpilot_core::variables::project_variables::MAX_PROJECT_VARIABLES.into(),
+        )]),
+        E::UnknownProject => Params::new(),
+    };
+    (format!("projectVariables.{}", error.code()), values)
 }
 
 /// The script errors of [`storage_code`].

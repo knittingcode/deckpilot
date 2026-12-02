@@ -409,6 +409,78 @@ pub async fn set_checklist_item(
     }
 }
 
+/// Takes a paused run back to the earlier question at `node` (protocol 26,
+/// decision workflows). The agent refuses (`rewindRefused`) when anything
+/// after that question opened or changed something: going back would
+/// repeat it.
+#[tauri::command]
+pub async fn rewind_interaction(
+    state: State<'_, AppState>,
+    execution_id: ExecutionId,
+    node: deckpilot_core::graph::NodeId,
+) -> CommandResult<()> {
+    match agent::request(
+        &state.paths,
+        Request::RewindInteraction {
+            execution: execution_id,
+            to_node: node,
+        },
+    )
+    .await
+    .map_err(agent_required)?
+    {
+        Response::PendingRun { .. } | Response::Ok => Ok(()),
+        other => Err(unexpected(&other)),
+    }
+}
+
+/// What a run asked and the answers given (protocol 26), sensitive answers
+/// masked by the agent. Empty with an agent older than protocol 26.
+#[tauri::command]
+pub async fn get_run_transcript(
+    state: State<'_, AppState>,
+    execution_id: ExecutionId,
+) -> CommandResult<Vec<deckpilot_ipc::workflows::TranscriptEntry>> {
+    match agent::request(
+        &state.paths,
+        Request::GetRunTranscript {
+            execution: execution_id,
+        },
+    )
+    .await
+    {
+        Ok(Response::RunTranscript { entries }) => Ok(entries),
+        Ok(other) => Err(unexpected(&other)),
+        Err(ClientError::Unsupported { .. }) => Ok(Vec::new()),
+        Err(error) => Err(agent_required(error)),
+    }
+}
+
+/// Starts a test run of a workflow of the active profile (protocol 26):
+/// mocked results for the nodes that act outside DeckPilot, and nodes with
+/// effects skipped unless `test.mode.allowSideEffects`. Never starts a
+/// normal run.
+#[tauri::command]
+pub async fn start_workflow_test(
+    state: State<'_, AppState>,
+    profile_id: ProfileId,
+    test: deckpilot_ipc::workflows::WorkflowTest,
+) -> CommandResult<ExecutionSummary> {
+    ensure_active(&state, profile_id)?;
+    match agent::request(
+        &state.paths,
+        Request::StartWorkflowTest {
+            test: Box::new(test),
+        },
+    )
+    .await
+    .map_err(agent_required)?
+    {
+        Response::ExecutionStarted { execution } => Ok(execution),
+        other => Err(unexpected(&other)),
+    }
+}
+
 #[tauri::command]
 pub async fn get_execution(
     state: State<'_, AppState>,

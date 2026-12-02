@@ -20,6 +20,11 @@
 //! when the run ends (finished, failed, cancelled) or its profile is
 //! deleted.
 //!
+//! Schema 20 adds `revision` (the workflow revision the run started on),
+//! `phase` (`paused`, or `running`: a checkpoint of a run that has not
+//! paused yet, written before a node that acts starts — decision 11) and
+//! `event_source` (the event a Wait for Event waits for).
+//!
 //! **Rollback.** An older DeckPilot (schema 16) refuses a database of
 //! schema 17 (`UnsupportedSchema`), as for every migration; restoring the
 //! backup taken before the upgrade drops paused runs. Execution records in
@@ -59,6 +64,26 @@ pub struct WaitingMeta {
     pub origin: Option<deckpilot_core::RunOrigin>,
 }
 
+/// Whether a stored run waits for the user or was running (a checkpoint).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum RunPhase {
+    /// It waits at interactive nodes.
+    #[default]
+    Paused,
+    /// It was running when this was stored (schema 20): a checkpoint taken
+    /// before a node that acts started, or after it finished.
+    Running,
+}
+
+impl RunPhase {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Paused => "paused",
+            Self::Running => "running",
+        }
+    }
+}
+
 /// A run paused at interactive nodes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WaitingRun {
@@ -75,6 +100,11 @@ pub struct WaitingRun {
     pub due_at: Option<u64>,
     pub created_at: u64,
     pub updated_at: u64,
+    /// The workflow revision the run started on (schema 20).
+    pub revision: Option<u32>,
+    pub phase: RunPhase,
+    /// The event a Wait for Event of the run waits for (schema 20).
+    pub event_source: Option<String>,
 }
 
 fn to_sql(value: u64) -> i64 {
@@ -95,10 +125,26 @@ type Row = (
     Option<i64>,
     i64,
     i64,
+    Option<i64>,
+    String,
+    Option<String>,
 );
 
 fn read(row: Row) -> Option<WaitingRun> {
-    let (execution, profile, version, definition, snapshot, meta, due_at, created, updated) = row;
+    let (
+        execution,
+        profile,
+        version,
+        definition,
+        snapshot,
+        meta,
+        due_at,
+        created,
+        updated,
+        revision,
+        phase,
+        event_source,
+    ) = row;
     Some(WaitingRun {
         execution: execution.parse().ok()?,
         profile: profile.parse().ok()?,
@@ -111,11 +157,18 @@ fn read(row: Row) -> Option<WaitingRun> {
         due_at: due_at.map(from_sql),
         created_at: from_sql(created),
         updated_at: from_sql(updated),
+        revision: revision.and_then(|r| u32::try_from(r).ok()),
+        phase: if phase == RunPhase::Running.as_str() {
+            RunPhase::Running
+        } else {
+            RunPhase::Paused
+        },
+        event_source,
     })
 }
 
 const COLUMNS: &str = "execution_id, profile_id, definition_version, definition, snapshot, meta, \
-                       due_at, created_at, updated_at";
+                       due_at, created_at, updated_at, revision, phase, event_source";
 
 fn row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
     Ok((
@@ -128,6 +181,9 @@ fn row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
         row.get(6)?,
         row.get(7)?,
         row.get(8)?,
+        row.get(9)?,
+        row.get(10)?,
+        row.get(11)?,
     ))
 }
 
@@ -137,11 +193,12 @@ impl SqliteStore {
         self.connection().execute(
             "INSERT INTO workflow_waiting_runs
                  (execution_id, profile_id, workflow_id, definition_version, definition,
-                  snapshot, meta, due_at, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                  snapshot, meta, due_at, created_at, updated_at, revision, phase, event_source)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
              ON CONFLICT (execution_id) DO UPDATE SET
                  snapshot = excluded.snapshot, meta = excluded.meta,
-                 due_at = excluded.due_at, updated_at = excluded.updated_at",
+                 due_at = excluded.due_at, updated_at = excluded.updated_at,
+                 phase = excluded.phase, event_source = excluded.event_source",
             params![
                 run.execution.to_string(),
                 run.profile.to_string(),
@@ -153,6 +210,9 @@ impl SqliteStore {
                 run.due_at.map(to_sql),
                 to_sql(run.created_at),
                 to_sql(run.updated_at),
+                run.revision,
+                run.phase.as_str(),
+                run.event_source,
             ],
         )?;
         Ok(())
@@ -190,7 +250,8 @@ impl SqliteStore {
     pub fn due_waiting_runs(&self, now_ms: u64) -> Result<Vec<WaitingRun>> {
         let mut statement = self.connection().prepare(&format!(
             "SELECT {COLUMNS} FROM workflow_waiting_runs
-             WHERE due_at IS NOT NULL AND due_at <= ?1 ORDER BY due_at, execution_id"
+             WHERE due_at IS NOT NULL AND due_at <= ?1 AND phase = 'paused'
+             ORDER BY due_at, execution_id"
         ))?;
         let rows = statement.query_map([to_sql(now_ms)], row)?;
         let mut runs = Vec::new();
@@ -212,7 +273,7 @@ impl SqliteStore {
             .connection()
             .query_row(
                 "SELECT execution_id FROM workflow_waiting_runs
-                 WHERE profile_id = ?1 AND workflow_id = ?2
+                 WHERE profile_id = ?1 AND workflow_id = ?2 AND phase = 'paused'
                  ORDER BY created_at DESC LIMIT 1",
                 params![profile.to_string(), workflow.to_string()],
                 |r| r.get(0),
@@ -221,10 +282,43 @@ impl SqliteStore {
         Ok(id.and_then(|id| id.parse().ok()))
     }
 
+    /// How many runs of `workflow` in `profile` are paused (checkpoints of
+    /// running runs and test runs not counted).
+    pub fn paused_run_count_of_workflow(
+        &self,
+        profile: ProfileId,
+        workflow: deckpilot_core::WorkflowId,
+    ) -> Result<usize> {
+        let count: i64 = self.connection().query_row(
+            "SELECT count(*) FROM workflow_waiting_runs
+             WHERE profile_id = ?1 AND workflow_id = ?2 AND phase = 'paused'
+               AND json_extract(snapshot, '$.test') IS NULL",
+            params![profile.to_string(), workflow.to_string()],
+            |r| r.get(0),
+        )?;
+        Ok(usize::try_from(count).unwrap_or(usize::MAX))
+    }
+
+    /// Stored runs of any profile in `phase`, oldest first.
+    pub fn waiting_runs_in_phase(&self, phase: RunPhase) -> Result<Vec<WaitingRun>> {
+        let mut statement = self.connection().prepare(&format!(
+            "SELECT {COLUMNS} FROM workflow_waiting_runs WHERE phase = ?1
+             ORDER BY created_at, execution_id"
+        ))?;
+        let rows = statement.query_map([phase.as_str()], row)?;
+        let mut runs = Vec::new();
+        for found in rows {
+            if let Some(run) = read(found?) {
+                runs.push(run);
+            }
+        }
+        Ok(runs)
+    }
+
     /// How many runs of `profile` are paused.
     pub fn waiting_run_count(&self, profile: ProfileId) -> Result<usize> {
         let count: i64 = self.connection().query_row(
-            "SELECT count(*) FROM workflow_waiting_runs WHERE profile_id = ?1",
+            "SELECT count(*) FROM workflow_waiting_runs WHERE profile_id = ?1 AND phase = 'paused'",
             [profile.to_string()],
             |r| r.get(0),
         )?;
@@ -326,6 +420,9 @@ mod tests {
             due_at,
             created_at: 1_000,
             updated_at: 1_000,
+            revision: Some(1),
+            phase: RunPhase::Paused,
+            event_source: None,
         };
         let first = run(ExecutionId::new(), None);
         let second = run(ExecutionId::new(), Some(5_000));

@@ -42,6 +42,13 @@ pub struct Profile {
     /// Images imported for key icons (see [`crate::appearance`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub icons: Vec<Icon>,
+    /// The project variables' definitions. They are database-wide
+    /// (decision OD-4) and stored apart from profiles: the store never
+    /// reads or writes them with a profile. The agent fills them into the
+    /// profile it runs (`with_project_variables`), so a run that holds its
+    /// profile also holds the definitions as they were when it started.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub project_variables: Vec<crate::variables::project_variables::ProjectVariableDefinition>,
 }
 
 /// Where an action or workflow is referenced.
@@ -155,6 +162,7 @@ impl Profile {
             layouts: Vec::new(),
             active_layouts: BTreeMap::new(),
             icons: Vec::new(),
+            project_variables: Vec::new(),
         }
     }
 

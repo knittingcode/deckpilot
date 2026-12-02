@@ -206,6 +206,26 @@ jobs:
       # recorded, never started.
       - name: Projects acceptance
         run: cargo test -p deckpilot-agent --features plugins --test projects_acceptance --locked -- --nocapture
+      # Project variables (docs/variables.md §2.9): the owner's FRG/PLG/Shared
+      # command per project, overrides, switches, a running and a paused run
+      # keeping their values across a restart, a version 1 snapshot, unknown
+      # references, through the real agent with Projects enabled. Values
+      # are read only; nothing is started.
+      - name: Project variables
+        run: cargo test -p deckpilot-agent --features plugins --test project_variables --locked -- --nocapture
+      # Decision workflows (docs/workflow-graphs.md): the acceptance
+      # scenarios A–G, the After Meeting example (a fixture tool, consent,
+      # the JIRA link from a project variable), restarts, a killed agent,
+      # captured FRG/PLG commands, revisions, test runs, workflow files;
+      # the Projects-backed ones through the real agent with Projects
+      # enabled. Fixture data only.
+      - name: Decision workflows
+        run: cargo test -p deckpilot-agent --features plugins --test decision_workflows --locked -- --nocapture
+      # Run in terminal from a project variable (OD-3), with the Projects
+      # plugin enabled: a fake program prints its arguments; refusals start
+      # nothing (macOS, Linux; Windows refuses every session).
+      - name: Terminal sessions with project variables
+        run: cargo test -p deckpilot-agent --features plugins --test terminal --locked -- --nocapture
       # A built-in module moved to its migration-class bundled plugin: the
       # agent's fixture legacy module and the fixture plugin, consent,
       # restarts mid-migration, health check, retries, drift, the user's

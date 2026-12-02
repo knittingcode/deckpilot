@@ -7,7 +7,8 @@
     "projectContext": "Odczytuje projekty profilu i przełącza aktywny projekt po naciśnięciu klawisza projektu. Inne akcje działają wtedy na wybranym projekcie.",
     "resources": "Wyszukuje zasoby projektu na tym komputerze, z folderem lub plikiem, do którego są przypisane, dla akcji zasobów.",
     "profile": "Odczytuje aktywny projekt i projekt wskazany w akcji.",
-    "hostViews": "Pokazuje własny ekran Projekty DeckPilota, aktywny projekt na pasku stanu i jego kartę na pulpicie."
+    "hostViews": "Pokazuje własny ekran Projekty DeckPilota, aktywny projekt na pasku stanu i jego kartę na pulpicie.",
+    "resourcesOpen": "Wyszukuje zasoby projektu na tym komputerze, z folderem lub plikiem, do którego są przypisane, dla akcji zasobów, i otwiera repozytorium projektu w jego IDE, gdy uruchomisz Otwórz repozytorium."
   },
   "category": "Projekty",
   "actions": {
@@ -46,6 +47,10 @@
     "active": {
       "name": "Pobierz aktywny projekt",
       "description": "Podaje aktywny projekt profilu."
+    },
+    "open-repository": {
+      "name": "Otwórz repozytorium",
+      "description": "Otwiera repozytorium bieżącego projektu albo wybranego projektu w jego IDE, według klucza repozytorium w tym projekcie."
     }
   },
   "params": {
@@ -60,6 +65,14 @@
     "resource": {
       "label": "Zasób",
       "description": "Nazwa zasobu w projekcie, na przykład repository lub docs."
+    },
+    "repository": {
+      "label": "Repozytorium",
+      "description": "Klucz repozytorium w projekcie, na przykład www. Ten sam klucz w innym projekcie oznacza repozytorium tamtego projektu."
+    },
+    "repositoryId": {
+      "label": "Id repozytorium",
+      "description": "Zamiast klucza: id repozytorium, które nie zmienia się przy zmianie klucza."
     }
   },
   "outputs": {
@@ -70,7 +83,11 @@
     "resource": "Nazwa zasobu",
     "resourceKey": "Klucz zasobu",
     "kind": "Rodzaj zasobu",
-    "value": "Wartość na tym komputerze"
+    "value": "Wartość na tym komputerze",
+    "repositoryId": "Id repozytorium",
+    "repositoryKey": "Klucz repozytorium",
+    "repositoryName": "Nazwa repozytorium",
+    "ide": "IDE"
   },
   "settings": {
     "wrapAround": {
@@ -108,7 +125,12 @@
     "at-last-project": "To już ostatni projekt.",
     "at-first-project": "To już pierwszy projekt.",
     "project-not-in-profile": "Projekt nie należy do aktywnego profilu.",
-    "projects-off": "Kontekst projektu jest niedostępny."
+    "projects-off": "Kontekst projektu jest niedostępny.",
+    "repository-not-in-project": "To repozytorium nie jest skonfigurowane w tym projekcie.",
+    "repository-unbound": "Repozytorium nie ma folderu na tym komputerze.",
+    "not-found": "Brak folderu repozytorium.",
+    "invalid-path": "Folder repozytorium lub katalog roboczy jest nieprawidłowy.",
+    "ide-not-found": "IDE repozytorium nie jest zainstalowane."
   },
   "messages": {
     "only-project": "{{key}} to jedyny projekt",
@@ -119,6 +141,15 @@
     "no-active-project": "żaden projekt nie jest aktywny",
     "not-in-profile": "projekt nie należy do aktywnego profilu",
     "no-resource": "nie skonfigurowano zasobu",
-    "resolved": "{{key}} {{role}}: {{value}}"
+    "resolved": "{{key}} {{role}}: {{value}}",
+    "opened": "{{project}}: otwarto {{repository}}",
+    "no-repository": "podaj jedno repozytorium: jego klucz albo id",
+    "not-a-repository": "{{repository}} nie jest kluczem ani id repozytorium",
+    "not-configured": "{{repository}} nie jest skonfigurowane w projekcie {{project}}",
+    "unbound": "{{repository}} nie ma folderu na tym komputerze",
+    "folder-missing": "brak folderu repozytorium {{repository}}",
+    "invalid-configuration": "folder lub katalog roboczy repozytorium {{repository}} jest nieprawidłowy",
+    "ide-missing": "IDE repozytorium {{repository}} nie jest zainstalowane",
+    "cannot-open": "ta wersja DeckPilota nie otwiera repozytoriów"
   }
 }

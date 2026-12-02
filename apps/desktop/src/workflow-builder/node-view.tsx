@@ -2,6 +2,12 @@ import { NeedsConfiguration } from "@/components/needs-configuration"
 import { isIncompleteIssue } from "@/lib/action-completeness"
 import { Handle, type Node, type NodeProps, Position } from "@xyflow/react"
 import {
+  ArrowRightLeft,
+  BellRing,
+  Link,
+  ListFilter,
+  SquareTerminal,
+  Terminal,
   CircleAlert,
   CircleHelp,
   Hourglass,
@@ -70,6 +76,12 @@ const FLOW_ICONS = {
   checklist: ListChecks,
   wait: Hourglass,
   stop: OctagonX,
+  dynamicChoice: ListFilter,
+  command: SquareTerminal,
+  terminal: Terminal,
+  buildUrl: Link,
+  waitEvent: BellRing,
+  transition: ArrowRightLeft,
 } as const
 
 function portClass(port: GraphPort): string {

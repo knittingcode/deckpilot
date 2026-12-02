@@ -31,6 +31,14 @@ pub enum Event {
     Interrupted,
     Terminated,
     Exited,
+    /// A workflow's command ran out of time.
+    TimedOut,
+    /// A workflow's command stopped with its run.
+    Cancelled,
+    /// The user allowed a workflow's program.
+    Consented,
+    /// The user did not allow it.
+    Declined,
 }
 
 impl Event {
@@ -41,6 +49,10 @@ impl Event {
             Self::Interrupted => "interrupted",
             Self::Terminated => "terminated",
             Self::Exited => "exited",
+            Self::TimedOut => "timedOut",
+            Self::Cancelled => "cancelled",
+            Self::Consented => "consented",
+            Self::Declined => "declined",
         }
     }
 }
@@ -54,8 +66,17 @@ pub struct Record<'a> {
     pub cwd: Option<&'a str>,
     pub started_at: Option<u64>,
     pub exit: Option<&'a TerminalExit>,
-    /// Why a start was refused (`terminal.*`).
+    /// Why a start was refused (`terminal.*`, `command-*`).
     pub reason: Option<&'a str>,
+    /// Who started it, when not a terminal session: `workflowCommand` for
+    /// a workflow's Run Command node.
+    pub origin_name: Option<&'static str>,
+    /// A Run Command's exit code (its own record has no session).
+    pub code: Option<i32>,
+    /// A Run Command's workflow, run and node (ids, never values).
+    pub workflow: Option<&'a str>,
+    pub execution: Option<&'a str>,
+    pub node: Option<&'a str>,
 }
 
 /// The audit log, or none (tests of the service alone).
@@ -88,6 +109,21 @@ impl AuditLog {
                 "origin",
                 serde_json::to_value(origin).unwrap_or(Value::Null),
             );
+        }
+        if let Some(name) = record.origin_name {
+            put("origin", json!(name));
+        }
+        if let Some(code) = record.code {
+            put("code", json!(code));
+        }
+        for (key, value) in [
+            ("workflow", record.workflow),
+            ("execution", record.execution),
+            ("node", record.node),
+        ] {
+            if let Some(value) = value {
+                put(key, json!(value));
+            }
         }
         if let Some(executable) = record.executable {
             put("executable", json!(executable));

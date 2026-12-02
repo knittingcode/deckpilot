@@ -54,7 +54,7 @@ function Harness({
 describe("triggers editor", () => {
   afterEach(cleanup)
 
-  it("shows an event trigger read-only, with its inputs and runs", () => {
+  it("shows an event trigger of a source this build does not report, with its inputs and runs", () => {
     const event: WorkflowTrigger = {
       type: "event",
       source: "calls.callEnded",
@@ -70,7 +70,13 @@ describe("triggers editor", () => {
       />,
     )
     expect(screen.getAllByText("Event calls.callEnded").length).toBeGreaterThan(0)
-    expect(screen.getByText(/same occurrence starts the workflow once within 10 min/)).toBeTruthy()
+    // Not reported by this build: said so, and no de-duplication promised.
+    expect(
+      screen.getByText(
+        "This build does not report this event; the trigger does not start the workflow.",
+      ),
+    ).toBeTruthy()
+    expect(screen.queryByText(/same occurrence starts the workflow once/)).toBeNull()
     expect(describeTrigger(event)).toBe("Event calls.callEnded")
     expect(triggersSummary([event])).toBe("Event calls.callEnded")
     expect(fieldAvailable("eventId", event)).toBe(true)
@@ -124,6 +130,20 @@ describe("triggers editor", () => {
     expect(triggers[0]).toMatchObject({ schedule: { days: ["mon", "wed"] } })
     fireEvent.change(screen.getByLabelText("Trigger 1 time"), { target: { value: "07:15" } })
     expect(describeTrigger(triggers[0] as WorkflowTrigger)).toBe("Mon, Wed at 07:15")
+  })
+
+  it("offers the manual Meeting ended event and says nothing detects a meeting's end", () => {
+    render(
+      <Harness initial={[{ type: "event", source: "calls.meetingEnded" }]} onChange={() => {}} />,
+    )
+    expect(
+      screen.getByRole("group", { name: "Trigger 1: Meeting ended (manual key)" }),
+    ).toBeTruthy()
+    const hint = screen.getByText(/never detects the end of a meeting by itself/)
+    expect(hint.textContent).not.toMatch(/Teams|Zoom|microphone/)
+    // Reported by this build: the de-duplication applies.
+    expect(screen.getByText(/same occurrence starts the workflow once within 10 min/)).toBeTruthy()
+    expect(screen.queryByText(/does not report this event/)).toBeNull()
   })
 })
 
@@ -180,6 +200,14 @@ describe("trigger model", () => {
     expect(fieldFits("projectKey", "text")).toBe(true)
     expect(fieldFits("deviceId", "integer")).toBe(false)
     expect(fieldFits("projectKey", "projectKey")).toBe(true)
+    const manual: WorkflowTrigger = { type: "event", source: "calls.meetingEnded" }
+    expect(fieldAvailable("eventId", manual)).toBe(true)
+    expect(fieldAvailable("deviceId", manual)).toBe(false)
+    expect(fieldAvailable("eventId", connected)).toBe(false)
+    expect(describeTrigger({ type: "event", source: "other.unknown" })).toBe("Event other.unknown")
+    expect(triggerText({ trigger: "event", triggerDetail: "calls.meetingEnded" })).toBe(
+      "Started by an event (Meeting ended (manual key))",
+    )
   })
 
   it("summarizes triggers on the start node and in run history", () => {

@@ -273,7 +273,8 @@ async fn the_plugin_switches_and_reads_the_active_project() {
     // ---- seeded, waiting for consent to switch projects.
     let summary = agent.seeded().await;
     assert_ne!(summary.state, PluginState::Enabled, "{}", agent.log());
-    assert_eq!(summary.actions.len(), 9);
+    // 0.3.0 adds `open-repository` (plugin API 1.13) to the nine before.
+    assert_eq!(summary.actions.len(), 10);
     let details = agent.details().await;
     let select = details
         .permissions

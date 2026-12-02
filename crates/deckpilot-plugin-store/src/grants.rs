@@ -1053,11 +1053,96 @@ impl PermissionDiff {
 
 /// The declared keys that are not granted with at least the declared scope:
 /// what blocks enabling. An optional key ([`GrantSet::is_optional`]) never
-/// does: [`missing_optional_grants`] lists those.
+/// does: [`missing_optional_grants`] lists those. Nor does a widening
+/// sub-grant ([`widened_from`]) that is not granted but has a row: one a
+/// bundled update left for the user's approval ([`is_pending_widening`]) or
+/// one the user revoked. The plugin runs with the narrower grant it has,
+/// and the broker refuses what needs the wider one.
 pub fn missing_grants(stored: &[StoredGrant], declared: &GrantSet) -> Vec<GrantKey> {
     not_granted(stored, declared)
-        .filter(|key| !declared.is_optional(key))
+        .filter(|key| !declared.is_optional(key) && !is_withheld_widening(stored, key))
         .collect()
+}
+
+/// `decided_by` of the not-granted row a bundled update writes for a scope
+/// it widened (`PluginManager::apply_bundled_update_unchanged`): never a
+/// grant, only the record that the update, not the user, left it open.
+pub const WIDENING_PENDING: &str = "bundled-update:widening-pending";
+
+/// The sub-grants that only widen a permission of the same kind, and the
+/// key they widen: `resources:open` widens `resources`. An explicit list,
+/// never derived from a key's text (a host with a port or a credential
+/// reference may contain `:`).
+const WIDENINGS: [(PermissionKind, &str, &str); 1] = [(PermissionKind::Resources, "open", "")];
+
+/// The key a widening sub-grant widens ([`WIDENINGS`]): `resources:open` →
+/// `resources`; `None` for every other key.
+pub fn widened_from(key: &GrantKey) -> Option<GrantKey> {
+    WIDENINGS
+        .iter()
+        .find(|(kind, sub, _)| key.kind == *kind && key.key == *sub)
+        .map(|(kind, _, parent)| GrantKey::new(*kind, *parent))
+}
+
+/// Whether `key` is a widened scope a bundled update left for the user's
+/// approval: its row is not granted and was written by that update. The
+/// user's grant replaces the row.
+pub fn is_pending_widening(stored: &[StoredGrant], key: &GrantKey) -> bool {
+    stored.iter().any(|row| {
+        row.key == *key && row.status == GrantStatus::Revoked && row.decided_by == WIDENING_PENDING
+    })
+}
+
+/// Whether `key` is a widening sub-grant ([`widened_from`]) held back from
+/// the plugin without stopping it: not granted, with a row (left pending by
+/// a bundled update, or revoked by the user).
+pub fn is_withheld_widening(stored: &[StoredGrant], key: &GrantKey) -> bool {
+    widened_from(key).is_some()
+        && stored
+            .iter()
+            .any(|row| row.key == *key && row.status == GrantStatus::Revoked)
+}
+
+/// The widened scopes of a bundled update, when they are its only change:
+/// every permission the staged version declares is declared by the active
+/// one with the same scope, or is a widening sub-grant ([`widened_from`])
+/// of a permission the active version declares **and the user granted**,
+/// not declared before and with no stored row of its own; the active
+/// version's permissions are all still declared, and the optional ones are
+/// the same. `None` for any other change (a new kind, a new required
+/// permission, a changed scope, a removal): that update stays staged for
+/// the user.
+pub(crate) fn widenings(
+    active: &GrantSet,
+    staged: &GrantSet,
+    stored: &[StoredGrant],
+) -> Option<Vec<GrantKey>> {
+    let granted = |key: &GrantKey| {
+        stored
+            .iter()
+            .any(|row| row.key == *key && row.status == GrantStatus::Granted)
+    };
+    if active.keys().any(|key| !staged.contains(key))
+        || active.optional().collect::<BTreeSet<_>>() != staged.optional().collect::<BTreeSet<_>>()
+    {
+        return None;
+    }
+    let mut widened = Vec::new();
+    for (key, scope) in staged.iter() {
+        if active.get(key) == Some(scope) {
+            continue;
+        }
+        let parent = widened_from(key)?;
+        if active.contains(key)
+            || !active.contains(&parent)
+            || !granted(&parent)
+            || stored.iter().any(|row| row.key == *key)
+        {
+            return None;
+        }
+        widened.push(key.clone());
+    }
+    Some(widened)
 }
 
 /// The optional keys of `declared` that are not granted with at least the
@@ -1134,6 +1219,161 @@ mod tests {
             decided_at: 0,
             granted_for_version: "1.0.0".into(),
         }
+    }
+
+    /// Only the listed widening (`resources:open` of `resources`) counts,
+    /// never a key split on `:`: a host with a port, a credential reference
+    /// and an `openUrl` pattern with a port are not widenings.
+    #[test]
+    fn only_listed_sub_grants_are_widenings() {
+        use PermissionKind as K;
+        let key = |text: &str| text.parse::<GrantKey>().unwrap();
+        assert_eq!(widened_from(&key("resources:open")), Some(key("resources")));
+        for not in [
+            key("resources"),
+            key("resources:paths"),
+            key("tools:git:network"),
+            key("tools:docker:modify"),
+            key("projectContext:select"),
+            GrantKey::new(K::Network, "api.github.com:8443"),
+            GrantKey::new(K::Network, "api.github.com"),
+            GrantKey::new(K::Credentials, "token:github"),
+            GrantKey::new(K::OpenUrl, "github.com:8443"),
+            GrantKey::new(K::Resources, "paths:open"),
+        ] {
+            assert_eq!(widened_from(&not), None, "{not}");
+        }
+    }
+
+    /// A pending widening, or one the user revoked, does not block
+    /// enabling; the same key with no row (never decided) does.
+    #[test]
+    fn a_withheld_widening_does_not_block_enabling() {
+        let key = |text: &str| text.parse::<GrantKey>().unwrap();
+        let declared = set(&[
+            ("resources", GrantScope::Resources),
+            ("resources:open", GrantScope::ResourceOpen),
+        ]);
+        let base = row("resources", GrantScope::Resources, GrantStatus::Granted);
+        assert_eq!(
+            missing_grants(std::slice::from_ref(&base), &declared),
+            [key("resources:open")]
+        );
+        let by_user = row(
+            "resources:open",
+            GrantScope::ResourceOpen,
+            GrantStatus::Revoked,
+        );
+        assert!(!is_pending_widening(
+            std::slice::from_ref(&by_user),
+            &key("resources:open")
+        ));
+        assert!(is_withheld_widening(
+            std::slice::from_ref(&by_user),
+            &key("resources:open")
+        ));
+        assert_eq!(
+            missing_grants(&[base.clone(), by_user.clone()], &declared),
+            []
+        );
+        let mut pending = by_user;
+        pending.decided_by = WIDENING_PENDING.into();
+        assert!(is_pending_widening(
+            std::slice::from_ref(&pending),
+            &key("resources:open")
+        ));
+        assert_eq!(missing_grants(&[base, pending], &declared), []);
+        // A revoked key that is not a widening still blocks.
+        let declared = set(&[
+            ("projectContext", GrantScope::ProjectRead),
+            ("projectContext:select", GrantScope::ProjectSelect),
+        ]);
+        let stored = [
+            row(
+                "projectContext",
+                GrantScope::ProjectRead,
+                GrantStatus::Granted,
+            ),
+            row(
+                "projectContext:select",
+                GrantScope::ProjectSelect,
+                GrantStatus::Revoked,
+            ),
+        ];
+        assert_eq!(
+            missing_grants(&stored, &declared),
+            [key("projectContext:select")]
+        );
+    }
+
+    /// `widenings`: only a pure widening of a granted permission; every
+    /// other change is `None` (the update stays staged).
+    #[test]
+    fn only_a_pure_widening_of_a_granted_permission_is_one() {
+        use deckpilot_plugin_manifest::HttpMethod as M;
+        let key = |text: &str| text.parse::<GrantKey>().unwrap();
+        let host = |methods: Vec<M>| GrantScope::Host { methods };
+        let active = set(&[
+            ("network:api.github.com", host(vec![M::Get])),
+            ("resources", GrantScope::Resources),
+            ("resources:paths", GrantScope::ResourcePaths),
+        ]);
+        let mut staged = active.clone();
+        staged.insert(key("resources:open"), GrantScope::ResourceOpen);
+        let granted: Vec<StoredGrant> = active
+            .iter()
+            .map(|(k, scope)| row(&k.to_string(), scope.clone(), GrantStatus::Granted))
+            .collect();
+        assert_eq!(
+            widenings(&active, &staged, &granted),
+            Some(vec![key("resources:open")])
+        );
+        assert_eq!(widenings(&active, &active, &granted), Some(vec![]));
+
+        // The widened permission is not granted (never, or revoked).
+        let without_base: Vec<StoredGrant> = granted
+            .iter()
+            .filter(|r| r.key != key("resources"))
+            .cloned()
+            .collect();
+        assert_eq!(widenings(&active, &staged, &without_base), None);
+        let mut revoked_base = granted.clone();
+        revoked_base
+            .iter_mut()
+            .filter(|r| r.key == key("resources"))
+            .for_each(|r| r.status = GrantStatus::Revoked);
+        assert_eq!(widenings(&active, &staged, &revoked_base), None);
+        // A row of the widened key exists already (the user's).
+        let mut with_row = granted.clone();
+        with_row.push(row(
+            "resources:open",
+            GrantScope::ResourceOpen,
+            GrantStatus::Revoked,
+        ));
+        assert_eq!(widenings(&active, &staged, &with_row), None);
+        // A new kind.
+        let mut new_kind = staged.clone();
+        new_kind.insert(key("notifications"), GrantScope::Notifications);
+        assert_eq!(widenings(&active, &new_kind, &granted), None);
+        // A host with a port is a new permission, not a widening.
+        let mut port = active.clone();
+        port.insert(
+            GrantKey::new(PermissionKind::Network, "api.github.com:8443"),
+            host(vec![M::Get]),
+        );
+        assert_eq!(widenings(&active, &port, &granted), None);
+        // A changed scope.
+        let mut changed = staged.clone();
+        changed.insert(key("network:api.github.com"), host(vec![M::Get, M::Post]));
+        assert_eq!(widenings(&active, &changed, &granted), None);
+        // A removed permission.
+        let mut removed = staged.clone();
+        removed.0.remove(&key("resources:paths"));
+        assert_eq!(widenings(&active, &removed, &granted), None);
+        // A changed optional set.
+        let mut optional = staged.clone();
+        optional.1.insert(key("resources:open"));
+        assert_eq!(widenings(&active, &optional, &granted), None);
     }
 
     fn set(items: &[(&str, GrantScope)]) -> GrantSet {

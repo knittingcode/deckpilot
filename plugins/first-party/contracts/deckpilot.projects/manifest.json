@@ -3,7 +3,7 @@
   "manifestVersion": 1,
   "id": "deckpilot.projects",
   "name": "t:plugin.name",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": {
     "id": "deckpilot",
     "name": "DeckPilot",
@@ -20,7 +20,7 @@
   "categories": ["productivity"],
   "engines": {
     "deckpilot": ">=0.16.0 <1.0.0",
-    "pluginApi": "^1.12",
+    "pluginApi": "^1.13",
     "sdk": "0.1.0"
   },
   "runtime": {
@@ -42,7 +42,8 @@
     {
       "kind": "resources",
       "paths": true,
-      "justification": "t:permissions.resources"
+      "open": true,
+      "justification": "t:permissions.resourcesOpen"
     },
     {
       "kind": "profile",
@@ -545,6 +546,98 @@
         },
         "deprecated": true,
         "replacedBy": "current"
+      },
+      {
+        "id": "open-repository",
+        "name": "t:actions.open-repository.name",
+        "description": "t:actions.open-repository.description",
+        "category": "t:category",
+        "parameters": [
+          {
+            "key": "repository",
+            "label": "t:params.repository.label",
+            "description": "t:params.repository.description",
+            "required": false,
+            "kind": {
+              "type": "text",
+              "multiline": false,
+              "maxLength": 32
+            }
+          },
+          {
+            "key": "projectId",
+            "label": "t:params.projectId.label",
+            "description": "t:params.projectId.description",
+            "required": false,
+            "kind": {
+              "type": "project"
+            }
+          },
+          {
+            "key": "repositoryId",
+            "label": "t:params.repositoryId.label",
+            "description": "t:params.repositoryId.description",
+            "required": false,
+            "kind": {
+              "type": "text",
+              "multiline": false,
+              "maxLength": 36
+            }
+          }
+        ],
+        "node": {
+          "version": 1,
+          "icon": "folder",
+          "outputs": [
+            {
+              "key": "projectId",
+              "label": "t:outputs.projectId",
+              "kind": "text",
+              "always": true
+            },
+            {
+              "key": "projectKey",
+              "label": "t:outputs.projectKey",
+              "kind": "projectKey",
+              "always": true
+            },
+            {
+              "key": "projectName",
+              "label": "t:outputs.projectName",
+              "kind": "text",
+              "always": true
+            },
+            {
+              "key": "repositoryId",
+              "label": "t:outputs.repositoryId",
+              "kind": "text",
+              "always": true
+            },
+            {
+              "key": "repositoryKey",
+              "label": "t:outputs.repositoryKey",
+              "kind": "text",
+              "always": true
+            },
+            {
+              "key": "repositoryName",
+              "label": "t:outputs.repositoryName",
+              "kind": "text",
+              "always": true
+            },
+            {
+              "key": "ide",
+              "label": "t:outputs.ide",
+              "kind": "text",
+              "always": true
+            }
+          ],
+          "timeoutMs": 15000,
+          "retrySafe": false,
+          "idempotent": false,
+          "cancellable": false,
+          "effect": "opens"
+        }
       }
     ],
     "settings": {
@@ -647,7 +740,12 @@
       "at-last-project": "t:errors.at-last-project",
       "at-first-project": "t:errors.at-first-project",
       "project-not-in-profile": "t:errors.project-not-in-profile",
-      "projects-off": "t:errors.projects-off"
+      "projects-off": "t:errors.projects-off",
+      "repository-not-in-project": "t:errors.repository-not-in-project",
+      "repository-unbound": "t:errors.repository-unbound",
+      "not-found": "t:errors.not-found",
+      "invalid-path": "t:errors.invalid-path",
+      "ide-not-found": "t:errors.ide-not-found"
     }
   }
 }

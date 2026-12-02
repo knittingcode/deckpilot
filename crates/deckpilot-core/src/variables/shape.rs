@@ -126,8 +126,21 @@ impl Shape {
     }
 
     /// The scalar member at `path` (`remote.url`), if the shape has one.
+    /// An alias ([`Shape::canonical_path`]) names its member.
     pub fn member(self, path: &str) -> Option<&'static Member> {
+        let path = self.canonical_path(path);
         self.members().iter().find(|member| member.path == path)
+    }
+
+    /// The member path an alias stands for, else `path`: a repository's
+    /// `remoteUrl` is `remote.url` (decision OD-2), with the same rules
+    /// (never on a key). Catalogs list the member, never the alias; older
+    /// agents answer `unknownMember`.
+    pub fn canonical_path(self, path: &str) -> &str {
+        match (self, path) {
+            (Self::Repository, "remoteUrl") => "remote.url",
+            _ => path,
+        }
     }
 
     /// The groups of members (`remote`): read their members, never the
@@ -247,6 +260,7 @@ fn read(shape: Shape, members: &Members, path: &str) -> MemberValue {
     if shape.member(path).is_none() {
         return MemberValue::UnknownMember;
     }
+    let path = shape.canonical_path(path);
     match lookup(members, path) {
         None | Some(Scalar::Null) => MemberValue::Null,
         // Only scalar members are listed, so a group never reaches here.

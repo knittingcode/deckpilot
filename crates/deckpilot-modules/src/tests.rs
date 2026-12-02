@@ -67,6 +67,7 @@ fn builtin_modules_register_with_namespaced_action_types() {
             "deck.multi-switch",
             "deck.switch-layout",
             "deck.previous-layout",
+            "deck.meeting-ended",
             "general.log",
             "general.wait",
             "general.delay",
@@ -279,6 +280,8 @@ fn builtin_variables_have_explicit_owners() {
             module("workSession.state", "work-session"),
             core("workflow.execution.id"),
             core("workflow.id"),
+            core("workflow.revision"),
+            core("workflow.state"),
         ]
     );
     for alias in ALIASES {

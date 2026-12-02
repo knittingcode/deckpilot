@@ -1,4 +1,4 @@
-import { ListOrdered, Plus, Workflow as WorkflowIcon } from "lucide-react"
+import { FileUp, ListOrdered, Plus, Workflow as WorkflowIcon } from "lucide-react"
 import { useMemo, useState } from "react"
 import { toast } from "sonner"
 
@@ -27,6 +27,10 @@ import { StepEditor } from "@/pages/workflow-steps"
 import { emptyGraph } from "@/workflow-builder/graph"
 import { PendingTasksEntry } from "@/workflow-builder/pending-tasks"
 import { WorkflowRun } from "@/workflow-builder/workflow-run"
+import { ActionIcon } from "@/components/action-icon"
+import { useDecisionWorkflows } from "@/workflow-builder/decision-support"
+import type { ImportedDraft } from "@/workflow-builder/builder"
+import { importWorkflowFile } from "@/workflow-builder/workflow-file"
 
 export function WorkflowsPage() {
   const { t } = useTranslation()
@@ -90,7 +94,11 @@ function WorkflowSwitcher({
       <SelectContent>
         {workflows.map((w) => (
           <SelectItem key={w.id} value={w.id}>
+            {w.icon && <ActionIcon name={w.icon} className="size-3.5" />}
             {w.name}
+            {w.enabled === false && (
+              <span className="text-muted-foreground">{t("workflows:page.disabledMark")}</span>
+            )}
             {!w.graph && (
               <span className="text-muted-foreground">{t("workflows:page.stepsMark")}</span>
             )}
@@ -117,6 +125,7 @@ function WorkflowsView({
 }) {
   const { t } = useTranslation()
   const { refresh } = useAppContext()
+  const decisions = useDecisionWorkflows()
   // Built-in modules and, in builds with plugins, the installed plugins,
   // whose types are the ones available now.
   const modules = useActionModules()
@@ -129,8 +138,12 @@ function WorkflowsView({
   })
   // A new workflow gets a fresh id each time "New workflow" is chosen.
   const [draft, setDraft] = useState(() => newWorkflow(t("workflows:page.defaultName")))
+  // A workflow file just imported: its draft is edited until it is
+  // published (a new workflow joins the profile only then) or left.
+  const [imported, setImported] = useState<ImportedDraft | null>(null)
   const select = (id: string) => {
     if (id === NEW || id === NEW_STEPS) setDraft(newWorkflow(t("workflows:page.defaultName")))
+    setImported(null)
     setSelection({ id })
   }
   // Step workflows opened in the graph editor; stored only when saved.
@@ -140,6 +153,7 @@ function WorkflowsView({
   // After a change the requested workflow may only arrive with the reload;
   // until then the editor keeps what it shows.
   const changed = (id?: string) => {
+    setImported(null)
     setSelection({
       id: id ?? workflows.find((w) => w.id !== shown)?.id ?? NEW,
       waiting: { data: view, shown },
@@ -159,6 +173,24 @@ function WorkflowsView({
           select(NEW)
         },
       },
+      // A workflow file (protocol 26) lands as a draft: never published
+      // and its triggers paused until the user publishes it.
+      ...(decisions
+        ? [
+            {
+              id: "workflows.import",
+              label: t("workflows:file.import"),
+              icon: FileUp,
+              placement: "overflow" as const,
+              order: 12,
+              onSelect: () => {
+                void importWorkflowFile(profileId).then((draft) => {
+                  if (draft) setImported(draft)
+                })
+              },
+            },
+          ]
+        : []),
       {
         id: "workflows.new-steps",
         label: t("workflows:page.newSteps"),
@@ -240,6 +272,33 @@ function WorkflowsView({
     )
   }
 
+  if (imported) {
+    const existing = workflows.find((w) => w.id === imported.result.workflow)
+    return (
+      <WorkflowRun
+        key={`import:${imported.result.workflow}`}
+        profileId={profileId}
+        view={view}
+        types={types}
+        modules={modules}
+        initial={existing ?? imported.workflow}
+        graph={(existing ?? imported.workflow).graph ?? emptyGraph()}
+        isNew={false}
+        notes={[]}
+        toolbar={switcher}
+        imported={imported}
+        onImported={setImported}
+        onSaved={changed}
+        onDeleted={() => {
+          changed()
+        }}
+        onActionsChanged={async () => {
+          await reload()
+        }}
+      />
+    )
+  }
+
   const workflow = current ?? draft
   const conversion = current ? conversions[current.id] : undefined
   return (
@@ -257,6 +316,7 @@ function WorkflowsView({
       // The conversion stays until the reloaded profile has the saved
       // graph, so the editor is not replaced by the step editor meanwhile.
       onSaved={changed}
+      onImported={setImported}
       onDeleted={() => {
         changed()
       }}

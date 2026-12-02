@@ -418,6 +418,34 @@ impl CommandClass {
     }
 }
 
+/// Programs that also run or write what their arguments say, besides the
+/// shells and the programs that run any program they are given
+/// ([`command_class`]): `git -c core.sshCommand=…`, `tar --to-command`,
+/// `rsync -e`, `awk 'system(…)'`, interpreters and terminal multiplexers.
+/// One list for the terminal's commands and a workflow's Run Command node.
+pub const RUNS_WHAT_ARGUMENTS_SAY: &[&str] = &[
+    "git", "nodejs", "tar", "rsync", "scp", "awk", "gawk", "mawk", "nawk", "sed", "gsed", "expect",
+    "tmux", "screen", "script", "pypy", "pypy3", "rscript", "julia",
+];
+
+/// Whether values put into the arguments of `command` (a name or a path,
+/// judged by its name only) can make it run anything: a shell, a program
+/// that runs any program it is given, or one of
+/// [`RUNS_WHAT_ARGUMENTS_SAY`] (also with a version suffix: `pypy3.10`,
+/// `julia-1.11`).
+pub fn runs_what_arguments_say(command: &str) -> bool {
+    if matches!(
+        command_class(command),
+        CommandClass::Shell | CommandClass::RunsAnyProgram
+    ) {
+        return true;
+    }
+    let name = program_name(command);
+    RUNS_WHAT_ARGUMENTS_SAY.contains(&name.as_str())
+        || RUNS_WHAT_ARGUMENTS_SAY
+            .contains(&name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.' || c == '-'))
+}
+
 /// The file name `command` (a bare name or a path) stands for, lowercase,
 /// without a program extension.
 fn program_name(command: &str) -> String {

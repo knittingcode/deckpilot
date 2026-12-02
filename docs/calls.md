@@ -905,3 +905,31 @@ calls (`deckpilot-calls-os/src/macos.rs`).
   inside an installed Calls, which needs the user's consent from the
   Calls plugin (plugin API 1.16, held). Tests install it through the test
   hooks.
+
+## Meeting ended (manual)
+
+The key action `deck.meeting-ended`, *Meeting ended (manual)* ("Spotkanie
+zakończone (ręcznie)"): the user says the meeting ended, and the agent
+reports an occurrence of the event `calls.meetingEnded` to the workflows'
+[event triggers](workflow-graphs.md#triggers)
+(`apps/agent/src/service/meetings.rs`).
+
+- **The only "meeting ended" DeckPilot reports.** Nothing infers it: not
+  the microphone becoming free (dictation, a voice memo or a browser tab
+  release it too), not a timer. It tells no call app anything.
+- **A press within 30 s of the press that started an occurrence is the
+  same occurrence** (id `manual-<ms since the Unix epoch>-<n>` of the first
+  press, `n` counting the agent's occurrences so that a clock set back
+  never repeats an id; the trigger's `eventId` input); the event trigger's
+  de-duplication drops it.
+- Key and gesture only, like every deck request; in a workflow it fails
+  with `not-from-a-key`.
+- **Not offered yet:** automatic events from the microphone source
+  (`deckpilot-calls-os`) or from Calls. The microphone source reads
+  whether some app records, which is not a meeting's end, and reading it
+  from the agent's own process on macOS is unverified (owner check); on
+  Windows there is no source. Calls is not installed by any build.
+
+Tests: `apps/agent/tests/meeting_ended.rs` (the key starts the workflow
+with the trigger kind `event`; a repeat within 30 s does not; one 30 s
+later does) and the `meetings` unit test.

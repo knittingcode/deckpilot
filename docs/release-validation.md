@@ -295,6 +295,78 @@ Record the OS version, package and result of each check in the release's
 validation notes. Check 12 can only run after publication; every other
 check can run on the release-candidate packages before the tag.
 
+## 4c. Checks for 0.18.0 (repository IDEs, the Projects page, Projects 0.3.0)
+
+0.18.0's repository IDE settings, the Projects page's Open, Run and Move
+up/down, plugin API 1.13 and Projects 0.3.0 are verified by automated
+tests and in CI only (IDE launches are recorded, never started). **None of
+the checks below has been performed yet**; in particular the owner's
+acceptance on real hardware (check 1) is **not yet done**. Use the
+packages of the release-candidate commit (the *Packaging* workflow's
+artifacts of that commit on `main`; unsigned on Windows and Linux, like
+the release's) and a fresh test user or a backup of the data folder.
+Allow only programs you would run yourself; nothing here needs
+administrator rights.
+
+| # | Platform | Setup | Steps | Expected |
+| - | -------- | ----- | ----- | -------- |
+| 1 | macOS, physical Stream Deck, PhpStorm and VS Code installed (**owner's acceptance, not yet done**) | 0.18.0, Projects 0.3.0 on with `resources:open` allowed; projects PLG (CMS, SCRIPTS, WWW), FRG (SCRIPTS, WWW) and Shared (CMS) set up on the Projects page, each repository with its own folder (one with a space and Polish letters) and a remote URL typed by hand; PLG/WWW in PhpStorm, FRG/WWW in VS Code, the others the system default; keys *Next project*, *Previous project* and *Open repository* `www` | Press Next and Previous through all three; with PLG active press Open `www`; with FRG active press it; with Shared active press it; quit DeckPilot and the agent and start again | Next cycles PLG → FRG → Shared → PLG, Previous the other way; PLG's `www` folder opens in the real PhpStorm, FRG's in the real VS Code; Shared fails with "WWW is not configured for Shared"; after the restart the same project is active |
+| 2 | macOS, Ubuntu 24.04, Windows 11 | PhpStorm and VS Code installed the usual way (JetBrains Toolbox or the installer; VS Code's installer, snap or `.deb`) | Edit a project, choose PhpStorm, then VS Code for a repository | The page says where each is installed; with one uninstalled it says it was not found and offers **Choose…** |
+| 3 | Any | A repository with *System default* and one with a chosen program (a `.app` on macOS, a Toolbox script on Linux, `phpstorm64.exe` on Windows) and an argument | **Open** each | The first opens in Finder, the file manager or Explorer; the second in that program with the folder, the argument passed as given |
+| 4 | Any | A repository whose folder has a space and non-ASCII letters, with a working folder `public` | **Open** | The IDE opens `…/public` of that folder |
+| 5 | Any | A repository whose folder was moved away; a repository with PhpStorm on a computer without PhpStorm | **Open** each, in English and Polish | The folder is reported missing; PhpStorm is reported not found; nothing starts |
+| 6 | macOS and Ubuntu | A repository with a command `composer` `install` (or any program you allow), not yet allowed | **Run** | The page offers **Allow and start** for the program's file; after it a Terminal session runs in the repository's working folder and Terminals lists it |
+| 7 | Windows 11 | A repository with a command | Look at **Run** | Disabled, with the reason that Terminal sessions are not available on Windows yet |
+| 8 | Any | Three projects | **Move down** / **Move up** with the keyboard only (Tab, Enter); then Next on a key | The order changes and Next follows it; dragging still works |
+| 9 | Any, upgrade | 0.17.0 with Projects 0.2.0 turned on and projects with repositories | Install 0.18.0; open Marketplace › Installed › Projects; press *Next project*, then *Open repository*; allow "open resources"; press it again; take "open resources" back and press both keys | Projects is 0.3.0, still on, "open resources" listed as not granted; Next works; Open repository is refused until "open resources" is allowed, then opens; after taking it back only Open repository is refused, Projects stays on; no other permission changed; `backups/deckpilot-schema17-*.db` next to `deckpilot.db` |
+| 10 | Any, upgrade | 0.17.0 with Projects 0.2.0 turned off | Install 0.18.0; turn Projects on | Projects is 0.3.0 and still off after the update; it turns on with the permissions it had, "open resources" still not allowed |
+| 11 | Any, fresh install | New test user | Marketplace › Discover, search "Projects"; **Install**, turn it on | Projects 0.3.0 is offered; the permission review lists "open resources"; nothing was installed before **Install** |
+| 12 | Any | A project with IDE programs, arguments and commands | Export the profile; import it on another test user | The file has the IDE kinds and working folders, no programs, arguments or commands; the import has none either |
+| 13 | macOS, signed in-app update | 0.17.0 from its release, configured | After 0.18.0 is published: Check for updates, install | No keychain prompt; same configuration; app and agent at 0.18.0 |
+| 14 | Any | — | Look at the project form (IDE, program, arguments, working folder, commands, Open, Run, Move up/down) in English and Polish | Text fits, no clipped buttons |
+
+Record the OS version, package and result of each check in the release's
+validation notes. Check 13 can only run after publication; every other
+check can run on the release-candidate packages before the tag.
+
+## 4d. Checks for 0.19.0 (project variables, decision workflows, Meeting ended)
+
+0.19.0's project variables, decision workflows (revisions, drafts, Run
+command, Interactive terminal, workflow files, test runs) and the
+*Meeting ended (manual)* key are verified by automated tests and in CI
+only, with fixture data: a stand-in `bonprix` and
+`https://jira.example.test`. **None of the checks below has been performed
+yet**; in particular the owner's acceptance on real hardware (checks 1
+and 2) is **not yet done**. Use the packages of the release-candidate
+commit (the *Packaging* workflow's artifacts of that commit on `main`;
+unsigned on Windows and Linux, like the release's) and a fresh test user
+or a backup of the data folder. Allow only programs you would run
+yourself; nothing here needs administrator rights. Never point a check at
+a production JIRA or a corporate system: set the JIRA base URL as a
+project variable.
+
+| # | Platform | Setup | Steps | Expected |
+| - | -------- | ----- | ----- | -------- |
+| 1 | macOS, physical Stream Deck, the real `bonprix` (**owner's acceptance, not yet done**) | 0.19.0, Projects on; projects FRG, PLG and Shared; Projects › Variables: `command` (command) with default `bonprix status`, FRG's own value `bonprix start --frg`, PLG's `bonprix start --plg`, Shared none; `bonprix` allowed in Settings › Modules › Terminal; a key *Run in terminal* with Command `{{ projects.current.command }}` | With FRG, PLG and Shared active in turn, press the key; change the default to `bonprix status --short`; remove FRG's own value; quit DeckPilot and the agent and start again | FRG runs `bonprix start --frg`, PLG `bonprix start --plg`, Shared `bonprix status` (the session's command line and the audit show only the program); the default change reaches Shared only; FRG then uses the default; after the restart the same project is active and the values are kept |
+| 2 | macOS, physical Stream Deck, the real `bonprix`, JIRA base URL of a test project (**owner's acceptance, not yet done**) | 0.19.0; the "After Meeting" workflow on a key: a question CoreDev/Scrum/HR; CoreDev runs `bonprix tasks list` and offers its tasks in a Choice, asks the minutes spent, builds `{{ projects.current.jira_base_url }}/browse/<task>` and asks to open it, then a checklist; Scrum and HR end; *Meeting ended (manual)* on another key as the workflow's trigger | Press *Meeting ended*; answer CoreDev, pick a task, enter 30, confirm the link, tick the checklist; run it again choosing Scrum, then HR; press *Meeting ended* twice quickly | The first time `bonprix` runs, DeckPilot asks to allow it (that exact file); the Choice lists the tasks `bonprix` printed; the link opens the chosen task of the test project; Scrum and HR never run `bonprix`; the second quick press starts no second run; the audit log names `bonprix` only, never its arguments or output |
+| 3 | Any | A project variable of each type (text, number, yes/no, command, secret reference to a stored credential) with a pattern on the text | Give a project its own value, an empty own value and a value the pattern refuses, in English and Polish | Own values and the empty value are kept and shown as the value in use; the refused value says why; the secret shows only the credential's name |
+| 4 | Any | A workflow using `{{ projects.current.command }}` in Run command, started with FRG active and paused on a question | Switch to PLG; quit DeckPilot and the agent; start again; answer | The paused run continues with FRG's command; a new run uses PLG's |
+| 5 | Any | A shared variable or project variable whose value has a line break, used in Run in terminal's arguments | Press the key | The run fails with a message about the line break; no program starts |
+| 6 | Any | A workflow with Run command `bonprix` (or any program you allow), *Allow running commands* off in Settings › Modules › System | Run it; turn the setting on; run it; allow the program; run it again | Refused while off; then a Pending task asks to allow exactly that file; afterwards it runs without asking; the output is not in the run history |
+| 7 | macOS and Ubuntu | A workflow with Interactive terminal running a program you allow | Run it; end the program in the terminal; run it again and choose to go on while it runs | The run waits until the session ends and continues with its exit code; going on early continues without one |
+| 8 | Windows 11 | A workflow with Interactive terminal | Open it in the editor; run it | The palette and the inspector say terminal sessions are not supported on Windows; the run fails at that step |
+| 9 | Any | A saved workflow | Edit it and **Save as draft**; run it from a key; **Publish**; open revision 1 and **Restore**; turn the workflow off and press its key | The key runs the published revision until the draft is published; Restore publishes revision 1's content as a new revision; turned off, the key starts nothing and the list marks it "(off)" |
+| 10 | Any | A workflow with Run command and a project variable | Export the workflow to a file; import it on another test user | The file has no program, arguments or secrets; the import is a draft, its triggers paused, and the editor lists the commands to set, missing actions and project variables; nothing runs until it is published |
+| 11 | Any | A workflow paused on a question, then on a step that opened a link | **Back** on the first; try **Back** after the link opened; **Cancel** | Back returns to the previous question; after the link it is disabled with the reason; Cancel ends the run |
+| 12 | Any | A workflow with Run command | **Test run** with a mock result, real side effects off | The path and values are shown (sensitive ones masked); no program runs |
+| 13 | Any, upgrade | 0.18.0, configured with projects and workflows, a run paused on a question | Install 0.19.0; answer the paused run; open each workflow's revisions | The run continues; every workflow has revision 1; `backups/deckpilot-schema18-*.db` next to `deckpilot.db`; 0.18.0 refuses the upgraded database without changing it |
+| 14 | macOS, signed in-app update | 0.18.0 from its release, configured | After 0.19.0 is published: Check for updates, install | No keychain prompt; same configuration; app and agent at 0.19.0 |
+| 15 | Any | — | Look at Projects › Variables, the new workflow nodes' inspectors, the Revisions panel and Pending tasks in English and Polish | Text fits, no clipped buttons |
+
+Record the OS version, package and result of each check in the release's
+validation notes. Check 14 can only run after publication; every other
+check can run on the release-candidate packages before the tag.
+
 ## Results for 0.5.0
 
 | Area | Result | How |

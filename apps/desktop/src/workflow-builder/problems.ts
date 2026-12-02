@@ -65,6 +65,35 @@ export function edgeProblems(graph: WorkflowGraph): Map<string, EdgeProblemCode>
   return result
 }
 
+const PROBLEM_CODE: Record<string, TranslationKey> = {
+  "action-unsupported": "workflows:problemCode.action-unsupported",
+  "branch-unconnected": "workflows:problemCode.branch-unconnected",
+  "choice-sensitive-source": "workflows:problemCode.choice-sensitive-source",
+  "command-denied-class": "workflows:problemCode.command-denied-class",
+  "command-secret": "workflows:problemCode.command-secret",
+  "command-shell-interpolation": "workflows:problemCode.command-shell-interpolation",
+  "condition-invalid": "workflows:problemCode.condition-invalid",
+  "graph-version-unsupported": "workflows:problemCode.graph-version-unsupported",
+  "pointer-invalid": "workflows:problemCode.pointer-invalid",
+  "reference-undefined": "workflows:problemCode.reference-undefined",
+  "state-unknown": "workflows:problemCode.state-unknown",
+  "transition-invalid": "workflows:problemCode.transition-invalid",
+  "url-base-invalid": "workflows:problemCode.url-base-invalid",
+  "permission-commands-off": "workflows:problemCode.permission-commands-off",
+  "permission-consent-needed": "workflows:problemCode.permission-consent-needed",
+  "revision-incompatible": "workflows:problemCode.revision-incompatible",
+}
+
+/**
+ * What to do about an issue with a stable code (graph format 2,
+ * `GraphIssue.code`), in the window's language; `null` for issues without
+ * one, which keep the engine's own text.
+ */
+export function issueHint(issue: Pick<GraphIssue, "code">): string | null {
+  const key = issue.code ? PROBLEM_CODE[issue.code] : undefined
+  return key ? i18n.t(key) : null
+}
+
 export function edgeProblemText(code: EdgeProblemCode) {
   return i18n.t(EDGE_TEXT[code])
 }
@@ -79,6 +108,9 @@ export interface CanvasProblem {
   node?: string
   /** The connection it is on (its id), when it is on one. */
   edge?: string
+  /** The issue's stable code (`GraphIssue.code`), and what to do about it. */
+  code?: string
+  hint?: string
 }
 
 /**
@@ -101,6 +133,8 @@ export function canvasProblems(
         ? i18n.t("actions:completeness.missing", { parameters: issue.parameter })
         : issue.message,
     ...(issue.node && present.has(issue.node) ? { node: issue.node } : {}),
+    ...(issue.code && !isIncompleteIssue(issue) ? { code: issue.code } : {}),
+    ...(issueHint(issue) ? { hint: issueHint(issue) ?? undefined } : {}),
   }))
   const fromEdges = [...edges].map(([edge, code]): CanvasProblem => ({
     severity: "error",

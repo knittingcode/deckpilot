@@ -8,7 +8,8 @@ import { type TranslationKey, i18n } from "@/i18n"
 import { missingParameters } from "@/lib/action-completeness"
 import { creatableTypes } from "@/lib/modules"
 import { pluginTypeUnavailable } from "@/lib/plugin-actions"
-import type { ActionInstance, ActionType, GraphNodeKind, ModuleInfo } from "@/lib/types"
+import type { ActionInstance, ActionType, GraphNodeKind, ModuleInfo, Platform } from "@/lib/types"
+import { currentPlatform } from "@/lib/verification"
 
 import { DEFAULT_POLICY, type NodeType } from "./graph"
 import { supportsContext } from "@/lib/action-context"
@@ -53,6 +54,12 @@ export const FLOW_TITLE: Record<NodeType, TranslationKey> = {
   checklist: "workflows:node.title.checklist",
   wait: "workflows:node.title.wait",
   stop: "workflows:node.title.stop",
+  dynamicChoice: "workflows:node.title.dynamicChoice",
+  command: "workflows:node.title.command",
+  terminal: "workflows:node.title.terminal",
+  buildUrl: "workflows:node.title.buildUrl",
+  waitEvent: "workflows:node.title.waitEvent",
+  transition: "workflows:node.title.transition",
 }
 
 /** Translation keys of the flow nodes' descriptions. */
@@ -71,6 +78,12 @@ export const FLOW_DESCRIPTION: Record<NodeType, TranslationKey> = {
   checklist: "workflows:node.description.checklist",
   wait: "workflows:node.description.wait",
   stop: "workflows:node.description.stop",
+  dynamicChoice: "workflows:node.description.dynamicChoice",
+  command: "workflows:node.description.command",
+  terminal: "workflows:node.description.terminal",
+  buildUrl: "workflows:node.description.buildUrl",
+  waitEvent: "workflows:node.description.waitEvent",
+  transition: "workflows:node.description.transition",
 }
 
 /**
@@ -92,6 +105,12 @@ const FLOW_NAME: Record<NodeType, string> = {
   checklist: "Checklist",
   wait: "Wait",
   stop: "Stop",
+  dynamicChoice: "Choice",
+  command: "Command",
+  terminal: "Terminal",
+  buildUrl: "URL",
+  waitEvent: "Wait for event",
+  transition: "Transition",
 }
 
 /**
@@ -102,6 +121,14 @@ export function flowEntries(
   otherWorkflow: string | undefined,
   /** The agent has `interactiveWorkflows`: it can pause runs. */
   interactive = false,
+  /**
+   * The agent has `decisionWorkflows` (protocol 26): it runs graph format 2
+   * (Dynamic Choice, Run Command, Build URL, Wait for Event or User,
+   * Transition). An older agent could not run them, so they are not offered.
+   */
+  decisions = false,
+  /** Where the app runs: an Interactive Terminal cannot be placed on Windows. */
+  platform: Platform = currentPlatform(),
 ): CatalogEntry[] {
   const kinds: GraphNodeKind[] = [
     { type: "condition", predicate: { type: "succeeded", node: "start" } },
@@ -120,16 +147,58 @@ export function flowEntries(
     // ticks the items or the time has passed. Offered only when the agent
     // can pause runs; an older agent could not run them.
     ...interactiveKinds(interactive),
+    ...decisionKinds(interactive && decisions),
     { type: "stop" },
   ]
-  return kinds.map((kind) => ({
-    key: `flow:${kind.type}`,
-    title: i18n.t(FLOW_TITLE[kind.type]),
-    description: i18n.t(FLOW_DESCRIPTION[kind.type]),
-    icon: kind.type,
-    name: FLOW_NAME[kind.type],
-    kind,
-  }))
+  return kinds.map((kind) => {
+    // Wait for User is a Wait without minutes: its own entry and texts.
+    const user = kind.type === "wait" && kind.minutes === undefined
+    return {
+      key: user ? "flow:waitUser" : `flow:${kind.type}`,
+      title: i18n.t(user ? "workflows:node.title.waitUser" : FLOW_TITLE[kind.type]),
+      description: i18n.t(
+        user ? "workflows:node.description.waitUser" : FLOW_DESCRIPTION[kind.type],
+      ),
+      icon: kind.type,
+      name: user ? "Wait for user" : FLOW_NAME[kind.type],
+      kind,
+      // Terminal sessions are not supported on Windows: listed, with why.
+      ...(kind.type === "terminal" && platform === "windows"
+        ? { unavailable: i18n.t("workflows:decision.terminal.windows") }
+        : {}),
+    }
+  })
+}
+
+/** The decision nodes (graph format 2), with sensible first settings. */
+function decisionKinds(decisions: boolean): GraphNodeKind[] {
+  if (!decisions) return []
+  return [
+    {
+      type: "dynamicChoice",
+      prompt: i18n.t("workflows:decision.defaults.prompt"),
+      source: { type: "variable", reference: "" },
+      format: { type: "json", items: "" },
+      map: { value: "/key", label: "/label" },
+    },
+    {
+      type: "command",
+      command: { type: "template", template: "" },
+      policy: DEFAULT_POLICY,
+    },
+    {
+      type: "terminal",
+      command: { type: "template", template: "" },
+      policy: DEFAULT_POLICY,
+    },
+    {
+      type: "buildUrl",
+      base: { type: "template", template: "" },
+    },
+    { type: "waitEvent", source: "", timeoutMinutes: 60 },
+    { type: "wait" },
+    { type: "transition", to: "" },
+  ]
 }
 
 function interactiveKinds(interactive: boolean): GraphNodeKind[] {

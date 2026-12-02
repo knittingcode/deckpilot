@@ -288,8 +288,14 @@ hourly while the agent runs).
 
 **Restarts.** Paused runs survive closing the app, restarting the agent
 and rebooting. A run that was continuing from a pause when the agent
-stopped goes back to waiting where it paused; the nodes it had run since
-run again when it continues (at least once, never lost).
+stopped continues from the last snapshot the engine handed the agent
+(`EffectJournal`, below): read-only nodes run again, and a node that
+opens or changes something (a Run Command node, an action whose effect is
+not read-only) and was running then is never run again by itself — the
+run waits with an **Interrupted** interaction (decision 11): *Retry* runs
+it again (the user's explicit choice), *Mark as done* continues through
+`out` with the output `interrupted` = `true`, or the run is cancelled.
+(Before graph format 2 the nodes run since the pause ran again.)
 
 **Safety.** Answers stay in the paused run's row (encrypted database) and
 are deleted with it when the run ends or its profile is deleted. Execution
@@ -313,6 +319,198 @@ Sub-workflow). The checks that apply to every graph also cover the new
 nodes: missing transitions to missing nodes, references to nodes that do
 not run before, nodes the start does not reach, and cycles (loops are
 bounded through Loop nodes only).
+
+## Decision nodes (graph format 2)
+
+Interactive Decision Workflows add nodes and options that only graph
+format 2 holds. A graph is written as format 1 whenever it uses none of
+them (`WorkflowGraph::required_version`, mirrored by the editor), so every
+existing workflow and export stays exactly what it was; a DeckPilot that
+reads only format 1 refuses a format 2 graph (`graph format 2 is not
+supported`) instead of running part of it. No graph was ever written as
+format 2 before. Code: `crates/deckpilot-core/src/graph/{decision, command,
+url, states, test_mode}.rs`, `executor.rs`; reference example
+`docs/examples/after-meeting.workflow.json`.
+
+| Node | What it does | Ports | Outputs |
+|---|---|---|---|
+| `dynamicChoice` | asks to choose among options read from an earlier node's output or a variable | `out`, `empty`, `error` | `value`, `label`, `description`, `group`, `meta_<k>`; several: `values`, `count`; on `error`: `errorCode` |
+| `command` | runs a program with arguments (Run Command) | `out`, `error` | `exitCode`, `stdout`, `stderr` (both sensitive), `truncated`, `timedOut`, `durationMs`; on `error`: `errorCode` |
+| `buildUrl` | builds a web address from a base and encoded parts | `out`, `error` | `url`; on `error`: `errorCode` |
+| `waitEvent` | waits for an event of `source` matching `match` | `out`, `timeout` | `eventId`, `source`, the matched fields, `timedOut` |
+| `transition` | moves the run's business state | `out`, `error` | `state`, `previous`; on `error`: `errorCode` |
+| `terminal` | Interactive Terminal: starts the program in a terminal session the user works in and waits until it ends or the user continues | `out`, `error` | `exitCode` (when it ended), `ended`; on `error`: `errorCode` |
+| `wait` without `minutes` | Wait for User: until the user continues | `out` | — |
+| `stop` with `outcome: failed` | ends the run as failed with `message` | — | — |
+
+Extensions: questions take `required: false` (the user may skip; output
+`skipped`, port `skipped` when connected, else `out` — `false` for yes/no),
+`default` (a mapping shown pre-filled, never submitted for the user),
+`visibleWhen` (a condition; not shown → skipped without asking), the
+`dateTime` answer (`mode`: `date` `YYYY-MM-DD`, `time` `HH:MM`, `dateTime`
+`YYYY-MM-DDTHH:MM`, local, with `min`/`max`), a text `pattern` (the
+linear-time `regex` crate, at most 256 characters, matching the whole
+answer) and a number `step`; checklists take `itemsFrom` (items read from
+data like a Dynamic Choice's options, never from a sensitive value) and
+`deadlineMinutes` (the waiting checklist carries `deadlineMinutes` and
+the `dueAt` its caller sets; at that time the caller answers `timedOut`
+and the checklist ends through `overdue` with the ticks so far, its
+outputs plus `overdue` = `true`; the branch ends when `overdue` is not
+connected); actions take `confirm`
+(`{prompt}`: the run asks before the action runs, showing its name;
+declined → `error` when connected, else the branch ends) and
+`policy.onError: ask` (see *Failures* below); conditions take `compare`
+(`left`, `op`: `eq ne lt le gt ge contains startsWith in`, `right`; each
+side `{reference}` of any root or `{value}`), `isEmpty`, `all`, `any` and
+`not` (at most 4 levels, 16 parts). A side without a value makes a
+comparison false; a numeric comparison of text that is not a number fails
+the node (`condition-not-a-number`). Values never appear in messages.
+
+**Dynamic Choice** reads only what the run has — an earlier node's output
+or a variable through the run's one resolver — never a source of its own:
+the node that produces the data (a command, an HTTP request, a plugin
+action) has its own permissions. `format`: `json` with an RFC 6901
+pointer `items` to an array, each item mapped with pointers (`value`,
+`label`, `description`, `group`, up to 8 `metadata`); or `lines` with
+`skipLines`, a `delimiter` (`tab`, `pipe`, `comma`, `whitespace`) and
+named `columns` (`/column`; the last takes the rest of the line). No
+regular expressions. Limits: 256 KiB of source, 200 options, 10 000
+lines, 16 columns, value 256 characters without control characters or
+surrounding spaces, label 500, description 2000. Every problem is a code:
+`choice-source-missing` (the producing node did not succeed),
+`choice-invalid-json`, `choice-not-array`, `choice-missing-field`,
+`choice-duplicate-value`, `choice-source-too-large`, `choice-too-many`,
+`choice-invalid-value`; no options → `empty` (or `choice-empty` when it is
+not connected). Nothing partial is offered, and **nothing is chosen for
+the user**: one option still asks. Sensitive values are of two kinds
+(`OutputSpec::sensitivity`): **private data** a program or service
+returned — a Run Command node's or the Run Command action's `stdout` and
+`stderr`, an HTTP request's `body` and extracted `value` — and
+**secrets**: everything else that is sensitive (a sensitive answer, run
+variable, workflow input or shared variable, a called workflow's output,
+a secret reference, any output a plugin declares sensitive; plugins
+cannot declare private data). Private data as the source is refused
+unless the node says `showsSensitiveSource: true` (decision 4,
+`choice-sensitive-source`); a secret is refused whatever the node says,
+so it can never become an option. With the flag the options' `label`,
+`description`, `group` and `meta_*` outputs are sensitive (out of history
+and events, never shown again); the chosen `value` (one line, at most 256
+characters) is the user's pick and stays usable, for example in a Build
+URL.
+
+*Residual risk:* the engine cannot tell what a program prints. A command
+that prints a secret into the field mapped to `value` (a token in the
+task list's `key`) makes it an option and, once chosen, an ordinary
+value that later nodes may use and history may keep. Map `value` only
+to fields that are identifiers, and do not set `showsSensitiveSource` for
+a program that may print secrets.
+Option texts are plain one-line text; the resolved options live only in
+the paused run (encrypted database), never in history.
+
+**Run Command** takes `command` — one item per line, the program first,
+or a whole `argv` project variable — and never a shell string: nothing
+splits, quotes or interprets it. `workingDirectory`, `timeoutSeconds`
+(1–600, default 60), `maxOutputKib` (1–256, default 64), `acceptExitCodes`
+(default `[0]`) and `confirm` are optional; it is never retried
+automatically. The engine refuses, before anything runs: a node output or
+variable with a line break in an item (`command-line-break`, the M1 and
+OD-6 rules), a secret or any sensitive value — a sensitive variable or
+node output, in the command or its working folder (`command-secret`:
+other programs on this computer can read a command line) — more than 64
+items or items
+longer than 4096 characters (`invalid-arguments`); validation also refuses
+a shell, a program that runs any program it is given, or one that runs
+what its arguments say (`git`, `tar`, `rsync`, `scp`, `awk`, `sed`,
+`nodejs`…; one list with the terminal,
+`script_grants::RUNS_WHAT_ARGUMENTS_SAY`) typed into the command with
+interpolated arguments (`command-shell-interpolation`; the agent's runner
+judges the program it actually finds, by the same list) and a privileged or
+container program (`command-denied-class`). Everything that needs this
+computer is the agent's `CommandRunner` (`graph/command.rs`): the
+machine-local *Allow running commands*, the terminal's executable
+allow-list and denied classes, the consent and the audit log (program
+only, never arguments or output). A program that is not allowed yet makes
+the run wait with a **Consent** interaction; *Allow* adds exactly that file
+to the allow-list and runs the command, *Don't allow* takes `error`
+(`command-not-allowed`). A request says whether any item came from a
+reference (`interpolated`), so the runner refuses a shell with it. Exit
+codes outside `acceptExitCodes` fail the node (`command-exit`; the
+outputs stay readable on the error path); `timeout` when it ran out of
+time.
+
+**Interactive Terminal** (`terminal`) takes the same `command`,
+`workingDirectory`, `acceptExitCodes`, `confirm` and `policy` as Run
+Command, under the same rules (no shell with interpolated arguments, no
+line breaks, no secrets or sensitive values, never retried by itself);
+`timeoutSeconds` and `maxOutputKib` do not apply (the user ends the
+session). The agent's runner starts it with `CommandRunner::start_session`
+through the terminal's gates (sessions allowed, allow-list, denied
+classes, consent, audit; refused where sessions are not supported) and
+the run waits with a **Terminal session** interaction (`session`,
+`program`). When the session ends the agent answers `sessionEnded`
+(`exitCode`): an accepted code continues through `out`, another fails the
+node (`command-exit`). The user may also continue while it runs
+(`ended` = `false`, no `exitCode`). A test run mocks or skips it.
+
+**Build URL** takes `base` (a variable such as
+`{{ projects.current.jira_base_url }}` or a literal; `https`, or `http`
+with `allowHttp`; no user name or password), `path` segments, `query`
+parameters and a `fragment`. Each part is percent-encoded for where it
+goes, so no value can change the scheme, host or port, add a path level
+(`/` is `%2F`; a segment of `.` or `..` is refused), start a query or a
+fragment; the result keeps the base's origin (`url-origin-changed`) and is
+at most 4096 characters. A sensitive value is refused. It builds the
+address only: opening it is another node's (an Open URL action, with
+`confirm` if wanted). Examples never name a host (decision 14).
+
+**Business states** (per run, decision 5): a workflow may declare
+`states` (`initial`, `states` with `key`, `label`, `terminal`,
+`transitions` with `from`, `to`, an optional `when` condition and
+`reopen` to leave a terminal state, and `onEnter`/`onExit` workflows run
+as non-interactive sub-workflows). A `transition` node moves the run's
+state along a declared transition whose condition holds, else `error`
+(`transition-not-allowed`). `workflow.state` reads the state; history
+shows its label.
+
+**Failures that ask** (`policy.onError: ask`, actions and Run Command):
+a failure pauses the run with a **Failure** interaction: *Retry* runs the
+node again (an explicit choice, never automatic), *Continue* takes `error`
+when connected, else `out`, or the run is cancelled.
+
+**Back**: from a waiting interactive node the run may go back to the one
+before it (`RunSnapshot::rewind`), which asks again, only when no node
+that opens or changes something ran in between; otherwise Back names that
+node (`RunSnapshot::back_target`). The snapshot keeps the state before
+each of the last 8 interactive nodes.
+
+**Crash safety**: before a node that acts starts, and after it was
+recorded, the engine hands the agent a snapshot of the run whose
+`inFlight` lists the acting nodes running (`EffectJournal::checkpoint`,
+runs that can pause only). See *Restarts*.
+
+**Test runs** (decision 8, `Invocation::test`): a node with a mock returns
+it and never runs (a mocked `exitCode` outside `acceptExitCodes` fails the
+Run Command node like the command would); without one a Run Command node
+and an action that opens or changes something are skipped (`skipped
+(test)`, empty outputs) unless side effects are allowed for the run;
+read-only actions run. Workflows run by Call, Loop or a state's entry or
+exit run as tests too — steps that act are skipped the same way — without
+the mocks, which name the started workflow's nodes only (mock the Call or
+Loop node to replace a nested workflow). A test run continues after a
+pause only with its own test settings (`resume_workflow_as` refuses a
+test snapshot without them, and a real run with them): the agent never
+continues a test run after a restart.
+
+**Snapshots** are version 3: `revision`, `businessState`, `checkpoints`,
+`inFlight` and `test` are new; the captured project context of version 2
+is unchanged. Versions 1 and 2 still continue.
+
+**Validation codes** (`GraphIssue.code`): `graph-version-unsupported`,
+`branch-unconnected` (warning), `condition-invalid`, `pointer-invalid`,
+`choice-sensitive-source`, `command-shell-interpolation`,
+`command-denied-class`, `command-secret`, `url-base-invalid`,
+`state-unknown`, `transition-invalid`, `action-unsupported` (a paused run
+continues past it: the node asks when reached, design D18).
 
 ## Module node SDK
 
@@ -549,16 +747,21 @@ occurrence of a named event:
   `crates/deckpilot-core/src/trigger.rs`), only once it reports real
   occurrences — a source never reports one it guessed (a call that ended is
   reported by the Calls engine from the operating system's call state, never
-  made up; without such a signal the workflow is started by hand). None is
-  registered yet; a trigger naming an unknown source is kept with a warning
-  and does not fire. The editor offers event triggers once a source exists.
-- **Reporting** (agent): `AgentHandle::host_event(source, id)`, or
-  `Agent::host_event` inside the agent, with an id unique per occurrence
-  (for example the call's id).
+  made up; without such a signal the workflow is started by hand). The one
+  registered source is `calls.meetingEnded`: the user pressed a *Meeting
+  ended (manual)* key ([calls.md](calls.md#meeting-ended-manual)). A trigger
+  naming an unknown source is kept with a warning and does not fire. The
+  editor offers the registered sources in the trigger's event list.
+- **Reporting** (agent): `AgentHandle::host_event(source, id)` (or
+  `host_event_with` and the occurrence's fields, which a Wait for Event's
+  `match` compares), or `Agent::host_event_with` inside the agent, with an
+  id unique per occurrence (for example the call's id).
 - **De-duplication.** Each occurrence starts a trigger once: the same id
   reported again within `dedupeMinutes` (1 minute to 1 day, default 10) is
-  ignored. The agent remembers occurrences in memory (at most 1024, for at
-  most a day); one reported again after the agent restarted counts as new.
+  ignored. The agent remembers occurrences in the database
+  (`workflow_trigger_events`, schema 20, for a day), so one reported again
+  after the agent restarted is still ignored; while the database is locked
+  it remembers them in memory.
 - **Rules** as for every trigger: the active profile only, only while the
   configuration is unlocked (nothing reported while locked is replayed),
   skipped while the workflow runs or its triggers are paused. Fields:

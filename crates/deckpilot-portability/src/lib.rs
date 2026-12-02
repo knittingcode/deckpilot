@@ -16,6 +16,7 @@
 pub mod archive;
 pub mod import;
 pub mod payload;
+pub mod workflow_file;
 
 use thiserror::Error;
 
@@ -25,7 +26,8 @@ pub use import::{
 pub use payload::{
     AppSettings, ExportOptions, ExportedScript, ExportedValue, LibraryExport, ModuleExport,
     PAYLOAD_VERSION, PAYLOAD_VERSION_WITH_LABELS, PAYLOAD_VERSION_WITH_LIBRARY,
-    PAYLOAD_VERSION_WITH_REPOSITORIES, PAYLOAD_VERSION_WITHOUT_LIBRARY, Payload, UpdateSettings,
+    PAYLOAD_VERSION_WITH_PROJECT_VARIABLES, PAYLOAD_VERSION_WITH_REPOSITORIES,
+    PAYLOAD_VERSION_WITH_SCRIPTS, PAYLOAD_VERSION_WITHOUT_LIBRARY, Payload, UpdateSettings,
     VariablesExport, export,
 };
 

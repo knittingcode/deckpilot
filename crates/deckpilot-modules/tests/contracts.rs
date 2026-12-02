@@ -2210,12 +2210,14 @@ mod first_party {
     /// the plugin's, an `Unsupported` a parameter both declare); no
     /// built-in parameter is lost, none is a credential; and the plugin's
     /// settings are the module's but for `not_kept` (the host's or a
-    /// grant's now).
+    /// grant's now). `added` names the plugin's actions that came after
+    /// the extraction (no built-in had them, so no alias targets them).
     #[allow(clippy::too_many_lines)] // One contract, check by check.
     fn honours_the_extraction_contract(
         manifest: &Manifest,
         module: &dyn FeatureModule,
         not_kept: &[&str],
+        added: &[&str],
     ) -> Vec<&'static ActionAlias> {
         let name = module.manifest().id.to_string();
         let aliases: Vec<&'static ActionAlias> =
@@ -2235,10 +2237,21 @@ mod first_party {
                 (t.id.to_string(), t)
             })
             .collect();
+        for id in added {
+            assert!(
+                plugin.contains_key(*id),
+                "{id} is not an action of {}",
+                manifest.id
+            );
+        }
         assert_eq!(
             aliases.iter().map(|a| a.target).collect::<BTreeSet<_>>(),
-            plugin.keys().map(String::as_str).collect::<BTreeSet<_>>(),
-            "every action of {} is the target of an alias",
+            plugin
+                .keys()
+                .map(String::as_str)
+                .filter(|id| !added.contains(id))
+                .collect::<BTreeSet<_>>(),
+            "every action of {} but the later ones is the target of an alias",
             manifest.id
         );
         let mut problems = Vec::new();
@@ -2404,7 +2417,7 @@ mod first_party {
         let manifest = bundled_manifest(GIT_MANIFEST);
         assert_eq!(manifest.id.as_str(), "deckpilot.git");
         let aliases =
-            honours_the_extraction_contract(&manifest, &frozen!("git"), &[git::EXECUTABLE]);
+            honours_the_extraction_contract(&manifest, &frozen!("git"), &[git::EXECUTABLE], &[]);
         assert_eq!(aliases.len(), 6);
         assert_eq!(module_variables(&frozen!("git")), 0);
         assert_eq!(manifest.contributes.variables().len(), 0);
@@ -2427,6 +2440,7 @@ mod first_party {
                 docker::CONTEXT,
                 docker::EXECUTABLE,
             ],
+            &[],
         );
         let refused: Vec<&str> = aliases
             .iter()
@@ -2452,7 +2466,7 @@ mod first_party {
     fn the_workspace_plugin_honours_the_builtin_contract() {
         let manifest = bundled_manifest(WORKSPACE_MANIFEST);
         assert_eq!(manifest.id.as_str(), "deckpilot.workspace");
-        let aliases = honours_the_extraction_contract(&manifest, &frozen!("workspace"), &[]);
+        let aliases = honours_the_extraction_contract(&manifest, &frozen!("workspace"), &[], &[]);
         assert_eq!(aliases.len(), 3);
         assert_eq!(manifest.contributes.variables().len(), 0);
     }
@@ -2467,7 +2481,14 @@ mod first_party {
         let manifest = bundled_manifest(PROJECTS_MANIFEST);
         assert_eq!(manifest.id.as_str(), "deckpilot.projects");
         let module = frozen!("projects");
-        let aliases = honours_the_extraction_contract(&manifest, &module, &[]);
+        // 0.3.0's `open-repository` (plugin API 1.13) came after the
+        // extraction: no built-in had it.
+        let aliases = honours_the_extraction_contract(
+            &manifest,
+            &module,
+            &[],
+            &["deckpilot.projects.open-repository"],
+        );
         assert_eq!(aliases.len(), 9);
         let declared: BTreeSet<String> = module
             .manifest()
@@ -2659,6 +2680,7 @@ const CONTEXTS: &[(&str, &[ActionContext])] = {
         ("deck.random", KEYS),
         ("deck.switch-layout", KEYS),
         ("deck.previous-layout", KEYS),
+        ("deck.meeting-ended", KEYS),
         ("deck.multi-switch", &[Key, Gesture, Display]),
         ("deck.page-indicator", &[Display]),
         ("system.open-app", ANYWHERE),

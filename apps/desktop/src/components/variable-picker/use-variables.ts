@@ -20,7 +20,8 @@ import {
   matchesFilter,
 } from "@/lib/variables"
 
-import { withoutDeprecated } from "@/lib/variable-catalog"
+import { PROJECTS_PLUGIN, useIsPluginActive } from "@/lib/plugin-features"
+import { projectVariableEntries, withoutDeprecated } from "@/lib/variable-catalog"
 
 import type { VariableScope } from "./scope"
 
@@ -100,6 +101,32 @@ export function useDisplayRefresh(profileId: string, enabled = true): number {
   return tick
 }
 
+/**
+ * The project variables' entries (Projects › Variables) while the Projects
+ * plugin is on, read again on agent events; none when the app cannot list
+ * them (an older backend, or no plugin).
+ */
+function useProjectVariableEntries(enabled: boolean, tick: number): CatalogEntry[] {
+  const [entries, setEntries] = useState<CatalogEntry[]>([])
+  useEffect(() => {
+    if (!enabled) return
+    let cancelled = false
+    api.listProjectVariables().then(
+      (definitions) => {
+        if (!cancelled)
+          setEntries(projectVariableEntries(Array.isArray(definitions) ? definitions : []))
+      },
+      () => {
+        if (!cancelled) setEntries([])
+      },
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [enabled, tick])
+  return enabled ? entries : []
+}
+
 export interface CatalogState {
   entries: CatalogEntry[]
   loading: boolean
@@ -154,7 +181,11 @@ export function useVariableCatalog(
     )
   }, [live, contextKey, filterKey, tick])
 
-  const local = scope.stepOutputs.filter((entry) => matchesFilter(entry, filter))
+  const projectsOn = useIsPluginActive(PROJECTS_PLUGIN)
+  const projectEntries = useProjectVariableEntries(live && projectsOn, tick)
+  const local = [...scope.stepOutputs, ...projectEntries].filter((entry) =>
+    matchesFilter(entry, filter),
+  )
   const remote = result?.entries ?? []
   const known = new Set(remote.map((e) => e.reference))
   return {

@@ -21,7 +21,7 @@ url.workspace = true
 # Validates the bundled JSON Schema against the same fixtures as the Rust
 # model, so the two cannot drift. Without default features: no HTTP or file
 # reference resolution (the schema is self-contained).
-jsonschema = { version = "0.61", default-features = false }
+jsonschema = { version = "0.63", default-features = false }
 
 [lints]
 workspace = true

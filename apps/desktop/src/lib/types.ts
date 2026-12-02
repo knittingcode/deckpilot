@@ -194,6 +194,95 @@ export interface Workflow {
   triggers?: WorkflowTrigger[]
   /** None of the triggers starts the workflow. */
   triggersPaused?: boolean
+  /** An icon name of the UI icon set (`lib/workflow-icons.ts`). */
+  icon?: string
+  /**
+   * `false`: the workflow does not start, from a key, a trigger or the app
+   * (`workflowDisabled`); its paused runs can still be answered or
+   * cancelled. Left out: enabled.
+   */
+  enabled?: boolean
+  /** The business states of a run and the transitions between them. */
+  states?: StateMachine
+}
+
+/**
+ * One revision of a workflow (protocol 26, `deckpilot_ipc::workflows::
+ * WorkflowRevisionInfo`), newest first in a list.
+ * Published revisions never change; at most one draft per workflow.
+ */
+export interface WorkflowRevision {
+  revision: number
+  state: "published" | "draft"
+  /** SHA-256 of the definition (`definition_version`). */
+  definitionVersion: string
+  /** Milliseconds since the Unix epoch. */
+  createdAt: number
+  publishedAt?: number
+  note?: string
+  /** The published revision new runs start on. */
+  head?: boolean
+  /** Runs paused on this revision now. */
+  pausedRuns?: number
+}
+
+/** One revision with its definition (`getWorkflowRevision`). */
+export interface WorkflowRevisionDetail {
+  info: WorkflowRevision
+  workflow: Workflow
+}
+
+/** What importing a workflow file did (`deckpilot.workflow` format 1). */
+/**
+ * What importing a workflow file kept (`deckpilot_ipc::workflows::
+ * WorkflowFileImport`): always a draft (revision 0), never published.
+ */
+export interface WorkflowFileImport {
+  /** The workflow whose draft the file became. */
+  workflow: string
+  /** Always 0: the draft. */
+  revision: number
+  /** Whether it is the draft of a workflow the profile has (`replace`). */
+  existing: boolean
+  /** Sub-workflows kept as drafts too. */
+  subWorkflows?: string[]
+  /** Action types the profile has no action of. */
+  missingActions?: string[]
+  /** Project variables the profile does not define. */
+  missingProjectVariables?: string[]
+  /**
+   * Nodes (`<workflow id>/<node id>`) whose command is set on this
+   * computer: an exported file never carries a program or its arguments.
+   */
+  commandsToSet?: string[]
+}
+
+/** A business state of a run (`deckpilot_core::graph::states::BusinessState`). */
+export interface BusinessState {
+  key: string
+  label: string
+  /** Leaving it needs a transition marked `reopen`. */
+  terminal?: boolean
+}
+
+/** A transition a Transition node may take. */
+export interface StateTransition {
+  from: string
+  to: string
+  /** It may be taken only when this holds. */
+  when?: GraphPredicate
+  /** Leaves a terminal state. */
+  reopen?: boolean
+}
+
+/** A workflow's business states (`StateMachine`), per run (`workflow.state`). */
+export interface StateMachine {
+  initial: string
+  states: BusinessState[]
+  transitions?: StateTransition[]
+  /** A non-interactive workflow run when a state is entered, by state key. */
+  onEnter?: Record<string, string>
+  onExit?: Record<string, string>
 }
 
 export type Weekday = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun"
@@ -216,20 +305,13 @@ export type EventField =
   | "previousProjectKey"
   | "deviceId"
   | "deviceModel"
+  /** The occurrence's id (event triggers). */
   | "eventId"
 
 export type TriggerValue = { type: "fixed"; value: string } | { type: "event"; field: EventField }
 
 /** Something that starts a workflow by itself (crates/deckpilot-core/src/trigger.rs). */
-export type WorkflowTrigger = (
-  | { type: "schedule"; schedule: Schedule }
-  | { type: "lifecycle"; event: LifecycleEvent }
-  /**
-   * An event a part of DeckPilot reports by name (`calls.callEnded`…).
-   * Shown read-only: the editor offers none until a source exists.
-   */
-  | { type: "event"; source: string; dedupeMinutes?: number }
-) & {
+export type WorkflowTrigger = TriggerKind & {
   /** Values for the workflow's inputs, by input key. */
   inputs?: Record<string, TriggerValue>
 }
@@ -287,18 +369,46 @@ export type ProjectOutcome =
  * An output port. `option<n>`: the option at index `n` of a branching
  * choice question (`deckpilot_core::graph::Port::Option`).
  */
-export type GraphPort = "out" | "error" | "true" | "false" | `option${number}`
+export type GraphPort =
+  | "out"
+  | "error"
+  | "true"
+  | "false"
+  | `option${number}`
+  /** Graph format 2: a Dynamic Choice without options. */
+  | "empty"
+  /** Graph format 2: a Wait for Event whose time ran out. */
+  | "timeout"
+  /** Graph format 2: a checklist past its deadline (fires once, it keeps waiting). */
+  | "overdue"
+  /** Graph format 2: an optional or hidden question that was not answered. */
+  | "skipped"
 
 export interface GraphReference {
   node: string
   output: string
 }
 
+/**
+ * One side of a comparison (`Operand`): a reference of any root
+ * (`steps.…`, `workflow.vars.…`, `projects.current.…`, `shared.…`,
+ * `system.…`) or a literal value.
+ */
+export type GraphOperand = { reference: string } | { value: string }
+
+export type CompareOp = "eq" | "ne" | "lt" | "le" | "gt" | "ge" | "contains" | "startsWith" | "in"
+
 export type GraphPredicate =
   | { type: "equals"; reference: GraphReference; value: string }
   | { type: "notEmpty"; reference: GraphReference }
   | { type: "succeeded"; node: string }
   | { type: "activeProject"; key: string }
+  /* Graph format 2 (`Predicate::Compare` …): at most 4 deep, 16 leaves. */
+  | { type: "compare"; left: GraphOperand; op: CompareOp; right: GraphOperand }
+  | { type: "isEmpty"; operand: GraphOperand }
+  | { type: "all"; of: GraphPredicate[] }
+  | { type: "any"; of: GraphPredicate[] }
+  | { type: "not"; of: GraphPredicate }
 
 export type GraphMapping =
   | { type: "output"; reference: GraphReference; default?: string }
@@ -308,7 +418,8 @@ export type GraphMapping =
   | { type: "variable"; reference: string; default?: VariableValue }
 
 export interface ErrorPolicy {
-  onError: "stop" | "continue"
+  /** `ask` (graph format 2): the run pauses and the user retries, continues or cancels. */
+  onError: "stop" | "continue" | "ask"
   retry: { attempts: number; backoffMs: number }
   timeoutMs?: number
 }
@@ -321,6 +432,8 @@ export type GraphNodeKind =
       overrides?: ActionParameters
       mappings?: Record<string, GraphMapping>
       policy: ErrorPolicy
+      /** Graph format 2: the run asks before the action runs (Open URL: shows the URL). */
+      confirm?: ConfirmSpec
     }
   | { type: "condition"; predicate: GraphPredicate }
   | { type: "parallel" }
@@ -338,8 +451,107 @@ export type GraphNodeKind =
   | { type: "delay"; ms: number }
   | ({ type: "question" } & GraphQuestion)
   | ({ type: "checklist" } & GraphChecklist)
-  | { type: "wait"; minutes: number }
-  | { type: "stop" }
+  /** Without `minutes` (graph format 2): until the user continues (Wait for User). */
+  | { type: "wait"; minutes?: number }
+  | { type: "stop"; outcome?: "succeeded" | "failed"; message?: string }
+  | ({ type: "dynamicChoice" } & DynamicChoice)
+  | ({ type: "command" } & CommandNode)
+  /**
+   * Interactive Terminal (graph format 2): the program in a terminal session
+   * the user works in; the run waits until it ends or the user continues.
+   * The same fields as Run Command, without a time limit or output limit.
+   */
+  | ({ type: "terminal" } & TerminalNode)
+  | ({ type: "buildUrl" } & BuildUrl)
+  | {
+      type: "waitEvent"
+      /** The event's name (`calls.meetingEnded`). */
+      source: string
+      /** Event fields that must have these values. */
+      match?: Record<string, string>
+      /** Without: waits until the event or a cancel (at most 7 days). */
+      timeoutMinutes?: number
+    }
+  | { type: "transition"; to: string }
+
+/** A question before a side effect (`ConfirmSpec`). */
+export interface ConfirmSpec {
+  prompt: string
+}
+
+/** Where a Dynamic Choice or a dynamic checklist reads its items (`ChoiceSource`). */
+export type ChoiceSource =
+  { type: "output"; reference: GraphReference } | { type: "variable"; reference: string }
+
+export type ChoiceDelimiter = "tab" | "pipe" | "comma" | "whitespace"
+
+/** How the source text is read (`ChoiceFormat`). */
+export type ChoiceFormat =
+  /** `items`: an RFC 6901 pointer to the array (`""`: the whole document). */
+  | { type: "json"; items?: string }
+  | { type: "lines"; skipLines?: number; delimiter: ChoiceDelimiter; columns: string[] }
+
+/** Where each item's fields are: JSON pointers, `/<column>` for lines (`ChoiceMap`). */
+export interface ChoiceMap {
+  value: string
+  label: string
+  description?: string
+  group?: string
+  metadata?: Record<string, string>
+}
+
+/** Items from data (`DynamicSource`). */
+export interface DynamicSource {
+  source: ChoiceSource
+  format: ChoiceFormat
+  map: ChoiceMap
+}
+
+/** A choice whose options come from an earlier step or a variable. */
+export interface DynamicChoice extends DynamicSource {
+  prompt: string
+  description?: string
+  multiple?: boolean
+  min?: number
+  max?: number
+  /** Shows values derived from a sensitive output as options (an explicit choice). */
+  showsSensitiveSource?: boolean
+}
+
+/** Runs a program and captures its output (`CommandNode`). */
+export interface CommandNode {
+  /** The program and its arguments, one item per line; item 0 is the program. */
+  command: GraphMapping
+  /** A folder (path or folder variable). */
+  workingDirectory?: GraphMapping
+  /** At most 600; default 60. */
+  timeoutSeconds?: number
+  /** At most 256; default 64. */
+  maxOutputKib?: number
+  /** Exit codes that count as success; default `[0]`. */
+  acceptExitCodes?: number[]
+  confirm?: ConfirmSpec
+  policy: ErrorPolicy
+}
+
+/** Interactive Terminal: Run Command's fields minus the limits (the user ends it). */
+export type TerminalNode = Omit<CommandNode, "timeoutSeconds" | "maxOutputKib">
+
+export interface QueryParameter {
+  name: string
+  value: GraphMapping
+}
+
+/** Builds a URL from a base and encoded parts (`BuildUrl`). */
+export interface BuildUrl {
+  /** An absolute http(s) URL, from a variable or a literal. */
+  base: GraphMapping
+  path?: GraphMapping[]
+  query?: QueryParameter[]
+  fragment?: GraphMapping
+  /** `http://` too (`https://` only otherwise). */
+  allowHttp?: boolean
+}
 
 /** An option of a choice question; `label` may hold `{{ … }}` placeholders. */
 export interface ChoiceOption {
@@ -368,13 +580,23 @@ export type AnswerSpec =
       maxLength?: number
       multiline?: boolean
       sensitive?: boolean
+      /** Graph format 2: a regular expression the whole answer is checked against. */
+      pattern?: string
     }
-  | { type: "number"; min?: number; max?: number }
+  | { type: "number"; min?: number; max?: number; step?: number }
+  /** Graph format 2: `YYYY-MM-DD`, `HH:MM` or `YYYY-MM-DDTHH:MM`, local. */
+  | { type: "dateTime"; mode: "date" | "time" | "dateTime"; min?: string; max?: string }
 
 export interface GraphQuestion {
   prompt: string
   description?: string
   answer: AnswerSpec
+  /** Graph format 2: `false` offers Skip (output `skipped`). Left out: required. */
+  required?: boolean
+  /** Graph format 2: pre-filled, never answered for the user. */
+  default?: GraphMapping
+  /** Graph format 2: asked only when this holds; otherwise skipped. */
+  visibleWhen?: GraphPredicate
 }
 
 export interface ChecklistItem {
@@ -394,6 +616,10 @@ export interface GraphChecklist {
   completion?: ChecklistCompletion
   /** Continue as soon as complete (default `true`). */
   autoContinue?: boolean
+  /** Graph format 2: items from data (at most 32), after the fixed ones. */
+  itemsFrom?: DynamicSource
+  /** Graph format 2: `overdue` fires once after this; the checklist keeps waiting. */
+  deadlineMinutes?: number
 }
 
 export type GraphNode = GraphNodeKind & {
@@ -422,11 +648,33 @@ export interface GraphIssue {
   /**
    * `configuration-incomplete`: a required parameter of the node has no
    * value yet (`parameter`). The workflow can be saved but does not run
-   * until it is filled in (`lib/action-completeness.ts`).
+   * until it is filled in (`lib/action-completeness.ts`). The other codes
+   * (graph format 2, `GraphIssueCode`) say what is wrong in a stable way.
    */
-  code?: "configuration-incomplete"
+  code?: GraphIssueCode
   parameter?: string
 }
+
+/** Stable codes of graph issues (`crates/deckpilot-core/src/graph/validate.rs`). */
+export type GraphIssueCode =
+  | "configuration-incomplete"
+  | "action-unsupported"
+  | "branch-unconnected"
+  | "choice-sensitive-source"
+  | "command-denied-class"
+  | "command-secret"
+  | "command-shell-interpolation"
+  | "condition-invalid"
+  | "graph-version-unsupported"
+  | "pointer-invalid"
+  | "reference-undefined"
+  | "state-unknown"
+  | "transition-invalid"
+  | "url-base-invalid"
+  | "permission-commands-off"
+  | "permission-consent-needed"
+  | "revision-incompatible"
+  | (string & Record<never, never>)
 
 /** The graph form of a step workflow, with notes where it behaves differently. */
 export interface Conversion {
@@ -489,6 +737,11 @@ export interface Project {
   defaultRepository?: string
   /** The IDE its repositories open in unless they name their own; left out: the system default. */
   defaultIde?: IdeSettings
+  /**
+   * This project's own values of project variables, by key: an entry is an
+   * override (an empty text too); a variable left out inherits its default.
+   */
+  variables?: Record<string, VariableValue>
 }
 
 /** The IDEs this version knows (`deckpilot_core::ide::IdeKind`). */
@@ -1043,6 +1296,7 @@ export type ReferenceSite =
 export type TriggerKind =
   | { type: "schedule"; schedule: Schedule }
   | { type: "lifecycle"; event: LifecycleEvent }
+  /** A named event a part of DeckPilot reports (`calls.meetingEnded`). */
   | { type: "event"; source: string; dedupeMinutes?: number }
 
 /** A use of an action, with names for display. */
@@ -1152,8 +1406,9 @@ export interface NodeReport {
  */
 export type ExecutionState =
   "running" | "waiting" | "succeeded" | "failed" | "cancelled" | "interrupted"
+/** `test`: a test run (protocol 26); an older agent reports it as `other`. */
 export type ExecutionTrigger =
-  "app" | "device" | "schedule" | "lifecycle" | "workSession" | "event" | "other"
+  "app" | "device" | "schedule" | "lifecycle" | "workSession" | "event" | "test" | "other"
 
 export interface ExecutionSummary {
   id: string
@@ -1175,6 +1430,12 @@ export interface ExecutionSummary {
   initialProject?: string
   projectScope?: ProjectScope
   project?: ProjectOutcome
+  /** The workflow revision the run started on (protocol 26). */
+  revision?: number
+  /** The run's business state when it ended or paused (its label). */
+  businessState?: string
+  /** A test run (protocol 26): never from a key or a trigger. */
+  test?: boolean
 }
 
 export interface ExecutionRecord extends ExecutionSummary {
@@ -1213,17 +1474,97 @@ export interface PendingItem {
   checked?: boolean
 }
 
-/** What a paused run waits for at a node, its texts resolved (protocol 24). */
+/**
+ * A date/time question's answer (graph format 2, protocol 26): local ISO-8601
+ * text, `YYYY-MM-DD`, `HH:MM` or `YYYY-MM-DDTHH:MM`; `min`/`max` the same.
+ */
+export interface DateTimeAnswerSpec {
+  type: "dateTime"
+  mode: "date" | "time" | "dateTime"
+  min?: string
+  max?: string
+}
+
+/** What a question of a paused run asks for: a graph answer, or a date/time. */
+export type QuestionAnswerSpec = AnswerSpec | DateTimeAnswerSpec
+
+/**
+ * One option of a Dynamic Choice, read from data (protocol 26,
+ * `deckpilot_core::graph::decision::DynamicOption`). Plain text, never markup.
+ */
+export interface DynamicOption {
+  value: string
+  label: string
+  description?: string
+  group?: string
+  metadata?: Record<string, string>
+}
+
+/** What a paused run waits for at a node, its texts resolved (protocol 24; kinds of 26). */
 export type Interaction = { node: string; label?: string } & (
-  | { type: "question"; prompt: string; description?: string; answer: AnswerSpec }
+  | {
+      type: "question"
+      prompt: string
+      description?: string
+      answer: QuestionAnswerSpec
+      /** Protocol 26: the question may be skipped (`skip`). */
+      optional?: boolean
+      /** Protocol 26: pre-filled, resolved when asked; never answered for the user. */
+      default?: string
+    }
   | {
       type: "checklist"
       title?: string
       items: PendingItem[]
       completion: ChecklistCompletion
       autoContinue: boolean
+      /** Protocol 26: minutes after it was asked until it is overdue. */
+      deadlineMinutes?: number
+      /** Protocol 26: when it is overdue (ms since the Unix epoch); the agent then ends it. */
+      dueAt?: number
     }
   | { type: "wait"; minutes: number; dueAt?: number }
+  /**
+   * Interactive Terminal (protocol 26): a terminal session of the agent runs
+   * `program` (never its arguments); the run goes on when the session ends,
+   * or when the user continues (`continue`, without an exit code).
+   */
+  | { type: "terminalSession"; session: number; program: string }
+  /** Wait for User (protocol 26): continues when the user says so (`continue`). */
+  | { type: "waitForUser"; prompt?: string }
+  /** Options read from data (protocol 26); answered with `choice`, never preselected. */
+  | {
+      type: "dynamicChoice"
+      prompt: string
+      description?: string
+      options: DynamicOption[]
+      multiple?: boolean
+      min?: number
+      max?: number
+    }
+  /**
+   * A Run Command node's program is not allowed on this computer yet
+   * (protocol 26): allowing adds exactly this file to the allow-list.
+   * Never arguments.
+   */
+  | { type: "consent"; executable: string; workingDirectory?: string }
+  /** A node asks before it acts (protocol 26): `target` is a URL or a program, never secrets. */
+  | { type: "confirmAction"; prompt: string; target?: string }
+  /** A node failed and asks what to do (`onError: ask`, protocol 26). */
+  | { type: "failure"; code: string; message: string }
+  /**
+   * A node that acts was running when the run stopped (protocol 26):
+   * whether it finished is unknown, so it never runs again by itself.
+   */
+  | { type: "interrupted"; effect: ActionEffect }
+  /** Wait for Event (protocol 26): an event of `source`, or `timeout` at `dueAt`. */
+  | {
+      type: "event"
+      source: string
+      match?: Record<string, string>
+      timeoutMinutes?: number
+      dueAt?: number
+    }
 )
 
 /** An answer to an {@link Interaction} (`deckpilot_core::graph::Answer`). */
@@ -1235,6 +1576,28 @@ export type InteractionAnswer =
   | { type: "number"; value: number }
   | { type: "checklist"; checked: string[] }
   | { type: "continue" }
+  /** Protocol 26: a date/time question's answer. */
+  | { type: "dateTime"; value: string }
+  /** Protocol 26: an optional question is skipped. */
+  | { type: "skip" }
+  /** Protocol 26: allow (or not) the program of a consent interaction. */
+  | { type: "consent"; allow: boolean }
+  /** Protocol 26: run the failed or interrupted node again (explicit). */
+  | { type: "retry" }
+  /** Protocol 26: go on after a failure (through `error` when connected). */
+  | { type: "continueAfterFailure" }
+  /** Protocol 26: the interrupted node did finish. */
+  | { type: "markDone" }
+
+/**
+ * Whether a paused run can go back to its previous question (protocol 26,
+ * `rewindInteraction`): `to` is that question; `blockedBy` the node that
+ * opened or changed something since, which going back would repeat.
+ */
+export interface PendingBack {
+  to?: string
+  blockedBy?: string
+}
 
 /** A paused run of the active profile (`deckpilot_ipc::interactions::PendingRun`). */
 export interface PendingRun {
@@ -1248,6 +1611,51 @@ export interface PendingRun {
   definitionChanged?: boolean
   workflowDeleted?: boolean
   interactions: Interaction[]
+  /** Protocol 26: the workflow revision the run started on (and keeps). */
+  revision?: number
+  /** Protocol 26: the label of the run's business state. */
+  businessState?: string
+  /** Protocol 26: a test run. */
+  test?: boolean
+  /** Interactions this app cannot show were left out; the run can be cancelled. */
+  unsupported?: boolean
+  /** Where Back leads (see {@link PendingBack}); absent: there is no earlier question. */
+  back?: PendingBack
+  /** Protocol 26: terminal sessions the run started, by id (the app offers to open them). */
+  terminalSessions?: number[]
+  /** Protocol 26: the session an Interactive Terminal node of the run waits for. */
+  terminalSessionId?: number
+}
+
+/** One step of a run's transcript (`deckpilot_ipc::workflows::TranscriptEntry`, protocol 26). */
+export interface TranscriptEntry {
+  node: string
+  label?: string
+  /** The answer as text; `••••` when sensitive; absent while it waits. */
+  answer?: string
+  sensitive?: boolean
+  answeredAt?: number
+}
+
+/** The result a node gives in a test run instead of running (`graph::test_mode::Mock`). */
+export interface TestMock {
+  outputs?: Record<string, string>
+  /** A Run Command node's exit code (0 when unset). */
+  exitCode?: number
+  /** The node fails with this code instead. */
+  fail?: string
+}
+
+/** A test run as `startWorkflowTest` asks for it (`deckpilot_ipc::workflows::WorkflowTest`). */
+export interface WorkflowTest {
+  workflow: string
+  source: { type: "draft" } | { type: "revision"; revision: number }
+  inputs?: Record<string, string>
+  mode: {
+    mocks?: Record<string, TestMock>
+    /** Nodes without a mock that open or change something run for real. */
+    allowSideEffects?: boolean
+  }
 }
 
 export interface MachineResourceBinding {
@@ -1767,6 +2175,11 @@ export type AgentCapability =
   | "terminal"
   /** Paused runs, answers and checklist ticks (protocol 24). */
   | "interactiveWorkflows"
+  /**
+   * Decision workflows (protocol 26): graph format 2, workflow revisions,
+   * enable/disable, workflow files and test runs.
+   */
+  | "decisionWorkflows"
 
 /**
  * Calls as the agent reports it (protocol 19, `deckpilot_ipc::calls`):
@@ -2232,6 +2645,12 @@ export type VariableType =
   | { type: "object"; shape: Shape }
   /** Objects of a shape by key, in order (protocol 18). Never text. */
   | { type: "map"; of: Shape }
+  /**
+   * A program and its arguments, one item each (project variables only,
+   * protocol 25). Never text: it fills a one-argument-per-line parameter
+   * whole, one line per item.
+   */
+  | { type: "argv" }
 
 /** The shapes of structured values (docs/variables.md §2.8). */
 export type Shape = "repository"
@@ -2250,6 +2669,70 @@ export type VariableValue =
   | { type: "secretRef"; value: string }
   | { type: "object"; value: { shape: Shape; members: Members } }
   | { type: "map"; value: { shape: Shape; entries: { key: string; members: Members }[] } }
+  | { type: "argv"; value: string[] }
+
+/** The types a project variable can have (`ProjectVariableType`). */
+export type ProjectVariableType =
+  | { type: "string" }
+  | { type: "integer" }
+  | { type: "boolean" }
+  | { type: "argv" }
+  | { type: "secretRef" }
+
+/** Rules a project variable's values must follow, by type; all optional. */
+export interface ProjectVariableValidation {
+  /** Text: most characters. */
+  maxLength?: number
+  /** Text: a regular expression the whole value must match somewhere. */
+  pattern?: string
+  /** Text: the only values allowed. */
+  choices?: string[]
+  /** Number: smallest and largest value. */
+  min?: number
+  max?: number
+  /** Command: most items. */
+  maxItems?: number
+}
+
+/**
+ * A project variable (`docs/variables.md`, "Project variables"):
+ * database-wide; each project of a profile may set its own value.
+ */
+export interface ProjectVariableDefinition {
+  key: string
+  label: string
+  description?: string
+  valueType: ProjectVariableType
+  default?: VariableValue
+  required?: boolean
+  validation?: ProjectVariableValidation
+  /** The built-in `environment`: never removed, renamed or retyped. */
+  builtin?: boolean
+}
+
+/** What is wrong with a value or a rule (`ValueIssue`). */
+export type ProjectVariableIssue =
+  | "wrongType"
+  | "tooLong"
+  | "lineBreak"
+  | "pattern"
+  | "choices"
+  | "outOfRange"
+  | "items"
+  | "item"
+  | "notForType"
+  | "limit"
+
+/** A project variable's value in one project (`project_variable_values`). */
+export interface ProjectVariableState {
+  key: string
+  state: "overridden" | "inherited" | "missing" | "invalid"
+  /** A `secretRef` is the credential's name, never the secret. */
+  effective: VariableValue | null
+  source: "override" | "default" | null
+  requiredWithoutValue?: boolean
+  issue?: ProjectVariableIssue
+}
 
 /** Most specific first: execution, project, profile, global. */
 export type VariableScope = "global" | "profile" | "project" | "execution"
@@ -2307,6 +2790,10 @@ export type MissingReason =
   | "unknownMember"
   /** Protocol 18: the project has no repository with that key. */
   | "repositoryNotInProject"
+  /** Protocol 25: a required project variable without a value in the project. */
+  | "requiredWithoutValue"
+  /** Protocol 25: the project's value does not fit the project variable. */
+  | "invalidValue"
   /** Protocol 18: several repositories and none is the default. */
   | "noDefaultRepository"
 

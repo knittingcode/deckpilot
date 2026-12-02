@@ -30,6 +30,8 @@
 //! - **Multi Action Switch.** Goes through two to eight states in turn,
 //!   each running an action or workflow, and shows the current one (see
 //!   [`switch`]).
+//! - **Meeting ended (manual)**: the user says a meeting ended; the agent
+//!   reports the event `calls.meetingEnded` ([`MeetingEnded`]).
 //!
 //! These actions run from a key or from the app. As a workflow node they
 //! fail with `not-from-a-key`: nothing applies a request there.
@@ -60,6 +62,10 @@ pub const MULTI_SWITCH: &str = "deck.multi-switch";
 pub const SWITCH_LAYOUT: &str = "deck.switch-layout";
 /// *Back to previous layout*: shows the layout the device showed before.
 pub const PREVIOUS_LAYOUT: &str = "deck.previous-layout";
+/// *Meeting ended (manual)*: the user says a meeting ended; the agent
+/// reports the event `calls.meetingEnded` to the workflows' event triggers
+/// (`docs/calls.md`, "Meeting triggers").
+pub const MEETING_ENDED: &str = "deck.meeting-ended";
 /// The *Brightness Control* gesture preset: dimmer by 10 points on a
 /// single press, full brightness on a double press, half on a long press.
 pub const BRIGHTNESS_CONTROL: &str = "deck.brightness-control";
@@ -192,6 +198,10 @@ pub fn previous_layout_id() -> ActionTypeId {
     type_id(PREVIOUS_LAYOUT)
 }
 
+pub fn meeting_ended_id() -> ActionTypeId {
+    type_id(MEETING_ENDED)
+}
+
 #[derive(Debug)]
 pub struct DeckModule {
     manifest: ModuleManifest,
@@ -250,6 +260,7 @@ impl FeatureModule for DeckModule {
             Box::new(switch::MultiSwitch::new()),
             Box::new(SwitchLayout::new()),
             Box::new(PreviousLayout::new()),
+            Box::new(MeetingEnded::new()),
         ]
     }
 
@@ -335,6 +346,7 @@ pub(crate) fn output(key: &str, label: &str) -> OutputSpec {
         kind: ValueKind::Text,
         always: false,
         sensitive: false,
+        sensitivity: deckpilot_core::graph::Sensitivity::Secret,
     }
 }
 
@@ -1000,6 +1012,25 @@ mod tests {
     }
 
     #[test]
+    fn meeting_ended_asks_the_agent_from_a_key_only() {
+        let handler = MeetingEnded::new();
+        let result = run(&handler, &ActionParameters::new(), &granted());
+        assert_eq!(result.deck_request(), Some(DeckRequest::MeetingEnded));
+        assert!(!DeckRequest::MeetingEnded.needs_device());
+        // Without the capability nothing is asked.
+        let denied = run(&handler, &ActionParameters::new(), &BTreeSet::new());
+        assert_eq!(denied.deck_request(), None);
+        assert_eq!(
+            handler.definition().contexts,
+            Some(deckpilot_core::ActionContexts::of([
+                deckpilot_core::ActionContext::Key,
+                deckpilot_core::ActionContext::Gesture,
+            ]))
+        );
+        assert!(handler.definition().name.contains("manual"));
+    }
+
+    #[test]
     fn action_types_are_namespaced_and_listed() {
         let module = DeckModule::new();
         let ids: Vec<String> = module
@@ -1018,7 +1049,8 @@ mod tests {
                 RANDOM,
                 MULTI_SWITCH,
                 SWITCH_LAYOUT,
-                PREVIOUS_LAYOUT
+                PREVIOUS_LAYOUT,
+                MEETING_ENDED
             ]
         );
         assert!(ids.iter().all(|id| id.starts_with("deck.")));
@@ -1376,5 +1408,71 @@ mod tests {
             .normalize(&ActionParameters::new())
             .unwrap();
         assert_eq!(switch.validate(&defaults), Vec::new());
+    }
+}
+
+/// `deck.meeting-ended` (*Meeting ended (manual)*): the user says the
+/// meeting ended. The agent reports an occurrence of the event
+/// `calls.meetingEnded`, which starts the workflows whose event trigger
+/// names it; a second press within 30 s is the same occurrence. The only
+/// "meeting ended" DeckPilot reports: nothing infers it. No call app is
+/// told anything; nothing leaves the computer.
+#[derive(Debug)]
+pub struct MeetingEnded(ActionType);
+
+impl MeetingEnded {
+    pub fn new() -> Self {
+        Self(ActionType {
+            title: None,
+            editor_navigation: None,
+            id: meeting_ended_id(),
+            name: "Meeting ended (manual)".into(),
+            description: "Tells DeckPilot by hand that your meeting ended: starts the workflows \
+                          whose trigger is \"Meeting ended (manual)\". A second press within \
+                          30 seconds counts once. It does not end the call in any call app."
+                .into(),
+            category: "General".into(),
+            parameters: Vec::new(),
+            requires_project: false,
+            deprecated: false,
+            controls: Some(deckpilot_core::ActionControls::keys()),
+            // A deck request: applied for a key or gesture, refused in any workflow.
+            contexts: Some(deckpilot_core::ActionContexts::of([
+                deckpilot_core::ActionContext::Key,
+                deckpilot_core::ActionContext::Gesture,
+            ])),
+            node: NodeSpec {
+                icon: Some("mic".into()),
+                timeout_ms: 5_000,
+                retry_safe: false,
+                idempotent: false,
+                // It starts workflows, which may change anything.
+                effect: ActionEffect::Modifies,
+                ..NodeSpec::default()
+            },
+        })
+    }
+}
+
+impl Default for MeetingEnded {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ActionHandler for MeetingEnded {
+    fn definition(&self) -> &ActionType {
+        &self.0
+    }
+
+    fn execute(
+        &self,
+        _parameters: &ActionParameters,
+        context: &ExecutionContext<'_>,
+    ) -> ActionResult {
+        if let Err(denied) = context.permit(Capability::DeckControl) {
+            return denied.into();
+        }
+        ActionResult::success("meeting ended (manual)").with_request(DeckRequest::MeetingEnded)
     }
 }

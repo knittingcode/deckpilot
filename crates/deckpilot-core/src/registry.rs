@@ -645,6 +645,18 @@ impl ActionRegistry {
         })
     }
 
+    /// Whether `id` starts programs (its module holds
+    /// [`Capability::ProcessExecution`]): each item of its one-per-line
+    /// parameters is then an argument.
+    pub fn starts_programs(&self, id: &ActionTypeId) -> bool {
+        self.handlers.get(id).is_some_and(|entry| {
+            entry
+                .capabilities
+                .as_ref()
+                .is_some_and(|granted| granted.contains(&Capability::ProcessExecution))
+        })
+    }
+
     /// The module that provides `id`, if it was registered by a module.
     pub fn module_of(&self, id: &ActionTypeId) -> Option<&ModuleId> {
         self.handlers

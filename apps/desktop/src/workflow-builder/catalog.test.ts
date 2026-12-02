@@ -183,3 +183,20 @@ describe("saved actions that read alike", () => {
     expect(saved).toEqual(before)
   })
 })
+
+describe("Interactive Terminal in the palette", () => {
+  it("is offered with the decision nodes, and listed with why on Windows", () => {
+    const entry = (platform: "macos" | "windows") =>
+      flowEntries(undefined, true, true, platform).find((e) => e.kind.type === "terminal")
+    expect(entry("macos")).toMatchObject({
+      title: "Interactive terminal",
+      kind: { type: "terminal", command: { type: "template", template: "" } },
+    })
+    expect(entry("macos")?.unavailable).toBeUndefined()
+    expect(entry("windows")?.unavailable).toBe(
+      "Terminal sessions are not supported on Windows, so this step cannot run here.",
+    )
+    // Not offered by an agent that cannot run graph format 2.
+    expect(flowEntries(undefined, true, false).some((e) => e.kind.type === "terminal")).toBe(false)
+  })
+})

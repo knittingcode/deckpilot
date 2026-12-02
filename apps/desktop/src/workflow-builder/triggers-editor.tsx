@@ -26,6 +26,9 @@ import { cn } from "@/lib/utils"
 import {
   EVENT_FIELDS,
   FIELD_LABEL,
+  EVENT_SOURCE_LABEL,
+  EVENT_SOURCES,
+  eventSourceLabel,
   LIFECYCLE_LABEL,
   MAX_INTERVAL_MINUTES,
   MAX_TRIGGERS,
@@ -313,13 +316,7 @@ export function TriggersEditor({
               <X />
             </Button>
           </div>
-          {trigger.type === "event" ? (
-            <p className="text-xs text-muted-foreground">
-              {t("workflows:triggers.hostEventReadOnly", {
-                minutes: trigger.dedupeMinutes ?? 10,
-              })}
-            </p>
-          ) : trigger.type === "schedule" ? (
+          {trigger.type === "schedule" ? (
             <ScheduleFields
               schedule={trigger.schedule}
               index={index}
@@ -329,9 +326,13 @@ export function TriggersEditor({
             />
           ) : (
             <Select
-              value={trigger.event}
-              onValueChange={(event) => {
-                set(index, { ...trigger, event: event as LifecycleEvent })
+              value={trigger.type === "event" ? `event:${trigger.source}` : trigger.event}
+              onValueChange={(value) => {
+                const { inputs } = trigger
+                const next: WorkflowTrigger = value.startsWith("event:")
+                  ? { type: "event", source: value.slice("event:".length) }
+                  : { type: "lifecycle", event: value as LifecycleEvent }
+                set(index, inputs ? { ...next, inputs } : next)
               }}
             >
               <SelectTrigger
@@ -346,16 +347,46 @@ export function TriggersEditor({
                     // "Project changed" comes with the Projects plugin; a
                     // trigger that has it keeps it (shown) while it is off.
                     (event) =>
-                      projectsActive || event !== "projectChanged" || trigger.event === event,
+                      projectsActive ||
+                      event !== "projectChanged" ||
+                      (trigger.type === "lifecycle" && trigger.event === event),
                   )
                   .map((event) => (
                     <SelectItem key={event} value={event}>
                       {LIFECYCLE_LABEL[event]}
                     </SelectItem>
                   ))}
+                {trigger.type === "event" &&
+                  !(EVENT_SOURCES as string[]).includes(trigger.source) && (
+                    <SelectItem value={`event:${trigger.source}`}>
+                      {eventSourceLabel(trigger.source)}
+                    </SelectItem>
+                  )}
+                {EVENT_SOURCES.map((source) => (
+                  <SelectItem key={source} value={`event:${source}`}>
+                    {EVENT_SOURCE_LABEL[source]}
+                  </SelectItem>
+                ))}
               </SelectContent>
             </Select>
           )}
+          {trigger.type === "event" && trigger.source === "calls.meetingEnded" && (
+            <p className="text-xs text-muted-foreground">
+              {t("workflows:triggers.sourceHint.meetingEnded")}
+            </p>
+          )}
+          {trigger.type === "event" &&
+            ((EVENT_SOURCES as string[]).includes(trigger.source) ? (
+              <p className="text-xs text-muted-foreground">
+                {t("workflows:triggers.hostEventOnce", {
+                  minutes: trigger.dedupeMinutes ?? 10,
+                })}
+              </p>
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                {t("workflows:triggers.hostEventUnknown")}
+              </p>
+            ))}
           {inputs.map((input) => (
             <InputSource
               key={input.key}

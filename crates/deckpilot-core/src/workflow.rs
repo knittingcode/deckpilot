@@ -107,6 +107,22 @@ pub struct Workflow {
     /// The triggers are paused: none of them starts the workflow.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub triggers_paused: bool,
+    /// An icon name from the UI icon set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// A disabled workflow does not start, from a key, a trigger or the
+    /// app (`workflowDisabled`); its paused runs can still be answered or
+    /// cancelled. Enabled by default.
+    #[serde(default = "enabled", skip_serializing_if = "Clone::clone")]
+    pub enabled: bool,
+    /// The business states of a run and the transitions between them
+    /// ([`crate::graph::states`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub states: Option<crate::graph::states::StateMachine>,
+}
+
+fn enabled() -> bool {
+    true
 }
 
 impl Workflow {
@@ -123,6 +139,9 @@ impl Workflow {
             variables: Vec::new(),
             triggers: Vec::new(),
             triggers_paused: false,
+            icon: None,
+            enabled: true,
+            states: None,
         }
     }
 

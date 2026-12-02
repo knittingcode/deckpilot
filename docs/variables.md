@@ -40,6 +40,9 @@ module that declared shared variables makes them `permissionDenied`
 | `system.platform` | string | `system.platform` (core) | unchanged |
 | `workflow.id` | string | `workflow.id` (core) | unchanged |
 | `workflow.execution.id` | string | `workflow.execution.id` (core) | unchanged |
+| `workflow.vars.<key>` | the variable's | `steps.vars.output.<key>` | alias (grammar revision 3); printed as `steps.vars.output.<key>` |
+| `workflow.state` | string | `workflow.state` (core) | grammar revision 3: the run's business state key, runtime only |
+| `workflow.revision` | integer | `workflow.revision` (core) | grammar revision 3: the revision the run started on, runtime only |
 | `system.work.session.id` | string | `workSession.id` (work-session) | alias, deprecated since 0.6.0 |
 | `system.work.session.state` | string | `workSession.state` (work-session) | alias, deprecated since 0.6.0 |
 | `system.work.session.startedAt` | string | `workSession.startedAt` (work-session) | alias, deprecated since 0.6.0 |
@@ -401,6 +404,96 @@ reasons.
 are declared by Projects 0.2.0 (`^1.12`) with the host sources
 `host:project.repositories` and `host:project.repository`; until it is
 bundled they resolve as unavailable with the plugin.
+
+### 2.9 Project variables
+
+User-defined values per project (`docs/data-model.md`, "Project
+variables"): definitions are database-wide, each project overrides the
+default with its own value, and a reference reads the effective value of
+the context's project: `{{ projects.current.<key> }}` (inserted by the
+picker), or the long spelling
+`{{ plugins.deckpilot.projects.current.<key> }}`. Types: `string`,
+`integer`, `boolean`, `argv` (a program and its arguments, machine-local)
+and `secretRef` (a credential's name). The built-in `environment` is
+`{{ projects.current.environment }}`.
+
+**Resolution.** One resolver, the registry's
+(`VariableRegistry::resolve`): an id `projects.current.<key>` (or the long
+spelling) that no module declares, one segment after `current` and not a
+name `projects.current` already has, is a project variable. It resolves
+only while the Projects plugin (`deckpilot.projects`) is registered,
+enabled and holds `projectContext`, like its host-published variables
+(`VariableSource::project_variables`); otherwise it is unavailable with
+the plugin, never a stale value. In a context with a project it is the
+effective value: the project's own (source: the project scope), else the
+default (source: default). Without a value it is missing with
+`noValue`, `requiredWithoutValue` (the variable is required) or
+`invalidValue` (the stored value no longer fits); an undefined key is
+`unknownVariable`, and the message says to define it in Projects ›
+Variables. Messages name the reference, never a value.
+
+**Types where they go.** `string`, `integer` and `boolean` render as
+text; `argv` never does (a `reference-type` error in a template or a text
+parameter): it fills a one-argument-per-line parameter whole, one line per
+item. `secretRef` fills a credential parameter only. On keys, only text
+values show; a command or a secret reference shows the marker.
+
+**Repositories.** `projects.current.repositories.<key>.remoteUrl` and
+`projects.current.repository.remoteUrl` are an alias of `….remote.url`
+(decision OD-2): the primary remote's URL, never on a key, not listed in
+the picker (which lists `remote.url`); older agents answer
+`unknownMember`.
+
+**Line breaks (decision OD-6).** A value with a line break never fills a
+one-item-per-line parameter (`lines`), whole or in a template, for every
+kind of variable: `reference-type`. See `docs/terminal.md`.
+
+**Catalog.** `listVariables` and `listDisplayVariables` list each
+definition as `projects.current.<key>` (group `project`, owner the
+Projects plugin), available in a context with a project while the plugin
+provides them, unavailable otherwise.
+
+**Runs capture them (decision OD-5).** A run holds the profile it started
+with, and with it the definitions and every project's own values: a
+project switch or an edit while it runs changes nothing for it. When it
+pauses, the paused-run snapshot (version 2) stores the definitions, every
+project's own values, repositories (with their remotes) and the folders
+they are bound to (`RunSnapshot::captured`, `CapturedContext`); it
+continues with them after an agent restart, whatever changed meanwhile.
+A `secretRef` is stored as the credential's name. A run paused by an older
+version (snapshot 1) continues with the values of when it resumes and
+keeps them from then on. Shared variables are not captured (unchanged).
+
+**IPC (protocol 25).** The type `argv` and the reasons
+`requiredWithoutValue` and `invalidValue` are new. A client of protocol 24
+or older receives `argv` as `json` (a value as its JSON array) and both
+reasons as `noValue` (`Response::for_protocol`); no request changes.
+
+**Where they are edited** (desktop): Projects › Variables lists the
+definitions (key, name, description, type, default, required, rules; the
+built-in `environment` can be renamed and given a default, never removed
+or retyped; a saved key and type never change, since another key is
+another variable) and saves them as a whole (`save_project_variables`,
+refused with `invalid.projectVariablesChanged` when the stored list
+changed since the page loaded it). A text rule's pattern is matched
+anywhere in the value (`regex::Regex::is_match`): `frg|plg` accepts
+`notfrg`; write `^(frg|plg)$` to match the whole value. The core checks
+patterns and values when they are saved; the page only previews a
+pattern with the browser's engine, which differs in places, and never
+refuses a save for it. A
+project's own values are in its form, one switch per variable (**Own
+value**): off, the project inherits the default (*Inherited*); on, its
+value is an override (*Overridden*), an empty text included. Each row
+shows the effective value the project has with the form's values, and
+*Invalid* with the reason when a value does not fit the variable; the
+values changed are written once the project is saved
+(`set_project_variable_value`, `null` to inherit again). The Projects
+plugin's configure page leads there. While the Projects plugin is on, the
+variable picker and the `{{` autocomplete offer `projects.current.<key>`
+for what fits the field: text, numbers and yes/no inside text; a command
+(`argv`) only whole, in a one-argument-per-line field such as *Run in
+terminal*'s `command`; a secret only in a credential field. The app lists
+them from the definitions when the agent does not list them itself.
 
 ## 3. Variables in key titles
 

@@ -65,6 +65,12 @@ pub struct ResolutionContext {
     pub execution: Option<ExecutionId>,
     #[serde(default)]
     pub phase: ResolutionPhase,
+    /// The run's business state (`workflow.state`); only a run sets it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub business_state: Option<String>,
+    /// The workflow revision the run started on (`workflow.revision`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<u32>,
 }
 
 impl ResolutionContext {
@@ -78,6 +84,8 @@ impl ResolutionContext {
             workflow: None,
             execution: None,
             phase: ResolutionPhase::Preview,
+            business_state: None,
+            revision: None,
         }
     }
 
@@ -154,7 +162,18 @@ pub enum MissingReason {
     /// The project has several repositories and none is the default (since
     /// protocol 18; older clients receive `noValue`).
     NoDefaultRepository,
+    /// A required project variable has no value in the project, and no
+    /// default (since protocol 25; older clients receive `noValue`).
+    RequiredWithoutValue,
+    /// The project's value of a project variable (or its default) no
+    /// longer fits the variable's type or validation (since protocol 25;
+    /// older clients receive `noValue`).
+    InvalidValue,
 }
+
+/// The protocol of project variables: the `argv` type and the reasons
+/// `requiredWithoutValue` and `invalidValue`.
+pub const PROJECT_VARIABLES_PROTOCOL: u32 = 25;
 
 impl MissingReason {
     pub fn describe(self) -> &'static str {
@@ -170,6 +189,8 @@ impl MissingReason {
             Self::UnknownMember => "it has no such member",
             Self::RepositoryNotInProject => "the project has no repository with that key",
             Self::NoDefaultRepository => "the project has no default repository",
+            Self::RequiredWithoutValue => "it is required, and the project has no value",
+            Self::InvalidValue => "the project's value does not fit the variable",
         }
     }
 
@@ -180,6 +201,11 @@ impl MissingReason {
         match self {
             Self::UnknownMember if protocol < 18 => Self::UnknownVariable,
             Self::RepositoryNotInProject | Self::NoDefaultRepository if protocol < 18 => {
+                Self::NoValue
+            }
+            Self::RequiredWithoutValue | Self::InvalidValue
+                if protocol < PROJECT_VARIABLES_PROTOCOL =>
+            {
                 Self::NoValue
             }
             other => other,
@@ -398,9 +424,12 @@ fn structured_entries(value: &VariableValue) -> Option<usize> {
     }
 }
 
-/// A structured type as a client before protocol 18 knows it: `json`.
+/// A type as a client of `protocol` knows it: structured types before
+/// protocol 18, and `argv` before 25, are `json`.
 fn type_for_protocol(value_type: VariableType, protocol: u32) -> VariableType {
-    if protocol < 18 && value_type.is_structured() {
+    if (protocol < 18 && value_type.is_structured())
+        || (protocol < PROJECT_VARIABLES_PROTOCOL && value_type == VariableType::Argv)
+    {
         VariableType::Json
     } else {
         value_type
@@ -409,7 +438,7 @@ fn type_for_protocol(value_type: VariableType, protocol: u32) -> VariableType {
 
 impl VariableType {
     /// The type as a client of `protocol` knows it: structured types
-    /// (protocol 18) are `json` before.
+    /// (protocol 18) and `argv` (protocol 25) are `json` before.
     #[must_use]
     pub fn for_protocol(self, protocol: u32) -> Self {
         type_for_protocol(self, protocol)
@@ -420,12 +449,38 @@ impl ReferenceStatus {
     /// The status as a client of `protocol` knows it: before protocol 18 a
     /// structured value is redacted JSON, and the reasons of structured
     /// variables are the nearest older ones.
+    /// Before protocol 25, an `argv` value is its items as a JSON array
+    /// and the reasons of project variables are `noValue`.
     #[must_use]
     pub fn for_protocol(self, protocol: u32) -> Self {
+        let this = if protocol < PROJECT_VARIABLES_PROTOCOL {
+            match self {
+                Self::Resolved {
+                    value: VariableValue::Argv(items),
+                    source,
+                } => Self::Resolved {
+                    value: VariableValue::Json(serde_json::json!(items)),
+                    source,
+                },
+                Self::Redacted { value_type, source } => Self::Redacted {
+                    value_type: type_for_protocol(value_type, protocol),
+                    source,
+                },
+                Self::TypeMismatch { found } => Self::TypeMismatch {
+                    found: type_for_protocol(found, protocol),
+                },
+                Self::Missing { reason } => Self::Missing {
+                    reason: reason.for_protocol(protocol),
+                },
+                other => other,
+            }
+        } else {
+            self
+        };
         if protocol >= 18 {
-            return self;
+            return this;
         }
-        match self {
+        match this {
             Self::Structured { source, .. } => Self::Redacted {
                 value_type: VariableType::Json,
                 source,
@@ -497,6 +552,10 @@ pub enum ReferenceProblem {
     Unavailable,
     /// The module that owns the variable cannot provide it.
     OwnerUnavailable(String),
+    /// The value has a line break (or NUL) and fills a parameter that
+    /// takes one item per line (decision OD-6): it would add items, such as
+    /// a program's arguments, that nobody wrote.
+    LineBreak,
 }
 
 /// A reference that could not be resolved. The message names the parameter
@@ -520,7 +579,20 @@ impl fmt::Display for ReferenceError {
                     f,
                     "{{{{ {reference} }}}} has no value ({})",
                     reason.describe()
-                )
+                )?;
+                // What to do about a project variable.
+                if super::project_variables::reference_key(reference).is_some() {
+                    match reason {
+                        MissingReason::UnknownVariable => {
+                            f.write_str("; define it in Projects › Variables")?;
+                        }
+                        MissingReason::RequiredWithoutValue | MissingReason::InvalidValue => {
+                            f.write_str("; set it for the project in Projects › Variables")?;
+                        }
+                        _ => {}
+                    }
+                }
+                Ok(())
             }
             ReferenceProblem::TypeMismatch { found, expected } => write!(
                 f,
@@ -537,6 +609,10 @@ impl fmt::Display for ReferenceError {
                 f,
                 "{{{{ {reference} }}}} is unavailable: the `{owner}` module is disabled or not installed"
             ),
+            ReferenceProblem::LineBreak => write!(
+                f,
+                "{{{{ {reference} }}}} has a line break, which would add items to a parameter that takes one per line; use a single-line value"
+            ),
         }
     }
 }
@@ -546,7 +622,7 @@ impl ReferenceError {
     pub fn code(&self) -> &'static str {
         match self.problem {
             ReferenceProblem::Missing(_) => "reference-missing",
-            ReferenceProblem::TypeMismatch { .. } => "reference-type",
+            ReferenceProblem::TypeMismatch { .. } | ReferenceProblem::LineBreak => "reference-type",
             ReferenceProblem::PermissionDenied => "reference-denied",
             ReferenceProblem::Unavailable | ReferenceProblem::OwnerUnavailable(_) => {
                 "reference-unavailable"

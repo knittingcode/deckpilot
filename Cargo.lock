@@ -1081,7 +1081,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-agent"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "auto-launch",
  "base64 0.23.1",
@@ -1107,6 +1107,7 @@ dependencies = [
  "deckpilot-plugin-registry",
  "deckpilot-plugin-store",
  "deckpilot-plugin-supervisor",
+ "deckpilot-portability",
  "deckpilot-presence",
  "deckpilot-render",
  "deckpilot-storage",
@@ -1143,7 +1144,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-apps"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "deckpilot-core",
  "image",
@@ -1165,7 +1166,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-calls"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "deckpilot-core",
  "deckpilot-device",
@@ -1177,7 +1178,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-calls-os"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "deckpilot-calls",
  "tempfile",
@@ -1185,10 +1186,11 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-core"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "base64 0.23.1",
  "deckpilot-device",
+ "regex",
  "rustix",
  "serde",
  "serde_json",
@@ -1202,7 +1204,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-desktop"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "base64 0.23.1",
  "deckpilot-agent",
@@ -1245,7 +1247,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-dev"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -1267,7 +1269,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-device"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1276,11 +1278,11 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-distribution"
-version = "0.17.0"
+version = "0.19.0"
 
 [[package]]
 name = "deckpilot-hid"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "deckpilot-device",
  "elgato-streamdeck",
@@ -1290,7 +1292,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-ipc"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "base64 0.23.1",
  "deckpilot-core",
@@ -1310,7 +1312,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-keystore"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "apple-native-keyring-store",
  "getrandom 0.4.3",
@@ -1323,7 +1325,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-module-deck"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "deckpilot-core",
  "getrandom 0.4.3",
@@ -1331,14 +1333,14 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-module-general"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "deckpilot-core",
 ]
 
 [[package]]
 name = "deckpilot-module-http"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "deckpilot-core",
  "deckpilot-net",
@@ -1348,14 +1350,14 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-module-notifications"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "deckpilot-core",
 ]
 
 [[package]]
 name = "deckpilot-module-system"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "deckpilot-apps",
  "deckpilot-core",
@@ -1366,15 +1368,16 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-module-terminal"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "deckpilot-core",
  "deckpilot-module-system",
+ "tempfile",
 ]
 
 [[package]]
 name = "deckpilot-module-work-session"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "chrono",
  "deckpilot-core",
@@ -1382,7 +1385,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-modules"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "deckpilot-core",
  "deckpilot-device",
@@ -1400,7 +1403,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-net"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "deckpilot-core",
  "reqwest",
@@ -1430,7 +1433,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-plugin-bundled"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "core-foundation 0.10.1",
  "deckpilot-plugin-manifest",
@@ -1445,7 +1448,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-plugin-manifest"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "deckpilot-device",
  "jsonschema",
@@ -1459,7 +1462,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-plugin-package"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "deckpilot-plugin-manifest",
  "flate2",
@@ -1474,7 +1477,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-plugin-registry"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -1499,7 +1502,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-plugin-store"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "deckpilot-plugin-manifest",
  "deckpilot-plugin-package",
@@ -1526,7 +1529,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-portability"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "base64 0.23.1",
  "chacha20poly1305",
@@ -1544,7 +1547,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-presence"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "block2",
  "objc2",
@@ -1558,7 +1561,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-render"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "ab_glyph_rasterizer",
  "deckpilot-core",
@@ -1573,7 +1576,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-storage"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "argon2",
  "base64 0.23.1",
@@ -1592,7 +1595,7 @@ dependencies = [
 
 [[package]]
 name = "deckpilot-update"
-version = "0.17.0"
+version = "0.19.0"
 dependencies = [
  "base64 0.23.1",
  "deckpilot-distribution",
@@ -3167,9 +3170,9 @@ dependencies = [
 
 [[package]]
 name = "jsonschema"
-version = "0.61.2"
+version = "0.63.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0e37f27df77c7887edbc5f5a59ecd8e5ec4a669319266ec1b61068667a603183"
+checksum = "f048e101172edb2c5f0351d7e3bc3796ac89b7f150e64b0cbd20dd82215b2160"
 dependencies = [
  "ahash",
  "bytecount",
@@ -3195,18 +3198,18 @@ dependencies = [
 
 [[package]]
 name = "jsonschema-regex"
-version = "0.61.2"
+version = "0.63.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7e41151614b6c927e21982be8bef5a26741ae5a0ae6a781eedee2aa930a980e6"
+checksum = "ba1527289dfcb1400df61b5c591218e8e30031376671f611faecb5b9a1ff4987"
 dependencies = [
  "regex-syntax",
 ]
 
 [[package]]
 name = "jsonschema-value"
-version = "0.61.2"
+version = "0.63.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1515b9a91134ef67d7bac95c2d76fbc7e383c4c55ee544204ceec8088f881fef"
+checksum = "a95285ab129d630f01cf2f1345c28662116340fac1a35eb0795e5dbbf0ef990d"
 dependencies = [
  "ahash",
  "bytecount",
@@ -4567,9 +4570,9 @@ dependencies = [
 
 [[package]]
 name = "referencing"
-version = "0.61.2"
+version = "0.63.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a028057ef852c58a42d75e09da87b5e733f4030f4c7411728955e4f87203a577"
+checksum = "858eb92e3a3c1d120695a04d5c6e8861915ee4394b8f77c90adbf686d6ddbf6e"
 dependencies = [
  "ahash",
  "fluent-uri",

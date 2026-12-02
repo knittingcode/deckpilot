@@ -90,6 +90,9 @@ pub(super) struct Running {
     pub(super) purpose: Option<RunPurpose>,
     /// What started the run, kept when it pauses.
     pub(super) origin: deckpilot_core::RunOrigin,
+    /// The project data it started with (decision OD-5), stored with it
+    /// when it pauses so it continues with the same values.
+    pub(super) captured: Option<deckpilot_core::graph::CapturedContext>,
 }
 
 #[derive(Default)]
@@ -200,6 +203,7 @@ impl Agent {
 
     /// [`Agent::start_execution`] with input values and the trigger's
     /// details (schedules, lifecycle events).
+    #[allow(clippy::too_many_lines)] // One start path: checks, record, thread, announcements.
     pub(super) fn start_execution_with(
         &mut self,
         workflow: WorkflowId,
@@ -209,11 +213,23 @@ impl Agent {
         if self.security != SecurityState::Unlocked {
             return Err(locked());
         }
-        self.check_start(workflow, trigger, &launch.inputs)?;
-        let profile = self
-            .runtime
-            .profile()
-            .ok_or_else(|| engine_error(&EngineError::NoActiveProfile))?;
+        let mut launch = launch;
+        let test = launch.test.take();
+        // A test run runs its own definition (the draft or a revision) in
+        // today's profile; a disabled workflow may be tested.
+        let tested_profile = if let Some((definition, _)) = &test {
+            Some(self.tested_profile(workflow, definition, &launch.inputs)?)
+        } else {
+            self.check_start(workflow, trigger, &launch.inputs)?;
+            None
+        };
+        let profile = match &tested_profile {
+            Some(profile) => profile,
+            None => self
+                .runtime
+                .profile()
+                .ok_or_else(|| engine_error(&EngineError::NoActiveProfile))?,
+        };
         let definition = profile
             .workflow(workflow)
             .ok_or_else(|| engine_error(&EngineError::UnknownWorkflow(workflow)))?;
@@ -221,6 +237,23 @@ impl Agent {
         let id = ExecutionId::new();
         let scope = definition.effective_project_scope(profile, engine.registry());
         let mut record = ExecutionRecord::start(id, definition, profile, trigger, self.now_ms());
+        // The revision new runs start on (decision 1); a test run of a
+        // draft has none.
+        let revision = test
+            .is_none()
+            .then(|| {
+                self.store
+                    .as_ref()?
+                    .head_revision(profile.id, workflow)
+                    .ok()?
+            })
+            .flatten();
+        record.summary.revision = revision;
+        record.summary.test = test.is_some();
+        let extras = RunExtras {
+            revision,
+            test: test.map(|(_, mode)| mode),
+        };
         // What its actions see as the run's origin (plugins: `run.context`,
         // and whether `url.open` may open a page).
         let origin = deckpilot_core::RunOrigin::Workflow {
@@ -228,6 +261,14 @@ impl Agent {
         };
         record.summary.trigger_detail = launch.detail;
         let profile = Arc::new(profile.clone());
+        // The run holds this profile (its project variables and
+        // repositories) and this computer's folders as they are now; a
+        // pause stores them with it.
+        let captured = deckpilot_core::graph::CapturedContext::capture(
+            &profile,
+            self.runtime.machine(),
+            i64::try_from(self.now_ms()).unwrap_or(i64::MAX),
+        );
         let context = self
             .runtime
             .project_context()
@@ -249,6 +290,7 @@ impl Agent {
             origin,
             cancel.clone(),
             self.handle.commands.clone(),
+            extras,
         )
         .map_err(|error| failed(format!("cannot start the workflow: {error}")))?;
 
@@ -268,6 +310,7 @@ impl Agent {
                 cancel_requested: None,
                 purpose,
                 origin,
+                captured: Some(captured),
             },
         ));
         // Started from a key of a folder: the folder waits for the whole
@@ -312,6 +355,14 @@ impl Agent {
                 refusal,
             ));
         };
+        // A disabled workflow keeps its keys and triggers; nothing starts
+        // it (protocol 26).
+        if !definition.enabled {
+            return Err(refused(
+                failed(WorkflowRefusal::Disabled.message().to_owned()),
+                WorkflowRefusal::Disabled,
+            ));
+        }
         // Disabled plugins keep bindings without running them: while the
         // Workflows plugin is off, keys and gestures do not start graph
         // workflows (Multi Actions are the core's and still run).
@@ -356,8 +407,54 @@ impl Agent {
                 WorkflowRefusal::Limit,
             ));
         }
-        if let Some(refusal) = self.paused_refusal(profile.id, workflow, definition) {
+        if let Some(refusal) = self.paused_refusal(profile.id, workflow, definition, trigger) {
             return Err(refused(failed(refusal.message().to_owned()), refusal));
+        }
+        Ok(())
+    }
+
+    /// Today's profile with `definition` (a draft or a revision) as its
+    /// workflow `workflow`, checked for a test run.
+    fn tested_profile(
+        &self,
+        workflow: WorkflowId,
+        definition: &deckpilot_core::Workflow,
+        inputs: &std::collections::BTreeMap<String, String>,
+    ) -> Result<Profile, IpcError> {
+        let mut profile = self
+            .runtime
+            .profile()
+            .ok_or_else(|| engine_error(&EngineError::NoActiveProfile))?
+            .clone();
+        match profile.workflows.iter_mut().find(|w| w.id == workflow) {
+            Some(slot) => *slot = definition.clone(),
+            None => profile.workflows.push(definition.clone()),
+        }
+        self.check_test_start(&profile, workflow, inputs)?;
+        Ok(profile)
+    }
+
+    /// Whether a test run of `workflow` in `profile` (with the tested
+    /// definition) may start now: runnable, not running, under the limits.
+    fn check_test_start(
+        &self,
+        profile: &Profile,
+        workflow: WorkflowId,
+        inputs: &std::collections::BTreeMap<String, String>,
+    ) -> Result<(), IpcError> {
+        let engine = self.runtime.shared_engine();
+        engine
+            .check_runnable_with(profile, workflow, inputs)
+            .map_err(|error| engine_error(&error).with_reason(WorkflowRefusal::Invalid.code()))?;
+        if self.is_running(workflow) {
+            return Err(failed("this workflow is already running".into())
+                .with_reason(WorkflowRefusal::AlreadyRunning.code()));
+        }
+        if self.executions.running.len() >= MAX_RUNNING {
+            return Err(failed(format!(
+                "{MAX_RUNNING} workflows are already running; wait for one to finish"
+            ))
+            .with_reason(WorkflowRefusal::Limit.code()));
         }
         Ok(())
     }
@@ -382,6 +479,13 @@ impl Agent {
                 let Some(run) = self.executions.get_mut(execution) else {
                     return;
                 };
+                // A terminal session the run started: the app can open it.
+                if let ExecutionEvent::NodeFinished { report } = &event
+                    && let Some(session) = started_terminal(&run.profile, report)
+                    && !run.record.summary.terminal_sessions.contains(&session)
+                {
+                    run.record.summary.terminal_sessions.push(session);
+                }
                 let event = safe_event(event, &run.profile, run.engine.registry());
                 run.record.apply(&event);
                 let (completed, total) = (
@@ -671,6 +775,16 @@ impl Agent {
     /// After the database opened: marks runs of an agent that stopped as
     /// interrupted and writes records kept while it was locked.
     pub(super) fn recover_executions(&mut self) {
+        if self.store.is_none() {
+            return;
+        }
+        // Runs that stopped mid-way wait again from their checkpoint
+        // (decision 11).
+        // Test runs never continue after a restart.
+        self.discard_test_runs();
+        self.recover_checkpoints();
+        // Sessions do not survive the agent.
+        self.mark_lost_sessions();
         let Some(store) = self.store.as_ref() else {
             return;
         };
@@ -791,6 +905,22 @@ pub(super) enum RunStart {
     },
 }
 
+/// The terminal session a `terminal.run` node started, if `report` is one.
+fn started_terminal(profile: &Profile, report: &deckpilot_core::graph::NodeReport) -> Option<u64> {
+    let action = profile.action(report.action?)?;
+    (action.action_type.as_str() == deckpilot_modules::terminal::RUN)
+        .then(|| report.output.get("session")?.parse().ok())
+        .flatten()
+}
+
+/// What a run carries besides its definition: the revision it started on
+/// and a test run's mocks.
+#[derive(Debug, Clone, Default)]
+pub(super) struct RunExtras {
+    pub(super) revision: Option<u32>,
+    pub(super) test: Option<deckpilot_core::graph::test_mode::TestMode>,
+}
+
 /// Runs a workflow on its own thread and reports back through `commands`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn spawn_run(
@@ -804,6 +934,7 @@ pub(super) fn spawn_run(
     origin: deckpilot_core::RunOrigin,
     cancel: CancellationToken,
     commands: tokio::sync::mpsc::UnboundedSender<Command>,
+    extras: RunExtras,
 ) -> std::io::Result<()> {
     std::thread::Builder::new()
         .name(format!("workflow-{id}"))
@@ -819,9 +950,11 @@ pub(super) fn spawn_run(
             let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| {
                 // References of its actions see this run's id
                 // (`workflow.execution.id`).
-                let invocation = deckpilot_core::resolution::Invocation::default()
+                let mut invocation = deckpilot_core::resolution::Invocation::default()
                     .with_execution(Some(id))
                     .with_origin(origin);
+                invocation.revision = extras.revision;
+                invocation.test = extras.test;
                 match &start {
                     RunStart::New(inputs) => engine.execute_workflow_as(
                         &profile,

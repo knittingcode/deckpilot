@@ -98,6 +98,8 @@ fn the_core_owns_only_genuine_system_variables() {
             "system.profile.current.name",
             "workflow.execution.id",
             "workflow.id",
+            "workflow.revision",
+            "workflow.state",
         ]
     );
     for variable in registry.variables() {

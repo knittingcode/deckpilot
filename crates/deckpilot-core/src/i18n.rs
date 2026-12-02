@@ -150,6 +150,11 @@ const ACTION_NAMES: &[(&str, &str, &str)] = &[
         "Multi Action Switch",
         "Przełącznik wielu akcji",
     ),
+    (
+        "deck.meeting-ended",
+        "Meeting ended (manual)",
+        "Spotkanie zakończone (ręcznie)",
+    ),
 ];
 
 /// The name of the built-in action type `action_type` in `language`, if

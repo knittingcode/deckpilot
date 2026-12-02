@@ -103,7 +103,8 @@ impl WorkflowCause {
     pub fn of(trigger: crate::ExecutionTrigger, detail: Option<&str>) -> Self {
         use crate::ExecutionTrigger as T;
         match trigger {
-            T::App | T::Device => Self::User,
+            // A test run is started by the user in the editor.
+            T::App | T::Device | T::Test => Self::User,
             T::Schedule => Self::Schedule,
             T::Lifecycle
                 if detail == Some(crate::trigger::LifecycleEvent::AgentStarted.as_str()) =>
@@ -613,6 +614,10 @@ pub enum DeckRequest {
     /// moves it to its next state when the run succeeded (or always, with
     /// `advance_on_failure`). The agent keeps which state is current.
     RunSwitch { advance_on_failure: bool },
+    /// *Meeting ended (manual)*: the user says a meeting ended. The agent
+    /// reports the event `calls.meetingEnded` (event triggers,
+    /// `docs/calls.md`). No call app is told anything.
+    MeetingEnded,
 }
 
 impl DeckRequest {
@@ -628,7 +633,8 @@ impl DeckRequest {
             | Self::Brightness { .. }
             | Self::RunAction { .. }
             | Self::RunWorkflow { .. }
-            | Self::RunSwitch { .. } => false,
+            | Self::RunSwitch { .. }
+            | Self::MeetingEnded => false,
         }
     }
 }

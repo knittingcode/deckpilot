@@ -182,6 +182,7 @@ fn action_kind(step: &crate::WorkflowStep) -> NodeKind {
         action: step.action,
         overrides: step.overrides.clone(),
         mappings: BTreeMap::default(),
+        confirm: None,
         policy: ErrorPolicy {
             on_error: match step.on_failure {
                 OnFailure::Stop => OnError::Stop,

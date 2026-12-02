@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::ide::IdeSettings;
+use crate::variables::VariableValue;
+use crate::variables::project_variables::ProjectVariableKey;
 use crate::{IdentifierError, Profile, ProfileId, ProjectId, ResourceKey};
 
 mod repository;
@@ -110,6 +112,11 @@ pub struct Project {
     /// The IDE of repositories without one of their own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_ide: Option<IdeSettings>,
+    /// This project's own values of project variables
+    /// ([`crate::variables::project_variables`]), by key: an entry is an
+    /// override (an empty string too), its absence inherits the default.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub variables: BTreeMap<ProjectVariableKey, VariableValue>,
 }
 
 impl Project {
@@ -122,6 +129,7 @@ impl Project {
             repositories: Vec::new(),
             default_repository: None,
             default_ide: None,
+            variables: BTreeMap::new(),
         }
     }
 }

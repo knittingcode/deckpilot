@@ -120,13 +120,25 @@ fn released_stores_get_the_repository_of_their_role_and_nothing_else_changes() {
             added,
             [
                 "managed_layouts",
+                "project_variable_values",
+                "project_variables",
                 "script_trust",
                 "scripts",
+                "workflow_revisions",
+                "workflow_trigger_events",
                 "workflow_waiting_runs"
             ],
-            "only the managed layouts, the scripts and the paused runs tables are added"
+            "only the managed layouts, the scripts, the paused runs, the project variables and the \
+             workflow revision tables are added"
         );
-        for table in added {
+        // Migration 19 stores the built-in `environment` definition.
+        assert_eq!(upgraded.tables["project_variables"].1.len(), 1);
+        // Migration 20 publishes revision 1 of each workflow
+        // (`schema_20_seeds_revision_one_per_workflow`).
+        for table in added
+            .into_iter()
+            .filter(|t| *t != "project_variables" && *t != "workflow_revisions")
+        {
             assert!(upgraded.tables[table].1.is_empty(), "{table} starts empty");
         }
         assert!(

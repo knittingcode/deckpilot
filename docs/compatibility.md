@@ -21,7 +21,9 @@ page says what happens then and how it is tested.
 | Release 0.15.0 | 0.15.0 | 17 | 13 |
 | Release 0.16.0 | 0.16.0 | 22 | 16 |
 | Release 0.17.0 | 0.17.0 | 24 | 17 |
-| Current main | see `Cargo.toml` | 24 | 18 |
+| Release 0.18.0 | 0.18.0 | 24 | 18 |
+| Release 0.19.0 | 0.19.0 | 26 | 20 |
+| Current main | see `Cargo.toml` | 26 | 20 |
 
 Besides these, 0.10.0 provides plugin API 1.9 (0.9.0 provides 1.4): the
 permissions `tools`, `resources`, `projectContext` and `hostViews`, an
@@ -81,6 +83,36 @@ bytes. The migration is forward-only: a 0.16.x agent refuses
 the upgraded database and changes nothing, and the way back to 0.16.x is
 restoring that backup (below), which holds no runs paused after the
 upgrade.
+
+0.18.0 moves the configuration database from schema 17 to 18 (a
+project's default IDE; a repository's IDE, working directory and commands,
+below), after its encrypted backup (`backups/deckpilot-schema17-*.db`);
+the plugin store stays at schema 7. IPC protocol 24, unchanged, and plugin
+API 1.13 (`repository.open`, below). The bundled Projects is 0.3.0
+(plugin API 1.13); the other eight bundled plugins are those of 0.17.0,
+same versions and bytes. The migration is forward-only: a 0.17.x agent
+refuses the upgraded database and changes nothing, and the way back to
+0.17.x is restoring that backup (below), which holds no IDE settings,
+working directories or commands saved after the upgrade.
+
+0.19.0 moves the configuration database from schema 18 to 20 in one
+upgrade (19: project variables; 20: workflow revisions, drafts and
+remembered event occurrences; below), after one encrypted backup
+(`backups/deckpilot-schema18-*.db`); the plugin store stays at schema 7.
+IPC protocol 26 (25 for project variables, 26 for decision workflows,
+below; never released apart), export payload 8 (7 with project variables,
+8 with decision workflows; any other export keeps its version), the
+single-workflow file of format 1, run snapshots of version 3 and graph
+format 2 (written only when a decision node needs it). Plugin API 1.13,
+unchanged; the nine bundled plugins are those of 0.18.0, same versions and
+bytes. A variable's value with a line break no longer fills a
+one-per-line parameter (decision OD-6, `docs/variables.md` §2.9): the
+run fails with a message instead of passing extra arguments, shared
+variables included.
+The migration is forward-only: a 0.18.x agent refuses the upgraded
+database and changes nothing, and the way back to 0.18.x is restoring
+that backup (below), which holds no project variables, revisions, drafts
+or runs paused after the upgrade.
 
 0.17.0 also adds, without a protocol or schema change, the plugin runtime
 feature `bundledCatalog` (like `storefront`, gated by the feature, not by a
@@ -320,15 +352,15 @@ them), and a structured type only with a host source. A `^1.9` manifest
 without them validates exactly as before. The agent's `PLUGIN_API` is
 1.12 (raised once the host side, its compatibility tests and the reviewed
 policy entry were complete; an agent of 1.11 reports a `^1.12` version
-`incompatible`). DeckPilot bundles Projects 0.2.0, its signed release
-from `knittingcode/deckpilot-plugins` (`plugins/first-party/artifacts.json`;
-the contract `plugins/first-party/contracts/deckpilot.projects/` is its
-files); an installed 0.1.1 is updated to it at the next start as every
-bundled copy is (its grants kept; 0.2.0 declares no new permission). The
+`incompatible`). DeckPilot 0.17.0 bundles Projects 0.2.0, its signed
+release from `knittingcode/deckpilot-plugins`; an installed 0.1.1 is
+updated to it at the next start as every bundled copy is (its grants kept;
+0.2.0 declares no new permission). 0.18.0 bundles 0.3.0 (plugin API
+1.13, below). The
 host side: the agent's host sources build the values
 (`apps/agent/src/plugins/variables.rs`), and
-`apps/agent/tests/plugins_projects_repositories.rs` runs the released 0.2.0
-at 1.12 and, through the test-only `DECKPILOT_TEST_PLUGIN_API` (feature
+`apps/agent/tests/plugins_projects_repositories.rs` runs the bundled
+release and, through the test-only `DECKPILOT_TEST_PLUGIN_API` (feature
 `test-hooks`, never in a release build), checks that an agent of 1.11 never
 installs it: seeding, bundled updates, migrations, restores and the user's
 install all refuse a bundled copy that needs a plugin API the agent does
@@ -340,7 +372,7 @@ before; text of 7 to 9 segments under a module or plugin root, which was not
 a reference, now parses as a member reference and resolves as unknown. No
 database, document or export change.
 
-Plugin API 1.13 (unreleased; 0.17.0 provides 1.12): the capability
+Plugin API 1.13 (0.18.0; 0.17.0 provides 1.12): the capability
 operation `repository.open` (`plugins/runtime/crates/abi/src/privileged.rs`,
 [capabilities.md](marketplace/sdk/capabilities.md#plugin-api-19-resources-tools-and-the-project-context)),
 which opens a repository of a project in the IDE the user chose for it
@@ -361,12 +393,43 @@ and the IDE's kind only. The agent's `PLUGIN_API` is 1.13, so a `^1.13`
 plugin installs; an agent of 1.12 reports it `incompatible`. The plugin
 API levels are raised one at a time: the Scripts plugin's constructs,
 defined at 1.13 until then, move unchanged to 1.14 next to connections,
-and 1.14 is not provided. `apps/agent/tests/projects_acceptance.rs` runs
-the owner's PLG/FRG/Shared scenario through the real agent and host with
-a test fixture standing in for Projects 0.3.0 (released and bundled
-separately). The reviewed privileged policy lists Projects 0.3.0 next to
-0.1.1 and 0.2.0; its only change is `resources` with `open`. No IPC
-protocol, database, document or export change.
+and 1.14 is not provided. DeckPilot bundles Projects 0.3.0, its signed
+release from `knittingcode/deckpilot-plugins`
+(`plugins/first-party/artifacts.json`; the contract
+`plugins/first-party/contracts/deckpilot.projects/` is its files), still
+of class `migration`. On a fresh computer nothing installs it: the catalog
+lists it as available and the user installs it. When the data already
+uses projects, its migration installs the bundled copy disabled, waiting
+for the user's consent to its high-tier permissions; it is never enabled
+without that consent. Its new action `open-repository` calls
+`repository.open`; its only change in permissions widens `resources`
+with `open` (high tier). An installed 0.2.0 follows the app at the next
+start: 0.3.0 is active with exactly the grants given before (nothing
+granted by the update), enabled if it was enabled and off if the user
+turned it off; its switching actions, the Projects view and its variables
+keep working, and `resources:open` is listed as not granted until the
+user allows it, which grants exactly that permission; until then
+`open-repository` is refused `not-permitted` by the broker. The plugin
+store applies a bundled update without consent only when it declares
+what the active version declares or, besides, only widens a permission
+the user granted (an explicitly listed sub-grant, today only
+`resources:open` of a granted `resources`; never a key split on `:`;
+`apply_bundled_update_unchanged`), for bundled copies
+following the app only, never a downgrade, a marketplace or a sideloaded
+copy, with the signature and file checks unchanged; the widened scope gets
+a not-granted row (`bundled-update:widening-pending`, reported as not
+granted) that lets the copy run without it. Revoking such a sub-grant
+later works the same way: the plugin keeps running with the narrower
+grant, and only what needs the revoked scope is refused. A new kind of permission, a new required permission, a
+changed scope or a widening of a permission the user did not grant stays
+staged for the user's approval. `apps/agent/tests/projects_acceptance.rs` runs the
+owner's PLG/FRG/Shared scenario through the real agent and host, with the
+bundled 0.3.0 (open, next and previous, a restart, its view and variables
+off and on again) and with a test fixture for the refusals
+(`plugins/first-party/test-fixtures/projects-open`). The reviewed
+privileged policy lists Projects 0.3.0 next to 0.1.1 and 0.2.0; its only
+change is `resources` with `open`. No IPC protocol, database, document or
+export change.
 
 IPC protocol 23 (0.17.0): interactive terminal sessions
 (capability `terminal`, [terminal.md](terminal.md); macOS and Linux only
@@ -391,6 +454,45 @@ The agent also writes `<log dir>/terminal-audit.jsonl`, which older
 versions do not read. No
 schema, document or export change: sessions live in the agent's memory
 only.
+
+IPC protocol 26 (0.19.0): decision workflows (capability `decisionWorkflows`,
+`crates/deckpilot-ipc/src/workflows.rs`): `listWorkflowRevisions`,
+`getWorkflowRevision`, `saveWorkflowDraft`, `publishWorkflowDraft`,
+`discardWorkflowDraft`, `restoreWorkflowRevision`, `setWorkflowEnabled`,
+`startWorkflowTest`, `rewindInteraction`, `getRunTranscript`,
+`exportWorkflowFile` and `importWorkflowFile` (desktop clients only),
+a paused run's `back` target, `terminalSessions` and
+`terminalSessionId` (Interactive Terminal; its interaction is hidden from
+older clients like the other decision kinds), the interactions of decision nodes (dynamic choices,
+consent to run a program, failures, interrupted steps, events to wait for,
+date and time answers), the trigger `test`, and a run summary's
+`revision`, `businessState` and `test`. A client of protocol 25 or older
+never sends the requests (refused locally, and by the agent from such a
+connection), receives a paused run without the interactions it cannot
+show, flagged `unsupported` so that it can still cancel it, sees the
+trigger `test` as `other`, and gets no revision, business state or test
+flag (`Response::for_protocol`, and the execution events,
+`AgentEvent::for_protocol`). An app of 26 with an agent of 25 offers
+none of these. Tested by `protocol_25_client_sees_v24_v25_interactions_only`
+and `the_requests_and_the_capability_are_protocol_26`.
+
+IPC protocol 25 (0.19.0, with 26): project variables
+(`docs/variables.md` §2.9). Catalogs list `projects.current.<key>`; a
+value or type may be `argv`; a reference may be missing with
+`requiredWithoutValue` or `invalidValue`. A client of
+protocol 24 or older receives `argv` as `json` (a value as its JSON
+array) and both reasons as `noValue` (`Response::for_protocol`); no
+request changes. Paused runs store snapshot **version 2**
+(`RunSnapshot::captured`: the project variables, repositories and folders
+the run started with); version 1 snapshots still resume (with the values
+of when they resume), and an older agent refuses a version 2 snapshot as
+"stored by a newer DeckPilot" and does not continue it. Behaviour change
+(decision OD-6): a variable's value with a line break no longer fills a
+one-item-per-line parameter (`terminal.run`'s `arguments` among them),
+shared variables included (`reference-type`). Tested by
+`older_clients_see_argv_as_json_and_the_new_reasons_as_no_value`,
+`line_breaks_never_reach_a_one_per_line_parameter` (core) and
+`apps/agent/tests/project_variables.rs`.
 
 IPC protocol 24 (0.17.0): interactive workflows (capability
 `interactiveWorkflows`, `docs/workflow-graphs.md` "Interactive nodes").
@@ -436,7 +538,7 @@ records too). Forward migration is tested on every released fixture
 (`upgrade_tests.rs`: 0.5.0, 0.6.0, schema 8, 0.8.1, 0.13.0, 0.14.0) and on
 a schema 14 store.
 
-Schema **18**, after 17: a project's default IDE (`projects.default_ide`,
+Schema **18** (0.18.0), after 17: a project's default IDE (`projects.default_ide`,
 JSON such as `{"kind":"phpstorm"}`, `NULL` when the project has none;
 `crates/deckpilot-storage/src/repositories.rs`, `DEFAULT_IDE_SCHEMA`). The
 migration is additive: one nullable column, no row rewritten. A
@@ -464,6 +566,79 @@ unreadable. Tested by
 `an_import_drops_executables_arguments_and_commands_a_file_carries`
 (`deckpilot-portability`) and `an_unknown_ide_kind_keeps_the_profile_readable`. The IPC protocol and the plugin API are
 unchanged.
+
+Schema **20** (0.19.0), after 19: decision workflows
+(`crates/deckpilot-storage/src/workflow_revisions.rs`; data-model.md,
+"Storage schema"). Additive: the tables `workflow_revisions` (every
+published revision of a workflow, immutable — a trigger refuses an update —
+and at most one draft, revision 0) and `workflow_trigger_events` (event
+occurrences that already started a workflow, kept one day, decision 6), and
+three nullable or defaulted columns of `workflow_waiting_runs` (`revision`,
+`phase` `paused`/`running`, `event_source`). The migration publishes
+revision 1 of every workflow of every profile, the definition the profile
+holds; no profile document is rewritten. It runs after an encrypted backup
+named after the schema the database had before the upgrade:
+`backups/deckpilot-schema18-*.db` for an upgrade from 0.18.0, which goes
+from 18 to 20 in one step (one backup), or `backups/deckpilot-schema19-*.db`
+from a schema 19 database. **Older builds refuse a schema 20 database** with
+`UnsupportedSchema`. **Rollback** is the pre-migration backup; it holds no
+revisions, drafts or remembered event occurrences, and runs that paused on
+schema 19 continue as they did before (paused runs of before upgrade as
+`paused`, without a revision). Run snapshots are version 3 (versions 1 and 2
+still continue). Exports with decision workflows (a graph of format 2,
+business states, an icon or a disabled workflow) are **payload version 8**;
+any other export keeps its version (7 and older still import), and a release
+that reads at most 7 refuses a version 8 file. Revisions, drafts, paused
+runs, this computer's command settings (allow-list, *Allow running
+commands*) and the commands of Run Command and Interactive Terminal nodes
+(program and arguments, machine-local like repository commands) are never
+exported. An import removes them again and pauses the triggers of every
+imported workflow that has such a node or decision nodes, whatever version
+the file declares (decision 9). The legacy `system.run-command` action is
+unchanged this release (decision 3): a whole export carries its program
+resource key and arguments as before. One workflow travels as a **workflow
+file of format 1** (`kind: deckpilot.workflow`,
+`crates/deckpilot-portability/src/workflow_file.rs`, IPC
+`exportWorkflowFile`/`importWorkflowFile`, at most 48 KiB): no program,
+arguments, command line or secret (`requires.commandsToSet` names the nodes
+to set again); an import gets new ids (or replaces the draft of a workflow
+the user names), is a draft with its triggers paused, never published or
+started; a newer format is refused (`workflowFileFormat`, "update
+DeckPilot"). Tested by `schema_20_seeds_revision_one_per_workflow`,
+`schema_20_upgrade_from_18_and_19`, the upgrades of the released fixtures,
+`payload_7_imports`, `payload_8_only_when_needed`,
+`workflow_file_never_names_a_program` and
+`apps/agent/tests/decision_workflows.rs`.
+
+Schema **19** (0.19.0, with 20), after 18: project variables
+(`crates/deckpilot-storage/src/project_variables.rs`; data-model.md,
+"Project variables"). The migration is additive: two new tables
+(`project_variables`, `project_variable_values`) and one row, the built-in
+`environment` definition; no existing row is read or rewritten. It runs
+after an encrypted backup named after the schema the database had before
+the upgrade (`backups/deckpilot-schema18-*.db` from 0.18.0, where 19 and
+20 run in one upgrade after that one backup; an older schema's name when
+more steps run). **Older builds
+refuse a schema 19 database** with `UnsupportedSchema` and change nothing.
+**Rollback** is the pre-migration backup; it holds no project variables.
+Exports with project variables are **payload version 7** (an export
+without them keeps its version; 6 and older still import); a release that
+reads at most 6 refuses a version 7 file instead of dropping them. `argv`
+values and defaults never leave the computer. Tested by
+`existing_projects_data_survives_the_upgrade_to_19`,
+`project_variables_roundtrip`,
+`override_presence_is_the_switch_and_clearing_restores_the_default`
+(`project_variables.rs`), the upgrade tests (every released fixture to 19)
+and `crates/deckpilot-portability/tests/project_variables.rs`.
+
+The action type `deck.meeting-ended` (*Meeting ended (manual)*) and the
+event source `calls.meetingEnded` need no schema, IPC protocol or plugin
+API change. A build before them does not know the action type (a key bound
+to it is unavailable there) and refuses an event trigger naming the
+source; no such build opens this database (schema 19), so neither can
+meet them. The de-duplication of an occurrence stays in the agent's
+memory: an occurrence reported again after the agent restarted starts the
+workflow again (persisting it is planned with the next schema).
 
 IPC protocol 22 (0.16.0): tray status (capability `trayStatus`,
 DP-TRAY-01). `AgentStatus.tray` says whether the agent's tray icon is

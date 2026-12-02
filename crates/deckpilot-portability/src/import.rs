@@ -121,6 +121,7 @@ pub fn validate(
         }
     }
     validate_variables(payload)?;
+    validate_project_variables(payload)?;
     validate_library(payload, catalog, &mut warnings)?;
     validate_scripts(payload, &profile_ids)?;
     Ok(warnings)
@@ -322,6 +323,84 @@ pub fn compatibility_warnings(
         }
     }
     warnings
+}
+
+/// The project variables of an untrusted payload: each definition valid on
+/// its own, each key once, at most the limit. The built-in one is never
+/// taken from a file.
+fn validate_project_variables(payload: &Payload) -> Result<(), PortabilityError> {
+    use deckpilot_core::variables::project_variables::MAX_PROJECT_VARIABLES;
+    let definitions = &payload.project_variables;
+    if definitions.len() > MAX_PROJECT_VARIABLES {
+        return Err(PortabilityError::Invalid(
+            "too many project variables".into(),
+        ));
+    }
+    let mut keys = BTreeSet::new();
+    for definition in definitions {
+        definition
+            .check()
+            .map_err(|error| PortabilityError::Invalid(error.to_string()))?;
+        if !keys.insert(definition.key.as_str()) {
+            return Err(PortabilityError::Invalid(format!(
+                "the project variable `{}` appears twice",
+                definition.key
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The project variables to create, and the projects' own values that
+/// fit them. A local definition is never replaced (its type and rules
+/// win); a new one is added after the local ones while there is room. A
+/// project's value whose variable does not exist here, or does not fit
+/// it, is skipped and reported, never forced; `argv` values never arrive
+/// (machine-local, dropped with `Project::make_portable`).
+fn plan_project_variables(
+    payload: &Payload,
+    store: &SqliteStore,
+    changes: &mut ConfigChanges,
+    summary: &mut ImportSummary,
+) -> Result<(), PortabilityError> {
+    use deckpilot_core::variables::project_variables::MAX_PROJECT_VARIABLES;
+    let mut effective = store.project_variable_definitions()?;
+    for definition in &payload.project_variables {
+        if definition.builtin || effective.iter().any(|d| d.key == definition.key) {
+            continue;
+        }
+        if effective.len() >= MAX_PROJECT_VARIABLES {
+            summary.skipped_values.push(format!(
+                "project variable `{}`: there is no room for more project variables",
+                definition.key
+            ));
+            continue;
+        }
+        let definition = definition.portable();
+        effective.push(definition.clone());
+        changes.project_variables.push(definition.clone());
+        summary.project_variables.push(definition.key.to_string());
+    }
+    for profile in &mut changes.save_profiles {
+        for project in &mut profile.projects {
+            project.variables.retain(|key, value| {
+                let fits = effective.iter().find(|d| d.key == *key).map_or_else(
+                    || Err("the variable does not exist here".into()),
+                    |d| d.check_value(value).map_err(|issue| issue.to_string()),
+                );
+                match fits {
+                    Ok(()) => true,
+                    Err(reason) => {
+                        summary
+                            .skipped_values
+                            .push(format!("project {} `{key}`: {reason}", project.key));
+                        false
+                    }
+                }
+            });
+        }
+    }
+    Ok(())
 }
 
 /// The shared variables of an untrusted payload: valid user definitions,
@@ -924,6 +1003,8 @@ pub struct ImportSummary {
     pub settings: Vec<String>,
     /// Shared variables that were created.
     pub variables: Vec<String>,
+    /// Project variables that were created.
+    pub project_variables: Vec<String>,
     /// Number of shared variable values that were set.
     pub variable_values: usize,
     /// Values that were not imported, and why.
@@ -1205,7 +1286,24 @@ pub fn plan(
     // Close Application actions close nothing until confirmed (an imported
     // one could name an application bound here): unbound by id in every
     // copy, the profiles' and the layout library's, before anything else.
-    let (payload, unbound) = unbind_unconfirmed_closes(payload, &options.confirmed_close_actions)?;
+    let (mut payload, unbound) =
+        unbind_unconfirmed_closes(payload, &options.confirmed_close_actions)?;
+    // Decision 9, by what a workflow holds whatever version the file
+    // declares: a workflow with Run Command or Interactive Terminal nodes
+    // or other decision features never starts by a trigger until the user
+    // resumes it, and no command (program, arguments) comes in.
+    for profile in &mut payload.profiles {
+        for workflow in &mut profile.workflows {
+            let decision = crate::workflow_file::has_command_nodes(workflow)
+                || crate::payload::has_decision_graph(workflow);
+            if decision {
+                crate::workflow_file::strip_commands(workflow);
+                if !workflow.triggers.is_empty() {
+                    workflow.triggers_paused = true;
+                }
+            }
+        }
+    }
     let payload = &payload;
     // Reported for what this import writes: the selected profiles and the
     // layout library.
@@ -1296,6 +1394,9 @@ pub fn plan(
         for project in &mut imported.projects {
             project.make_portable();
         }
+        // Definitions are database-wide; they come from
+        // `Payload::project_variables` only.
+        imported.project_variables.clear();
         for icon in &mut imported.icons {
             *icon = deckpilot_render::icons::sanitize(icon)
                 .map_err(|e| PortabilityError::Invalid(format!("icon “{}”: {e}", icon.name)))?;
@@ -1360,6 +1461,7 @@ pub fn plan(
         &mut summary,
     )?;
     plan_scripts(payload, &moved_profiles, &mut changes, &mut summary);
+    plan_project_variables(payload, store, &mut changes, &mut summary)?;
     if apply_settings && let Some(updates) = payload.settings.updates {
         changes.settings.push(plan_update_settings(updates, store)?);
         summary.settings.push("updates".into());

@@ -280,6 +280,9 @@ fn question(id: &str, prompt: &str, answer: AnswerSpec) -> Node {
     node(
         id,
         NodeKind::Question(Question {
+            required: true,
+            default: None,
+            visible_when: None,
             prompt: prompt.into(),
             description: String::new(),
             answer,
@@ -355,12 +358,15 @@ fn answers_are_validated_by_kind() {
         node: n("q"),
         label: String::new(),
         kind: InteractionKind::Question {
+            optional: false,
+            default: None,
             prompt: "?".into(),
             description: String::new(),
             answer,
         },
     };
     let text = interaction(AnswerSpec::Text {
+        pattern: None,
         min_length: 3,
         max_length: Some(5),
         multiline: false,
@@ -387,6 +393,7 @@ fn answers_are_validated_by_kind() {
         "abcd"
     );
     let number = interaction(AnswerSpec::Number {
+        step: None,
         min: Some(1),
         max: Some(8),
     });
@@ -437,6 +444,8 @@ fn conditional_items_and_dynamic_labels_are_decided_when_the_checklist_is_reache
             node(
                 "list",
                 NodeKind::Checklist(Checklist {
+                    items_from: None,
+                    deadline_minutes: None,
                     title: String::new(),
                     items: vec![
                         ChecklistItem {
@@ -566,8 +575,8 @@ fn waits_pause_the_run_with_their_duration() {
     let id = f.workflow(graph(
         vec![
             node("start", NodeKind::Trigger),
-            node("pause", NodeKind::Wait { minutes: 30 }),
-            node("done", NodeKind::Stop),
+            node("pause", NodeKind::Wait { minutes: Some(30) }),
+            node("done", NodeKind::stop()),
         ],
         vec![
             edge("start", Port::Out, "pause"),
@@ -612,6 +621,8 @@ fn validation_of_interactive_nodes() {
             node(
                 "list",
                 NodeKind::Checklist(Checklist {
+                    items_from: None,
+                    deadline_minutes: None,
                     title: "{{ steps.nowhere.output.x }}".into(),
                     items: vec![],
                     completion: Completion::AtLeast { count: 2 },
@@ -621,7 +632,7 @@ fn validation_of_interactive_nodes() {
             node(
                 "pause",
                 NodeKind::Wait {
-                    minutes: MAX_WAIT_MINUTES + 1,
+                    minutes: Some(MAX_WAIT_MINUTES + 1),
                 },
             ),
         ],

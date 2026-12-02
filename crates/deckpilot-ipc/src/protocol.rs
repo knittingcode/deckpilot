@@ -251,7 +251,27 @@ use crate::{connections, plugins};
 /// the requests (refused locally, and by the agent from such a
 /// connection), receives no such event, and sees `waiting` as `running`
 /// ([`Response::for_protocol`], [`AgentEvent::for_protocol`]).
-pub const PROTOCOL_VERSION: u32 = crate::interactions::INTERACTIVE_WORKFLOWS_PROTOCOL;
+///
+/// Version 25: project variables (`docs/variables.md` §2.9): catalogs list
+/// `projects.current.<key>`, values and types may be `argv` (a program and
+/// its arguments), and a reference may be missing because a required
+/// variable has no value (`requiredWithoutValue`) or the project's value
+/// no longer fits (`invalidValue`). A client of protocol 24 or older
+/// receives `argv` as `json` (a value as its JSON array) and both reasons
+/// as `noValue` ([`Response::for_protocol`]); no request changes.
+///
+/// Version 26: decision workflows (capability `decisionWorkflows`,
+/// [`crate::workflows`]): workflow revisions and drafts, enabling a
+/// workflow, test runs, going back in a paused run and its transcript
+/// (desktop clients only), the interactions of decision nodes (dynamic
+/// choices, consent to run a program, failures, interrupted steps, events
+/// to wait for, date and time answers) and the trigger `test`. A client of
+/// protocol 25 or older never sends the requests (refused locally, and by
+/// the agent from such a connection), receives a paused run without the
+/// interactions it cannot show (`unsupported`, still cancellable), sees
+/// the trigger `test` as `other`, and gets no revision, business state or
+/// test flag in run summaries ([`Response::for_protocol`]).
+pub const PROTOCOL_VERSION: u32 = crate::workflows::WORKFLOW_DECISIONS_PROTOCOL;
 
 /// The protocol of Calls ([`Capability::Calls`]).
 pub const CALLS_PROTOCOL: u32 = 19;
@@ -484,10 +504,11 @@ pub enum Capability {
     /// tasks. Protocol
     /// [`crate::interactions::INTERACTIVE_WORKFLOWS_PROTOCOL`].
     InteractiveWorkflows,
+    DecisionWorkflows,
 }
 
 impl Capability {
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 26] = [
         Self::Workflows,
         Self::PrepareForUpdate,
         Self::ModuleNamespaces,
@@ -513,6 +534,7 @@ impl Capability {
         Self::TrayStatus,
         Self::Terminal,
         Self::InteractiveWorkflows,
+        Self::DecisionWorkflows,
     ];
 
     /// The protocol that introduced the capability.
@@ -541,6 +563,7 @@ impl Capability {
             Self::TrayStatus => TRAY_STATUS_PROTOCOL,
             Self::Terminal => TERMINAL_PROTOCOL,
             Self::InteractiveWorkflows => crate::interactions::INTERACTIVE_WORKFLOWS_PROTOCOL,
+            Self::DecisionWorkflows => crate::workflows::WORKFLOW_DECISIONS_PROTOCOL,
         }
     }
 
@@ -653,6 +676,82 @@ pub enum Request {
         node: deckpilot_core::graph::NodeId,
         item: String,
         checked: bool,
+    },
+    /// The revisions of a workflow of the active profile, newest first,
+    /// its draft included. Since protocol 26.
+    ListWorkflowRevisions {
+        workflow: WorkflowId,
+    },
+    /// One revision (or the draft) with its definition. Since protocol 26.
+    GetWorkflowRevision {
+        workflow: WorkflowId,
+        revision: u32,
+    },
+    /// Keeps `workflow` as the workflow's draft (replacing an earlier
+    /// draft); nothing runs it but a test run. Since protocol 26.
+    SaveWorkflowDraft {
+        workflow: Box<deckpilot_core::Workflow>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
+    /// Publishes the workflow's draft as its next revision. Since protocol
+    /// 26.
+    PublishWorkflowDraft {
+        workflow: WorkflowId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
+    /// Drops the workflow's draft. Since protocol 26.
+    DiscardWorkflowDraft {
+        workflow: WorkflowId,
+    },
+    /// Publishes a copy of revision `revision` as the next revision (the
+    /// history is never rewritten). Since protocol 26.
+    RestoreWorkflowRevision {
+        workflow: WorkflowId,
+        revision: u32,
+    },
+    /// Enables or disables a workflow: a disabled one keeps its keys and
+    /// triggers, and nothing starts it. Since protocol 26.
+    SetWorkflowEnabled {
+        workflow: WorkflowId,
+        enabled: bool,
+    },
+    /// Starts a test run (mocked side effects); answered like
+    /// `startWorkflow`. Since protocol 26.
+    StartWorkflowTest {
+        test: Box<crate::workflows::WorkflowTest>,
+    },
+    /// Takes a paused run back to an earlier question at `to_node`, when
+    /// nothing after it opened or changed anything. Since protocol 26.
+    RewindInteraction {
+        execution: ExecutionId,
+        to_node: deckpilot_core::graph::NodeId,
+    },
+    /// What a run asked and the answers given (sensitive ones masked).
+    /// Since protocol 26.
+    GetRunTranscript {
+        execution: ExecutionId,
+    },
+    /// One workflow as a file (`deckpilot.workflow`, format 1): the head,
+    /// or `revision` (0: the draft). No program, arguments, command or
+    /// secret; at most [`crate::workflows::MAX_WORKFLOW_FILE_BYTES`].
+    /// Since protocol 26.
+    ExportWorkflowFile {
+        workflow: WorkflowId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        revision: Option<u32>,
+    },
+    /// Keeps a workflow file's workflow (and its sub-workflows) as drafts
+    /// of the active profile — of the workflow with the same id, or of a
+    /// new one — triggers paused, never published. Since protocol 26.
+    ImportWorkflowFile {
+        file: serde_json::Value,
+        /// The workflow of the active profile whose draft the file's
+        /// workflow becomes; `None`: a new workflow (new ids; nothing is
+        /// added to the profile until its draft is published).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        replace: Option<WorkflowId>,
     },
     /// Deletes the recorded (finished) executions of the active profile, or
     /// of one of its workflows. Since protocol 5.
@@ -1719,6 +1818,28 @@ pub enum Response {
     PendingRun {
         run: Option<Box<crate::interactions::PendingRun>>,
     },
+    /// Answer to `listWorkflowRevisions` and to the requests that change
+    /// revisions. Since protocol 26.
+    WorkflowRevisions {
+        revisions: Vec<crate::workflows::WorkflowRevisionInfo>,
+    },
+    /// Answer to `getWorkflowRevision`. Since protocol 26.
+    WorkflowRevision {
+        info: crate::workflows::WorkflowRevisionInfo,
+        workflow: Box<deckpilot_core::Workflow>,
+    },
+    /// Answer to `getRunTranscript`. Since protocol 26.
+    RunTranscript {
+        entries: Vec<crate::workflows::TranscriptEntry>,
+    },
+    /// Answer to `exportWorkflowFile`: the file's JSON. Since protocol 26.
+    WorkflowFile {
+        file: serde_json::Value,
+    },
+    /// Answer to `importWorkflowFile`. Since protocol 26.
+    WorkflowImported {
+        import: Box<crate::workflows::WorkflowFileImport>,
+    },
     /// Answer to `getDatabaseKey`. Since protocol 4.
     DatabaseKey {
         key: KeyMaterial,
@@ -1964,6 +2085,19 @@ pub enum Response {
     Ok,
 }
 
+/// A run summary as a client before protocol 26 knows it: no revision,
+/// business state, test flag or terminal sessions, the trigger `test` as
+/// `other`.
+fn summary_without_decisions(summary: &mut ExecutionSummary) {
+    summary.revision = None;
+    summary.business_state = None;
+    summary.test = false;
+    summary.terminal_sessions.clear();
+    if summary.trigger == deckpilot_core::ExecutionTrigger::Test {
+        summary.trigger = deckpilot_core::ExecutionTrigger::Other;
+    }
+}
+
 impl Response {
     /// The response as a client speaking `protocol` understands it: effects
     /// it does not know are removed from action results (`cycleProject`
@@ -1971,6 +2105,9 @@ impl Response {
     /// variable registry (before protocol 9).
     #[must_use]
     pub fn for_protocol(mut self, protocol: u32) -> Self {
+        if protocol < crate::workflows::WORKFLOW_DECISIONS_PROTOCOL {
+            self = self.without_decisions();
+        }
         if protocol < crate::interactions::INTERACTIVE_WORKFLOWS_PROTOCOL {
             match &mut self {
                 Self::ExecutionStarted { execution } => {
@@ -1995,7 +2132,18 @@ impl Response {
         if protocol < DEVICE_STATES_PROTOCOL {
             self = self.without_device_states();
         }
-        if protocol < 18 {
+        if protocol < deckpilot_core::variables::PROJECT_VARIABLES_PROTOCOL {
+            // A project's own values of project variables (`argv` among
+            // them) are not part of what an older client knows.
+            match &mut self {
+                Self::ActiveProject {
+                    project: Some(project),
+                } => project.variables.clear(),
+                Self::Status { status } => status.without_project_variables(),
+                _ => {}
+            }
+            // Every step down from here is protocol-aware: `argv` and the
+            // project variable reasons (25), structured values (18).
             self = self.without_structured(protocol);
         }
         if protocol < 10 {
@@ -2021,6 +2169,27 @@ impl Response {
                 .steps
                 .iter_mut()
                 .for_each(|step| strip(&mut step.result)),
+            _ => {}
+        }
+        self
+    }
+
+    /// The response as a client before protocol 26 knows it: paused runs
+    /// without the interactions it cannot show (`unsupported`), the
+    /// trigger `test` as `other`, and no revision, business state or test
+    /// flag in run summaries.
+    fn without_decisions(mut self) -> Self {
+        let summary = summary_without_decisions;
+        match &mut self {
+            Self::PendingInteractions { runs } => {
+                for run in runs {
+                    run.without_decisions();
+                }
+            }
+            Self::PendingRun { run: Some(run) } => run.without_decisions(),
+            Self::ExecutionStarted { execution } => summary(execution),
+            Self::Executions { executions } => executions.iter_mut().for_each(summary),
+            Self::Execution { execution } => summary(&mut execution.summary),
             _ => {}
         }
         self
@@ -2403,6 +2572,18 @@ impl Request {
             Self::ListPendingInteractions
             | Self::AnswerInteraction { .. }
             | Self::SetChecklistItem { .. } => crate::interactions::INTERACTIVE_WORKFLOWS_PROTOCOL,
+            Self::ListWorkflowRevisions { .. }
+            | Self::GetWorkflowRevision { .. }
+            | Self::SaveWorkflowDraft { .. }
+            | Self::PublishWorkflowDraft { .. }
+            | Self::DiscardWorkflowDraft { .. }
+            | Self::RestoreWorkflowRevision { .. }
+            | Self::SetWorkflowEnabled { .. }
+            | Self::StartWorkflowTest { .. }
+            | Self::RewindInteraction { .. }
+            | Self::GetRunTranscript { .. }
+            | Self::ExportWorkflowFile { .. }
+            | Self::ImportWorkflowFile { .. } => crate::workflows::WORKFLOW_DECISIONS_PROTOCOL,
             Self::RunWorkflow { .. } | Self::PrepareForUpdate => 2,
             Self::GetStatus
             | Self::ListDevices
@@ -2479,9 +2660,20 @@ impl AgentEvent {
     /// and before protocol 10 the plugin variables
     /// (`plugins.<publisher>.<name>.…`) among changed keys.
     #[must_use]
-    pub fn for_protocol(self, protocol: u32) -> Option<Self> {
+    pub fn for_protocol(mut self, protocol: u32) -> Option<Self> {
         if self.since_protocol() > protocol {
             return None;
+        }
+        if protocol < crate::workflows::WORKFLOW_DECISIONS_PROTOCOL
+            && let Self::ExecutionStarted { execution } | Self::ExecutionFinished { execution } =
+                &mut self
+        {
+            summary_without_decisions(execution);
+        }
+        if protocol < deckpilot_core::variables::PROJECT_VARIABLES_PROTOCOL
+            && let Self::State { status } = &mut self
+        {
+            status.without_project_variables();
         }
         if protocol < crate::interactions::INTERACTIVE_WORKFLOWS_PROTOCOL {
             match self {
@@ -2594,6 +2786,17 @@ pub struct DeviceInfo {
     /// devices that had connected), newer ones tell by `availability`.
     #[serde(skip)]
     pub never_opened: bool,
+}
+
+impl AgentStatus {
+    /// The status as a client before protocol 25 knows it: the active
+    /// project without its own values of project variables (`argv`
+    /// among them).
+    fn without_project_variables(&mut self) {
+        if let Some(project) = &mut self.active_project {
+            project.variables.clear();
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -3699,7 +3902,7 @@ mod tests {
             serde_json::to_value(Capability::VariableRegistry).unwrap(),
             "variableRegistry"
         );
-        assert_eq!(PROTOCOL_VERSION, 24);
+        assert_eq!(PROTOCOL_VERSION, 26);
         let projects = deckpilot_core::ModuleId::new("projects").unwrap();
         let legacy = CatalogEntry {
             reference: VariableRef::System(SystemVariable::ProjectCurrentKey),
@@ -5024,5 +5227,128 @@ mod tests {
             .validate()
             .is_err()
         );
+    }
+
+    /// Every answer that can carry a variable's value or type, with an
+    /// `argv` in each place it can be: below protocol 25 none of them
+    /// carries `argv` any more (a client of 24 does not know the tag), and
+    /// the new reasons are `noValue`. The answers are found by the types
+    /// they hold (`CatalogEntry`, `ReferenceStatus`, `DisplayText`, a
+    /// `Project` with its own values); no other answer or event holds a
+    /// `VariableValue` or a `VariableType`.
+    #[test]
+    #[allow(clippy::too_many_lines)] // Every answer that can hold a value, one by one.
+    fn no_answer_carries_argv_to_a_client_before_protocol_25() {
+        use deckpilot_core::variables::project_variables::ProjectVariableKey;
+        use deckpilot_core::variables::{
+            CatalogEntry, DisplayText, MissingReason, ReferenceAvailability, ReferencePreview,
+            ReferenceStatus, UnresolvedReason, UnresolvedReference, ValueSource, VariableGroup,
+            VariableRef, VariableType, VariableValue,
+        };
+        let argv = VariableValue::Argv(vec!["bonprix".into(), "status".into()]);
+        let mut project =
+            deckpilot_core::Project::new(deckpilot_core::ProjectKey::new("FRG").unwrap(), "FRG");
+        project
+            .variables
+            .insert(ProjectVariableKey::new("command").unwrap(), argv.clone());
+        let preview = |status| ReferencePreview {
+            reference: "projects.current.command".into(),
+            status,
+        };
+        let mut status: Box<AgentStatus> = Box::new(serde_json::from_str(PREVIOUS_STATUS).unwrap());
+        status.active_project = Some(project.clone());
+        let responses = [
+            Response::Variables {
+                entries: vec![CatalogEntry {
+                    reference: VariableRef::parse("projects.current.command").unwrap(),
+                    label: "Command".into(),
+                    description: String::new(),
+                    group: VariableGroup::Project,
+                    value_type: VariableType::Argv,
+                    scope: None,
+                    module: None,
+                    sensitive: false,
+                    dynamic: true,
+                    availability: ReferenceAvailability::Available,
+                    owner: None,
+                    read_only: true,
+                    deprecated: None,
+                    declared_scope: None,
+                    members: Vec::new(),
+                    map_keys: Vec::new(),
+                    members_only: false,
+                    member_of: None,
+                }],
+            },
+            Response::ReferencePreviews {
+                previews: vec![
+                    preview(ReferenceStatus::Resolved {
+                        value: argv.clone(),
+                        source: ValueSource::Default,
+                    }),
+                    preview(ReferenceStatus::Redacted {
+                        value_type: VariableType::Argv,
+                        source: ValueSource::Default,
+                    }),
+                    preview(ReferenceStatus::TypeMismatch {
+                        found: VariableType::Argv,
+                    }),
+                    preview(ReferenceStatus::Missing {
+                        reason: MissingReason::RequiredWithoutValue,
+                    }),
+                    preview(ReferenceStatus::Missing {
+                        reason: MissingReason::InvalidValue,
+                    }),
+                ],
+            },
+            Response::DisplayTemplates {
+                texts: vec![crate::display_templates::ResolvedDisplayTemplate {
+                    template: "{{ projects.current.command }}".into(),
+                    display: DisplayText {
+                        text: "-".into(),
+                        unresolved: vec![
+                            UnresolvedReference {
+                                reference: "projects.current.command".into(),
+                                reason: UnresolvedReason::NotText {
+                                    found: VariableType::Argv,
+                                },
+                            },
+                            UnresolvedReference {
+                                reference: "projects.current.token".into(),
+                                reason: UnresolvedReason::Missing {
+                                    missing: MissingReason::RequiredWithoutValue,
+                                },
+                            },
+                        ],
+                        ..DisplayText::default()
+                    },
+                }],
+            },
+            Response::ActiveProject {
+                project: Some(project.clone()),
+            },
+            Response::Status {
+                status: status.clone(),
+            },
+        ];
+        for response in responses {
+            let current = serde_json::to_string(&response.clone().for_protocol(25)).unwrap();
+            assert!(
+                current.contains("argv") || current.contains("requiredWithoutValue"),
+                "{current}"
+            );
+            let old = serde_json::to_string(&response.for_protocol(24)).unwrap();
+            for new in ["\"argv\"", "requiredWithoutValue", "invalidValue"] {
+                assert!(!old.contains(new), "{new} reaches protocol 24: {old}");
+            }
+            // An older client reads it.
+            let _: Response = serde_json::from_str(&old).unwrap();
+        }
+        // The same status in a state event.
+        let event = AgentEvent::State { status };
+        let current = serde_json::to_string(&event.clone().for_protocol(25).unwrap()).unwrap();
+        assert!(current.contains("\"argv\""), "{current}");
+        let old = serde_json::to_string(&event.for_protocol(24).unwrap()).unwrap();
+        assert!(!old.contains("\"argv\""), "{old}");
     }
 }
