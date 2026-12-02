@@ -15,6 +15,51 @@ released either. 0.6.0 is the first version intended for publication.
 
 ## [Unreleased]
 
+Intended as patch release 0.19.1. No database migration, IPC protocol
+(still 26), export format or plugin API change. The Terminal module has a
+new machine-specific setting, `variableShellAllowList`, empty by default;
+an older agent ignores it (`docs/compatibility.md`).
+
+### Fixed
+
+- Run in terminal with Program `bash` and Arguments `-lc` and
+  `{{ projects.current.start_command }}` ran `bash -lc` with the braces as
+  written and failed with `{{: command not found`. A reference typed or
+  pasted into a text or list parameter (Arguments, Command) is now saved
+  as a variable, like one picked from the list; each list item has the
+  `{{` autocomplete and the picker. Under the field, each reference shows
+  its value for the active project and the field shows the value the
+  action runs with, sensitive values redacted.
+- An action saved by 0.19.0 with such text no longer runs it with its
+  braces: Run in terminal refuses it before anything starts
+  (`terminal-literal-reference`) and says how to fix it, and the editor
+  shows a warning with *Use as variables*, which converts it in one click.
+  *Use as literal text* keeps other text as typed.
+- The Terminals page shows the arguments a session started with as whole
+  arguments (quoted when they contain a space).
+
+### Added
+
+- Settings › Modules › Terminal › *Shells that may receive values from
+  variables*: off by default. A shell is added only from the allowed
+  executables, after a warning. Such a shell, chosen as the Program, may
+  receive values of variables as Arguments, each value one whole argument
+  on its own line (never split, quoted or joined with other text), never a
+  value from another step, an empty value or a sensitive value. Removing
+  the shell from the allowed executables removes it from this list too. Without it, values of
+  variables into a shell stay refused, and the message names the setting.
+  With it, the reported configuration runs PLG's `bonprix start --plg`,
+  FRG's `bonprix start --frg`, and Shared's default (`docs/terminal.md`).
+
+### Changed
+
+- Run in terminal never passes a value of a sensitive variable to a
+  program, its arguments or its working folder
+  (`terminal-sensitive-value`), including one a workflow node maps into
+  them.
+- In a one-per-line parameter such as Arguments, the spaces written around
+  a reference alone on its line are no longer part of the argument.
+
 ## [0.19.0] - 2026-12-02
 
 **Before you upgrade.** Upgrading to 0.19.0 migrates the configuration

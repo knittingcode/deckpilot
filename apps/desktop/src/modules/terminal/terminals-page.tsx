@@ -34,6 +34,7 @@ import { failureMessage, toastFailure } from "@/lib/failure"
 import { useAppContext } from "@/lib/app-context"
 import type { TerminalProgram, TerminalSession } from "@/lib/types"
 import { cn } from "@/lib/utils"
+import { formatArgv } from "@/lib/variables"
 
 import {
   type SessionState,
@@ -296,7 +297,10 @@ function SessionPanel({ session }: { session: TerminalSession }) {
         <div className="min-w-0 flex-1">
           <h2 className="truncate font-medium">{session.title}</h2>
           <p className="truncate font-mono text-caption text-muted-foreground">
-            {[session.program, ...session.args].join(" ")}
+            {/* What runs, as the agent started it: values of variables
+                resolved, each argument whole (quoted when it has a space).
+                A sensitive value never becomes an argument. */}
+            {formatArgv([session.program, ...session.args])}
           </p>
         </div>
         <InlineStatus tone={TONE[state.kind]}>{stateText(state)}</InlineStatus>

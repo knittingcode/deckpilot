@@ -74,6 +74,20 @@ pub async fn set_module_config(
     config: ActionParameters,
 ) -> CommandResult<Vec<ModuleInfo>> {
     let previous = current(&state, &module_id)?;
+    let config = without_unlisted_shells(&module_id, &config);
     state.modules().set_config(&module_id, &config)?;
     persist(&state, &module_id, previous).await
+}
+
+/// The terminal module's shells that may receive values of variables keep
+/// that permission only while they are allowed executables
+/// (`docs/terminal.md`): removing one from the allowed executables removes
+/// it there too.
+fn without_unlisted_shells(module_id: &ModuleId, config: &ActionParameters) -> ActionParameters {
+    use deckpilot_modules::terminal;
+    if *module_id == terminal::module_id() {
+        terminal::without_unlisted_shells(config)
+    } else {
+        config.clone()
+    }
 }

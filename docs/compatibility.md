@@ -455,6 +455,22 @@ versions do not read. No
 schema, document or export change: sessions live in the agent's memory
 only.
 
+0.19.1 (still IPC protocol 26, no schema or export change): the
+`terminal` module gains the setting `variableShellAllowList` (one
+absolute path per line, empty by default, machine-specific: never
+exported or imported). It is stored with the module's other settings, so
+no migration; an older agent ignores it when it reads the settings
+("ignoring unknown setting"), and keeps refusing values of variables into
+every shell, which is the safe direction. `terminal.run` refuses, before
+anything starts, text saved as it is that holds a well-formed reference
+(`terminal-literal-reference`), values of sensitive variables
+(`terminal-sensitive-value`) and, for an opted-in shell, empty values
+(`terminal-empty-value`): new error codes of an existing action, no new
+request. In one-per-line parameters the spaces written around a reference
+alone on its line are no longer part of the item. The app saves a reference typed into a text or list
+parameter as a template (`ParameterValue::Template`), which every agent
+since project variables (0.19.0) resolves for list parameters as well.
+
 IPC protocol 26 (0.19.0): decision workflows (capability `decisionWorkflows`,
 `crates/deckpilot-ipc/src/workflows.rs`): `listWorkflowRevisions`,
 `getWorkflowRevision`, `saveWorkflowDraft`, `publishWorkflowDraft`,

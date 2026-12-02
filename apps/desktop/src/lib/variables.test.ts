@@ -2,20 +2,23 @@ import { afterEach, describe, expect, it } from "vitest"
 
 import { i18n } from "@/i18n"
 
-import type { CatalogEntry, ParameterKind } from "./types"
+import type { CatalogEntry, ParameterKind, ReferenceStatus } from "./types"
 import {
   SYSTEM_ENTRIES,
   assignableTo,
   autocompleteAt,
   describeContext,
   describeStatus,
+  effectiveValue,
   eventAffects,
   groupEntries,
+  hasWellFormedReference,
   insertReference,
   matchesFilter,
   referenceRoot,
   stepOutputEntries,
   templateReferences,
+  typedValueType,
 } from "./variables"
 
 const entry = (change: Partial<CatalogEntry>): CatalogEntry => ({
@@ -288,5 +291,85 @@ describe("variable texts in Polish", () => {
       "Systemowe",
       "Przepływ pracy",
     ])
+  })
+})
+
+describe("typed references (0.19.1)", () => {
+  it("finds well-formed references only", () => {
+    expect(hasWellFormedReference("{{ projects.current.start_command }}")).toBe(true)
+    expect(hasWellFormedReference("-lc {{shared.paths.root}}")).toBe(true)
+    expect(hasWellFormedReference("{{ {{ steps.a.output.b }}")).toBe(true)
+    for (const text of [
+      "",
+      "{{",
+      "{{ }}",
+      "{{ not a reference }}",
+      "{{ unknown.root }}",
+      "{{ projects }}",
+      "{{ projects.current.start_command",
+      "echo '{{' }}",
+    ]) {
+      expect(hasWellFormedReference(text), text).toBe(false)
+    }
+  })
+
+  it("saves typed or pasted references as a template", () => {
+    const text = (value: string) => ({ type: "text" as const, value })
+    const template = (value: string) => ({ type: "template" as const, value })
+    // Typed or pasted into plain text: a template.
+    expect(typedValueType(text("-lc"), "-lc\n{{ projects.current.start_command }}", false)).toBe(
+      "template",
+    )
+    // Braces that are no reference stay text.
+    expect(typedValueType(text(""), "{{ not a reference }}", false)).toBe("text")
+    expect(typedValueType(text(""), "{{", false)).toBe("text")
+    // A template stays one while a reference is being typed.
+    expect(typedValueType(template("{{ shared.a.b }}"), "{{ shared.a.b }} {{", false)).toBe(
+      "template",
+    )
+    expect(typedValueType(template("{{ shared.a.b }}"), "plain", false)).toBe("text")
+    // Inserted with the picker: a template.
+    expect(typedValueType(text(""), "{{ shared.a.b }}", true)).toBe("template")
+    // Text that already holds a reference as plain text was chosen so
+    // (“Use as literal text”, or saved before 0.19.1): it stays text.
+    expect(typedValueType(text("{{ shared.a.b }}"), "{{ shared.a.b }}x", false)).toBe("text")
+  })
+})
+
+describe("effectiveValue", () => {
+  const status = (reference: string): ReferenceStatus | undefined =>
+    reference === "shared.team.cmd"
+      ? {
+          status: "resolved",
+          value: { type: "string", value: "bonprix start" },
+          source: { kind: "default" } as never,
+        }
+      : reference === "shared.vault.pin"
+        ? {
+            status: "redacted",
+            valueType: { type: "string" },
+            source: { kind: "default" } as never,
+          }
+        : undefined
+
+  it("shows a list as its items, a reference alone on its line without its spaces", () => {
+    expect(
+      effectiveValue({ template: "-lc\n  {{ shared.team.cmd }} ", lines: true }, status, {
+        redacted: "[redacted]",
+      }),
+    ).toBe('-lc "bonprix start"')
+  })
+
+  it("redacts sensitive values and waits for unresolved ones", () => {
+    expect(
+      effectiveValue({ template: "pin {{ shared.vault.pin }}", lines: false }, status, {
+        redacted: "[redacted]",
+      }),
+    ).toBe("pin [redacted]")
+    expect(
+      effectiveValue({ template: "{{ shared.team.other }}", lines: false }, status, {
+        redacted: "[redacted]",
+      }),
+    ).toBeNull()
   })
 })

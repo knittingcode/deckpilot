@@ -133,6 +133,128 @@ export function templateReferences(template: string): TemplateReferences {
   }
 }
 
+/** A segment of a key or id: a lowercase letter, then letters, digits, `_`. */
+const SEGMENT = /^[a-z][A-Za-z0-9_]{0,31}$/
+/** A workflow node's id. */
+const NODE_ID = /^[a-z][a-z0-9_]{0,47}$/
+/** A node output's key. */
+const OUTPUT_KEY = /^[A-Za-z0-9_]{1,64}$/
+/** Namespaces a shared variable may not use. */
+const RESERVED = ["steps", "system", "workflow"]
+/** The read-only system and workflow variables (`SystemVariable::path`). */
+const SYSTEM_PATHS = [
+  "system.project.current.id",
+  "system.project.current.key",
+  "system.project.current.name",
+  "system.profile.current.id",
+  "system.profile.current.name",
+  "system.device.current.id",
+  "system.platform",
+  "workflow.id",
+  "workflow.execution.id",
+  "workflow.state",
+  "workflow.revision",
+  "system.work.session.id",
+  "system.work.session.state",
+  "system.work.session.startedAt",
+  "system.work.session.elapsedSeconds",
+  "system.work.session.projectId",
+  "system.work.session.canFinish",
+]
+/** Most segments of a module variable's reference (id and members). */
+const MAX_MODULE_SEGMENTS = 9
+
+const kebab = (segment: string) => /^[a-z][a-zA-Z0-9]*$/.test(segment)
+
+/**
+ * Whether `reference` (without braces) is well formed by the agent's
+ * grammar (`VariableRef::parse`, checked against the same cases by
+ * `references.contract.json`). Whether the variable exists is the agent's
+ * to say.
+ */
+export function isWellFormedReference(reference: string): boolean {
+  const trimmed = reference.trim()
+  const segments = trimmed.split(".")
+  const [root = "", ...rest] = segments
+  const steps = (node: string | undefined, output: string | undefined, key: string) =>
+    node !== undefined && NODE_ID.test(node) && output === "output" && OUTPUT_KEY.test(key)
+  switch (root) {
+    case "steps": {
+      // The key is the rest: it has no dots by its own rule.
+      return rest.length === 3 && steps(rest[0], rest[1], rest[2] ?? "")
+    }
+    case "shared":
+      return (
+        rest.length >= 2 &&
+        rest.length <= 4 &&
+        rest.every((segment) => SEGMENT.test(segment)) &&
+        !RESERVED.includes(rest[0] ?? "")
+      )
+    case "workflow":
+      if (rest[0] === "vars") return rest.length === 2 && OUTPUT_KEY.test(rest[1] ?? "")
+      return SYSTEM_PATHS.includes(trimmed)
+    case "system":
+      return SYSTEM_PATHS.includes(trimmed)
+    case PLUGIN_ROOT:
+      return (
+        segments.length >= 4 &&
+        segments.length <= MAX_MODULE_SEGMENTS &&
+        segments.every((segment) => SEGMENT.test(segment)) &&
+        kebab(rest[0] ?? "") &&
+        kebab(rest[1] ?? "")
+      )
+    default:
+      return (
+        MODULE_NAMESPACES.includes(root) &&
+        segments.length >= 2 &&
+        segments.length <= MAX_MODULE_SEGMENTS &&
+        segments.every((segment) => SEGMENT.test(segment))
+      )
+  }
+}
+
+/**
+ * Whether typed or pasted text means its `{{ … }}` as variables: it holds
+ * at least one well-formed reference. Such text is saved as a template;
+ * other braces (`{{`, `{{ }}`, `{{ not a reference }}`) stay text.
+ */
+export function hasWellFormedReference(text: string): boolean {
+  if (!text.includes("{{")) return false
+  let rest = text
+  for (;;) {
+    const start = rest.indexOf("{{")
+    if (start < 0) return false
+    const after = rest.slice(start + 2)
+    const end = after.indexOf("}}")
+    if (end < 0) return false
+    if (isWellFormedReference(after.slice(0, end))) return true
+    rest = after
+  }
+}
+
+/**
+ * How text typed or pasted into a text or list parameter is saved
+ * (docs/terminal.md, "Variables in arguments"):
+ *
+ * - text with a well-formed reference is a template, so the reference
+ *   resolves when the action runs: typing `{{ projects.current.key }}`
+ *   is the same as picking it;
+ * - a template stays one while it has `{{` (a reference being typed);
+ * - text that already held a well-formed reference as plain text stays
+ *   plain text: the user chose “Use as literal text”, or it was saved so
+ *   before 0.19.1 (the editor offers “Use as variables” for it);
+ * - anything else is plain text.
+ */
+export function typedValueType(
+  previous: { type: "text" | "template"; value: string },
+  text: string,
+  inserted: boolean,
+): "text" | "template" {
+  if (previous.type === "template" || inserted) return text.includes("{{") ? "template" : "text"
+  if (hasWellFormedReference(previous.value)) return "text"
+  return hasWellFormedReference(text) ? "template" : "text"
+}
+
 /** Where an autocomplete started by typing `{{` is, and what was typed after it. */
 export interface Autocomplete {
   /** Index of the `{{`. */
@@ -535,6 +657,52 @@ export function formatValue(value: VariableValue): string {
     case "argv":
       return formatArgv(value.value)
   }
+}
+
+/**
+ * `effective.template` with each well-formed reference replaced by its
+ * previewed value, sensitive ones by `redacted`; a one-per-line value as
+ * its items (an item with a space quoted, so the split shows). `null`
+ * while a reference has no value to show.
+ */
+export function effectiveValue(
+  effective: { template: string; lines: boolean },
+  status: (reference: string) => ReferenceStatus | undefined,
+  texts: { redacted: string },
+): string | null {
+  const render = (text: string): string | null => {
+    let out = ""
+    let rest = text
+    for (;;) {
+      const start = rest.indexOf("{{")
+      if (start < 0) return out + rest
+      const after = rest.slice(start + 2)
+      const end = after.indexOf("}}")
+      if (end < 0) return out + rest
+      const reference = after.slice(0, end).trim()
+      if (!isWellFormedReference(reference)) {
+        out += rest.slice(0, start + 2)
+        rest = after
+        continue
+      }
+      const current = status(reference)
+      if (current?.status === "resolved") out += rest.slice(0, start) + formatValue(current.value)
+      else if (current?.status === "redacted") out += rest.slice(0, start) + texts.redacted
+      else return null
+      rest = after.slice(end + 2)
+    }
+  }
+  if (!effective.lines) return render(effective.template)
+  const items: string[] = []
+  for (const line of effective.template.split("\n")) {
+    if (line.trim() === "") continue
+    // A reference alone on its line is the item, without the spaces
+    // written around it (as the agent renders it).
+    const item = render(/^\s*\{\{[^{}]*\}\}\s*$/.test(line) ? line.trim() : line)
+    if (item === null) return null
+    items.push(item)
+  }
+  return formatArgv(items)
 }
 
 /** A command's items in one line; an item with a space is quoted, so the split shows. */

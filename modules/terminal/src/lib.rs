@@ -23,14 +23,23 @@
 //! - A value from a variable, a template or another node never goes into a
 //!   shell or a program that runs any program it is given
 //!   ([`codes::SHELL_INTERPOLATION`]): only what the user wrote there as it
-//!   is does.
+//!   is does. The one exception is the user's own, on this computer: a
+//!   shell they listed in [`VARIABLE_SHELLS`] (and in
+//!   [`ALLOWED_EXECUTABLES`]), chosen as the Program, may receive values of
+//!   variables as its Arguments, each value a whole argument by itself
+//!   ([`VariableShells`]).
+//! - Text the user wrote that holds a well-formed reference
+//!   (`{{ projects.current.start_command }}` saved as plain text) never
+//!   reaches a program as it is ([`codes::LITERAL_REFERENCE`]), and a value
+//!   of a sensitive variable never reaches one at all
+//!   ([`codes::SENSITIVE_VALUE`]).
 //! - Keys start sessions only once the user allowed it on this computer
 //!   ([`ALLOW_SESSIONS`], never exported or imported).
 //! - The agent applies its own rules on top (the environment, batch files
 //!   on Windows, the number of sessions).
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use deckpilot_core::graph::{ActionEffect, NodeSpec, OutputSpec, ValueKind};
 use deckpilot_core::terminal::TerminalRun;
@@ -50,6 +59,14 @@ pub const ALLOW_SESSIONS: &str = "allowSessions";
 pub const ALLOWED_EXECUTABLES: &str = "executableAllowList";
 /// Most allowed executables.
 pub const MAX_ALLOWED_EXECUTABLES: usize = 64;
+/// Module setting: the shells (or other programs that run what they are
+/// given) that may receive values of variables as their arguments on this
+/// computer, one absolute path per line; empty by default. Only those also
+/// in [`ALLOWED_EXECUTABLES`] count. Adding one is the user's explicit
+/// choice, with a warning (Settings › Modules › Terminal).
+pub const VARIABLE_SHELLS: &str = "variableShellAllowList";
+/// Most shells that may receive values of variables.
+pub const MAX_VARIABLE_SHELLS: usize = 16;
 /// `terminal.run`.
 pub const RUN: &str = "terminal.run";
 /// The Terminals page of the app.
@@ -67,6 +84,16 @@ pub mod codes {
     /// A value from a variable, a template or another node would go into a
     /// shell or a program that runs any program it is given.
     pub const SHELL_INTERPOLATION: &str = "terminal-shell-interpolation";
+    /// Text saved as it is holds a well-formed reference
+    /// (`{{ projects.current.start_command }}`): it would reach the program
+    /// with its braces. Saved as a variable it resolves.
+    pub const LITERAL_REFERENCE: &str = "terminal-literal-reference";
+    /// A value of a sensitive variable would become part of the program,
+    /// its arguments or its working folder.
+    pub const SENSITIVE_VALUE: &str = "terminal-sensitive-value";
+    /// A variable passed to a shell is empty: its argument would vanish
+    /// and the next one take its place.
+    pub const EMPTY_VALUE: &str = "terminal-empty-value";
 }
 
 /// # Panics
@@ -139,6 +166,26 @@ impl TerminalModule {
                         required: false,
                         default: None,
                     },
+                    ParameterSpec {
+                        key: VARIABLE_SHELLS.into(),
+                        label: "Shells that may receive values from variables".into(),
+                        description: Some(
+                            "Off by default. A shell listed here (and in Allowed executables), \
+                         chosen as the Program, runs the values of variables it is given as \
+                         Arguments as commands, such as a project's start command: whoever \
+                         can change those values can run anything as you. Each value is \
+                         passed as one whole argument. One absolute path per line; never \
+                         exported or imported."
+                                .into(),
+                        ),
+                        kind: ParameterKind::Lines {
+                            item_label: Some("Shell".into()),
+                            max_items: Some(MAX_VARIABLE_SHELLS),
+                            max_length: Some(4096),
+                        },
+                        required: false,
+                        default: None,
+                    },
                 ],
                 dependencies: Vec::new(),
                 enabled_by_default: true,
@@ -150,6 +197,7 @@ impl TerminalModule {
                             ALLOWED_EXECUTABLES.to_owned(),
                             SettingScope::MachineSpecific,
                         ),
+                        (VARIABLE_SHELLS.to_owned(), SettingScope::MachineSpecific),
                     ]),
                 },
                 migrations: Vec::new(),
@@ -173,7 +221,9 @@ impl FeatureModule for TerminalModule {
 
     fn action_handlers(&self, config: &ActionParameters) -> Vec<Box<dyn ActionHandler>> {
         let allowed = config.boolean(ALLOW_SESSIONS).unwrap_or(false);
-        vec![Box::new(Run::new(allowed))]
+        vec![Box::new(
+            Run::new(allowed).with_variable_shells(VariableShells::from_config(config)),
+        )]
     }
 }
 
@@ -188,12 +238,99 @@ fn parameter(key: &str, label: &str, kind: ParameterKind, description: &str) -> 
     }
 }
 
+/// The shells the user allowed to receive values of variables
+/// ([`VARIABLE_SHELLS`]): only those also among the allowed executables
+/// ([`ALLOWED_EXECUTABLES`]), compared as the files they are, so a link or
+/// another spelling of a path is the file it points to.
+#[derive(Debug, Clone, Default)]
+pub struct VariableShells {
+    shells: Vec<PathBuf>,
+    executables: Vec<PathBuf>,
+}
+
+/// Absolute paths, one per line; anything else is ignored.
+fn absolute_lines(text: Option<&str>) -> Vec<PathBuf> {
+    text.unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .collect()
+}
+
+fn file_of(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// The module settings with every shell that may receive values of
+/// variables but is no longer an allowed executable removed from
+/// [`VARIABLE_SHELLS`], compared as the files they are. Every write of the
+/// settings goes through it, so allowing an executable again (for example
+/// through a run's consent) never restores the choice silently.
+pub fn without_unlisted_shells(config: &ActionParameters) -> ActionParameters {
+    let Some(text) = config.text(VARIABLE_SHELLS) else {
+        return config.clone();
+    };
+    let executables: Vec<PathBuf> = absolute_lines(config.text(ALLOWED_EXECUTABLES))
+        .iter()
+        .map(|path| file_of(path))
+        .collect();
+    let kept: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .filter(|line| {
+            let path = Path::new(line);
+            path.is_absolute() && executables.contains(&file_of(path))
+        })
+        .collect();
+    if kept.is_empty() {
+        let mut pruned = ActionParameters::new();
+        for (key, value) in config.iter() {
+            if key != VARIABLE_SHELLS {
+                pruned = pruned.with(key.clone(), value.clone());
+            }
+        }
+        return pruned;
+    }
+    config
+        .clone()
+        .with(VARIABLE_SHELLS, ParameterValue::Text(kept.join("\n")))
+}
+
+impl VariableShells {
+    /// From the module's settings.
+    pub fn from_config(config: &ActionParameters) -> Self {
+        Self::new(
+            absolute_lines(config.text(VARIABLE_SHELLS)),
+            absolute_lines(config.text(ALLOWED_EXECUTABLES)),
+        )
+    }
+
+    pub fn new(shells: Vec<PathBuf>, executables: Vec<PathBuf>) -> Self {
+        Self {
+            shells,
+            executables,
+        }
+    }
+
+    /// Whether `program` (the file the Program resolved to) is a shell the
+    /// user allowed to receive values of variables: in both lists.
+    pub fn allows(&self, program: &Path) -> bool {
+        let file = file_of(program);
+        let listed = |list: &[PathBuf]| list.iter().any(|entry| file_of(entry) == file);
+        listed(&self.shells) && listed(&self.executables)
+    }
+}
+
 /// `terminal.run`: starts a program bound as a resource, with arguments,
 /// in a terminal session.
 #[derive(Debug)]
 pub struct Run {
     definition: ActionType,
     allowed: bool,
+    shells: VariableShells,
 }
 
 impl Run {
@@ -284,7 +421,15 @@ impl Run {
                 },
             },
             allowed,
+            shells: VariableShells::default(),
         }
+    }
+
+    /// The shells that may receive values of variables on this computer.
+    #[must_use]
+    pub fn with_variable_shells(mut self, shells: VariableShells) -> Self {
+        self.shells = shells;
+        self
     }
 
     fn run(
@@ -301,8 +446,40 @@ impl Run {
                 ),
             ));
         }
+        // Before anything is resolved to a file: text written as it is
+        // that holds a reference, and values of sensitive variables.
+        for key in ["command", "arguments"] {
+            if !interpolated(context, key)
+                && let Some(text) = parameters.text(key)
+            {
+                literal_reference(key, text)?;
+            }
+        }
+        for key in [
+            "command",
+            "program",
+            "arguments",
+            "workingDirectory",
+            "title",
+        ] {
+            if context
+                .provenance()
+                .and_then(|p| p.interpolation(key))
+                .is_some_and(|i| i.sensitive)
+            {
+                return Err(ActionResult::error(
+                    codes::SENSITIVE_VALUE,
+                    format!(
+                        "{} takes a value of a sensitive variable, which is never passed to a \
+                         program; pass it another way, such as the program's own prompt",
+                        label(key)
+                    ),
+                ));
+            }
+        }
         let given = |key: &str| parameters.text(key).is_some_and(|t| !t.trim().is_empty());
-        let (value, program, args, interpolated) = if given("command") {
+        let from_command = given("command");
+        let (value, program, args, interpolated) = if from_command {
             if parameters.resource("program").is_some() || given("arguments") {
                 return Err(ActionResult::error(
                     deckpilot_module_system::codes::INVALID_ARGUMENTS,
@@ -313,32 +490,26 @@ impl Run {
             (named, program, args, interpolated(context, "command"))
         } else {
             let value = support::resolve(context, parameters.resource("program"), None, "program")?;
+            literal_reference("program", &value)?;
             let program = support::program(&value)?;
             let args = support::arguments(parameters.text("arguments"))?;
             let interpolated = given("arguments") && interpolated(context, "arguments");
             (value, program, args, interpolated)
         };
         if interpolated && support::runs_what_it_is_given(&value, &program) {
-            return Err(ActionResult::error(
-                codes::SHELL_INTERPOLATION,
-                format!(
-                    "{} runs what it is given, so values from variables, templates or other \
-                     steps are not passed to it; write its arguments as they are, or run the \
-                     program itself",
-                    program.display()
-                ),
-            ));
+            self.shell_receives_variables(context, from_command, &program)?;
         }
         let cwd = match parameters.resource("workingDirectory") {
-            Some(reference) => Some(support::existing(
-                PathBuf::from(support::resolve(
+            Some(reference) => {
+                let folder = support::resolve(
                     context,
                     Some(reference),
                     Some(ResourceKind::Directory),
                     "working folder",
-                )?),
-                true,
-            )?),
+                )?;
+                literal_reference("workingDirectory", &folder)?;
+                Some(support::existing(PathBuf::from(folder), true)?)
+            }
             None => None,
         };
         let title = parameters
@@ -367,6 +538,115 @@ impl Run {
                 .with_data("session", session.to_string()),
         )
     }
+}
+
+impl Run {
+    /// Whether the shell `program` may receive the interpolated Arguments
+    /// of this run: only a shell the user listed in [`VARIABLE_SHELLS`]
+    /// (and in [`ALLOWED_EXECUTABLES`]), chosen by the user as the Program
+    /// (never named by a variable or a Command), with Arguments from
+    /// variables (a reference or a template, never another step's output
+    /// or a mapping) in which every value is a whole argument by itself.
+    fn shell_receives_variables(
+        &self,
+        context: &ExecutionContext<'_>,
+        from_command: bool,
+        program: &Path,
+    ) -> Result<(), ActionResult> {
+        use deckpilot_core::resolution::Provenance;
+        let refused = |why: &str| {
+            Err(ActionResult::error(
+                codes::SHELL_INTERPOLATION,
+                format!("{} runs what it is given, so {why}", program.display()),
+            ))
+        };
+        if from_command {
+            return refused(
+                "a Command from a variable, a template or another step never names it; choose \
+                 it as the Program and write its arguments, or run the program itself",
+            );
+        }
+        if !self.shells.allows(program) {
+            return refused(&format!(
+                "values from variables, templates or other steps are not passed to it; write its \
+                 arguments as they are, run the program itself, or add it to “Shells that may \
+                 receive values from variables” ({VARIABLE_SHELLS}) and “Allowed executables” in \
+                 Settings → Modules → Terminal"
+            ));
+        }
+        let provenance = context.provenance();
+        let source = |key: &str| provenance.and_then(|p| p.get(key));
+        if !matches!(source("program"), Some(Provenance::Literal)) {
+            return refused("only a Program you chose yourself receives values from variables");
+        }
+        let from_variables = matches!(
+            source("arguments"),
+            Some(Provenance::Template | Provenance::Reference)
+        );
+        let interpolation = provenance.and_then(|p| p.interpolation("arguments"));
+        match interpolation {
+            Some(i) if from_variables && !i.node_output => {}
+            _ => {
+                return refused(
+                    "values from other steps or mappings are never passed to it, only values \
+                     of variables",
+                );
+            }
+        }
+        if !interpolation.is_some_and(|i| i.whole_items) {
+            return refused(
+                "each variable must be an argument of its own, on a line by itself, never joined \
+                 with other text or another variable",
+            );
+        }
+        // An empty argument would be dropped and the next one would take
+        // its place: `-lc` would run another variable's value.
+        if let Some(empty) = interpolation.and_then(|i| i.empty_values.first()) {
+            return Err(ActionResult::error(
+                codes::EMPTY_VALUE,
+                format!(
+                    "{{{{ {empty} }}}} is empty here, and an empty argument would be dropped so \
+                     that the next one took its place in {}; give it a value for this project \
+                     (Projects › Variables) or remove it from the Arguments",
+                    program.display()
+                ),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// How the parameter `key` is called in the editor.
+fn label(key: &str) -> &'static str {
+    match key {
+        "command" => "Command",
+        "program" => "Program",
+        "arguments" => "Arguments",
+        "workingDirectory" => "Working folder",
+        _ => "Session title",
+    }
+}
+
+/// Refuses text of `key` written as it is that holds a well-formed
+/// reference: it would reach the program with its braces
+/// (`{{ projects.current.start_command }}`). Saved as a variable (the
+/// editor's “Use as variables”), it resolves.
+fn literal_reference(key: &str, text: &str) -> Result<(), ActionResult> {
+    let Some(reference) = deckpilot_core::variables::written_references(text)
+        .into_iter()
+        .next()
+    else {
+        return Ok(());
+    };
+    Err(ActionResult::error(
+        codes::LITERAL_REFERENCE,
+        format!(
+            "{} holds {{{{ {reference} }}}} as plain text, which would reach the program with \
+             its braces; open the action and choose “Use as variables” to save it as a \
+             variable, then run it again",
+            label(key)
+        ),
+    ))
 }
 
 /// Whether the parameter `key` came from a variable, a template or another
@@ -623,6 +903,328 @@ mod tests {
         let bare = run(&bound(""), None);
         assert!(bare.is_success(), "{bare:?}");
         assert_eq!(launcher.runs().len(), 3);
+    }
+
+    /// The reported 0.19.0 failure: `{{ projects.current.start_command }}`
+    /// saved as plain text reached bash with its braces (`{{: command not
+    /// found`). Text written as it is that holds a well-formed reference is
+    /// refused before anything starts; other braces pass as they are.
+    #[test]
+    fn a_reference_saved_as_plain_text_never_reaches_a_program() {
+        let p = programs();
+        let profile = Profile::new("Work");
+        let machine = machine(&p.bonprix.to_string_lossy());
+        let launcher = Recorded::default();
+        let literal = from("arguments", Provenance::Literal);
+        let context = ExecutionContext::new(&profile, None, &machine)
+            .with_terminals(&launcher)
+            .with_provenance(&literal);
+        let refused = Run::new(true).execute(
+            &bound("-lc\n{{ projects.current.start_command }}"),
+            &context,
+        );
+        assert_eq!(
+            refused.code.as_deref(),
+            Some(codes::LITERAL_REFERENCE),
+            "{refused:?}"
+        );
+        assert!(
+            refused
+                .message
+                .contains("{{ projects.current.start_command }}"),
+            "{refused:?}"
+        );
+        assert!(refused.message.contains("Use as variables"), "{refused:?}");
+        // A command written as it is, likewise.
+        let literal = from("command", Provenance::Literal);
+        let context = ExecutionContext::new(&profile, None, &machine)
+            .with_terminals(&launcher)
+            .with_provenance(&literal);
+        let bonprix = p.bonprix.to_string_lossy().into_owned();
+        let refused =
+            Run::new(true).execute(&command(&[&bonprix, "{{ shared.team.name }}"]), &context);
+        assert_eq!(refused.code.as_deref(), Some(codes::LITERAL_REFERENCE));
+        assert_eq!(launcher.runs(), Vec::new(), "nothing started");
+        // Braces that are no reference stay the user's text.
+        let started = Run::new(true).execute(
+            &command(&[&bonprix, "{{ not a reference }}", "{{", "a}}b"]),
+            &context,
+        );
+        assert!(started.is_success(), "{started:?}");
+        assert_eq!(
+            launcher.runs()[0].args,
+            ["{{ not a reference }}", "{{", "a}}b"]
+        );
+    }
+
+    /// A value of a sensitive variable is never passed to a program,
+    /// whichever parameter takes it.
+    #[test]
+    fn a_sensitive_value_never_reaches_a_program() {
+        use deckpilot_core::resolution::Interpolation;
+        let p = programs();
+        let profile = Profile::new("Work");
+        let machine = machine(&p.bonprix.to_string_lossy());
+        let launcher = Recorded::default();
+        let sensitive = Interpolation {
+            sensitive: true,
+            whole_items: true,
+            ..Interpolation::default()
+        };
+        let provenance =
+            from("arguments", Provenance::Template).with_interpolation("arguments", sensitive);
+        let context = ExecutionContext::new(&profile, None, &machine)
+            .with_terminals(&launcher)
+            .with_provenance(&provenance);
+        let refused = Run::new(true).execute(&bound("start\nhunter2"), &context);
+        assert_eq!(
+            refused.code.as_deref(),
+            Some(codes::SENSITIVE_VALUE),
+            "{refused:?}"
+        );
+        assert!(!refused.message.contains("hunter2"), "{refused:?}");
+        assert_eq!(launcher.runs(), Vec::new());
+    }
+
+    /// The explicit opt-in: a shell the user listed in both the allowed
+    /// executables and the shells that may receive values of variables,
+    /// chosen as the Program, receives Arguments from variables, each a
+    /// whole argument, exactly as resolved. Anything else is refused as
+    /// before, with a message that names the setting.
+    #[test]
+    fn a_listed_shell_receives_values_of_variables_as_whole_arguments() {
+        use deckpilot_core::resolution::Interpolation;
+        let p = programs();
+        let profile = Profile::new("Work");
+        let machine = machine(&p.shell);
+        let launcher = Recorded::default();
+        let shell = PathBuf::from(&p.shell);
+        let whole = Interpolation {
+            whole_items: true,
+            ..Interpolation::default()
+        };
+        let provenance = |arguments: Provenance, interpolation: Interpolation| {
+            Provenances::from_entries([
+                ("program".to_owned(), Provenance::Literal),
+                ("arguments".to_owned(), arguments),
+            ])
+            .with_interpolation("arguments", interpolation)
+        };
+        let run = |run: &Run, provenance: &Provenances| {
+            let context = ExecutionContext::new(&profile, None, &machine)
+                .with_terminals(&launcher)
+                .with_provenance(provenance);
+            run.execute(&bound("-lc\nbonprix start --plg"), &context)
+        };
+        let template = provenance(Provenance::Template, whole.clone());
+
+        // Not listed: refused, naming the setting.
+        let refused = run(&Run::new(true), &template);
+        assert_eq!(refused.code.as_deref(), Some(codes::SHELL_INTERPOLATION));
+        assert!(refused.message.contains(VARIABLE_SHELLS), "{refused:?}");
+        // Listed as a shell but not as an allowed executable: refused.
+        let only_shell = Run::new(true)
+            .with_variable_shells(VariableShells::new(vec![shell.clone()], Vec::new()));
+        let refused = run(&only_shell, &template);
+        assert_eq!(refused.code.as_deref(), Some(codes::SHELL_INTERPOLATION));
+        assert_eq!(launcher.runs(), Vec::new());
+
+        let opted = Run::new(true).with_variable_shells(VariableShells::new(
+            vec![shell.clone()],
+            vec![shell.clone()],
+        ));
+        let started = run(&opted, &template);
+        assert!(started.is_success(), "{started:?}");
+        assert_eq!(launcher.runs()[0].args, ["-lc", "bonprix start --plg"]);
+        let started = run(&opted, &provenance(Provenance::Reference, whole.clone()));
+        assert!(started.is_success(), "{started:?}");
+
+        // Never a value joined with other text, another step's output, a
+        // mapping, or unknown provenance.
+        for (arguments, interpolation) in [
+            (
+                Provenance::Template,
+                Interpolation {
+                    whole_items: false,
+                    ..whole.clone()
+                },
+            ),
+            (
+                Provenance::Template,
+                Interpolation {
+                    node_output: true,
+                    ..whole.clone()
+                },
+            ),
+            (Provenance::Mapped, whole.clone()),
+        ] {
+            let refused = run(&opted, &provenance(arguments, interpolation.clone()));
+            assert_eq!(
+                refused.code.as_deref(),
+                Some(codes::SHELL_INTERPOLATION),
+                "{arguments:?} {interpolation:?} {refused:?}"
+            );
+        }
+        let context = ExecutionContext::new(&profile, None, &machine).with_terminals(&launcher);
+        let refused = opted.execute(&bound("-lc\nx"), &context);
+        assert_eq!(refused.code.as_deref(), Some(codes::SHELL_INTERPOLATION));
+        // A Program named by a variable, or a Command, never.
+        let from_variable = Provenances::from_entries([
+            ("program".to_owned(), Provenance::Reference),
+            ("arguments".to_owned(), Provenance::Template),
+        ])
+        .with_interpolation("arguments", whole.clone());
+        let refused = run(&opted, &from_variable);
+        assert_eq!(refused.code.as_deref(), Some(codes::SHELL_INTERPOLATION));
+        let commanded =
+            from("command", Provenance::Reference).with_interpolation("command", whole.clone());
+        let context = ExecutionContext::new(&profile, None, &machine)
+            .with_terminals(&launcher)
+            .with_provenance(&commanded);
+        let refused = opted.execute(&command(&[&p.shell, "-c", "echo hi"]), &context);
+        assert_eq!(refused.code.as_deref(), Some(codes::SHELL_INTERPOLATION));
+        assert_eq!(launcher.runs().len(), 2);
+    }
+
+    #[test]
+    fn the_shells_come_from_the_settings_and_need_both_lists() {
+        let p = programs();
+        let shell = p.shell.clone();
+        let config = ActionParameters::new()
+            .with(
+                VARIABLE_SHELLS,
+                ParameterValue::Text(format!("{shell}\nrelative/sh")),
+            )
+            .with(ALLOWED_EXECUTABLES, ParameterValue::Text(shell.clone()));
+        assert!(VariableShells::from_config(&config).allows(Path::new(&shell)));
+        assert!(!VariableShells::from_config(&config).allows(&p.bonprix));
+        let config =
+            ActionParameters::new().with(VARIABLE_SHELLS, ParameterValue::Text(shell.clone()));
+        assert!(!VariableShells::from_config(&config).allows(Path::new(&shell)));
+        assert!(!VariableShells::default().allows(Path::new(&shell)));
+        let manifest = TerminalModule::new();
+        let spec = manifest
+            .manifest()
+            .config
+            .iter()
+            .find(|spec| spec.key == VARIABLE_SHELLS)
+            .unwrap();
+        assert_eq!(spec.default, None, "off by default");
+        assert_eq!(
+            manifest
+                .manifest()
+                .portability
+                .settings
+                .get(VARIABLE_SHELLS),
+            Some(&SettingScope::MachineSpecific)
+        );
+    }
+
+    /// M1: an empty value would vanish from the shell's arguments and the
+    /// next one would take its place (`-lc` would run another variable).
+    /// Refused before anything starts, naming the variable.
+    #[test]
+    fn an_empty_value_never_shifts_a_shell_s_arguments() {
+        use deckpilot_core::resolution::Interpolation;
+        let p = programs();
+        let profile = Profile::new("Work");
+        let machine = machine(&p.shell);
+        let launcher = Recorded::default();
+        let shell = PathBuf::from(&p.shell);
+        let opted = Run::new(true)
+            .with_variable_shells(VariableShells::new(vec![shell.clone()], vec![shell]));
+        let provenance = Provenances::from_entries([
+            ("program".to_owned(), Provenance::Literal),
+            ("arguments".to_owned(), Provenance::Template),
+        ])
+        .with_interpolation(
+            "arguments",
+            Interpolation {
+                whole_items: true,
+                empty_values: vec!["shared.team.cmd".into()],
+                ..Interpolation::default()
+            },
+        );
+        let context = ExecutionContext::new(&profile, None, &machine)
+            .with_terminals(&launcher)
+            .with_provenance(&provenance);
+        // What `-lc`, an empty cmd and a name resolve to.
+        let refused = opted.execute(&bound("-lc\n\nprofile"), &context);
+        assert_eq!(
+            refused.code.as_deref(),
+            Some(codes::EMPTY_VALUE),
+            "{refused:?}"
+        );
+        assert!(
+            refused.message.contains("{{ shared.team.cmd }}"),
+            "{refused:?}"
+        );
+        assert_eq!(launcher.runs(), Vec::new(), "nothing started");
+    }
+
+    /// L1: a shell no longer among the allowed executables is dropped from
+    /// the shells that may receive values of variables, so allowing it
+    /// again never restores that choice.
+    #[test]
+    fn a_shell_that_is_no_longer_allowed_loses_the_opt_in() {
+        let p = programs();
+        let shell = p.shell.clone();
+        let bonprix = p.bonprix.to_string_lossy().into_owned();
+        let config = ActionParameters::new()
+            .with(ALLOWED_EXECUTABLES, ParameterValue::Text(bonprix.clone()))
+            .with(VARIABLE_SHELLS, ParameterValue::Text(shell.clone()));
+        let pruned = without_unlisted_shells(&config);
+        assert_eq!(pruned.get(VARIABLE_SHELLS), None);
+        assert_eq!(
+            pruned.text(ALLOWED_EXECUTABLES),
+            Some(bonprix.as_str()),
+            "the rest is kept"
+        );
+        let kept = ActionParameters::new()
+            .with(
+                ALLOWED_EXECUTABLES,
+                ParameterValue::Text(format!("{bonprix}\n{shell}")),
+            )
+            .with(
+                VARIABLE_SHELLS,
+                ParameterValue::Text(format!("{shell}\nrelative/sh\n/no/such/shell")),
+            );
+        assert_eq!(
+            without_unlisted_shells(&kept).text(VARIABLE_SHELLS),
+            Some(shell.as_str())
+        );
+        assert_eq!(
+            without_unlisted_shells(&ActionParameters::new()),
+            ActionParameters::new()
+        );
+    }
+
+    /// L6: lists are compared as the files they name: a link to the shell
+    /// in either list is that shell, and a link elsewhere is not.
+    #[cfg(unix)]
+    #[test]
+    fn links_count_as_the_files_they_point_to() {
+        let p = programs();
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("sh-link");
+        std::os::unix::fs::symlink(&p.shell, &link).unwrap();
+        let shell = PathBuf::from(&p.shell);
+        assert!(VariableShells::new(vec![link.clone()], vec![shell.clone()]).allows(&shell));
+        assert!(VariableShells::new(vec![shell.clone()], vec![link.clone()]).allows(&link));
+        let other = dir.path().join("bonprix-link");
+        std::os::unix::fs::symlink(&p.bonprix, &other).unwrap();
+        assert!(!VariableShells::new(vec![other.clone()], vec![shell.clone()]).allows(&shell));
+        // Pruning compares the same way.
+        let config = ActionParameters::new()
+            .with(
+                ALLOWED_EXECUTABLES,
+                ParameterValue::Text(link.to_string_lossy().into_owned()),
+            )
+            .with(VARIABLE_SHELLS, ParameterValue::Text(p.shell.clone()));
+        assert_eq!(
+            without_unlisted_shells(&config).text(VARIABLE_SHELLS),
+            Some(p.shell.as_str())
+        );
     }
 
     #[test]

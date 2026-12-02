@@ -350,10 +350,81 @@ program. The same rules as for the app apply, plus those of
   program is a shell or a program that runs any program it is given (an
   interpreter, `env`, `xargs`, …), its `command` or `arguments` must be
   written as they are; a value from a variable, a template or another
-  workflow step is refused before anything starts. A shell with arguments
-  the user wrote keeps working as before.
+  workflow step is refused before anything starts, and the message names
+  the setting below. A shell with arguments the user wrote keeps working
+  as before.
+- **Shells that may receive values from variables** (0.19.1,
+  `variableShellAllowList`): the one, explicit exception. Settings ›
+  Modules › Terminal lists them apart from the other settings; a shell is
+  added only from the allowed executables, one at a time, after a warning
+  the user confirms (the list is never typed, and empty by default). It is
+  machine-specific: never exported or imported, and an older agent ignores
+  it. A shell removed from the allowed executables loses its place here
+  too, on every write of the settings (the app's and the agent's own, when
+  a run's consent allows a program): allowing it again never restores it. A run passes values of variables to a shell only when **all** of
+  these hold, else it is refused as above:
+  1. the shell is the **Program** the user chose (a resource written in
+     the action, `Provenance::Literal`), never named by a variable or by
+     `command`;
+  2. the file the Program resolves to (links followed) is in **both** this
+     list and the allowed executables; the agent applies the allow-list
+     and the programs that never run to that resolved file again when the
+     session starts;
+  3. `arguments` is a reference or a template (never a mapping or another
+     step's output: `steps.…`, `workflow.vars.…`);
+  4. each reference is a **whole argument**: alone on its line, never
+     joined with written text or another value. The value becomes exactly
+     one `argv` element: nothing is split on spaces, quoted or
+     concatenated, and a value with a line break is refused (OD-6);
+  5. no value is empty or only spaces (`terminal-empty-value`, naming the
+     variable): an empty argument would be dropped and the next one would
+     take its place, so `-lc`, an empty value and a name would run the
+     name;
+  6. no value is sensitive (below).
+
+  The reported configuration, Program `bash` with Arguments `-lc` and
+  `{{ projects.current.start_command }}`, runs PLG's `bonprix start --plg`
+  as `argv` `["-lc", "bonprix start --plg"]`. The shell then runs that
+  value as a command line with the user's permissions: whoever can change
+  the variable can run anything. That is the risk the user accepts per
+  shell; without the setting nothing changes.
+- **References saved as plain text** (0.19.1,
+  `terminal-literal-reference`): `command`, `arguments`, and the values the
+  Program and Working folder resources are bound to, when written as they
+  are, must not hold a well-formed reference (`{{ <root>.… }}` that parses
+  by the reference grammar). Such text would reach the program with its
+  braces (0.19.0 ran `bash -lc '{{ projects.current.start_command }}'`:
+  `{{: command not found`), so the run is refused before anything starts
+  and the message says to open the action and choose *Use as variables*.
+  Other braces (`{{`, `{{ }}`, `{{ not a reference }}`) pass as written.
+  The grammar has no escape, so a well-formed reference cannot be passed
+  to a program literally.
 - **Secrets** (`secretRef` variables) never fill `command` or `arguments`:
-  they fill a credential parameter only (`reference-type`).
+  they fill a credential parameter only (`reference-type`). A value of any
+  sensitive variable never reaches `command`, `program`, `arguments`, the
+  working folder or the title either (`terminal-sensitive-value`), whether
+  the action's own reference or template put it there or a workflow node's
+  mapping did (the node's mapped keys carry the flag), and the message
+  never contains it.
+- **Spaces around a reference** (0.19.1): in a one-per-line parameter, a
+  line that is one reference with spaces written around it is that
+  reference: the spaces are not part of the argument (the value's own
+  spaces are kept). Anywhere else the text is kept as written.
+- **An `argv` variable fills several arguments** (deliberate, OD-3): a
+  whole-value reference to a command variable (`argv`) fills a
+  one-per-line parameter item by item, one argument per item. That is how
+  `command` works; into a shell's Arguments it is refused unless the shell
+  is opted in, and then each item is one argument (an empty item is
+  refused as above).
+- **Missing variables and invalid references** fail before anything
+  starts: `reference-missing` names the reference and what to do (define
+  it, or set it for the project, in Projects › Variables); an unclosed
+  `{{` or a reference that does not parse is reported by the template's
+  validation with the grammar's message.
+- **Project context**: values come from the context the run captured
+  (`docs/variables.md`): a key press uses the active project at that
+  moment, a switch changes the next run, and a running or paused workflow
+  keeps the project it started in. Nothing resolves across projects.
 - Other failures: `terminal-start-failed` (the agent refused the start:
   program not allowed, folder, session limit), `terminal-unavailable` (the
   action ran outside the agent), and `system.run-command`'s
@@ -371,6 +442,23 @@ program. The same rules as for the app apply, plus those of
   workflow starts (`terminal.run`, the system's commands); the message
   names the output, never its value. What the user writes on several
   lines stays several arguments.
+
+### Variables in the editor (0.19.1)
+
+Text and one-per-line parameters (Arguments, Command, a message) take
+references typed, pasted or picked alike: once the text holds a
+well-formed reference it is saved as a template and resolves when the
+action runs. "Well formed" follows the agent's grammar exactly (the
+same cases are checked on both sides,
+`apps/desktop/src/lib/references.contract.json`). Each item of a list
+takes the `{{` autocomplete and the picker. Under the field each reference shows its value for the active
+project (sensitive values redacted) and, for more than one reference or a
+list, the value the action runs with (*Runs with -lc "bonprix start
+--plg"*), or why a reference does not resolve. *Use as literal text* keeps
+the text as typed instead; text saved so (or by 0.19.0) shows a warning
+with *Use as variables*, which converts it in one click. Text with braces
+that are no reference stays text. The Terminals page shows what runs as
+the agent started it, each argument whole (quoted when it has a space).
 
 ## Not yet
 

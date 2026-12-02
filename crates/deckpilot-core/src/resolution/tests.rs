@@ -1246,6 +1246,147 @@ fn resolved_values_say_where_they_came_from() {
     assert!(!mapped.is_literal("message"));
 }
 
+/// What went into a value filled by a reference or a template: whether a
+/// sensitive value, a node's output, and whether every value stands
+/// alone (a whole value, or a reference that is a line by itself). Never
+/// the value.
+#[test]
+fn resolved_values_say_what_went_into_them() {
+    use crate::resolution::Interpolation;
+    let f = Fixture::new();
+    let mut variables = f.variables();
+    variables = variables
+        .define(VariableDefinition::new(
+            key("team.blank"),
+            VariableType::String,
+            &[VariableScope::Global],
+        ))
+        .set(
+            &key("team.blank"),
+            ScopeKey::Global,
+            VariableValue::String("  ".into()),
+        );
+    let resolver = ContextResolver {
+        profile: &f.profile,
+        os: Os::Linux,
+        shared: &variables,
+        outputs: None,
+        registry: &REGISTRY,
+        live: &crate::variables::NoLiveState,
+        machine: None,
+        private_paths: true,
+    };
+    let context = Invocation::default().context(&f.profile, None);
+    let definition = Probe::new().definition().clone();
+    let interpolation = |value: ParameterValue| {
+        resolve_parameters(
+            &definition,
+            &message(value),
+            &resolver,
+            &context,
+            &f.profile,
+        )
+        .unwrap()
+        .provenance
+        .interpolation("message")
+        .cloned()
+    };
+    let alone = Interpolation {
+        sensitive: false,
+        node_output: false,
+        whole_items: true,
+        empty_values: Vec::new(),
+    };
+    assert_eq!(
+        interpolation(reference("shared.team.name")),
+        Some(alone.clone())
+    );
+    assert_eq!(
+        interpolation(template("-lc\n  {{ shared.team.name }} \n--x")),
+        Some(alone.clone())
+    );
+    let joined = Interpolation {
+        whole_items: false,
+        ..alone.clone()
+    };
+    assert_eq!(
+        interpolation(template("hi {{ shared.team.name }}")),
+        Some(joined.clone())
+    );
+    assert_eq!(
+        interpolation(template("{{ shared.team.name }}{{ shared.team.size }}")),
+        Some(joined)
+    );
+    assert_eq!(
+        interpolation(template("{{ shared.vault.pin }}")),
+        Some(Interpolation {
+            sensitive: true,
+            ..alone.clone()
+        })
+    );
+    // A value that is only spaces is named, never shown.
+    assert_eq!(
+        interpolation(template(
+            "-lc\n{{ shared.team.blank }}\n{{ shared.team.name }}"
+        )),
+        Some(Interpolation {
+            empty_values: vec!["shared.team.blank".into()],
+            ..alone.clone()
+        })
+    );
+    assert_eq!(
+        interpolation(reference("shared.team.blank")),
+        Some(Interpolation {
+            empty_values: vec!["shared.team.blank".into()],
+            ..alone
+        })
+    );
+    assert_eq!(
+        interpolation(ParameterValue::Text("{{ shared.team.name }}".into())),
+        None
+    );
+}
+
+/// In a one-per-line parameter a reference alone on its line is the
+/// item: the spaces written around it are dropped, the value's own kept.
+#[test]
+fn spaces_around_a_stand_alone_reference_are_not_part_of_the_item() {
+    let f = Fixture::new();
+    let variables = f.variables();
+    let resolver = ContextResolver {
+        profile: &f.profile,
+        os: Os::Linux,
+        shared: &variables,
+        outputs: None,
+        registry: &REGISTRY,
+        live: &crate::variables::NoLiveState,
+        machine: None,
+        private_paths: true,
+    };
+    let context = Invocation::default().context(&f.profile, None);
+    let lines = ParameterKind::Lines {
+        item_label: None,
+        max_items: None,
+        max_length: None,
+    };
+    let mut redactor = crate::resolution::Redactor::default();
+    let mut interpolation = crate::resolution::Interpolation::default();
+    let rendered = super::render_template(
+        "arguments",
+        &lines,
+        "-lc\n  {{ shared.team.name }}  \n  x {{ shared.team.name }} ",
+        &resolver,
+        &context,
+        &mut redactor,
+        &mut interpolation,
+    )
+    .unwrap();
+    assert_eq!(
+        rendered,
+        ParameterValue::Text("-lc\nprofile\n  x profile ".into())
+    );
+}
+
 /// The engine hands the provenance to the handler; a run of a saved
 /// instance has its written values as literals.
 #[test]

@@ -272,12 +272,17 @@ pub enum ExecutionEvent {
 /// mapped values, the node's context, the attempt's control and the
 /// outputs of the nodes that ran before it (for `steps.` references in the
 /// instance's own parameters).
+/// Runs a node's action: the instance, the node's parameters (overrides
+/// and mapped values), the run's context, its control and outputs, and the
+/// keys of the parameters a sensitive value was mapped into (the handler
+/// learns it through [`crate::resolution::Provenances`]).
 pub(crate) type RunAction<'a> = dyn Fn(
         &ActionInstance,
         &ActionParameters,
         &mut ActiveProjectContext,
         &crate::ExecutionControl<'_>,
         &Outputs,
+        &std::collections::BTreeSet<String>,
     ) -> Result<ActionResult, EngineError>
     + Sync
     + 'a;
@@ -1983,17 +1988,23 @@ impl Executor<'_> {
         let definition = self.registry.definition(&instance.action_type);
         // Sensitive mapped values are removed from what the node reports.
         let mut redactor = Redactor::default();
-        let parameters =
-            match self.mapped_parameters(overrides, mappings, instance, sources, &mut redactor) {
-                Ok(parameters) => parameters,
-                Err(error) => {
-                    let mut report = idle(id, NodeStatus::Failed, started_ms);
-                    let message = redactor.redact(&error.message());
-                    report.error = Some(StepError::new(error.code(), message, false));
-                    report.action = action;
-                    return self.route_failure(report, policy.on_error, id);
-                }
-            };
+        let mut sensitive = std::collections::BTreeSet::new();
+        let parameters = match self.mapped_parameters(
+            overrides,
+            mappings,
+            instance,
+            sources,
+            (&mut redactor, &mut sensitive),
+        ) {
+            Ok(parameters) => parameters,
+            Err(error) => {
+                let mut report = idle(id, NodeStatus::Failed, started_ms);
+                let message = redactor.redact(&error.message());
+                report.error = Some(StepError::new(error.code(), message, false));
+                report.action = action;
+                return self.route_failure(report, policy.on_error, id);
+            }
+        };
         let spec = definition.map(|d| d.node.clone()).unwrap_or_default();
         let timeout = node_timeout(policy.timeout_ms, spec.timeout_ms);
         let attempts = 1 + if spec.retry_safe {
@@ -2016,7 +2027,7 @@ impl Executor<'_> {
                 &parameters,
                 &mut working,
                 (timeout, spec.retry_safe),
-                (sources.outputs, &redactor),
+                (sources.outputs, &redactor, &sensitive),
             );
             let report = NodeReport {
                 node: id.clone(),
@@ -2076,7 +2087,7 @@ impl Executor<'_> {
         parameters: &ActionParameters,
         working: &mut ActiveProjectContext,
         (timeout, retry_safe): (Duration, bool),
-        (outputs, redactor): (&Outputs, &Redactor),
+        (outputs, redactor, sensitive): (&Outputs, &Redactor, &std::collections::BTreeSet<String>),
     ) -> (
         NodeStatus,
         Option<StepError>,
@@ -2101,7 +2112,7 @@ impl Executor<'_> {
             .clone();
         summary.elapsed_ms = ms(self.started);
         let control = crate::ExecutionControl::new(&token, &progress).with_summary(summary);
-        let result = (self.run_action)(instance, parameters, working, &control, outputs)
+        let result = (self.run_action)(instance, parameters, working, &control, outputs, sensitive)
             .map(|result| redactor.redact_result(result));
         let late = begun.elapsed() > timeout;
         classify(
@@ -2178,7 +2189,7 @@ impl Executor<'_> {
         mappings: &BTreeMap<String, Mapping>,
         instance: &ActionInstance,
         sources: &Sources<'_>,
-        redactor: &mut Redactor,
+        (redactor, sensitive): (&mut Redactor, &mut std::collections::BTreeSet<String>),
     ) -> Result<ActionParameters, MappingError> {
         let mut parameters = overrides.clone();
         let definition = self.registry.definition(&instance.action_type);
@@ -2202,6 +2213,7 @@ impl Executor<'_> {
             })?;
             if resolved.1 {
                 collect_sensitive(mapping, &resolved.0, sources, redactor);
+                sensitive.insert(key.clone());
             }
             let kind = definition
                 .and_then(|d| d.parameters.iter().find(|spec| &spec.key == key))

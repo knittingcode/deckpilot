@@ -929,6 +929,22 @@
     "allowAndStart": "Allow and start",
     "allowFailed": "The executable was not allowed",
     "denied": "{{path}} never runs in a terminal session: programs that act as another user and container runtimes are not allowed, even when listed.",
-    "unavailable": "Terminal sessions are not available on Windows yet."
+    "unavailable": "Terminal sessions are not available on Windows yet.",
+    "variableShells": {
+      "title": "Shells that may receive values from variables",
+      "description": "Off by default. Run in terminal never passes values of variables to a shell unless you list it here. A listed shell, chosen as the Program, runs such a value as a command, for example bash -lc with a project's start command.",
+      "warning": "Whoever can change those values (project variables, shared variables, an imported profile's choices on this computer) can then run any command as you. Each value is passed as one whole argument, never split or quoted.",
+      "none": "None. Values of variables never reach a shell.",
+      "remove": "Stop passing values of variables to {{path}}",
+      "notAllowed": "Not in Allowed executables, so it receives nothing.",
+      "candidates": "Allowed executables",
+      "allow": "Allow values from variables",
+      "noCandidates": "Add a shell to Allowed executables first.",
+      "confirmTitle": "Let {{path}} receive values from variables?",
+      "confirmDescription": "{{path}} will run values of variables given to it as Arguments as commands, with your permissions. Only do this for values you control.",
+      "confirm": "Allow",
+      "saved": "Terminal settings saved",
+      "notSaved": "Terminal settings were not saved"
+    }
   }
 }

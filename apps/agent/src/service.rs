@@ -3467,6 +3467,10 @@ impl Agent {
             }
         };
         let mut settings = states.remove(&module).unwrap_or_default();
+        // A shell removed from the allowed executables earlier has lost its
+        // permission to receive values of variables: allowing it again here
+        // never restores that.
+        settings.config = terminal::without_unlisted_shells(&settings.config);
         let mut list = settings
             .config
             .text(terminal::ALLOWED_EXECUTABLES)

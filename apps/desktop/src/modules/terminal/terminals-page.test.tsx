@@ -135,6 +135,16 @@ describe("Terminals page", () => {
     expect(terminal.disposed).toBe(true)
   })
 
+  it("shows what runs as the agent started it, each argument whole", async () => {
+    // A project's start command from a variable, resolved: one argument.
+    api.terminalList.mockResolvedValue([
+      session(1, { program: "/bin/bash", args: ["-lc", "bonprix start --plg"], origin: "action" }),
+    ])
+    renderWithApp(<TerminalsPage />)
+    await attached(1)
+    expect(await screen.findByText('/bin/bash -lc "bonprix start --plg"')).toBeInTheDocument()
+  })
+
   it("opens a session a key started and offers the secure field at a password prompt", async () => {
     api.terminalList.mockResolvedValue([session(1)])
     const { user } = renderWithApp(<TerminalsPage />)

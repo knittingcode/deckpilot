@@ -351,3 +351,75 @@ pub fn references_in_expression(template: &str) -> Result<Vec<VariableRef>, Expr
         })
         .collect())
 }
+
+/// The well-formed references written in `text` read as plain text: each
+/// `{{ … }}` whose inside parses as a reference ([`VariableRef::parse`]),
+/// in order. Anything else between braces (`{{ }}`, `{{ not a ref }}`, an
+/// unclosed `{{`) is not one. For handlers that must not pass a reference
+/// on as literal text (`terminal.run`, `docs/terminal.md`).
+pub fn written_references(text: &str) -> Vec<VariableRef> {
+    let mut found = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("{{") {
+        let after = &rest[start + 2..];
+        let Some(end) = after.find("}}") else {
+            break;
+        };
+        if let Ok(reference) = VariableRef::parse(&after[..end]) {
+            found.push(reference);
+            rest = &after[end + 2..];
+        } else {
+            // `{{ {{ shared.a }}`: the next `{{` may start one.
+            rest = after;
+        }
+    }
+    found
+}
+
+#[cfg(test)]
+mod written_tests {
+    use super::*;
+
+    #[test]
+    fn written_references_are_the_well_formed_ones() {
+        let found = written_references("-lc\n{{ projects.current.start_command }}");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].to_string(), "projects.current.start_command");
+        assert_eq!(
+            written_references("a {{ shared.team.name }}b{{steps.a.output.b}}").len(),
+            2
+        );
+        for none in [
+            "",
+            "{{",
+            "{{ }}",
+            "{{ not a reference }}",
+            "{{ unknown.root }}",
+            "{{ projects.current.start_command",
+            "echo '{{' }}",
+        ] {
+            assert!(written_references(none).is_empty(), "{none}");
+        }
+        assert_eq!(written_references("{{ {{ shared.a.b }}").len(), 1);
+    }
+
+    /// The editor's grammar (`isWellFormedReference`) reads the same cases
+    /// the same way.
+    #[test]
+    fn the_editor_reads_references_as_the_agent_does() {
+        let contract: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../apps/desktop/src/lib/references.contract.json"
+        ))
+        .unwrap();
+        for (list, expected) in [("wellFormed", true), ("notWellFormed", false)] {
+            for case in contract[list].as_array().unwrap() {
+                let text = case.as_str().unwrap();
+                assert_eq!(
+                    VariableRef::parse(text).is_ok(),
+                    expected,
+                    "{list}: {text:?}"
+                );
+            }
+        }
+    }
+}
