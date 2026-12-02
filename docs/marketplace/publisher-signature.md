@@ -197,10 +197,11 @@ device, …) and every privileged construct as
 `resource` parameter's kinds, each `node.changesContext`, host variable
 source, host view kind, the `statusItems` and `dashboardCards` lists). It
 records the review in `review` (`reviewer`, `date`, `outcome`, `record`);
-it is `null` now. The policy does not parse unless: version 1,
+it is `approved` now, with the sign-offs listed in
+[publisher-review-request.md](publisher-review-request.md#sign-off). The policy does not parse unless: version 1,
 `minThreshold` at least 2, only those six ids and each version of each
 once, every
-construct well-formed, and process execution only for `deckpilot.git`
+construct well-formed, and `tools` process execution only for `deckpilot.git`
 (`git`) and `deckpilot.docker` (`docker`), whatever else the record says
 (`PROCESS_ALLOW_LIST`). The unit test
 `the_policy_is_exactly_what_the_sources_declare` holds the record to the

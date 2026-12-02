@@ -26,7 +26,9 @@
 //! 5. at least [`MIN_THRESHOLD`] (and the policy's `minThreshold`) distinct
 //!    pinned publisher keys signed it (`publisher::verify_release`).
 //!
-//! Process execution is limited here independently of the record: only
+//! `tools` process execution is limited here independently of the record
+//! (the `scripts` permission of `deckpilot.scripts` runs its own
+//! allow-listed processes and is not a `tools` grant): only
 //! `deckpilot.git` may run `git` and only `deckpilot.docker` may run
 //! `docker` ([`PROCESS_ALLOW_LIST`]); a policy that says otherwise does not
 //! parse.
@@ -1274,6 +1276,73 @@ mod tests {
             check(open, b"{ not json", &git, &v011),
             Err(PublisherError::Package(_))
         ));
+    }
+
+    /// The Scripts entry with the gate open: the reviewed manifest is
+    /// admitted, and a change to one permission field or one construct is
+    /// refused (the review of #576, L1).
+    #[test]
+    fn open_admits_exactly_the_reviewed_scripts_manifest() {
+        let policy = approved();
+        let open = PrivilegedGate::open_for_tests(&policy);
+        let scripts = PluginId::parse("deckpilot.scripts").unwrap();
+        let v010 = Version::new(0, 1, 0);
+        let reviewed = reviewed_source("deckpilot.scripts", "0.1.0").unwrap();
+        let edit = |f: &dyn Fn(&mut Value)| {
+            let mut m: Value = serde_json::from_str(reviewed).unwrap();
+            f(&mut m);
+            serde_json::to_vec(&m).unwrap()
+        };
+        assert!(matches!(
+            check(open, reviewed.as_bytes(), &scripts, &v010).unwrap(),
+            Privileged::Reviewed { .. }
+        ));
+        let refused = |bytes: &[u8], case: &str| {
+            assert!(
+                matches!(
+                    check(open, bytes, &scripts, &v010),
+                    Err(PublisherError::PrivilegedNotReviewed { .. })
+                ),
+                "{case} must be refused: {:?}",
+                check(open, bytes, &scripts, &v010)
+            );
+        };
+        refused(
+            &edit(&|m| m["permissions"][0]["process"] = false.into()),
+            "process off",
+        );
+        refused(
+            &edit(&|m| m["permissions"][0]["shell"] = false.into()),
+            "shell off",
+        );
+        refused(
+            &edit(&|m| {
+                m["permissions"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(serde_json::json!({"kind": "openUrl", "hosts": ["example.com"], "justification": "x"}));
+            }),
+            "an extra permission",
+        );
+        refused(
+            &edit(&|m| m["runtime"]["hostCalls"] = 8192.into()),
+            "hostCalls 8192",
+        );
+        refused(
+            &edit(&|m| m["runtime"]["limits"]["continuousMs"] = 3000.into()),
+            "continuousMs 3000",
+        );
+        refused(
+            &edit(&|m| {
+                let mut second = m["contributes"]["actions"][0]["parameters"][0].clone();
+                second["key"] = "second".into();
+                m["contributes"]["actions"][0]["parameters"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(second);
+            }),
+            "a second script parameter",
+        );
     }
 
     #[test]
