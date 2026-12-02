@@ -825,13 +825,16 @@ Plugin API 1.14 is provided since the release after 0.19.1 (current
 main): the agent's `PLUGIN_API` is 1.14, raised from 1.13 alone once the
 host side, the reviewed privileged policy entry of `deckpilot.scripts`
 0.1.0 (#576) and its compatibility tests were complete. A `^1.14`
-manifest installs; its privileged constructs only for a first-party
-plugin shipped inside the app and only as the reviewed privileged policy
-lists them: the `scripts` permission, the `script` parameter kind, the
-`scripts` view and `runtime.limits`/`runtime.hostCalls` for
-`deckpilot.scripts` 0.1.0 alone, and connections, `internal` actions,
-`records` outputs and parameter `options` for no plugin yet (the policy
-has no entry with them). To a community plugin 1.14 adds only the
+manifest installs. Its privileged constructs are only for a first-party
+plugin shipped inside the app, and a release of one is admitted only as
+the reviewed privileged policy lists them: the `scripts` permission, the
+`script` parameter kind, the `scripts` view and
+`runtime.limits`/`runtime.hostCalls` for `deckpilot.scripts` 0.1.0 alone,
+and the connection constructs for no plugin yet (the policy has no entry
+with them). `internal` actions, `records` outputs, `recordSchemas` and
+parameter `options` are first-party only but not privileged usages, so
+the policy does not list them: any plugin shipped inside the app may use
+them at `^1.14` (none does yet). To a community plugin 1.14 adds only the
 `javascript` language of a `code` parameter. An agent of 1.13 (0.18.0 to
 0.19.1) reports a `^1.14` version `incompatible` and never seeds or
 installs it. `deckpilot.scripts` is an official plugin from this release

@@ -18,10 +18,10 @@ released either. 0.6.0 is the first version intended for publication.
 ### Added
 
 - Plugin API 1.14: the agent provides the Scripts host bridge and
-  connections to DeckPilot's own plugins, each privileged construct only
-  as the reviewed privileged policy lists it (today the Scripts plugin
-  0.1.0 alone). For other plugins 1.14 adds only the `javascript`
-  language of a code parameter. An older DeckPilot reports a plugin that
+  connections to DeckPilot's own plugins shipped inside the app, the
+  Scripts constructs to the Scripts plugin alone and only as its reviewed
+  privileged policy entry lists them. For other plugins 1.14 adds only
+  the `javascript` language of a code parameter. An older DeckPilot reports a plugin that
   needs 1.14 as incompatible and never installs it.
 - The Scripts plugin (`deckpilot.scripts`) is an official DeckPilot plugin:
   it is never taken from a plugin registry. It is not bundled yet; it

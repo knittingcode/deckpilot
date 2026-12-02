@@ -105,13 +105,13 @@ const INVALID_PARAMETERS: &str = "invalid-parameters";
 /// `resources:open` of a `^1.13` manifest only
 /// (`convert::admit_repository_open`), and 1.14 the Scripts host bridge
 /// (the `scripts` permission, the `script` parameter kind, the `scripts`
-/// view and the `runtime` limits, for `deckpilot.scripts` only and only as
-/// its reviewed privileged policy entry lists them;
-/// `docs/scripts-bridge.md`) and connections (first-party bundled plugins
-/// with the `connections` permission only; `connections.rs`), with
-/// `internal` actions, `records` outputs and parameter `options`
-/// (first-party bundled plugins only) and the `javascript` language of a
-/// `code` parameter.
+/// view and the `runtime` limits, for `deckpilot.scripts` only, privileged,
+/// so a release is admitted only as its reviewed policy entry lists them;
+/// `docs/scripts-bridge.md`) and connections (privileged, first-party
+/// bundled plugins with the `connections` permission only;
+/// `connections.rs`), with `internal` actions, `records` outputs and
+/// parameter `options` (first-party bundled plugins only, not privileged
+/// usages) and the `javascript` language of a `code` parameter.
 /// A plugin whose manifest asks for a higher minor is `incompatible`.
 const PLUGIN_API: ApiLevel = ApiLevel::new(1, 14);
 /// Longest any invocation may take, whatever the manifest says.
