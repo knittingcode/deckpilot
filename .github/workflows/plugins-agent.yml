@@ -174,7 +174,7 @@ jobs:
           plugins/first-party/build.sh --out "$RUNNER_TEMP/official" --artifacts-dir "$RUNNER_TEMP/official-artifacts" \
             --offline --registry-tool "target/debug/deckpilot-registry$exe" | tee "$RUNNER_TEMP/official.log"
           # Every privileged plugin is admitted by exactly the reviewed policy.
-          for id in deckpilot.docker deckpilot.git deckpilot.projects deckpilot.workflows deckpilot.workspace; do
+          for id in deckpilot.docker deckpilot.git deckpilot.projects deckpilot.scripts deckpilot.workflows deckpilot.workspace; do
             grep -q "^build.sh: $id .* admitted by the reviewed privileged policy" "$RUNNER_TEMP/official.log" \
               || { echo "::error::$id was not admitted by the reviewed privileged policy"; exit 1; }
           done
@@ -213,6 +213,12 @@ jobs:
       # Stop, and an agent of 1.13 refusing it.
       - name: Scripts at plugin API 1.14
         run: cargo test -p deckpilot-agent --features plugins --test plugins_scripts --locked -- --nocapture
+      # The released Scripts 0.1.0 as the release bundles it (class
+      # `default`, its own QuickJS module): a fresh install seeds it
+      # disabled, nothing granted, nothing run before the user's consent;
+      # with it, a script reads and writes inside its grant only.
+      - name: Released Scripts plugin end to end
+        run: cargo test -p deckpilot-agent --features plugins --test plugins_scripts_released --locked -- --nocapture
       # Project variables (docs/variables.md §2.9): the owner's FRG/PLG/Shared
       # command per project, overrides, switches, a running and a paused run
       # keeping their values across a restart, a version 1 snapshot, unknown
@@ -333,10 +339,13 @@ jobs:
           jq -e 'all(.plugins[]; .source == "artifact")' plugins/first-party/bundled.json > /dev/null
           jq -c '[.plugins[] | {id, class}] | sort_by(.id)' plugins/first-party/bundled.json | tr -d '\r' | diff - "$RUNNER_TEMP/release-set.json"
           # The committed contracts are exactly the releases' files but the
-          # module (apps/agent/tests/support/official.rs checks it too).
+          # module and the review record of the C code a plugin links
+          # (vendored-c.json, Scripts; never in a release)
+          # (apps/agent/tests/support/official.rs checks it too).
           for dir in "$RUNNER_TEMP"/bundle-release/bundled/deckpilot.*; do
             id=$(basename "$dir")
-            diff -r -x plugin.wasm "$dir" "plugins/first-party/contracts/$id"
+            [ ! -e "$dir/vendored-c.json" ] || { echo "::error::$id ships vendored-c.json"; exit 1; }
+            diff -r -x plugin.wasm -x vendored-c.json "$dir" "plugins/first-party/contracts/$id"
           done
           [ "$(ls plugins/first-party/contracts | wc -l | tr -d ' ')" = "$(jq '.plugins | length' plugins/first-party/bundled.json | tr -d '\r')" ]
           # Each build pins every plugin of both lists (build.sh checks it

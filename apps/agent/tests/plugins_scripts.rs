@@ -2,10 +2,10 @@
 //! 0.1.0) at the agent's `PLUGIN_API` 1.14, through the real agent and the
 //! real sandboxed host (feature `plugins`; `docs/scripts-bridge.md`).
 //!
-//! Scripts 0.1.0 is not released yet, so it is staged as the privileged
-//! policy reviewed it: the reviewed files
-//! (`crates/deckpilot-plugin-registry/publisher/reviewed/deckpilot.scripts-0.1.0/`:
-//! manifest, LICENSE, locales, icon) over the module of the test fixture
+//! Scripts 0.1.0 is staged as the privileged policy reviewed it and as it
+//! was released: its contract
+//! (`plugins/first-party/contracts/deckpilot.scripts/`: manifest, LICENSE,
+//! locales, icon) over the module of the test fixture
 //! `plugins/first-party/test-fixtures/scripts-bridge`, which has no
 //! JavaScript runtime and sends the bridge requests a script's source lists,
 //! verbatim. Every decision below is the agent's.
@@ -63,10 +63,10 @@ fn runtime() -> PathBuf {
     first_party::repo().join("plugins/runtime")
 }
 
-/// The files the privileged policy reviewed for Scripts 0.1.0.
+/// The files the privileged policy reviewed for Scripts 0.1.0, its
+/// release's (the contract).
 fn reviewed() -> PathBuf {
-    first_party::repo()
-        .join("crates/deckpilot-plugin-registry/publisher/reviewed/deckpilot.scripts-0.1.0")
+    first_party::repo().join("plugins/first-party/contracts/deckpilot.scripts")
 }
 
 /// The fixture's module, built with the `guest` profile (or taken from

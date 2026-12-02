@@ -2,7 +2,7 @@
 //! release artifacts (`docs/marketplace/publisher-signature.md`, "The agent:
 //! installing and updating official plugins").
 //!
-//! An **official** package (`Official::is_official`: the nine plugins
+//! An **official** package (`Official::is_official`: the ten plugins
 //! DeckPilot ships, the compiled lock's, the bundle's; first-party community
 //! `deckpilot.*` plugins are not official and follow the registry's rules
 //! alone) from a registry is installed or updated only if,
@@ -572,8 +572,7 @@ impl Official {
     }
 
     /// Whether `id` is an **official** plugin: one of the plugins
-    /// DeckPilot ships ([`deckpilot_plugin_bundled::BUNDLED_PLUGIN_IDS`]:
-    /// the nine bundled ones and Scripts, whose release comes next),
+    /// DeckPilot ships ([`deckpilot_plugin_bundled::BUNDLED_PLUGIN_IDS`]),
     /// a plugin of the compiled artifact lock, or one the running bundle
     /// pins. Only these need the publisher signatures, floors and
     /// revocations of this module. Every other `deckpilot.*` id (the

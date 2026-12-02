@@ -839,11 +839,23 @@ them at `^1.14` (none does yet). To a community plugin 1.14 adds only the
 0.19.1) reports a `^1.14` version `incompatible` and never seeds or
 installs it. `deckpilot.scripts` is an official plugin from this release
 on (`BUNDLED_PLUGIN_IDS`): a registry never serves it and its privileged
-kinds come only with a bundled copy. The application bundle does not
-contain it yet: `knittingcode/deckpilot-plugins` releases Scripts 0.1.0
-signed against this DeckPilot, and a later change bundles that release
-(`bundled.json`, `artifacts.json`, its contract), as Projects 0.2.0 and
-0.3.0 were. One host gap the tests found is fixed: the supervisor relayed
+kinds come only with a bundled copy. DeckPilot bundles Scripts 0.1.0,
+its signed release from `knittingcode/deckpilot-plugins` (tag
+`deckpilot.scripts--v0.1.0`, package sha256 `472fe354…7cbdc`, 480,093
+bytes, both pinned publisher keys; `plugins/first-party/artifacts.json`),
+as Projects 0.2.0 and 0.3.0 were bundled. Its contract
+`plugins/first-party/contracts/deckpilot.scripts/` is the release's files
+but the module, byte for byte the files the privileged policy reviewed
+(they moved there from `publisher/reviewed/`), plus `vendored-c.json`, the
+review record of the C code the module links (QuickJS-NG through
+`rquickjs`), which the plugin repository's `check-official.py` compares
+its `Cargo.lock` with and which no release contains. It is class
+`default`: a fresh install and an upgrade seed it **disabled**, with only
+its low-tier `hostViews` derived; its high-tier `scripts` permission (files,
+programs, shells) waits for the user's consent in the normal dialog, so
+nothing of it runs until the user enables it. A user who removes or
+turns it off keeps it so (its tombstone). The privileged policy is
+unchanged. One host gap the tests found is fixed: the supervisor relayed
 at most 256 calls per action even for the one guest with a call budget,
 so a Scripts run past 256 calls stopped its host; it now relays up to the
 guest's budget (`runtime.hostCalls` plus the poll budget, as the host
@@ -857,8 +869,15 @@ outside it; the granted program runs and another program or a shell does
 not; an untrusted or missing script is refused at `script.load`; the call
 budget and the time limit; a deletion confirmed in the app's dialog with a
 single-use token; Stop; and an agent of 1.13 (the test-only
-`DECKPILOT_TEST_PLUGIN_API`) refusing it. No IPC protocol, database,
-document or export change; the bundled plugins are those of 0.19.1.
+`DECKPILOT_TEST_PLUGIN_API`) refusing it.
+`apps/agent/tests/plugins_scripts_released.rs` runs the released 0.1.0 as
+the release bundles it, with its own module: a fresh install seeds it
+disabled with `scripts` not granted, runs nothing before consent (from
+"Try it" or a stored action, also after a restart), refuses enabling it
+without consent, and after consent runs a JavaScript script that reads
+and writes inside its folder grant and is refused outside it. No IPC
+protocol, database, document or export change; the bundled plugins are
+those of 0.19.1 and Scripts 0.1.0.
 
 The plugin store goes from schema 5 to 6 with the extraction's cut-over
 (`docs/marketplace/module-migration.md` §7 X13): an additive
