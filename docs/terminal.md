@@ -136,7 +136,8 @@ What ends with a session, and what may not:
   suspended, so a process it starts in that moment (`cmd /c start /b …` as
   its very first act) is not in the job and survives Terminate and the
   end of the session. Closing that gap needs a suspended start, which
-  `portable-pty` 0.9 does not offer (an open item, below). Without a job
+  `portable-pty` 0.9 does not offer (an open item, below;
+  [#599](https://github.com/knittingcode/deckpilot/issues/599)). Without a job
   (it could not be created) Terminate uses
   `%SystemRoot%\System32\taskkill.exe /T /F`.
 - **Unix**: signals reach the program's process group (the program is a
@@ -212,9 +213,14 @@ for a session the app starts and one a key starts (`terminal.run`)
   not act on Ctrl+C until that search ended. A start may not
   set, in any case, the known names that load code into a program: the
   dynamic loader's `LD_*` and `DYLD_*`, and .NET's
-  `COR_ENABLE_PROFILING`, `COR_PROFILER*`, `CORECLR_*`, `COMPLUS_*`,
-  `DOTNET_STARTUP_HOOKS` and `DOTNET_ADDITIONAL_DEPS` (Windows PowerShell
-  is a .NET program); nor DeckPilot's own `DECKPILOT_*`
+  `COR_ENABLE_PROFILING`, `COR_PROFILER*`, `CORECLR_*`, `COMPLUS_*` and
+  `DOTNET_*` (since .NET 5 `DOTNET_X` sets every runtime setting
+  `COMPlus_X` does, such as `DOTNET_AltJitName` or `DOTNET_JitPath`, and
+  there are `DOTNET_STARTUP_HOOKS` and `DOTNET_ADDITIONAL_DEPS`; Windows
+  PowerShell and PowerShell are .NET programs), except the `dotnet`
+  tool's own names that load no code (`DOTNET_ROOT`, `DOTNET_ROOT_*`,
+  `DOTNET_CLI_*`, `DOTNET_NOLOGO`, `DOTNET_ENVIRONMENT`,
+  `DOTNET_SKIP_FIRST_TIME_EXPERIENCE`); nor DeckPilot's own `DECKPILOT_*`
   (`terminal.invalidEnv`). The list is of known names, not a guarantee
   that nothing else a program reads can change what it runs; the
   environment a start adds comes only from the app.
@@ -635,7 +641,8 @@ the agent started it, each argument whole (quoted when it has a space).
   sessions: an update or a restart of the agent ends them.
 - On Windows the program joins its job object just after it starts, not
   suspended (above): a process it starts in that moment escapes the job.
-  A suspended start needs a change to `portable-pty`.
+  A suspended start needs a change to `portable-pty`
+  ([#599](https://github.com/knittingcode/deckpilot/issues/599)).
 
 ## Windows: what the agent does at start
 
@@ -647,7 +654,11 @@ the agent started it, each argument whole (quoted when it has a space).
   `deckpilot_apps::native_windows::load_dlls_from_app_and_system_only`): a
   DLL loaded by name comes only from the agent's own folder or System32,
   never from the current folder or a folder on `PATH`. A `conpty.dll`
-  planted in a folder on `PATH` is not loaded.
+  planted in a folder on `PATH` is not loaded. The restriction applies to
+  every DLL the agent loads by name, also the dependencies of one loaded
+  by its full path: a shell icon handler with private DLLs next to it (not
+  in System32) no longer loads, and that program's icon is missing in the
+  app. Nothing else the agent loads depends on the search order.
 - **Ctrl+C.** The app and the launcher start the agent with
   `CREATE_NEW_PROCESS_GROUP`, which sets the "ignore Ctrl+C" attribute
   that every program it starts inherits. When the agent prepares terminal

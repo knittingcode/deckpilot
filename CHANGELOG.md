@@ -46,6 +46,18 @@ existing shell opt-in. No database migration; IPC protocol 26, export
 payload 8 and the workflow file format are unchanged. An action that uses
 a System program or a folder written as a path does not run on 0.19.x.
 
+### Changed
+
+- Scripts bridge and terminal sessions: Windows programs that act as
+  another user (`psexec`, `paexec`, `nsudo`) and WSL's launchers (its
+  `System32\bash.exe`, `wslhost`, the distributions' `ubuntu*.exe`,
+  `debian.exe`, …) now never run, like `runas` and `wsl`. A stored plugin
+  grant record that names one of them fails validation and, as any
+  invalid record, grants nothing. Windows programs that run what they are
+  given (`conhost`, `forfiles`, `wmic`, `msiexec`, `regsvr32`, `msbuild`,
+  `schtasks`, `wt`, `bitsadmin`, …) count as such: a grant naming one is as broad as a shell, and values of
+  variables never reach one in a terminal session.
+
 ## [0.19.1] - 2026-12-02
 
 **Before you upgrade.** 0.19.1 is a patch release of 0.19.0. There is no

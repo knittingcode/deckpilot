@@ -423,6 +423,11 @@ pub const RUNS_ANY_PROGRAM: &[&str] = &[
     "installutil",
     "regasm",
     "regsvcs",
+    "wt",
+    "bitsadmin",
+    "control",
+    "mavinject",
+    "odbcconf",
 ];
 
 /// What a granted command is, by its file name (without case and a
@@ -826,6 +831,11 @@ mod tests {
             "cmstp.exe",
             "schtasks.exe",
             "InstallUtil.exe",
+            "wt.exe",
+            "bitsadmin",
+            "control.exe",
+            "mavinject.exe",
+            "odbcconf",
         ] {
             assert_eq!(
                 command_class(command),

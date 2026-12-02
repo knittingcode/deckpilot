@@ -160,13 +160,24 @@ fn not_found(id: u64) -> IpcError {
 
 /// Environment names a start may not set: the known ones that load code
 /// into a program, the dynamic loader's (`LD_*`, `DYLD_*`) and .NET's
-/// (profilers, startup hooks, runtime settings: `COR_ENABLE_PROFILING`,
-/// `COR_PROFILER*`, `CORECLR_*`, `COMPLUS_*`, `DOTNET_STARTUP_HOOKS`,
-/// `DOTNET_ADDITIONAL_DEPS`; Windows PowerShell is a .NET program), and
-/// DeckPilot's own (`DECKPILOT_*`), in any case. The user may set anything
-/// else for a program they chose.
+/// (profilers and runtime settings: `COR_ENABLE_PROFILING`,
+/// `COR_PROFILER*`, `CORECLR_*`, `COMPLUS_*`, and `DOTNET_*`, which since
+/// .NET 5 sets every `COMPlus_` setting too, such as `DOTNET_AltJitName`
+/// or `DOTNET_JitPath`, besides `DOTNET_STARTUP_HOOKS` and
+/// `DOTNET_ADDITIONAL_DEPS`; Windows PowerShell and PowerShell are .NET
+/// programs), and DeckPilot's own (`DECKPILOT_*`), in any case. Of
+/// `DOTNET_*`, only the names of the `dotnet` tool itself that load no
+/// code may be set ([`DOTNET_ALLOWED`]). The user may set anything else
+/// for a program they chose.
 pub fn env_refused(name: &str) -> bool {
     let upper = name.to_ascii_uppercase();
+    if upper.starts_with("DOTNET_") {
+        return !DOTNET_ALLOWED.iter().any(|allowed| {
+            allowed
+                .strip_suffix('*')
+                .map_or(upper == *allowed, |prefix| upper.starts_with(prefix))
+        });
+    }
     [
         "LD_",
         "DYLD_",
@@ -174,13 +185,24 @@ pub fn env_refused(name: &str) -> bool {
         "COR_PROFILER",
         "CORECLR_",
         "COMPLUS_",
-        "DOTNET_STARTUP_HOOKS",
-        "DOTNET_ADDITIONAL_DEPS",
         "DECKPILOT_",
     ]
     .iter()
     .any(|prefix| upper.starts_with(prefix))
 }
+
+/// The `DOTNET_*` names a start may set (upper case; `*` ends a prefix):
+/// where the `dotnet` tool finds the runtime, and the tool's own
+/// messages and telemetry. None of them is a runtime (`COMPlus_`)
+/// setting.
+const DOTNET_ALLOWED: &[&str] = &[
+    "DOTNET_ROOT",
+    "DOTNET_ROOT_*",
+    "DOTNET_CLI_*",
+    "DOTNET_NOLOGO",
+    "DOTNET_ENVIRONMENT",
+    "DOTNET_SKIP_FIRST_TIME_EXPERIENCE",
+];
 
 /// What the writer thread writes.
 enum Input {
@@ -1122,9 +1144,10 @@ fn read_output(
             }
         }
     }
-    // What was held back as the possible start of the query.
+    // What was held back as the possible start of the query, unless the
+    // session has ended (nothing is kept after that).
     let rest = std::mem::take(&mut cursor_query.held);
-    if !rest.is_empty() {
+    if !rest.is_empty() && !session.ended.load(Ordering::SeqCst) {
         filtered.clear();
         filter.filter(&rest, &mut filtered);
         lock(&session.output).append(&filtered);
@@ -1363,6 +1386,11 @@ mod tests {
             "COMPlus_ETWEnabled",
             "DOTNET_STARTUP_HOOKS",
             "DOTNET_ADDITIONAL_DEPS",
+            "DOTNET_AltJit",
+            "DOTNET_AltJitName",
+            "dotnet_jitpath",
+            "DOTNET_gcServer",
+            "DOTNET_ROOTX",
         ] {
             assert!(env_refused(name), "{name}");
         }
@@ -1371,7 +1399,10 @@ mod tests {
             "PATH_EXTRA",
             "LANG",
             "DOTNET_ROOT",
+            "DOTNET_ROOT_X64",
             "DOTNET_CLI_TELEMETRY_OPTOUT",
+            "dotnet_nologo",
+            "DOTNET_ENVIRONMENT",
         ] {
             assert!(!env_refused(name), "{name}");
         }

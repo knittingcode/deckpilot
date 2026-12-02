@@ -536,7 +536,8 @@ runs of the plugin at once.
     or `node`, `env`, `xargs`, build tools, package runners, `open`,
     `ssh`, `curl`, and on Windows `conhost`, `forfiles`, `pcalua`, `wmic`,
     `msiexec`, `regsvr32`, `msbuild`, `cmstp`, `schtasks`, `installutil`,
-    `regasm`, `regsvcs`: `RUNS_ANY_PROGRAM`) are grantable, but such a grant is
+    `regasm`, `regsvcs`, `wt`, `bitsadmin`, `control`, `mavinject`,
+    `odbcconf`: `RUNS_ANY_PROGRAM`) are grantable, but such a grant is
     as broad as a shell, a container runtime included (`curl
     --unix-socket` reaches a container daemon's socket), and the
     Permissions tab shows it as such. The refusal above stops only a

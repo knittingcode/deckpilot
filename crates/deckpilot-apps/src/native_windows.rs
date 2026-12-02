@@ -287,6 +287,12 @@ pub fn pass_ctrl_c_to_children() -> bool {
 /// `conpty.dll` planted in a `PATH` folder would otherwise run inside the
 /// agent. Called once, first thing, by the agent. Returns whether the call
 /// succeeded.
+///
+/// It applies to every DLL the agent loads by name, also the dependencies
+/// of one loaded by its full path: a shell icon handler (COM, for app
+/// icons) whose private DLLs sit next to it, not in System32, would not
+/// load, and that program's icon would be missing. Nothing else the agent
+/// loads depends on the search order.
 pub fn load_dlls_from_app_and_system_only() -> bool {
     use windows_sys::Win32::System::LibraryLoader::{
         LOAD_LIBRARY_SEARCH_APPLICATION_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,
