@@ -4,9 +4,14 @@
 # GitHub's runners sometimes cannot reach Canonical's servers (the Azure
 # mirror, archive.ubuntu.com and security.ubuntu.com all stall) and a job
 # hangs for an hour in apt. apt is therefore limited to IPv4 with short
-# timeouts, and when the configured mirrors fail the job switches every
-# Ubuntu source — the runner's mirror list (/etc/apt/apt-mirrors.txt) and
-# the security source — to mirrors outside Canonical's network, in turn.
+# timeouts, and when the configured mirrors fail the job puts mirrors
+# outside Canonical's network, in turn, first in the runner's mirror list
+# (/etc/apt/apt-mirrors.txt), with Canonical's own servers kept behind
+# them for the files a mirror does not have yet (see use_mirror).
+#
+# Whichever server a file comes from, apt checks it as always: the
+# InRelease files must carry a valid signature of Ubuntu's archive key,
+# and every index and package must match the hashes they list.
 #
 # Every package DeckPilot's jobs install comes from Ubuntu. The runner image
 # also lists third-party sources (packages.microsoft.com and others); with
@@ -18,7 +23,25 @@ set -euo pipefail
 # Arguments add packages a job needs besides these (e.g. Xvfb for the
 # tray test).
 PACKAGES=(libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev libudev-dev "$@")
-MIRRORS=(http://mirrors.edge.kernel.org/ubuntu http://mirrors.mit.edu/ubuntu)
+# Over https: the signatures protect the content either way, but on the
+# network nobody can then withhold files or offer an older signed index.
+MIRRORS=(https://mirrors.edge.kernel.org/ubuntu https://mirrors.mit.edu/ubuntu)
+# Canonical's servers, which publish every update first; the runner image
+# lists them behind its Azure mirror in the same way.
+CANONICAL=(https://archive.ubuntu.com/ubuntu/ https://security.ubuntu.com/ubuntu/)
+# For tools/ci/test-install-linux-deps.sh only: other fallback mirrors, and
+# going to them straight away.
+if [ -n "${INSTALL_LINUX_DEPS_MIRRORS:-}" ]; then
+  echo "::warning::INSTALL_LINUX_DEPS_MIRRORS is set (test only): fallback mirrors $INSTALL_LINUX_DEPS_MIRRORS"
+  read -r -a MIRRORS <<< "$INSTALL_LINUX_DEPS_MIRRORS"
+  if [ "${#MIRRORS[@]}" -eq 0 ]; then
+    echo "::error::INSTALL_LINUX_DEPS_MIRRORS names no mirror"
+    exit 1
+  fi
+fi
+if [ -n "${INSTALL_LINUX_DEPS_FALLBACK_ONLY:-}" ]; then
+  echo "::warning::INSTALL_LINUX_DEPS_FALLBACK_ONLY is set (test only): the configured mirrors are skipped"
+fi
 
 printf '%s\n' \
   'Acquire::ForceIPv4 "true";' \
@@ -78,19 +101,43 @@ install() {
     timeout 1200 sudo apt-get install -y "${PACKAGES[@]}"
 }
 
+# Fallback mirrors lag behind Canonical, by hours or a day: on 2 Dec 2026
+# mirrors.edge.kernel.org served indexes from 10:43 UTC and mirrors.mit.edu
+# from the day before, and neither had util-linux 2.41.3-3ubuntu2.4 or
+# nghttp2 1.68.0-2ubuntu0.3 (security updates, in -security and -updates)
+# hours after Canonical published them. The job had already read
+# Canonical's newer indexes through the Azure mirror before switching, and
+# the source (mirror+file:...) stays the same when the list changes: the
+# update after the switch fetched only the three InRelease files and kept
+# the newer indexes. apt then asked the lagging mirror for packages it did
+# not have yet: 404 on every fallback mirror, while Canonical's servers
+# had them. A mirror list is tried in order of priority for each file, and
+# a failed fetch, a 404 included, goes on to the next entry
+# (apt-transport-mirror(1)). The fallback mirror is therefore put first
+# and Canonical's servers stay behind it, as the runner image lists them
+# behind its Azure mirror: a file the mirror lacks comes from Canonical,
+# checked against the same signed indexes.
 use_mirror() {
-  # The runner image reads its mirrors from this list (mirror+file:).
-  if [ -f /etc/apt/apt-mirrors.txt ]; then
-    printf '%s\tpriority:1\n' "$1" | sudo tee /etc/apt/apt-mirrors.txt >/dev/null
-  fi
+  local file
+  {
+    printf '%s\tpriority:1\n' "$1"
+    printf '%s\tpriority:2\n' "${CANONICAL[0]}"
+    printf '%s\tpriority:3\n' "${CANONICAL[1]}"
+  } | sudo tee /etc/apt/apt-mirrors.txt >/dev/null
+  echo "apt mirror list:"
+  sed 's/^/  /' /etc/apt/apt-mirrors.txt
+  # An Ubuntu source not on the list (not the case on GitHub's images,
+  # which put every Ubuntu source on it) is moved onto it, except
+  # security.ubuntu.com, which is left as it is: it publishes security
+  # updates first and has them all.
   for file in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
     [ -f "$file" ] || continue
-    sudo sed -i -E "s#https?://([a-z0-9.-]+\.)?(archive|security)\.ubuntu\.com/ubuntu/?#$1/#g" "$file"
+    sudo sed -i -E 's#https?://([a-z0-9.-]+\.)?archive\.ubuntu\.com/ubuntu/?#mirror+file:/etc/apt/apt-mirrors.txt#g' "$file"
   done
 }
 
 ubuntu_sources_only
-if install 300; then
+if [ -z "${INSTALL_LINUX_DEPS_FALLBACK_ONLY:-}" ] && install 300; then
   exit 0
 fi
 last="${MIRRORS[${#MIRRORS[@]}-1]}"
