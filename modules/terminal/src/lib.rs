@@ -1290,9 +1290,9 @@ mod tests {
         use deckpilot_core::resolution::Interpolation;
         let p = programs();
         let profile = Profile::new("Work");
-        let machine = machine(&p.shell);
+        let machine = machine(&p.posix_shell);
         let launcher = Recorded::default();
-        let shell = PathBuf::from(&p.shell);
+        let shell = PathBuf::from(&p.posix_shell);
         let opted = Run::new(true)
             .with_variable_shells(VariableShells::new(vec![shell.clone()], vec![shell]));
         let provenance = Provenances::from_entries([
