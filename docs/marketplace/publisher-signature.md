@@ -176,10 +176,16 @@ compiled in (`privileged_policy::POLICY_JSON`) and copied byte for byte to
 `knittingcode/deckpilot-plugins` `official/privileged-policy.json`, lists
 for each privileged plugin each version it reviewed, one entry per
 version (0.1.1, the first release from the plugin repository, for all
-five; and Projects 0.2.0, plugin API 1.12, reviewed before its release so
+five; Projects 0.2.0, plugin API 1.12, reviewed before its release so
 that the plugin repository can release it while DeckPilot still bundles
 0.1.1: an entry admits exactly its version, so a release of 0.1.1 with
-0.2.0's variables is refused; the files but the module of a version
+0.2.0's variables is refused; and Scripts 0.1.0, plugin API 1.14, the
+`scripts` permission and `hostViews` with the `script` parameter, the
+`scripts` view and `runtime.limits`/`runtime.hostCalls`, whose reviewed
+files also hold `vendored-c.json`, the hashes of the C code its module
+links (the `rquickjs` crates, the QuickJS-NG commit and wasi-libc's
+`libc.a`, verified in deckpilot-plugins
+`docs/scripts-supply-chain-review.md`); the files but the module of a version
 reviewed before its release are kept, shaped like a contract, in
 `crates/deckpilot-plugin-registry/publisher/reviewed/<id>-<version>/`
 until its release is locked and its contract replaces them), its exact `permissions` (JSON
@@ -191,14 +197,16 @@ device, …) and every privileged construct as
 `resource` parameter's kinds, each `node.changesContext`, host variable
 source, host view kind, the `statusItems` and `dashboardCards` lists). It
 records the review in `review` (`reviewer`, `date`, `outcome`, `record`);
-it is `null` now. The policy does not parse unless: version 1,
-`minThreshold` at least 2, only those five ids and each version of each
+it is `approved` now, with the sign-offs listed in
+[publisher-review-request.md](publisher-review-request.md#sign-off). The policy does not parse unless: version 1,
+`minThreshold` at least 2, only those six ids and each version of each
 once, every
-construct well-formed, and process execution only for `deckpilot.git`
+construct well-formed, and `tools` process execution only for `deckpilot.git`
 (`git`) and `deckpilot.docker` (`docker`), whatever else the record says
 (`PROCESS_ALLOW_LIST`). The unit test
 `the_policy_is_exactly_what_the_sources_declare` holds the record to the
-sources of the five plugins in `plugins/first-party/`: changing a
+sources of the bundled plugins in `plugins/first-party/` and to the
+reviewed files of a version not yet released: changing a
 plugin's privileges fails CI until the record, and with it the review,
 changes.
 

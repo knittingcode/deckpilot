@@ -45,6 +45,31 @@ fn first_party() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/first-party/contracts")
 }
 
+/// Every privileged plugin at a version the policy reviewed, with the
+/// directory of what its release ships but the module: the five bundled at
+/// 0.1.1 (their contracts), and Scripts 0.1.0 (plugin API 1.14), whose
+/// release is not locked yet (its reviewed files). Every id of
+/// [`PRIVILEGED_PLUGIN_IDS`] is here.
+fn reviewed_releases() -> Vec<(&'static str, &'static str, PathBuf)> {
+    let all: Vec<(&'static str, &'static str, PathBuf)> = PRIVILEGED_PLUGIN_IDS
+        .iter()
+        .map(|&plugin| {
+            if plugin == "deckpilot.scripts" {
+                (
+                    plugin,
+                    "0.1.0",
+                    Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("publisher/reviewed/deckpilot.scripts-0.1.0"),
+                )
+            } else {
+                (plugin, "0.1.1", first_party().join(plugin))
+            }
+        })
+        .collect();
+    assert_eq!(all.len(), PRIVILEGED_PLUGIN_IDS.len());
+    all
+}
+
 /// The compiled policy with an approved review (the review is the test's).
 fn approved() -> &'static PrivilegedPolicy {
     let mut policy = PrivilegedPolicy::from_json(POLICY_JSON.as_bytes()).unwrap();
@@ -69,6 +94,21 @@ fn host() -> HostEnvironment {
     }
 }
 
+/// A host `plugin`'s reviewed release is compatible with: the bundled ones
+/// need plugin API 1.9 ([`host`]); Scripts 0.1.0 needs DeckPilot 0.16 and
+/// plugin API 1.14.
+fn host_for(plugin: &str) -> HostEnvironment {
+    if plugin == "deckpilot.scripts" {
+        HostEnvironment {
+            app_version: v("0.16.0"),
+            plugin_api: ApiLevel::new(1, 14),
+            platform: Platform::Macos,
+        }
+    } else {
+        host()
+    }
+}
+
 /// A copy of the release files of `deckpilot.<name>` at `version` as the plugin
 /// repository would package it, with `edit` applied to the manifest, and a
 /// stand-in module.
@@ -78,8 +118,23 @@ struct PluginDir {
 
 impl PluginDir {
     fn new(name: &str, version: &str, edit: impl FnOnce(&mut Value)) -> Self {
+        Self::from_source(
+            &first_party().join(format!("deckpilot.{name}")),
+            name,
+            version,
+            edit,
+        )
+    }
+
+    /// A release of `version` from `source`: its manifest, LICENSE,
+    /// locales and assets.
+    fn from_source(
+        source: &Path,
+        name: &str,
+        version: &str,
+        edit: impl FnOnce(&mut Value),
+    ) -> Self {
         let dir = TempDir::new().unwrap();
-        let source = first_party().join(format!("deckpilot.{name}"));
         let mut manifest: Value =
             serde_json::from_slice(&std::fs::read(source.join("manifest.json")).unwrap()).unwrap();
         manifest["version"] = version.into();
@@ -268,17 +323,17 @@ fn this_build_s_gate_opens_only_with_the_approved_review() {
     );
     let a = ThrowawayKey::generate();
     let b = ThrowawayKey::generate();
-    for plugin in PRIVILEGED_PLUGIN_IDS {
-        let dir = PluginDir::new(name_of(plugin), "0.1.1", |_| {});
+    for (plugin, version, source) in reviewed_releases() {
+        let dir = PluginDir::from_source(&source, name_of(plugin), version, |_| {});
         let packaged = dir.package(PrivilegedGate::compiled());
         let preflight = preflight_with_gate(
             &dir.unchecked_package(),
             id(plugin),
-            v("0.1.1"),
+            v(version),
             PrivilegedGate::compiled(),
         );
         let bytes = dir.bundled_rules_package();
-        let claim = claim(&bytes, plugin, "0.1.1");
+        let claim = claim(&bytes, plugin, version);
         let signatures = [signed(&a, &bytes, &claim), signed(&b, &bytes, &claim)];
         let verified = verify(
             &bytes,
@@ -288,7 +343,7 @@ fn this_build_s_gate_opens_only_with_the_approved_review() {
             PrivilegedGate::compiled(),
             None,
             &[],
-            &host(),
+            &host_for(plugin),
         );
         if approved {
             packaged.unwrap();
@@ -442,8 +497,8 @@ fn the_compiled_gate_needs_two_distinct_keys() {
 /// closed, compiled or given, with the first-party rules' own message.
 #[test]
 fn the_packager_refuses_every_privileged_plugin_while_closed() {
-    for plugin in PRIVILEGED_PLUGIN_IDS {
-        let dir = PluginDir::new(name_of(plugin), "0.1.1", |_| {});
+    for (plugin, version, source) in reviewed_releases() {
+        let dir = PluginDir::from_source(&source, name_of(plugin), version, |_| {});
         let error = dir.package(PrivilegedGate::Closed).unwrap_err();
         assert!(error.contains(CLOSED_MESSAGE), "{plugin}: {error}");
     }
@@ -456,14 +511,15 @@ fn the_packager_refuses_every_privileged_plugin_while_closed() {
 fn release_sign_and_verify_refuse_every_privileged_plugin_while_closed() {
     let a = ThrowawayKey::generate();
     let b = ThrowawayKey::generate();
-    for plugin in PRIVILEGED_PLUGIN_IDS {
-        let bytes = PluginDir::new(name_of(plugin), "0.1.1", |_| {}).unchecked_package();
-        let error = preflight_with_gate(&bytes, id(plugin), v("0.1.1"), PrivilegedGate::Closed)
+    for (plugin, version, source) in reviewed_releases() {
+        let bytes =
+            PluginDir::from_source(&source, name_of(plugin), version, |_| {}).unchecked_package();
+        let error = preflight_with_gate(&bytes, id(plugin), v(version), PrivilegedGate::Closed)
             .unwrap_err()
             .to_string();
         assert!(error.contains("refusing to sign"), "{error}");
         assert!(error.contains("publisher-review-request.md"), "{error}");
-        let claim = claim(&bytes, plugin, "0.1.1");
+        let claim = claim(&bytes, plugin, version);
         let signatures = [signed(&a, &bytes, &claim), signed(&b, &bytes, &claim)];
         let result = verify(
             &bytes,
@@ -473,7 +529,7 @@ fn release_sign_and_verify_refuse_every_privileged_plugin_while_closed() {
             PrivilegedGate::Closed,
             None,
             &[],
-            &host(),
+            &host_for(plugin),
         );
         assert!(
             matches!(result, Err(PublisherError::PrivilegedGateClosed { .. })),
@@ -492,11 +548,11 @@ fn release_sign_and_verify_refuse_every_privileged_plugin_while_closed() {
 fn the_open_gate_admits_exactly_the_reviewed_releases() {
     let a = ThrowawayKey::generate();
     let b = ThrowawayKey::generate();
-    for plugin in PRIVILEGED_PLUGIN_IDS {
-        let dir = PluginDir::new(name_of(plugin), "0.1.1", |_| {});
+    for (plugin, version, source) in reviewed_releases() {
+        let dir = PluginDir::from_source(&source, name_of(plugin), version, |_| {});
         let bytes = dir.package(open()).unwrap();
         assert_eq!(bytes, dir.bundled_rules_package(), "deterministic");
-        let claim = preflight_with_gate(&bytes, id(plugin), v("0.1.1"), open()).unwrap();
+        let claim = preflight_with_gate(&bytes, id(plugin), v(version), open()).unwrap();
         let signatures = [signed(&a, &bytes, &claim), signed(&b, &bytes, &claim)];
         // Each key's own post-sign check (one key per job).
         for (key, file) in [(&a, &signatures[0]), (&b, &signatures[1])] {
@@ -511,13 +567,13 @@ fn the_open_gate_admits_exactly_the_reviewed_releases() {
             open(),
             None,
             &[],
-            &host(),
+            &host_for(plugin),
         )
         .unwrap_or_else(|e| panic!("{plugin}: {e}"));
         assert_eq!(verified.signers().len(), 2);
         let how = verified.privileged().unwrap();
         assert!(
-            how.starts_with(&format!("reviewed: {plugin} 0.1.1")),
+            how.starts_with(&format!("reviewed: {plugin} {version}")),
             "{how}"
         );
         assert!(how.contains("throwaway test reviewer"), "{how}");
