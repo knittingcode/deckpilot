@@ -109,14 +109,7 @@ pub fn max_file_bytes(path: &str) -> Option<u64> {
 pub const FIRST_PARTY_PUBLISHER: &str = deckpilot_plugin_manifest::FIRST_PARTY_PUBLISHER;
 
 /// The ids of the first-party plugins the application bundles
-/// (`plugins/first-party/bundled.json`, checked by this crate's tests), and
-/// of those whose first release the privileged policy reviewed before it
-/// exists (`crates/deckpilot-plugin-registry/publisher/reviewed/<id>-<version>/`):
-/// `deckpilot.scripts` is official from plugin API 1.14 on, so the plugin
-/// repository can release it against this DeckPilot, and is bundled
-/// (`bundled.json`, `artifacts.json`, its pins) only once that signed
-/// release exists. Until then no build pins it, so nothing seeds, lists or
-/// restores it, and a registry copy is refused like any official plugin's.
+/// (`plugins/first-party/bundled.json`, checked by this crate's tests).
 ///
 /// They are the **official** plugins. They come from the bundle, verified
 /// against [`EMBEDDED_PINS`], or from a registry whose key set authorizes

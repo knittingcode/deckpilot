@@ -36,13 +36,13 @@ pipeline does not package plugins at all (see "Packaging" below).
 | --- | --- |
 | `bundled.json` | The plugins a release bundles: taken from a signed release artifact, `{"id": "deckpilot.<name>", "version": "X.Y.Z", "class": "default" \| "migration", "source": "artifact"}` (see "Plugins from release artifacts"), or built here from source, `{"path": "<dir>", "class": ...}` (only the test fixtures are); never both |
 | `released-pins.json` | The pins of the published releases, per platform: the id, version and the size and sha256 of every file of each bundled plugin (see "Versions") |
-| `artifacts.json` | The signed release artifacts from `knittingcode/deckpilot-plugins` a build bundles (`{"id", "version", "url", "sha256", "size", "keyIds"}` each), and the releases no build may use ([publisher-signature.md](../../docs/marketplace/publisher-signature.md)). All nine bundled plugins come from here |
+| `artifacts.json` | The signed release artifacts from `knittingcode/deckpilot-plugins` a build bundles (`{"id", "version", "url", "sha256", "size", "keyIds"}` each), and the releases no build may use ([publisher-signature.md](../../docs/marketplace/publisher-signature.md)). All ten bundled plugins come from here |
 | `artifacts.sh` | The release-artifact half of `build.sh` (sourced by it): fetch, check, verify and unpack each artifact entry |
-| `contracts/` | `deckpilot.<name>/`: every file the locked release of each bundled plugin ships but its module (`manifest.json`, `LICENSE`, `assets/`, `locales/`), byte for byte, for the tests that need them at compile time: the module contracts (`crates/deckpilot-modules/tests/contracts.rs`), the reviewed privileged policy and the publisher tests. The agent's end-to-end tests (`apps/agent/tests/support/official.rs`) and the *Plugins in the agent* dry run check them against the verified release; a new release updates its contract in the same pull request as its `artifacts.json` entry |
+| `contracts/` | `deckpilot.<name>/`: every file the locked release of each bundled plugin ships but its module (`manifest.json`, `LICENSE`, `assets/`, `locales/`), byte for byte, for the tests that need them at compile time: the module contracts (`crates/deckpilot-modules/tests/contracts.rs`), the reviewed privileged policy and the publisher tests. The agent's end-to-end tests (`apps/agent/tests/support/official.rs`) and the *Plugins in the agent* dry run check them against the verified release; a new release updates its contract in the same pull request as its `artifacts.json` entry. `deckpilot.scripts/vendored-c.json` is not a release file: it is the review record of the C code its module links, which the plugin repository's `check-official.py` compares its `Cargo.lock` with, and the comparisons with the release leave it out |
 | `test-build.sh` | Tests of `build.sh`'s artifact path with throwaway keys made in the test (*Plugins in the agent* workflow) |
 | `support/` | `deckpilot-first-party-support`: a library the plugins for a user-entered server (`gitlab`, `jira`, `github` for GitHub Enterprise Server) share (URLs without a URL parser, the time limit counted with `Date` headers, text helpers). `knittingcode/deckpilot-plugins` depends on it at its pinned DeckPilot commit; never bundled by itself |
 | `build.sh` | Stages the listed release artifacts after verifying them (and builds the listed source plugins, the test fixtures, to wasm: `wasm32-unknown-unknown`, `guest` profile, reproducible on one platform), and pins them all |
-| `test-fixtures/` | **Test fixtures, never shipped**: `example-default` (`deckpilot.example-default`, class `default`, one action, one low-tier permission), `legacy-fixture` (`deckpilot.legacy-fixture`, class `migration`: the replacement of the agent's fixture legacy module in the module migration tests, with a low-, a medium- and a high-tier permission) and their own `bundled.json`, used only with `build.sh --test-fixtures`; `projects-open` (a stand-in for `deckpilot.projects` 0.3.0 that calls plugin API 1.13's `repository.open`; not in any `bundled.json`, staged only by `apps/agent/tests/projects_acceptance.rs`); `scripts-bridge` (a stand-in for `deckpilot.scripts` 0.1.0 without QuickJS that sends a script's plugin API 1.14 bridge requests verbatim, staged with the files the privileged policy reviewed for 0.1.0; not in any `bundled.json` and with no manifest of its own, staged only by `apps/agent/tests/plugins_scripts.rs`) |
+| `test-fixtures/` | **Test fixtures, never shipped**: `example-default` (`deckpilot.example-default`, class `default`, one action, one low-tier permission), `legacy-fixture` (`deckpilot.legacy-fixture`, class `migration`: the replacement of the agent's fixture legacy module in the module migration tests, with a low-, a medium- and a high-tier permission) and their own `bundled.json`, used only with `build.sh --test-fixtures`; `projects-open` (a stand-in for `deckpilot.projects` 0.3.0 that calls plugin API 1.13's `repository.open`; not in any `bundled.json`, staged only by `apps/agent/tests/projects_acceptance.rs`); `scripts-bridge` (a stand-in for `deckpilot.scripts` 0.1.0 without QuickJS that sends a script's plugin API 1.14 bridge requests verbatim, staged with the files the privileged policy reviewed for 0.1.0, its contract; not in any `bundled.json` and with no manifest of its own, staged only by `apps/agent/tests/plugins_scripts.rs`) |
 
 The plugins' own tests, the differences from the built-ins they replaced
 (each plugin's README) and their sources are in
@@ -251,6 +251,18 @@ the same files but `plugin.wasm` (the host platform changes the module, as
 `released-pins.json` records per platform); the package's sha256 and size
 are those of the published Linux build, which is what `artifacts.json`
 locks.
+
+Later releases joined the same way: Projects 0.2.0 and 0.3.0 (#580, #587)
+and **`deckpilot.scripts` 0.1.0** (plugin API 1.14, class `default`,
+privileged by the reviewed policy): tag `deckpilot.scripts--v0.1.0` at
+deckpilot-plugins `d472d052`, package sha256
+`472fe354c1bbcc3933a93a012ab27fbc91c9cc857c442863d3b9568055b7cbdc` (480,093
+bytes), `plugin.wasm` sha256
+`2f64e9d570c50997ea463a089d70b93f29cec243912fb68d6f730ed0dffba7e1`; the
+two independent builds of its release workflow and of the plugin
+repository's CI at that commit gave the same module and package. Seeded
+on every computer, disabled until the user consents to its high-tier
+`scripts` permission.
 
 The agent tests run these files too (`apps/agent/tests/support/official.rs`:
 `build.sh` verifies and unpacks them, CI stages them once per job in

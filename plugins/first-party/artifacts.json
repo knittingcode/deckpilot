@@ -59,6 +59,14 @@
       "keyIds": ["BDCDC80985EB60B5", "8C3C4E42700FA702"]
     },
     {
+      "id": "deckpilot.scripts",
+      "version": "0.1.0",
+      "url": "https://github.com/knittingcode/deckpilot-plugins/releases/download/deckpilot.scripts--v0.1.0/deckpilot.scripts-0.1.0.dpplugin",
+      "sha256": "472fe354c1bbcc3933a93a012ab27fbc91c9cc857c442863d3b9568055b7cbdc",
+      "size": 480093,
+      "keyIds": ["BDCDC80985EB60B5", "8C3C4E42700FA702"]
+    },
+    {
       "id": "deckpilot.workflows",
       "version": "0.1.1",
       "url": "https://github.com/knittingcode/deckpilot-plugins/releases/download/deckpilot.workflows--v0.1.1/deckpilot.workflows-0.1.1.dpplugin",

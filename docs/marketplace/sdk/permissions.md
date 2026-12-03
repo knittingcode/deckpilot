@@ -200,7 +200,7 @@ plugin store (`plugins.db` schema 7), one high-tier grant `connections`
 network escalates, a broker grant per connection, the binding of each
 invocation, the stricter redirect rule, per-connection rate limits and the
 app's connection requests (IPC protocol 20). The agent's `PLUGIN_API`
-reports the level it fully provides: 1.14 since the release after 0.19.1
+reports the level it fully provides: 1.14 since 0.20.0
 (connections and the Scripts plugin's constructs); an older agent reports
 a `^1.14` plugin as `incompatible`.
 

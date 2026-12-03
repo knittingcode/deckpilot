@@ -1328,8 +1328,11 @@ fn two_key_ids() -> Vec<String> {
 
 /// The releases the application bundles (2026-11-21): each rebuilt from
 /// its tag and found byte-identical to the published package (sha256,
-/// size), signed by both production keys.
-const LOCKED: [(&str, &str, &str, u64); 9] = [
+/// size), signed by both production keys. Scripts 0.1.0 (2026-12-02): the
+/// published package equals the two independent builds of its release
+/// workflow and of the plugin repository's CI at the tagged commit, and is
+/// signed by both production keys.
+const LOCKED: [(&str, &str, &str, u64); 10] = [
     (
         "deckpilot.docker",
         "0.1.1",
@@ -1373,6 +1376,12 @@ const LOCKED: [(&str, &str, &str, u64); 9] = [
         120_343,
     ),
     (
+        "deckpilot.scripts",
+        "0.1.0",
+        "472fe354c1bbcc3933a93a012ab27fbc91c9cc857c442863d3b9568055b7cbdc",
+        480_093,
+    ),
+    (
         "deckpilot.workflows",
         "0.1.1",
         "a73ecc5fb21a367b9c1ef4b3ed534002585f75a6c0cff7b56364a027530336db",
@@ -1387,7 +1396,7 @@ const LOCKED: [(&str, &str, &str, u64); 9] = [
 ];
 
 #[test]
-fn the_artifact_lock_parses_and_locks_the_nine_releases() {
+fn the_artifact_lock_parses_and_locks_the_ten_releases() {
     use deckpilot_plugin_registry::publisher::ArtifactLock;
     let lock = ArtifactLock::from_json(ARTIFACTS.as_bytes()).unwrap();
     let locked: Vec<(String, String, String, u64)> = lock
@@ -1527,11 +1536,13 @@ const BUNDLED: &str = include_str!("../../../plugins/first-party/bundled.json");
 /// signed artifact: they are built from source here until the gate's review
 /// (docs/marketplace/publisher-review-request.md). Checked against the gate
 /// for every plugin whose source is still in plugins/first-party/, and kept
-/// for those whose source has gone.
-const PRIVILEGED: [&str; 5] = [
+/// for those whose source has gone. Scripts (plugin API 1.14's `scripts`
+/// permission) is gated from its first release on.
+const PRIVILEGED: [&str; 6] = [
     "deckpilot.docker",
     "deckpilot.git",
     "deckpilot.projects",
+    "deckpilot.scripts",
     "deckpilot.workflows",
     "deckpilot.workspace",
 ];
@@ -1941,19 +1952,22 @@ fn a_privileged_artifact_entry_needs_the_open_gate_and_the_reviewed_version() {
         check_bundled(&plugins, &lock, &two, &first_party_dir(), gate)
     };
     for id in PRIVILEGED {
-        check(id, "0.1.1", PrivilegedGate::open_for_tests(&approved)).unwrap();
+        // Scripts' first reviewed version is 0.1.0; the others' 0.1.1.
+        let reviewed = if id == "deckpilot.scripts" {
+            "0.1.0"
+        } else {
+            "0.1.1"
+        };
+        check(id, reviewed, PrivilegedGate::open_for_tests(&approved)).unwrap();
+        let only = format!("reviewed {reviewed}");
         for (version, gate, expected) in [
-            ("0.1.1", PrivilegedGate::Closed, "the gate is closed"),
+            (reviewed, PrivilegedGate::Closed, "the gate is closed"),
             (
-                "0.1.1",
+                reviewed,
                 PrivilegedGate::open_for_tests(&pending),
                 "no approved review",
             ),
-            (
-                "0.1.2",
-                PrivilegedGate::open_for_tests(&approved),
-                "reviewed 0.1.1",
-            ),
+            ("0.1.2", PrivilegedGate::open_for_tests(&approved), &only),
         ] {
             let error = check(id, version, gate).unwrap_err();
             assert!(error.contains(expected), "{id} {version}: {error}");

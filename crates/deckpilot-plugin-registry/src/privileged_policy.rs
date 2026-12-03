@@ -605,7 +605,7 @@ fn value_at<'v>(doc: &'v Value, path: &str) -> Option<&'v Value> {
 mod tests {
     use super::*;
 
-    /// The five privileged manifests of this repository, at the reviewed
+    /// The six privileged manifests of this repository, at the reviewed
     /// version: the source the policy was reviewed against.
     fn source(name: &str) -> &'static str {
         match name {
@@ -617,6 +617,9 @@ mod tests {
             }
             "projects" => include_str!(
                 "../../../plugins/first-party/contracts/deckpilot.projects/manifest.json"
+            ),
+            "scripts" => include_str!(
+                "../../../plugins/first-party/contracts/deckpilot.scripts/manifest.json"
             ),
             "workflows" => include_str!(
                 "../../../plugins/first-party/contracts/deckpilot.workflows/manifest.json"
@@ -634,27 +637,13 @@ mod tests {
         serde_json::to_vec_pretty(&manifest).unwrap()
     }
 
-    /// The manifest of a reviewed version whose release is not bundled yet
-    /// (`publisher/reviewed/<id>-<version>/`), byte for byte its source's.
-    fn reviewed_source(id: &str, version: &str) -> Option<&'static str> {
-        match (id, version) {
-            ("deckpilot.scripts", "0.1.0") => Some(include_str!(
-                "../publisher/reviewed/deckpilot.scripts-0.1.0/manifest.json"
-            )),
-            _ => None,
-        }
-    }
-
-    /// The source a policy entry was reviewed against: a version not yet
-    /// bundled, as kept for the review ([`reviewed_source`]), else the
-    /// contract of the bundled release at that version. Projects 0.1.1 and
-    /// 0.2.0, bundled before 0.3.0, are the 0.3.0 contract without what
-    /// each later version added ([`projects_as_of`]).
+    /// The source a policy entry was reviewed against: the contract of the
+    /// bundled release at that version (Scripts 0.1.0: its contract, byte
+    /// for byte the files the policy reviewed before its release). Projects
+    /// 0.1.1 and 0.2.0, bundled before 0.3.0, are the 0.3.0 contract
+    /// without what each later version added ([`projects_as_of`]).
     fn reviewed_manifest(plugin: &ReviewedPlugin) -> Vec<u8> {
         let version = plugin.version.to_string();
-        if let Some(text) = reviewed_source(plugin.id.as_str(), &version) {
-            return text.as_bytes().to_vec();
-        }
         let name = plugin.id.as_str().strip_prefix("deckpilot.").unwrap();
         if name != "projects" {
             return at_version(name, &version);
@@ -903,7 +892,7 @@ mod tests {
         );
     }
 
-    /// The policy is exactly what this repository's sources of the five
+    /// The policy is exactly what this repository's sources of the six
     /// plugins declare (at the reviewed version): every permission and
     /// every privileged construct. A change to a plugin's privileges fails
     /// here until the policy, and so its review, is updated.
@@ -961,7 +950,7 @@ mod tests {
     #[test]
     fn the_reviewed_scripts_c_code_is_pinned() {
         let record: Value = serde_json::from_str(include_str!(
-            "../publisher/reviewed/deckpilot.scripts-0.1.0/vendored-c.json"
+            "../../../plugins/first-party/contracts/deckpilot.scripts/vendored-c.json"
         ))
         .unwrap();
         let hex = |v: &Value, len: usize| {
@@ -1287,7 +1276,7 @@ mod tests {
         let open = PrivilegedGate::open_for_tests(&policy);
         let scripts = PluginId::parse("deckpilot.scripts").unwrap();
         let v010 = Version::new(0, 1, 0);
-        let reviewed = reviewed_source("deckpilot.scripts", "0.1.0").unwrap();
+        let reviewed = source("scripts");
         let edit = |f: &dyn Fn(&mut Value)| {
             let mut m: Value = serde_json::from_str(reviewed).unwrap();
             f(&mut m);

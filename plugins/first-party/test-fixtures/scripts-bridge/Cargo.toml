@@ -1,11 +1,12 @@
 # TEST FIXTURE, never shipped: a stand-in for the Scripts plugin
 # (`deckpilot.scripts` 0.1.0) without QuickJS, for the agent's plugin API
-# 1.14 compatibility tests (apps/agent/tests/plugins_scripts.rs) until
-# Scripts 0.1.0 is released and bundled. Its `run` sends the bridge
-# requests a script's source lists, verbatim, and reports every reply.
-# The tests stage it with the files DeckPilot's privileged policy reviewed
-# for 0.1.0 (crates/deckpilot-plugin-registry/publisher/reviewed/
-# deckpilot.scripts-0.1.0/: the manifest, LICENSE, locales and icon).
+# 1.14 compatibility tests of the bridge (apps/agent/tests/plugins_scripts.rs;
+# plugins_scripts_released.rs runs the released module). Its `run` sends the
+# bridge requests a script's source lists, verbatim, and reports every
+# reply. The tests stage it with the files DeckPilot's privileged policy
+# reviewed for 0.1.0, the released ones (its contract,
+# plugins/first-party/contracts/deckpilot.scripts/: the manifest, LICENSE,
+# locales and icon).
 # Not in plugins/first-party/bundled.json, so no release bundle contains
 # it.
 #
