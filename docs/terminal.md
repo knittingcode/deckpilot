@@ -598,7 +598,9 @@ with `process.run` and `shell.run`, never in a session. This section is
 the design a plugin API level of its own after 1.14 would implement, and
 the host-side pieces already written for it, which nothing calls. Raising
 that level, its manifest, ABI and consent text need their own review;
-nothing here is a commitment to a version.
+nothing here is a commitment to a version. Where the agent runs no
+terminal sessions (Windows, for now) a plugin's start would be refused
+like any other.
 
 **Written (host side, not reachable by any plugin, unused outside its
 tests):**
@@ -620,7 +622,9 @@ tests):**
   privileged (a per-version entry in the privileged policy, so only
   DeckPilot's own reviewed plugins), high tier. The validator refuses an
   executable that `command_class` calls escalation or a container
-  runtime, so such a manifest never installs.
+  runtime, so such a manifest never installs. Whether the privileged
+  policy's process allow-list (`PROCESS_ALLOW_LIST`) also bounds these
+  executables is open.
 - Consent: the install or enable dialog names the executables. Consent is
   necessary but not enough: each executable must also be on the user's own
   allow-list (`executableAllowList`), which only the user edits (Settings,
@@ -649,17 +653,21 @@ tests):**
    separate and are not interactive.
 2. Manifest: the `scripts` permission gains an optional `terminal: true`,
    valid only at the new level; the plugin's executables are then the
-   commands its scripts are granted, so `executables` is not repeated.
-3. ABI: request kinds `terminal.run` and `terminal.wait` in
-   `plugins/runtime/crates/abi` with the shared request fixture, as for
-   `process.run`.
+   commands its scripts are granted, so `executables` is not repeated
+   (for Scripts the gate's manifest list and grant list are then the same
+   set, and the grant check is the one that narrows).
+3. ABI: ops `terminal.start`, `terminal.wait` and `terminal.stop` (as
+   above; not `terminal.run`, which is the action type's id) in
+   `plugins/runtime/crates/abi`'s capability requests, with the shared
+   request fixture, as for `process.run`.
 4. Agent: the executor checks the script's grant (the command,
    `interactive`, the cwd rule and env as for `process.run`, in a run the
    user started), then `terminal::plugin::judge` with the user's
    allow-list, starts the session with origin `plugin`, and answers the
    id; `terminal.wait` uses `Terminals::wait_exit` within the run's time
    left. When the run ends, its sessions keep running (the user may still
-   be answering); Stop of the run does not stop them, Terminate does.
+   be answering); Stop of the run does not stop them, the session's
+   Terminate on the Terminals page does.
 5. Tests at that level: an interactive grant runs in a session the app
    attaches to and answers; a non-interactive grant, an ungranted command,
    a third-party plugin, a command missing from the user's list, and a run
@@ -670,8 +678,8 @@ tests):**
 
 - **Plugins** cannot start sessions. Plugin access is planned as a
   high-tier `terminal` permission for first-party plugins only, with an
-  executable allow-list in the manifest on top of the user's, consent on
-  first use and the same audit log, and Scripts that need interactive
+  executable allow-list in the manifest on top of the user's, consent
+  when it is installed or turned on, and the same audit log, and Scripts that need interactive
   input would run in a session. It needs a plugin API level of its own and
   is not part of the Scripts bridge (plugin API 1.14); "Plugins and
   Scripts (design)" above is the proposal.

@@ -7,8 +7,9 @@
 //!
 //! A program runs for a plugin only when **all** of these hold:
 //!
-//! 1. the plugin is first-party (an official signature or a bundled
-//!    copy): the permission is high tier and not offered to others;
+//! 1. the plugin is first-party (a bundled copy admitted by the
+//!    privileged policy): the permission is high tier and not offered to
+//!    others;
 //! 2. the user's own rules allow it ([`super::policy`]): never privilege
 //!    escalation or container tools, and only an executable on the user's
 //!    allow-list;
@@ -21,8 +22,9 @@
 //! Each list is compared as the files its entries are (links followed),
 //! so a name and a path to the same program agree, and a link named
 //! innocently is the program it points to.
-// Nothing outside the tests calls it until a plugin API level does.
-#![cfg_attr(not(test), allow(dead_code))]
+// Nothing outside the tests calls it until a plugin API level does; the
+// tests are Unix only, so a Windows test build uses none of it either.
+#![cfg_attr(not(all(test, unix)), allow(dead_code))]
 
 use std::path::{Path, PathBuf};
 
