@@ -1000,7 +1000,7 @@ impl Engine {
                           overrides: &ActionParameters,
                           context: &mut ActiveProjectContext,
                           control: &crate::ExecutionControl<'_>,
-                          outputs: &crate::graph::mapping::Outputs,
+                          outputs: &dyn StepOutputs,
                           sensitive: &std::collections::BTreeSet<String>| {
             let overrides = (!overrides.is_empty()).then_some(overrides);
             // The run's node outputs so far, for `steps.` references in the

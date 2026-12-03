@@ -270,6 +270,73 @@ async fn answers_are_checked_runs_can_be_cancelled_and_only_the_app_may_answer()
     agent.shutdown().await;
 }
 
+/// A sensitive text answer reaches the run, never the agent's log (the
+/// request is logged at debug level without the answer).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sensitive_answer_is_never_logged() {
+    let mut profile = Profile::new("Work");
+    let asking = graph_workflow(
+        "Ask",
+        graph(
+            &json!([
+                {"id": "start", "type": "trigger"},
+                {"id": "ask", "type": "question", "prompt": "Token?",
+                 "answer": {"type": "text", "sensitive": true}},
+                {"id": "done", "type": "stop"},
+            ]),
+            &json!([
+                {"from": "start", "to": "ask"},
+                {"from": "ask", "to": "done"},
+            ]),
+        ),
+    );
+    profile.workflows.push(asking.clone());
+    let dir = TempDir::new("deckpilot-interactive-sensitive");
+    let (paths, key) = support::data_dir(&dir, &profile, &[]);
+    let mock = MockBackend::new();
+    let agent = TestAgent::start_unlocked(&paths, &key, &mock, None).await;
+    let run = agent.start_workflow(asking.id).await.unwrap();
+    assert_eq!(paused_at(&agent, run.id).await, ["ask"]);
+    answer(
+        &agent,
+        run.id,
+        "ask",
+        Answer::Text {
+            value: "answer-hunter2".into(),
+        },
+    )
+    .await;
+    let record = agent.wait_finished(run.id).await;
+    assert_eq!(
+        record.summary.state,
+        ExecutionState::Succeeded,
+        "{record:#?}"
+    );
+    wait_logged(&["nswerInteraction"]).await;
+    // Nor the inputs typed for a test run (refused or not).
+    let _ = agent
+        .request(Request::StartWorkflowTest {
+            test: Box::new(deckpilot_ipc::workflows::WorkflowTest {
+                workflow: asking.id,
+                source: deckpilot_ipc::workflows::TestSource::Draft,
+                inputs: [("token".to_owned(), "input-hunter2".to_owned())].into(),
+                mode: deckpilot_core::graph::test_mode::TestMode::default(),
+            }),
+        })
+        .await;
+    wait_logged(&["tartWorkflowTest"]).await;
+    let log = support::agent_log::test_log();
+    assert!(
+        !log.contains("input-hunter2"),
+        "a test run's input was logged"
+    );
+    assert!(
+        !log.contains("answer-hunter2"),
+        "a sensitive answer was logged"
+    );
+    agent.shutdown().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_wait_continues_when_its_time_has_come() {
     let mut profile = Profile::new("Work");

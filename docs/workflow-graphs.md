@@ -149,7 +149,12 @@ profile once:
 - **Sensitive values.** A value that comes from a sensitive output (an
   action's, a sensitive input, a sensitive sub-workflow output) may only be
   passed to a sensitive input or set as a sensitive output; validation
-  rejects anything else. History and live events keep only a Sub-workflow
+  rejects anything else. Mapped into an action's parameter, whole or in a
+  template, or referenced (`steps.…`) in the action's own parameters, it
+  keeps its flag like a sensitive variable does: the node's
+  report leaves it out, and an action that never passes a sensitive value
+  to a program (`terminal.run`: `terminal-sensitive-value`) refuses it.
+  History and live events keep only a Sub-workflow
   or Outputs node's non-sensitive declared outputs, and never the inputs a
   start node received.
 

@@ -1775,7 +1775,18 @@ impl Agent {
         ) {
             tracing::trace!(?request, "request");
         } else {
-            debug!(?request, "request");
+            if matches!(
+                request,
+                Request::AnswerInteraction { .. }
+                    | Request::StartWorkflowTest { .. }
+                    | Request::AnswerPluginDialog { .. }
+            ) {
+                // What the user typed (an answer, a test run's inputs) may
+                // be sensitive: only which request it was is logged.
+                debug!(request = request.name(), "request");
+            } else {
+                debug!(?request, "request");
+            }
             self.last_activity = self.now_seconds();
         }
         if self.security != SecurityState::Unlocked
