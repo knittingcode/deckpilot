@@ -15,6 +15,8 @@ released either. 0.6.0 is the first version intended for publication.
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-03
+
 **Before you upgrade.** The configuration database goes from schema 20 to
 21 after its encrypted backup (`backups/deckpilot-schema20-*.db`): three
 work session settings with defaults (a 5 s confirmation window, time
