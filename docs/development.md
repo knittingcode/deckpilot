@@ -320,6 +320,14 @@ Runs and caches:
 - Only runs on `main` save Rust build caches; pull requests restore the cache
   of `main`. Per-branch caches of about 0.8–1.2 GB each pushed the cache of
   `main` out of the repository's 10 GB cache storage.
+- Only two kinds of job save a Rust cache: the CI `Rust` job (shared key
+  `ci-workspace`, one per OS, about 1.2–2 GB each) and the three package
+  checks (`package-*`, about 0.7–1 GB each). Every other Rust job either
+  restores `ci-workspace` with `save-if: false` (it must then use the same
+  `workspaces` and `CARGO*` variables, or the restore misses) or uses no
+  cache. Together with the pnpm caches that is about 7.4 GB. When a
+  `Cargo.lock` change makes `main` save new entries, GitHub evicts the least
+  recently used ones, which are then the superseded entries.
 - CI builds with `CARGO_PROFILE_DEV_DEBUG=line-tables-only` (and the same for
   the test profile): backtraces keep file and line numbers, while builds,
   links and caches are smaller. `rust-cache` already sets
