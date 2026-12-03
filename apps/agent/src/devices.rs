@@ -69,6 +69,10 @@ enum IoCommand {
     },
 }
 
+/// The monotonic clock inputs are stamped with when read: the system's,
+/// or one a test moves ([`crate::Agent::with_gesture_clock`]).
+pub type InputClock = Arc<dyn Fn() -> Instant + Send + Sync>;
+
 #[derive(Debug)]
 pub struct DeviceIo {
     device: DeviceId,
@@ -86,6 +90,7 @@ impl DeviceIo {
         session: u64,
         mut handle: Box<dyn DeviceHandle>,
         signals: UnboundedSender<DeviceSignal>,
+        clock: InputClock,
     ) -> std::io::Result<Self> {
         let (commands, inbox) = mpsc::channel();
         let (finished_tx, finished) = mpsc::channel::<()>();
@@ -97,7 +102,14 @@ impl DeviceIo {
             .name(format!("device-{}", device.serial))
             .spawn(move || {
                 let _finished = finished_tx;
-                let error = io_loop(session, handle.as_mut(), &inbox, &signals, &current);
+                let error = io_loop(
+                    session,
+                    handle.as_mut(),
+                    &inbox,
+                    &signals,
+                    &current,
+                    &*clock,
+                );
                 let _ = signals.send(DeviceSignal::Closed {
                     session,
                     device: thread_device,
@@ -181,6 +193,7 @@ fn io_loop(
     inbox: &mpsc::Receiver<IoCommand>,
     signals: &UnboundedSender<DeviceSignal>,
     epoch: &AtomicU64,
+    clock: &dyn Fn() -> Instant,
 ) -> Option<DeviceError> {
     let mut animating_until: Option<Instant> = None;
     loop {
@@ -191,7 +204,7 @@ fn io_loop(
         };
         match handle.read_input(timeout) {
             Ok(events) => {
-                let at = Instant::now();
+                let at = clock();
                 for (control, input) in events {
                     let device = handle.id().clone();
                     let signal = DeviceSignal::Input {
@@ -370,7 +383,8 @@ mod tests {
         let mut mock = MockBackend::new();
         let id = mock.plug(&models::stream_deck_mk2(), "A1");
         let (signals, mut received) = tokio::sync::mpsc::unbounded_channel();
-        let io = DeviceIo::spawn(1, mock.open(&id).unwrap(), signals).unwrap();
+        let io =
+            DeviceIo::spawn(1, mock.open(&id).unwrap(), signals, Arc::new(Instant::now)).unwrap();
         let key = ControlId::Key { index: 0 };
         io.set_images(vec![(key, Some(Frame::filled(72, 72, [9, 9, 9])))]);
         assert!(mock.wait_for(&id, Duration::from_secs(10), |frames, _| {
@@ -390,7 +404,8 @@ mod tests {
         let mut mock = MockBackend::new();
         let id = mock.plug(&models::stream_deck_mk2(), "A1");
         let (signals, _received) = tokio::sync::mpsc::unbounded_channel();
-        let io = DeviceIo::spawn(1, mock.open(&id).unwrap(), signals).unwrap();
+        let io =
+            DeviceIo::spawn(1, mock.open(&id).unwrap(), signals, Arc::new(Instant::now)).unwrap();
         let key = ControlId::Key { index: 0 };
         let sink = io.animation_sink();
         let first = io.next_epoch();
@@ -431,7 +446,7 @@ mod tests {
             release: Mutex::new(stuck),
         };
         let (signals, mut received) = tokio::sync::mpsc::unbounded_channel();
-        let io = DeviceIo::spawn(1, Box::new(handle), signals).unwrap();
+        let io = DeviceIo::spawn(1, Box::new(handle), signals, Arc::new(Instant::now)).unwrap();
 
         let started = Instant::now();
         assert!(!io.close(Vec::new(), Duration::from_millis(200)));
