@@ -889,6 +889,12 @@ pub struct Agent {
     key_waiters: Vec<oneshot::Sender<Result<Response, IpcError>>>,
     /// Automatic retries after the credential store was unreachable.
     key_retries: u32,
+    /// Counts locks. A key read opens the configuration only if no lock
+    /// happened after it was asked for (`key_read_for`): a lock is never
+    /// undone by a read that was started, or scheduled, before it.
+    locks: u64,
+    /// The value of `locks` when the current key read was asked for.
+    key_read_for: u64,
     runtime: Runtime,
     /// Feature modules with their stored state; the runtime's engine
     /// executes the action types of the enabled ones.
@@ -917,6 +923,9 @@ pub struct Agent {
     discovery_failed: bool,
     /// The monotonic clock of device retries; tests move it.
     device_clock: Arc<dyn Fn() -> std::time::Instant + Send + Sync>,
+    /// The monotonic clock of key gestures: inputs are stamped with it
+    /// and gesture deadlines measured on it; tests move it.
+    gesture_clock: crate::devices::InputClock,
     persisted_project: Option<ProjectId>,
     /// The pages devices show per profile, as last saved (see `deck.rs`).
     saved_pages: Option<String>,
@@ -1096,6 +1105,8 @@ impl Agent {
             key_pending: false,
             key_waiters: Vec::new(),
             key_retries: 0,
+            locks: 0,
+            key_read_for: 0,
             runtime,
             modules,
             brightness: DEFAULT_BRIGHTNESS,
@@ -1109,6 +1120,7 @@ impl Agent {
             unavailable_devices: BTreeMap::new(),
             discovery_failed: false,
             device_clock: Arc::new(std::time::Instant::now),
+            gesture_clock: Arc::new(std::time::Instant::now),
             persisted_project,
             saved_pages: None,
             switches: switch::Switches::default(),
@@ -1173,6 +1185,19 @@ impl Agent {
     ) -> Self {
         self.device_retry = device_retry::DeviceRetry::new(policy);
         self.device_clock = Arc::new(clock);
+        self
+    }
+
+    /// Times key gestures (the instants inputs are read at, and long-press
+    /// and double-click deadlines) by `clock` instead of the system's
+    /// monotonic clock (before [`Agent::run`]; tests move it, so a hold
+    /// lasts exactly as long as the test says).
+    #[must_use]
+    pub fn with_gesture_clock(
+        mut self,
+        clock: impl Fn() -> std::time::Instant + Send + Sync + 'static,
+    ) -> Self {
+        self.gesture_clock = Arc::new(clock);
         self
     }
 
@@ -1268,11 +1293,14 @@ impl Agent {
                 || tokio::time::Instant::now() + Duration::from_secs(3600),
                 tokio::time::Instant::from_std,
             );
-            // Sleeps until the next pending gesture is due, if any.
-            let gesture_due = self.next_gesture_deadline().map_or_else(
-                || tokio::time::Instant::now() + Duration::from_secs(3600),
-                tokio::time::Instant::from_std,
-            );
+            // Sleeps until the next pending gesture is due, if any, as
+            // measured on the gesture clock.
+            let gesture_due = tokio::time::Instant::now()
+                + self
+                    .next_gesture_deadline()
+                    .map_or(Duration::from_secs(3600), |due| {
+                        due.saturating_duration_since((self.gesture_clock)())
+                    });
             // Sleeps until the next folder's Auto Exit, or until the
             // seconds its Back key shows change, if a countdown runs.
             let folder_due = tokio::time::Instant::now()
@@ -1445,7 +1473,7 @@ impl Agent {
                 Flow::Continue
             }
             Command::RetrySystemKey => {
-                self.open_automatically(None);
+                self.retry_system_key();
                 Flow::Continue
             }
             Command::Execution(update) => {
@@ -2845,7 +2873,12 @@ impl Agent {
             }
         };
         self.next_session += 1;
-        let io = match DeviceIo::spawn(self.next_session, handle, self.signals_tx.clone()) {
+        let io = match DeviceIo::spawn(
+            self.next_session,
+            handle,
+            self.signals_tx.clone(),
+            self.gesture_clock.clone(),
+        ) {
             Ok(io) => io,
             Err(error) => {
                 self.device_retry

@@ -2959,8 +2959,7 @@ impl Executor<'_> {
             Ok((resolved, false)) => resolved,
             Err(error) => return fail(error.code(), error.message()),
         };
-        let reads =
-            !matches!(&command.command, Mapping::Template { template } if !template.contains("{{"));
+        let reads = reads_a_value(&command.command);
         let items: Vec<String> = match resolved {
             Resolved::Value(crate::variables::VariableValue::Argv(items)) => items,
             Resolved::Value(crate::variables::VariableValue::SecretRef(_)) => return secret(),
@@ -2993,6 +2992,25 @@ impl Executor<'_> {
         let working_directory = match &command.working_directory {
             Some(mapping) => match resolve_text(mapping, sources) {
                 Ok((_, true)) => return secret(),
+                // A folder from a variable or an earlier step that is
+                // empty here is no folder: the runner would take it for an
+                // unset one and run the command in the home folder, which
+                // nobody chose (as `terminal.run` refuses it too).
+                Ok((text, false)) if text.trim().is_empty() && reads_a_value(mapping) => {
+                    let named = mapping
+                        .references()
+                        .ok()
+                        .and_then(|references| references.into_iter().next())
+                        .map_or_else(String::new, |reference| format!(" ({{{{ {reference} }}}})"));
+                    return fail(
+                        "command-invalid-folder",
+                        format!(
+                            "the working folder{named} is empty here; the command never runs in \
+                             another folder in its place: give it a value or leave the working \
+                             folder empty for the home folder"
+                        ),
+                    );
+                }
                 Ok((text, false)) => Some(text),
                 Err(error) => return fail(error.code(), error.message()),
             },
@@ -3271,6 +3289,12 @@ impl Executor<'_> {
         report.output.insert("previous".into(), current);
         finished(report, vec![Port::Out])
     }
+}
+
+/// Whether `mapping` takes its value from a reference (a variable or an
+/// earlier node's output) rather than from text written as it is.
+fn reads_a_value(mapping: &Mapping) -> bool {
+    !matches!(mapping, Mapping::Template { template } if !template.contains("{{"))
 }
 
 /// The items of a command written one per line: line breaks split, a

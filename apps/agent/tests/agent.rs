@@ -233,6 +233,8 @@ fn start_agent(paths: AgentPaths, mock: MockBackend) -> Result<Running, AgentErr
 struct Extras {
     opened: Option<Opened>,
     keys: Option<MemoryKeyStore>,
+    /// A credential store other than `keys` (takes precedence).
+    key_store: Option<std::sync::Arc<dyn deckpilot_keystore::KeyStore>>,
     clock: Option<Clock>,
     screen: Option<std::sync::Arc<ScriptedScreenLock>>,
     /// Native notifications; never real ones in tests.
@@ -262,6 +264,7 @@ fn start_agent_with_handle(
     let Extras {
         opened,
         keys,
+        key_store,
         clock,
         screen,
         notifier,
@@ -281,8 +284,10 @@ fn start_agent_with_handle(
                 Ok(())
             })
         }),
-        key_store: keys.map(|keys| -> std::sync::Arc<dyn deckpilot_keystore::KeyStore> {
-            std::sync::Arc::new(keys)
+        key_store: key_store.or_else(|| {
+            keys.map(|keys| -> std::sync::Arc<dyn deckpilot_keystore::KeyStore> {
+                std::sync::Arc::new(keys)
+            })
         }),
         auto_lock_check: Duration::from_millis(50),
         cancel_grace: cancel_grace.unwrap_or(Duration::from_secs(10)),
@@ -2028,6 +2033,135 @@ async fn an_unreachable_store_is_retried_but_a_refusal_is_not() {
     tokio::time::sleep(Duration::from_secs(3)).await;
     assert_eq!(keys.attempts(), attempts, "a refusal is not retried");
     stop_agent(&paths, running).await;
+}
+
+/// A lock stands against an automatic retry of the credential store that
+/// was scheduled before it: only the user (through the app) unlocks again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_retry_scheduled_before_a_lock_does_not_unlock() {
+    let _watchdog = watch();
+    let paths = temp_paths();
+    let keys = MemoryKeyStore::new();
+    let running = start_agent_with(paths.clone(), MockBackend::new(), with_keys(&keys)).unwrap();
+    wait_for(&paths, unlocked).await;
+    stop_agent(&paths, running).await;
+
+    // Unreachable at login: a retry is scheduled (after 2 s).
+    keys.set_unreachable(true);
+    let running = start_agent_with(paths.clone(), MockBackend::new(), with_keys(&keys)).unwrap();
+    wait_for(&paths, |s| {
+        s.lock_reason == Some(LockReason::KeyUnavailable)
+    })
+    .await;
+    // The user tries again in the app before the retry is due, then locks.
+    keys.set_unreachable(false);
+    request(&paths, Request::SystemUnlock).await.unwrap();
+    wait_for(&paths, unlocked).await;
+    request(&paths, Request::Lock).await.unwrap();
+    let status = wait_for(&paths, |s| s.security == SecurityState::Locked).await;
+    assert_eq!(status.lock_reason, Some(LockReason::Requested));
+    // The retry that was scheduled before comes and goes.
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let status = agent_status(&paths).await.unwrap();
+    assert_eq!(status.security, SecurityState::Locked, "{status:?}");
+    assert_eq!(status.lock_reason, Some(LockReason::Requested));
+    assert!(agent_key_refused(&paths).await);
+    stop_agent(&paths, running).await;
+}
+
+/// A credential store whose reads wait until they are let through.
+#[derive(Debug, Clone)]
+struct HeldKeyStore {
+    keys: MemoryKeyStore,
+    held: std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
+}
+
+impl HeldKeyStore {
+    fn new(keys: &MemoryKeyStore) -> Self {
+        Self {
+            keys: keys.clone(),
+            held: std::sync::Arc::new((std::sync::Mutex::new(true), std::sync::Condvar::new())),
+        }
+    }
+
+    fn release(&self) {
+        let (held, changed) = &*self.held;
+        *held.lock().unwrap() = false;
+        changed.notify_all();
+    }
+}
+
+impl deckpilot_keystore::KeyStore for HeldKeyStore {
+    fn name(&self) -> String {
+        self.keys.name()
+    }
+
+    fn load(
+        &self,
+        id: &deckpilot_keystore::KeyId,
+    ) -> Result<deckpilot_keystore::Secret, deckpilot_keystore::KeyStoreError> {
+        let (held, changed) = &*self.held;
+        let guard = held.lock().unwrap();
+        drop(changed.wait_while(guard, |held| *held).unwrap());
+        self.keys.load(id)
+    }
+
+    fn store(
+        &self,
+        id: &deckpilot_keystore::KeyId,
+        secret: &deckpilot_keystore::Secret,
+    ) -> Result<(), deckpilot_keystore::KeyStoreError> {
+        self.keys.store(id, secret)
+    }
+
+    fn delete(
+        &self,
+        id: &deckpilot_keystore::KeyId,
+    ) -> Result<(), deckpilot_keystore::KeyStoreError> {
+        self.keys.delete(id)
+    }
+}
+
+/// A lock that comes while the system key is being read (e.g. a slow
+/// keychain at login) stands: the read that finishes afterwards does not
+/// open the configuration.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lock_during_a_key_read_stands() {
+    let _watchdog = watch();
+    let paths = temp_paths();
+    let keys = MemoryKeyStore::new();
+    let running = start_agent_with(paths.clone(), MockBackend::new(), with_keys(&keys)).unwrap();
+    wait_for(&paths, unlocked).await;
+    stop_agent(&paths, running).await;
+
+    let held = HeldKeyStore::new(&keys);
+    let running = start_agent_with(
+        paths.clone(),
+        MockBackend::new(),
+        Extras {
+            key_store: Some(std::sync::Arc::new(held.clone())),
+            ..Extras::default()
+        },
+    )
+    .unwrap();
+    wait_for(&paths, |s| s.waiting_for_key_store).await;
+    request(&paths, Request::Lock).await.unwrap();
+    held.release();
+    wait_for(&paths, |s| !s.waiting_for_key_store).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let status = agent_status(&paths).await.unwrap();
+    assert_eq!(status.security, SecurityState::Locked, "{status:?}");
+    assert_eq!(status.lock_reason, Some(LockReason::Requested));
+    assert!(agent_key_refused(&paths).await);
+    // Asking again (the app, after the user's authentication) unlocks.
+    request(&paths, Request::SystemUnlock).await.unwrap();
+    wait_for(&paths, unlocked).await;
+    stop_agent(&paths, running).await;
+}
+
+/// Whether the agent refuses to hand out the database key.
+async fn agent_key_refused(paths: &AgentPaths) -> bool {
+    request(paths, Request::GetDatabaseKey).await.is_err()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

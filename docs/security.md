@@ -193,7 +193,11 @@ password ──Argon2id──▶ 256-bit database key ──raw key──▶ SQL
 
   DeckPilot locks when the screen *becomes* locked, so unlocking DeckPilot
   while the screen is still locked does not lock it again at once. While
-  locked the devices show "Locked" and run no actions.
+  locked the devices show "Locked" and run no actions. A lock is never
+  undone by a read of the system key that was asked for before it (a slow
+  credential store, or an automatic retry after the store was
+  unreachable): unlocking again takes a new request from the app, with
+  the authentication the app asks for.
 - **Ask for authentication:** *only for sensitive operations* (default),
   *also after updates*, or *also every time DeckPilot starts*.
 
