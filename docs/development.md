@@ -323,11 +323,17 @@ Runs and caches:
 - Only two kinds of job save a Rust cache: the CI `Rust` job (shared key
   `ci-workspace`, one per OS, about 1.2–2 GB each) and the three package
   checks (`package-*`, about 0.7–1 GB each). Every other Rust job either
-  restores `ci-workspace` with `save-if: false` (it must then use the same
-  `workspaces` and `CARGO*` variables, or the restore misses) or uses no
+  restores `ci-workspace` with `save-if: false` or uses no
   cache. Together with the pnpm caches that is about 7.4 GB. When a
   `Cargo.lock` change makes `main` save new entries, GitHub evicts the least
   recently used ones, which are then the superseded entries.
+- A job that restores `ci-workspace` must match the CI `Rust` job of its OS
+  in everything rust-cache puts into the key and the cache version: the
+  same `workspaces` (the cached paths), the same installed toolchains (hence
+  `tools/ci/rust-pinned-toolchain.sh`) and the same values of every `CARGO*`,
+  `RUST*`, `CC*`, `CFLAGS*`, `CXX*` and `CMAKE*` variable. Otherwise the
+  restore misses. It should also run on the same runner label, because the
+  key does not include the image version.
 - CI builds with `CARGO_PROFILE_DEV_DEBUG=line-tables-only` (and the same for
   the test profile): backtraces keep file and line numbers, while builds,
   links and caches are smaller. `rust-cache` already sets
