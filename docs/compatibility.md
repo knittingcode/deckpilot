@@ -24,6 +24,7 @@ page says what happens then and how it is tested.
 | Release 0.18.0 | 0.18.0 | 24 | 18 |
 | Release 0.19.0 | 0.19.0 | 26 | 20 |
 | Release 0.19.1 | 0.19.1 | 26 | 20 |
+| Release 0.20.0 | 0.20.0 | 26 | 20 |
 | Current main | see `Cargo.toml` | 26 | 20 |
 
 Besides these, 0.10.0 provides plugin API 1.9 (0.9.0 provides 1.4): the
@@ -129,10 +130,18 @@ back to 0.19.0 a shell may have to be added again. Actions saved by 0.19.0 with 
 not rewritten: 0.19.1 refuses them (`terminal-literal-reference`) until
 the user chooses *Use as variables*.
 
-The next minor release after 0.19.1 (unreleased on main) changes no
-protocol, schema or format: IPC protocol 26, configuration database
-schema 20, plugin store schema 7, export payload 8, the workflow file of
-format 1 and plugin API 1.13 stay. `terminal.run` gets three Program
+0.20.0 changes no protocol, schema or format: IPC protocol 26,
+configuration database schema 20, plugin store schema 7, export payload 8
+and the workflow file of format 1 stay, so it needs no migration and no
+backup, and 0.19.1 opens the database 0.20.0 used. Plugin API goes from
+1.13 to 1.14 (below, "Plugin API 1.14 is provided since 0.20.0"). The
+bundled plugins are the nine of 0.19.1, same versions and bytes, plus
+`deckpilot.scripts` 0.1.0 of class `default`, which a fresh install and an
+upgrade seed **disabled** until the user consents to its high-tier
+`scripts` permission; an agent of 1.13 (0.19.x) does not run it. A
+workflow file leaves out a Run in terminal working folder typed as a path
+of this computer, as it leaves out the program and its arguments; the
+format stays 1. `terminal.run` gets three Program
 modes (`docs/terminal.md`, "Program modes"). The parameter kind
 `resource` gains an optional field, `local_path` (absent, so false, in
 everything written before and in every plugin's parameters; a plugin
@@ -427,7 +436,7 @@ and the IDE's kind only. The agent's `PLUGIN_API` is 1.13, so a `^1.13`
 plugin installs; an agent of 1.12 reports it `incompatible`. The plugin
 API levels are raised one at a time: the Scripts plugin's constructs,
 defined at 1.13 until then, move unchanged to 1.14 next to connections,
-and 1.14 is provided by the release after 0.19.1 (below). DeckPilot bundles Projects 0.3.0, its signed
+and 1.14 is provided by 0.20.0 (below). DeckPilot bundles Projects 0.3.0, its signed
 release from `knittingcode/deckpilot-plugins`
 (`plugins/first-party/artifacts.json`; the contract
 `plugins/first-party/contracts/deckpilot.projects/` is its files), still
@@ -767,7 +776,7 @@ and the nearest older reasons
 (`Response::for_protocol`); no request changes, so an app of 18 works with
 an agent of 17 as before (without repository variables).
 
-Plugin API 1.14 (unreleased; no release provides it, [scripts-bridge.md](scripts-bridge.md);
+Plugin API 1.14 (provided since 0.20.0, below; [scripts-bridge.md](scripts-bridge.md);
 defined at 1.13 until 1.13 became `repository.open`, below), the
 Scripts host bridge, part 1 of 4: the ABI and the host engine. The
 operations `script.*`, `project.repositories`, `fs.*`, `process.run`,
@@ -821,9 +830,9 @@ text `code` kind). No IPC protocol, database, document or
 export change. What raising `PLUGIN_API` to 1.14 still needed is listed in
 [scripts-bridge.md](scripts-bridge.md#raising-the-host-to-plugin-api-114-what-remains).
 
-Plugin API 1.14 is provided since the release after 0.19.1 (current
-main): the agent's `PLUGIN_API` is 1.14, raised from 1.13 alone once the
-host side, the reviewed privileged policy entry of `deckpilot.scripts`
+Plugin API 1.14 is provided since 0.20.0: the agent's `PLUGIN_API` is
+1.14, raised from 1.13 alone once the host side, the reviewed privileged
+policy entry of `deckpilot.scripts`
 0.1.0 (#576) and its compatibility tests were complete. A `^1.14`
 manifest installs. Its privileged constructs are only for a first-party
 plugin shipped inside the app, and a release of one is admitted only as
