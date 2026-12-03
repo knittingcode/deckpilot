@@ -133,6 +133,12 @@ impl Invocation {
 /// Outputs of the nodes of a run, by node and key.
 pub trait StepOutputs: Sync {
     fn output(&self, node: &NodeId, key: &str) -> Option<&str>;
+
+    /// Whether the output is sensitive (a sensitive answer, input or
+    /// action output): resolved like a sensitive variable.
+    fn sensitive(&self, _node: &NodeId, _key: &str) -> bool {
+        false
+    }
 }
 
 impl StepOutputs for BTreeMap<NodeId, BTreeMap<String, String>> {
@@ -354,7 +360,7 @@ impl VariableResolver for ContextResolver<'_> {
                         source: ValueSource::StepOutput {
                             node: step.node.clone(),
                         },
-                        sensitive: false,
+                        sensitive: outputs.sensitive(&step.node, &step.output),
                     },
                 ),
             },

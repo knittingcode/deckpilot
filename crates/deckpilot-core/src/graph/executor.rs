@@ -281,11 +281,31 @@ pub(crate) type RunAction<'a> = dyn Fn(
         &ActionParameters,
         &mut ActiveProjectContext,
         &crate::ExecutionControl<'_>,
-        &Outputs,
+        &dyn crate::resolution::StepOutputs,
         &std::collections::BTreeSet<String>,
     ) -> Result<ActionResult, EngineError>
     + Sync
     + 'a;
+
+/// The run's node outputs as an action's own `steps.` references see
+/// them: with the executor's knowledge of which are sensitive.
+struct RunOutputs<'r, 'a> {
+    outputs: &'r Outputs,
+    executor: &'r Executor<'a>,
+}
+
+impl crate::resolution::StepOutputs for RunOutputs<'_, '_> {
+    fn output(&self, node: &NodeId, key: &str) -> Option<&str> {
+        self.outputs.output(node, key)
+    }
+
+    fn sensitive(&self, node: &NodeId, key: &str) -> bool {
+        self.executor.output_sensitive(&super::Reference {
+            node: node.clone(),
+            output: key.to_owned(),
+        })
+    }
+}
 
 /// How a nested workflow run (Loop, Call) ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2112,8 +2132,15 @@ impl Executor<'_> {
             .clone();
         summary.elapsed_ms = ms(self.started);
         let control = crate::ExecutionControl::new(&token, &progress).with_summary(summary);
-        let result = (self.run_action)(instance, parameters, working, &control, outputs, sensitive)
-            .map(|result| redactor.redact_result(result));
+        // `steps.` references in the action's own parameters know which
+        // outputs are sensitive, as mapped values do.
+        let outputs = RunOutputs {
+            outputs,
+            executor: self,
+        };
+        let result =
+            (self.run_action)(instance, parameters, working, &control, &outputs, sensitive)
+                .map(|result| redactor.redact_result(result));
         let late = begun.elapsed() > timeout;
         classify(
             result,
@@ -2211,7 +2238,11 @@ impl Executor<'_> {
                 }),
                 other @ (MappingError::Text(_) | MappingError::Coded(..)) => other,
             })?;
-            if resolved.1 {
+            // A sensitive variable, or an earlier node's sensitive output
+            // (a sensitive answer, input or action output): the key carries
+            // the flag, so a handler that never passes such a value to a
+            // program refuses it, and the node's report leaves it out.
+            if resolved.1 || self.reads_sensitive_output(mapping) {
                 collect_sensitive(mapping, &resolved.0, sources, redactor);
                 sensitive.insert(key.clone());
             }
@@ -2603,6 +2634,27 @@ impl Executor<'_> {
         Ok(text)
     }
 
+    /// Whether `mapping` puts an earlier node's sensitive output into its
+    /// value, whole or inside a template.
+    fn reads_sensitive_output(&self, mapping: &Mapping) -> bool {
+        match mapping {
+            Mapping::Output { reference, .. }
+            | Mapping::Variable {
+                reference: crate::variables::VariableRef::Step(reference),
+                ..
+            } => self.output_sensitive(reference),
+            // A template that does not parse is refused when it is resolved.
+            Mapping::Template { template } => crate::variables::references_in_expression(template)
+                .unwrap_or_default()
+                .iter()
+                .any(|reference| {
+                    matches!(reference, crate::variables::VariableRef::Step(step)
+                            if self.output_sensitive(step))
+                }),
+            Mapping::Variable { .. } => false,
+        }
+    }
+
     /// Whether an earlier node's output is kept out of history.
     fn output_sensitive(&self, reference: &super::Reference) -> bool {
         let key = reference.output.as_str();
@@ -2907,8 +2959,7 @@ impl Executor<'_> {
             Ok((resolved, false)) => resolved,
             Err(error) => return fail(error.code(), error.message()),
         };
-        let reads =
-            !matches!(&command.command, Mapping::Template { template } if !template.contains("{{"));
+        let reads = reads_a_value(&command.command);
         let items: Vec<String> = match resolved {
             Resolved::Value(crate::variables::VariableValue::Argv(items)) => items,
             Resolved::Value(crate::variables::VariableValue::SecretRef(_)) => return secret(),
@@ -2941,6 +2992,25 @@ impl Executor<'_> {
         let working_directory = match &command.working_directory {
             Some(mapping) => match resolve_text(mapping, sources) {
                 Ok((_, true)) => return secret(),
+                // A folder from a variable or an earlier step that is
+                // empty here is no folder: the runner would take it for an
+                // unset one and run the command in the home folder, which
+                // nobody chose (as `terminal.run` refuses it too).
+                Ok((text, false)) if text.trim().is_empty() && reads_a_value(mapping) => {
+                    let named = mapping
+                        .references()
+                        .ok()
+                        .and_then(|references| references.into_iter().next())
+                        .map_or_else(String::new, |reference| format!(" ({{{{ {reference} }}}})"));
+                    return fail(
+                        "command-invalid-folder",
+                        format!(
+                            "the working folder{named} is empty here; the command never runs in \
+                             another folder in its place: give it a value or leave the working \
+                             folder empty for the home folder"
+                        ),
+                    );
+                }
                 Ok((text, false)) => Some(text),
                 Err(error) => return fail(error.code(), error.message()),
             },
@@ -3219,6 +3289,12 @@ impl Executor<'_> {
         report.output.insert("previous".into(), current);
         finished(report, vec![Port::Out])
     }
+}
+
+/// Whether `mapping` takes its value from a reference (a variable or an
+/// earlier node's output) rather than from text written as it is.
+fn reads_a_value(mapping: &Mapping) -> bool {
+    !matches!(mapping, Mapping::Template { template } if !template.contains("{{"))
 }
 
 /// The items of a command written one per line: line breaks split, a

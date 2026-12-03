@@ -149,7 +149,12 @@ profile once:
 - **Sensitive values.** A value that comes from a sensitive output (an
   action's, a sensitive input, a sensitive sub-workflow output) may only be
   passed to a sensitive input or set as a sensitive output; validation
-  rejects anything else. History and live events keep only a Sub-workflow
+  rejects anything else. Mapped into an action's parameter, whole or in a
+  template, or referenced (`steps.…`) in the action's own parameters, it
+  keeps its flag like a sensitive variable does: the node's
+  report leaves it out, and an action that never passes a sensitive value
+  to a program (`terminal.run`: `terminal-sensitive-value`) refuses it.
+  History and live events keep only a Sub-workflow
   or Outputs node's non-sensitive declared outputs, and never the inputs a
   start node received.
 
@@ -416,7 +421,9 @@ automatically. The engine refuses, before anything runs: a node output or
 variable with a line break in an item (`command-line-break`, the M1 and
 OD-6 rules), a secret or any sensitive value — a sensitive variable or
 node output, in the command or its working folder (`command-secret`:
-other programs on this computer can read a command line) — more than 64
+other programs on this computer can read a command line) — a working
+folder from a variable or a node output that is empty (or only spaces) there
+(`command-invalid-folder`: it would run in the home folder) — more than 64
 items or items
 longer than 4096 characters (`invalid-arguments`); validation also refuses
 a shell, a program that runs any program it is given, or one that runs

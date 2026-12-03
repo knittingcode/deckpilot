@@ -15,6 +15,8 @@ released either. 0.6.0 is the first version intended for publication.
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-03
+
 **Before you upgrade.** The configuration database goes from schema 20 to
 21 after its encrypted backup (`backups/deckpilot-schema20-*.db`): three
 work session settings with defaults (a 5 s confirmation window, time
@@ -23,6 +25,33 @@ or history entry is rewritten, and an active session keeps its own start.
 A 0.20.x agent refuses the upgraded database and changes nothing; the way
 back is restoring that backup. The app and the agent speak IPC protocol 27;
 an export whose Work Session keys use a new rule name is export payload 9.
+
+- The plugin store (schema 7) and the workflow file format (1) are
+  unchanged.
+- DeckPilot still provides plugin API 1.14. The bundled plugins are the
+  ten of 0.20.0, with the same versions and bytes; Scripts stays as you
+  left it (off until you consent).
+- Terminal sessions on Windows stay off, as in 0.20.0 (see Known issues).
+
+### Added
+
+- Layout Designer: each gesture of a key (click, double click, long press,
+  …) has a compact card of the same size whatever it is set to: the
+  gesture, the action it runs, that action's type and one row of status
+  marks (needs configuration, overridden parameters, its own label, the
+  key's own timing, why it may not run), each explained in a tooltip and
+  to assistive technology. A double click on a card, Enter or Space on a
+  focused card, or its pencil opens the gesture's action editor in place
+  of the device preview: the label, the steps or saved action and the
+  parameter overrides, with Cancel and Save. A click only focuses a card,
+  nothing on a card runs an action, and an empty card offers *Add action*,
+  which moves to the Action Library's search.
+- The key's double-click window and long-press time are set in the double
+  click's and the long press's editors, validated (an invalid time is
+  never saved as another value) and saved with the gesture; they are still
+  stored with the key. Unsaved values in the editor ask before a gesture
+  switch, Back, Escape, removing or replacing the gesture's action, and
+  before changing the profile, device or layout, leaving or quitting.
 
 ### Changed
 
@@ -82,6 +111,17 @@ an export whose Work Session keys use a new rule name is export payload 9.
   `COR_PROFILER*`, `CORECLR_*`, `COMPLUS_*`, and `DOTNET_*` except where
   the `dotnet` tool finds the runtime and its own messages), which load
   code into a program, as `LD_*` and `DYLD_*` already were not.
+- The workflow builder runs on React Flow 13. A selected connection stays
+  under the step cards and fitting the view keeps the same margin, as
+  before. The canvas is now always dark like the rest of the app; before,
+  it turned light when the operating system used a light appearance.
+- A workflow that passes a sensitive output of an earlier step (a
+  sensitive question answer or input, or a sensitive action or
+  sub-workflow output) into Run in terminal's command, program, arguments,
+  working folder or title now fails that step with
+  `terminal-sensitive-value`, as `docs/terminal.md` describes, instead of
+  running it. Steps that may take a sensitive value (for example a request
+  header) still receive it.
 
 ### Compatibility
 
@@ -99,7 +139,66 @@ an export whose Work Session keys use a new rule name is export payload 9.
   `status`, `retry`, `acknowledge`); 0.20 refuses it instead of failing on
   it. Every other export keeps its version.
 
+### Fixed
+
+- Workflow commands (Run Command): when the agent stops, what is still
+  running after its 5 s wait is ended at once with everything it started
+  (its process group on macOS and Linux, its job on Windows) instead of
+  only being reported. On Windows a command now starts in a job object of
+  its own before it runs, so a process whose parent already exited ends
+  with it too; a command that cannot be put in its job does not run.
+  Descendants that leave the process group on macOS and Linux (`setsid`,
+  daemons) are still not reached; `docs/terminal.md` describes this.
+- Run Command and the Interactive terminal step: a working folder taken
+  from a variable or an earlier step's output that turns out empty or
+  blank now fails the step (`command-invalid-folder`) instead of running in the home
+  folder. A working folder left empty in the step itself still means the
+  home folder.
+- macOS and Linux: a program given by name is found on `PATH` as the
+  first file that can run, as a shell finds it; a file without execute
+  permission earlier on `PATH` no longer hides it.
+
+### Security
+
+- Locking with the system key: a lock (by you, a policy, the screen lock,
+  sleep or idle time) now always stands until you unlock with the
+  authentication DeckPilot asks for after a lock. Before, an unlock under
+  way when the lock happened could reopen the configuration without it.
+- Sensitive values from earlier workflow steps (sensitive question
+  answers and inputs, sensitive action and sub-workflow outputs) now stay
+  marked sensitive when they reach an action's parameters, whether through
+  a mapping or a reference in the action itself. They are left out of the
+  step's report and never reach a terminal program or a title (see
+  Changed).
+- Answers to workflow questions, test-run inputs and plugin dialog answers
+  are no longer written to the agent's debug log.
+
+### Verification status
+
+- The changes of this release are checked by automated tests and in CI
+  only. **Nothing has been tried on a physical Stream Deck**, and none of
+  the manual checks of this release (`docs/release-validation.md` §4h) has
+  been performed yet.
+- Windows installers and Linux packages are not code-signed: Windows
+  SmartScreen warns when an installer starts. The release's *Code
+  signing* table lists what each build carries.
+
+### Known issues
+
+- **Terminal sessions on Windows** are still refused, as in 0.20.0, and
+  with them a repository's **Run**, Run in terminal and the
+  **Interactive terminal** workflow step: the agent refuses every start
+  and the Terminal module is shown as unavailable. They are turned on only
+  after the checks on a physical Windows 11 computer
+  ([#611](https://github.com/knittingcode/deckpilot/issues/611)).
+- For those future Windows sessions, a process that the program starts in
+  its very first moment may not be ended with the session
+  ([#599](https://github.com/knittingcode/deckpilot/issues/599)). It does
+  not affect this release, where Windows sessions are refused.
+
 ### Development status (not usable in this release)
+
+These parts are in the code but unavailable or hidden in this release:
 
 - **Terminal sessions on Windows** (ConPTY) are in the code and tested
   by the Windows CI, but **off**: on Windows the agent still refuses
@@ -110,6 +209,12 @@ an export whose Work Session keys use a new rule name is export payload 9.
   apply then are in place: cmd.exe and PowerShell never receive values of
   variables, a batch file is refused however its name is written, and a
   program starts as the file it was judged to be.
+- **Git Providers** (with Settings › Connections, linking a repository to
+  a remote and importing the server of the old GitHub or GitLab plugin)
+  and **Calls** remain held: their bundled plugins do not ship, and their
+  settings stay hidden.
+- **Calls**: DeckPilot does not watch the microphone, and Microsoft Teams
+  can only be detected, not controlled (`docs/calls.md`).
 
 ## [0.20.0] - 2026-12-03
 
@@ -221,17 +326,6 @@ These parts are in the code but unavailable or hidden in this release:
   settings stay hidden.
 - **Calls**: DeckPilot does not watch the microphone, and Microsoft Teams
   can only be detected, not controlled (`docs/calls.md`).
-
-### Fixed
-
-- Workflow commands (Run Command): when the agent stops, what is still
-  running after its 5 s wait is ended at once with everything it started
-  (its process group on macOS and Linux, its job on Windows) instead of
-  only being reported. On Windows a command now starts in a job object of
-  its own before it runs, so a process whose parent already exited ends
-  with it too; a command that cannot be put in its job does not run.
-  Descendants that leave the process group on macOS and Linux (`setsid`,
-  daemons) are still not reached; `docs/terminal.md` describes this.
 
 ## [0.19.1] - 2026-12-02
 

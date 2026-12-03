@@ -151,6 +151,9 @@ impl Agent {
             return;
         }
         self.key_waiters.extend(reply);
+        // Asked for now: a read (also one already running) may open what
+        // is locked at this moment, but not a lock that comes after.
+        self.key_read_for = self.locks;
         if self.key_pending {
             return;
         }
@@ -213,6 +216,13 @@ impl Agent {
         self.key_pending = false;
         self.refresh_protection();
         let result = match outcome.result {
+            // Locked while the key was read: the lock stands. Unlocking
+            // again needs a new request (with the user's authentication
+            // where the app asks for it).
+            Ok(_) if self.key_read_for != self.locks => {
+                info!("a lock happened while the system key was read; staying locked");
+                Err(locked())
+            }
             Ok(key) => {
                 self.security_problem = None;
                 self.key_retries = 0;
@@ -256,6 +266,20 @@ impl Agent {
             tokio::time::sleep(delay).await;
             let _ = commands.send(Command::RetrySystemKey);
         });
+    }
+
+    /// An automatic retry after the credential store was unreachable. Only
+    /// while the configuration is still locked for that reason (or not set
+    /// up yet): a retry scheduled before the user or a policy locked it
+    /// never unlocks it.
+    pub(super) fn retry_system_key(&mut self) {
+        if self.security == SecurityState::Locked
+            && self.lock_reason != Some(LockReason::KeyUnavailable)
+        {
+            debug!(reason = ?self.lock_reason, "no automatic key retry: locked for another reason");
+            return;
+        }
+        self.open_automatically(None);
     }
 
     fn answer_key_waiters(&mut self, result: &Result<(), IpcError>) {
@@ -329,6 +353,8 @@ impl Agent {
 
     /// Closes the database and forgets the key. Devices show "Locked".
     pub(super) fn lock(&mut self, reason: LockReason) {
+        // A key read asked for before this lock no longer opens anything.
+        self.locks = self.locks.wrapping_add(1);
         // Workflows do not keep running on a locked configuration.
         self.cancel_all_executions();
         self.states.reset();

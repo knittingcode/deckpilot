@@ -129,7 +129,14 @@ pub fn runs_what_it_is_given(named: &str, path: &Path) -> bool {
 }
 
 fn find_on_path(name: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
+    find_in(name, &std::env::var_os("PATH")?)
+}
+
+/// `name` in the folders of `path` (a `PATH` value), as a shell finds it:
+/// the first file that can run, so on Unix a file without an execute
+/// permission (a stray copy, a text file of the same name) never hides the
+/// program after it.
+fn find_in(name: &str, path: &std::ffi::OsStr) -> Option<PathBuf> {
     let extensions: Vec<String> = if cfg!(windows) && Path::new(name).extension().is_none() {
         std::env::var("PATHEXT")
             .unwrap_or_else(|_| ".EXE;.CMD;.BAT;.COM".into())
@@ -140,14 +147,29 @@ fn find_on_path(name: &str) -> Option<PathBuf> {
     } else {
         vec![String::new()]
     };
-    std::env::split_paths(&path)
+    std::env::split_paths(path)
         .filter(|dir| dir.is_absolute())
         .flat_map(|dir| {
             extensions
                 .iter()
                 .map(move |ext| dir.join(format!("{name}{ext}")))
         })
-        .find(|candidate| candidate.is_file())
+        .find(|candidate| runnable(candidate))
+}
+
+/// A file that can be started: on Unix one with an execute permission
+/// (links followed); on Windows any file (the extension decides).
+fn runnable(candidate: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(candidate)
+            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        candidate.is_file()
+    }
 }
 
 #[cfg(test)]
@@ -184,6 +206,33 @@ mod tests {
         assert!(program("ls -la").is_err());
         let found = if cfg!(windows) { "cmd" } else { "sh" };
         assert!(program(found).unwrap().is_absolute());
+    }
+
+    /// A file of the same name without an execute permission earlier on
+    /// `PATH` never hides the program after it (a shell skips it too); a
+    /// name with no runnable file at all is not found.
+    #[cfg(unix)]
+    #[test]
+    fn a_name_on_path_is_the_first_file_that_can_run() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("deckpilot-path-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (first, second) = (root.join("first"), root.join("second"));
+        std::fs::create_dir_all(&first).unwrap();
+        std::fs::create_dir_all(&second).unwrap();
+        let stray = first.join("bonprix");
+        std::fs::write(&stray, "not a program\n").unwrap();
+        std::fs::set_permissions(&stray, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let tool = second.join("bonprix");
+        std::fs::write(&tool, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::create_dir(first.join("folder")).unwrap();
+        let path = std::env::join_paths([&first, &second]).unwrap();
+        assert_eq!(find_in("bonprix", &path), Some(tool));
+        assert_eq!(find_in("folder", &path), None, "a folder is no program");
+        let only_stray = std::env::join_paths([&first]).unwrap();
+        assert_eq!(find_in("bonprix", &only_stray), None);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
