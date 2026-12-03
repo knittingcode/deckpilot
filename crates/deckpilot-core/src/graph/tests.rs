@@ -96,6 +96,15 @@ impl ActionHandler for Probe {
         context: &ExecutionContext<'_>,
     ) -> ActionResult {
         let _running = Running::new(&self.concurrency);
+        // As a handler that never passes a sensitive value to a program.
+        if parameters.boolean("refuse_sensitive") == Some(true)
+            && context
+                .provenance()
+                .and_then(|p| p.interpolation("message"))
+                .is_some_and(|i| i.sensitive)
+        {
+            return ActionResult::error("sensitive-value", "the message is sensitive");
+        }
         let message = parameters.text("message").unwrap_or_default().to_owned();
         self.log.lock().unwrap().push(message.clone());
         if let Some(meeting) = parameters.text("meet")
@@ -194,6 +203,7 @@ impl Fixture {
                             },
                         ),
                         parameter("script", ParameterKind::Script),
+                        parameter("refuse_sensitive", ParameterKind::Boolean),
                     ],
                     requires_project: false,
                     deprecated: false,
@@ -2019,6 +2029,79 @@ fn sensitive_values_need_sensitive_inputs_and_outputs() {
         "{:?}",
         f.errors(parent)
     );
+}
+
+/// An earlier node's sensitive output mapped into an action's parameter
+/// carries the sensitive flag to the handler, like a sensitive variable
+/// does.
+#[test]
+fn sensitive_node_outputs_mapped_into_actions_stay_sensitive() {
+    let mut f = Fixture::new();
+    let token = WorkflowInput {
+        sensitive: true,
+        ..WorkflowInput::new("token", ValueKind::Text)
+    };
+    let refusing = f.probe(
+        "refusing",
+        &[("refuse_sensitive", ParameterValue::Boolean(true))],
+    );
+    for template in [
+        "{{ steps.start.output.token }}",
+        "--token={{ steps.start.output.token }}",
+    ] {
+        let callee = f.declared(
+            "Uses a token",
+            graph(
+                vec![
+                    node("start", NodeKind::Trigger),
+                    mapped(action("refuse", refusing), "message", template),
+                ],
+                vec![edge("start", Port::Out, "refuse")],
+            ),
+            vec![token.clone()],
+            vec![],
+        );
+        assert!(f.errors(callee).is_empty(), "{:?}", f.errors(callee));
+        let parent = f.workflow(graph(
+            vec![
+                node("start", NodeKind::Trigger),
+                call("sub", callee, &[("token", "hunter2")]),
+            ],
+            vec![edge("start", Port::Out, "sub")],
+        ));
+        assert_eq!(f.run(parent).status, RunStatus::Failed, "{template}");
+        assert!(
+            !f.ran().iter().any(|m| m.contains("hunter2")),
+            "{template}: {:?}",
+            f.ran()
+        );
+    }
+    // A node output that is not sensitive keeps its flag off.
+    let plain = f.declared(
+        "Plain",
+        graph(
+            vec![
+                node("start", NodeKind::Trigger),
+                mapped(
+                    action("refuse", refusing),
+                    "message",
+                    "{{ steps.start.output.name }}",
+                ),
+            ],
+            vec![edge("start", Port::Out, "refuse")],
+        ),
+        vec![WorkflowInput::new("name", ValueKind::Text)],
+        vec![],
+    );
+    let parent = f.workflow(graph(
+        vec![
+            node("start", NodeKind::Trigger),
+            call("sub", plain, &[("name", "visible")]),
+        ],
+        vec![edge("start", Port::Out, "sub")],
+    ));
+    assert_eq!(f.run(parent).status, RunStatus::Succeeded);
+    assert_eq!(f.ran().last().map(String::as_str), Some("visible"));
 }
 
 #[test]

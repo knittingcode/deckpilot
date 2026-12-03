@@ -2211,7 +2211,11 @@ impl Executor<'_> {
                 }),
                 other @ (MappingError::Text(_) | MappingError::Coded(..)) => other,
             })?;
-            if resolved.1 {
+            // A sensitive variable, or an earlier node's sensitive output
+            // (a sensitive answer, input or action output): the key carries
+            // the flag, so a handler that never passes such a value to a
+            // program refuses it, and the node's report leaves it out.
+            if resolved.1 || self.reads_sensitive_output(mapping) {
                 collect_sensitive(mapping, &resolved.0, sources, redactor);
                 sensitive.insert(key.clone());
             }
@@ -2601,6 +2605,27 @@ impl Executor<'_> {
             ));
         }
         Ok(text)
+    }
+
+    /// Whether `mapping` puts an earlier node's sensitive output into its
+    /// value, whole or inside a template.
+    fn reads_sensitive_output(&self, mapping: &Mapping) -> bool {
+        match mapping {
+            Mapping::Output { reference, .. }
+            | Mapping::Variable {
+                reference: crate::variables::VariableRef::Step(reference),
+                ..
+            } => self.output_sensitive(reference),
+            // A template that does not parse is refused when it is resolved.
+            Mapping::Template { template } => crate::variables::references_in_expression(template)
+                .unwrap_or_default()
+                .iter()
+                .any(|reference| {
+                    matches!(reference, crate::variables::VariableRef::Step(step)
+                            if self.output_sensitive(step))
+                }),
+            Mapping::Variable { .. } => false,
+        }
     }
 
     /// Whether an earlier node's output is kept out of history.

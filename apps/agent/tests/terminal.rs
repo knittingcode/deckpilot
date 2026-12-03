@@ -1134,6 +1134,33 @@ async fn a_sensitive_value_never_becomes_an_argument() {
     );
     let workflow_id = workflow.id;
     profile.workflows.push(workflow);
+    // A sensitive answer (an earlier node's sensitive output), into
+    // Arguments and into the title.
+    let asked = |key: &str, template: &str| {
+        support::graph_workflow(
+            "Answer into the program",
+            support::graph(
+                &json!([
+                    {"id": "start", "type": "trigger"},
+                    {"id": "ask", "type": "question", "prompt": "PIN?",
+                     "answer": {"type": "text", "sensitive": true}},
+                    {"id": "run", "type": "action", "action": plain_id, "mappings": {
+                        key: {"type": "template", "template": template},
+                    }},
+                ]),
+                &json!([
+                    {"from": "start", "to": "ask"},
+                    {"from": "ask", "to": "run"},
+                ]),
+            ),
+        )
+    };
+    let answered = [
+        asked("arguments", "{{ steps.ask.output.answer }}"),
+        asked("title", "PIN {{ steps.ask.output.answer }}"),
+    ];
+    let answered_ids: Vec<_> = answered.iter().map(|w| w.id).collect();
+    profile.workflows.extend(answered);
     let settings = (
         terminal::module_id(),
         ActionParameters::new()
@@ -1199,6 +1226,36 @@ async fn a_sensitive_value_never_becomes_an_argument() {
         "{record:#?}"
     );
     assert!(!format!("{record:?}").contains(PIN), "{record:#?}");
+
+    // A sensitive answer mapped in, by a node of the workflow.
+    for workflow in answered_ids {
+        let started = agent.start_workflow(workflow).await.unwrap();
+        assert_eq!(
+            agent.wait_finished(started.id).await.summary.state,
+            deckpilot_core::ExecutionState::Waiting
+        );
+        client
+            .request(Request::AnswerInteraction {
+                execution: started.id,
+                node: deckpilot_core::graph::NodeId::new("ask").unwrap(),
+                answer: deckpilot_core::graph::Answer::Text { value: PIN.into() },
+            })
+            .await
+            .unwrap();
+        let record = agent.wait_finished(started.id).await;
+        let run = record
+            .nodes
+            .iter()
+            .find(|n| n.node.as_str() == "run")
+            .unwrap_or_else(|| panic!("{record:#?}"));
+        let error = run.error.as_ref().unwrap_or_else(|| panic!("{record:#?}"));
+        assert_eq!(
+            error.action_code.as_deref(),
+            Some(terminal::codes::SENSITIVE_VALUE),
+            "{record:#?}"
+        );
+        assert!(!format!("{record:?}").contains(PIN), "{record:#?}");
+    }
 
     let Response::TerminalSessions { sessions } =
         client.request(Request::ListTerminals).await.unwrap()

@@ -1747,7 +1747,15 @@ impl Agent {
         ) {
             tracing::trace!(?request, "request");
         } else {
-            debug!(?request, "request");
+            if let Request::AnswerInteraction {
+                execution, node, ..
+            } = &request
+            {
+                // A text answer may be sensitive: never logged.
+                debug!(%execution, %node, request = request.name(), "request");
+            } else {
+                debug!(?request, "request");
+            }
             self.last_activity = self.now_seconds();
         }
         if self.security != SecurityState::Unlocked
