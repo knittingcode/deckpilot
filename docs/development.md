@@ -320,8 +320,8 @@ Runs and caches:
   pending run per group, so a group shared by several commits would let a
   newer run replace an older pending one without a trace: every workflow
   that runs for `main`, merge groups, schedules or manual runs groups them
-  by event, ref and commit (`ci.yml` and `compatibility.yml` by ref and
-  commit, `packaging.yml` by run). The exceptions are deliberate:
+  by event, ref and commit (`ci.yml`, which only `main`, pull requests
+  and merge groups trigger, by ref and commit; `packaging.yml` by run). The exceptions are deliberate:
   `website.yml` deploys from one shared group (only the newest pending
   deployment matters), `release.yml` groups by its tag (never cancelled),
   `update-continuity.yml` by its tag (a new run of the same tag cancels

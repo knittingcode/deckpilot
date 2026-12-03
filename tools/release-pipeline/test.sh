@@ -401,6 +401,27 @@ else
   bad "--push: $(cat "$work/pretag.log")"
 fi
 pretag_refuses "--push again" "already exists" 0.8.0 "$dated" --push
+# Without REPOSITORY: owner/name from origin's URL (a GitHub URL that git
+# rewrites to the local origin), and it reaches the environment check.
+git -C "$repo" remote set-url origin https://github.com/example/DeckPilot.git
+git -C "$repo" config url."$origin".insteadOf https://github.com/example/DeckPilot.git
+if (unset REPOSITORY && pretag 0.8.1-rc.1 "$prerelease") && grep -q "pre-tag check passed" "$work/pretag.log" \
+  && grep -q "repos/example/DeckPilot/environments/production-release" "$STUB_DIR/calls.log"; then
+  ok "without REPOSITORY, the repository comes from origin's URL"
+else
+  bad "REPOSITORY from origin's URL: $(cat "$work/pretag.log")"
+fi
+git -C "$repo" remote set-url origin "$origin"
+if (unset REPOSITORY && pretag 0.8.1-rc.1 "$prerelease"); then
+  bad "an origin that is not on GitHub, without REPOSITORY: accepted"
+elif grep -q -F "set REPOSITORY=owner/name" "$work/pretag.log"; then
+  ok "an origin that is not on GitHub, without REPOSITORY"
+else
+  bad "an origin that is not on GitHub: $(cat "$work/pretag.log")"
+fi
+# A required check list from the caller's environment is not used.
+checks "$prerelease" "Frontend=completed/failure"
+REQUIRED_CHECKS_FILE=/dev/null pretag_refuses "REQUIRED_CHECKS_FILE from the environment is ignored" "Frontend: failure" 0.8.1-rc.1 "$prerelease"
 repo="$gate_repo"
 
 echo "== release workflow structure"

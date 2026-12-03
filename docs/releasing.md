@@ -102,8 +102,8 @@ They cover the pre-tag check as well, against a local bare repository as
 tools/release-pipeline/pre-tag.sh <version> <sha> [--wait <minutes>] [--push [--sign]]
 ```
 
-Run from an up-to-date checkout of the repository, with `gh` logged in as
-the release identity. Read only, unless `--push` is given. It refuses, with
+Run from a checkout of the repository, with `gh` logged in as the release
+identity (the repository is taken from `origin`'s URL, or `REPOSITORY`). Read only, unless `--push` is given. It refuses, with
 a message naming what is wrong, unless:
 
 1. `v<version>` is a release tag (the gate's expression; a leading `v` in
@@ -120,8 +120,8 @@ a message naming what is wrong, unless:
    workflow checks its own token on every run). No secret is read;
 6. **the release gate passes**: `<sha>`'s own
    `tools/release-pipeline/validate-tag.sh` — the script the release
-   workflow will run — in a throwaway clone that holds the tag locally, so
-   nothing is created here. That is the same version check (every version
+   workflow will run, with `deckpilot-dev` built from `<sha>` as well — in a
+   throwaway clone that holds the tag locally, so nothing is created here. That is the same version check (every version
    file at `<sha>` and a non-empty `CHANGELOG.md` section), MSI version,
    and the same required checks (`required-checks.txt` of `<sha>` plus the
    *Protect main* rules), each of which must have **completed with

@@ -41,7 +41,8 @@
 #   REMOTE         the remote (default origin)
 #   REPOSITORY     owner/name (default: from the remote's URL)
 #   GH             the GitHub CLI (default gh); the tests inject a stub
-#   DECKPILOT_DEV  how to run deckpilot-dev (default: built from this checkout)
+#   DECKPILOT_DEV  how to run deckpilot-dev (default: built from <sha>, as
+#                  the release workflow builds it from the tag)
 #   GATE           the gate script (default: <sha>'s tools/release-pipeline/validate-tag.sh)
 #   FETCH          false: do not fetch main first (the tests)
 #   POLL_SECONDS   the interval of --wait (default 30)
@@ -79,8 +80,12 @@ done
 remote="${REMOTE:-origin}"
 poll="${POLL_SECONDS:-30}"
 if [ -z "$repository" ]; then
-  repository=$(git remote get-url "$remote" | sed -E 's#^(git@github\.com:|ssh://git@github\.com/|https://github\.com/)##; s#\.git$##')
+  repository=$(git config --get "remote.$remote.url" | sed -E 's#^(git@github\.com:|ssh://git@github\.com/|https://github\.com/)##; s#\.git$##')
 fi
+[[ "$repository" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] \
+  || fail "cannot tell the GitHub repository from $remote's URL; set REPOSITORY=owner/name"
+# check-environment.sh reads it from the environment.
+export REPOSITORY="$repository"
 
 # 1. The tag.
 tag="v${version#v}"
@@ -126,17 +131,23 @@ fi
 # 6. The release gate, on a throwaway clone that holds the tag.
 work=$(mktemp -d "${TMPDIR:-/tmp}/deckpilot-pre-tag.XXXXXX")
 trap 'rm -rf "$work"' EXIT
-if [ -z "${DECKPILOT_DEV:-}" ]; then
-  top=$(git rev-parse --show-toplevel)
-  cargo build --locked -q --manifest-path "$top/Cargo.toml" -p deckpilot-dev || fail "deckpilot-dev cannot be built"
-  target_dir=$(cargo metadata --format-version 1 --no-deps --manifest-path "$top/Cargo.toml" | jq -r .target_directory)
-  export DECKPILOT_DEV="$target_dir/debug/deckpilot-dev"
-fi
 clone="$work/clone"
 git clone -q --shared --no-checkout --no-tags "$(cd "$(git rev-parse --git-common-dir)" && pwd)" "$clone"
 git -C "$clone" -c advice.detachedHead=false checkout -q --detach "$sha"
 git -C "$clone" update-ref refs/remotes/origin/main "$(git rev-parse "$main_ref")"
 git -C "$clone" tag "$tag" "$sha"
+if [ -n "${DECKPILOT_DEV:-}" ] || [ -n "${GATE:-}" ]; then
+  echo "::warning::DECKPILOT_DEV or GATE is set: not the gate of $sha (test hooks)"
+fi
+if [ -z "${DECKPILOT_DEV:-}" ]; then
+  # deckpilot-dev of <sha>, as release.yml builds it in the tag's checkout;
+  # into this checkout's target directory, so dependencies are reused.
+  target_dir=$(cargo metadata --format-version 1 --no-deps \
+    --manifest-path "$(git rev-parse --show-toplevel)/Cargo.toml" | jq -r .target_directory)
+  CARGO_TARGET_DIR="$target_dir/pre-tag" cargo build --locked -q \
+    --manifest-path "$clone/Cargo.toml" -p deckpilot-dev || fail "deckpilot-dev of $sha cannot be built"
+  export DECKPILOT_DEV="$target_dir/pre-tag/debug/deckpilot-dev"
+fi
 gate="${GATE:-$clone/tools/release-pipeline/validate-tag.sh}"
 [ -x "$gate" ] || fail "no release gate at $gate"
 
@@ -144,7 +155,7 @@ gate="${GATE:-$clone/tools/release-pipeline/validate-tag.sh}"
 run_gate() {
   : > "$work/outputs"
   (cd "$clone" \
-    && env -u RELEASE_REF -u RUN_SHA -u GITHUB_REPOSITORY GITHUB_OUTPUT="$work/outputs" \
+    && env -u RELEASE_REF -u RUN_SHA -u GITHUB_REPOSITORY -u REQUIRED_CHECKS_FILE GITHUB_OUTPUT="$work/outputs" \
       REPOSITORY="$repository" MAIN_REF=refs/remotes/origin/main GH="$gh" "$gate" "$tag") > "$work/gate.log" 2>&1
 }
 # pending: the gate refused only because required checks have not finished
