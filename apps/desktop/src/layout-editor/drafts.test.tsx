@@ -481,10 +481,13 @@ describe("a draft on a gesture", { timeout: 20_000 }, () => {
     expect(toast.error).not.toHaveBeenCalled()
     reload()
     await waitFor(() => {
-      const cards = [...document.querySelectorAll<HTMLElement>("[data-slot=gesture-card-action]")]
+      const cards = [...document.querySelectorAll<HTMLElement>("[data-slot=gesture-card]")].filter(
+        (card) => card.querySelector("[data-slot=gesture-card-action]") !== null,
+      )
       expect(cards).toHaveLength(2)
       for (const card of cards) {
-        expect(within(card).getByText("Needs configuration")).toBeInTheDocument()
+        const status = card.querySelector<HTMLElement>("[data-slot=gesture-card-status]")
+        expect(within(status as HTMLElement).getByText("Needs configuration")).toBeInTheDocument()
       }
     })
     // Neither is sent with a blank application.

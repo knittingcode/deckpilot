@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import type { ControlId, DeviceLayout } from "@/lib/types"
 
-import { applyEdit, isDirty, openEdit, sameValues, staleness } from "./action-edit"
+import { applyEdit, isDirty, openEdit, sameValues, staleness, timingField } from "./action-edit"
 import { convertToGestures, setGesture } from "./model"
 
 const KEY: ControlId = { kind: "key", index: 0 }
@@ -48,7 +48,7 @@ const context = (control: ControlId, gesture: "click" | "doubleClick" | "longPre
 describe("the gesture action editor's edit", () => {
   it("opens a gesture's label and overrides, and nothing for an empty gesture", () => {
     const edit = openEdit(layout, context(OTHER, "click"))
-    expect(edit?.values).toEqual({ label: "Other", overrides: { level: warn } })
+    expect(edit?.values).toEqual({ label: "Other", overrides: { level: warn }, timing: null })
     expect(isDirty(edit ?? null)).toBe(false)
     expect(openEdit(layout, context(OTHER, "doubleClick"))).toBeNull()
   })
@@ -118,6 +118,62 @@ describe("the gesture action editor's edit", () => {
     ).toBe(true)
     expect(
       sameValues({ label: null, overrides: { a: warn } }, { label: null, overrides: { a: info } }),
+    ).toBe(false)
+  })
+
+  it("loads the key's own timing of a gesture, and edits it with the gesture", () => {
+    // As saved before the timing moved into the editor: with the key.
+    const timed: DeviceLayout = {
+      ...layout,
+      pages: layout.pages.map((page) => ({
+        ...page,
+        gestures: [{ control: OTHER, longPressMs: 1500, doubleClickMs: 400 }],
+      })),
+    }
+    expect(timingField("click")).toBeNull()
+    expect(timingField("doubleClick")).toBe("doubleClickMs")
+    expect(timingField("longPress")).toBe("longPressMs")
+    // A single press has no timing of its own.
+    expect(openEdit(timed, context(OTHER, "click"))?.values.timing).toBeNull()
+    const edit = openEdit(timed, context(OTHER, "longPress"))
+    if (!edit) throw new Error("no edit")
+    expect(edit.values).toEqual({ label: null, overrides: {}, timing: 1500 })
+
+    // A new value is unsaved, and goes where it was, the other timing kept.
+    const changed = { ...edit, values: { ...edit.values, timing: 900 } }
+    expect(isDirty(changed)).toBe(true)
+    const result = applyEdit(timed, changed)
+    if ("error" in result) throw new Error(result.error)
+    expect(result.layout.pages[0]?.gestures).toEqual([
+      { control: OTHER, doubleClickMs: 400, longPressMs: 900 },
+    ])
+    // What the gesture runs is as it was.
+    expect(result.layout.pages[0]?.bindings[2]?.target).toEqual(timed.pages[0]?.bindings[2]?.target)
+
+    // Back to the default: only the other timing is stored.
+    const reset = applyEdit(timed, { ...edit, values: { ...edit.values, timing: null } })
+    if ("error" in reset) throw new Error(reset.error)
+    expect(reset.layout.pages[0]?.gestures).toEqual([{ control: OTHER, doubleClickMs: 400 }])
+
+    // Unchanged: a timing changed meanwhile elsewhere (an undo) stays.
+    const meanwhile: DeviceLayout = {
+      ...timed,
+      pages: timed.pages.map((page) => ({
+        ...page,
+        gestures: [{ control: OTHER, longPressMs: 2000 }],
+      })),
+    }
+    const labelled = applyEdit(meanwhile, { ...edit, values: { ...edit.values, label: "L" } })
+    if ("error" in labelled) throw new Error(labelled.error)
+    expect(labelled.layout.pages[0]?.gestures).toEqual([{ control: OTHER, longPressMs: 2000 }])
+  })
+
+  it("compares timings too, a missing one as the default", () => {
+    expect(
+      sameValues({ label: null, overrides: {} }, { label: null, overrides: {}, timing: null }),
+    ).toBe(true)
+    expect(
+      sameValues({ label: null, overrides: {}, timing: 700 }, { label: null, overrides: {} }),
     ).toBe(false)
   })
 })

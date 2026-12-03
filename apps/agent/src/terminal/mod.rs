@@ -37,6 +37,7 @@
 
 mod audit;
 mod filter;
+pub(crate) mod plugin;
 pub(crate) mod policy;
 mod scrollback;
 
@@ -248,6 +249,8 @@ enum Input {
 /// One session.
 struct Session {
     info: Mutex<TerminalSession>,
+    /// Signalled when the exit is recorded in `info` ([`Terminals::wait_exit`]).
+    exited: Condvar,
     output: Mutex<Scrollback>,
     /// [`ECHO_UNKNOWN`], [`ECHO_OFF`] or [`ECHO_ON`], as last read.
     echo: AtomicU8,
@@ -855,6 +858,7 @@ impl Terminals {
         let (input, inputs) = std::sync::mpsc::sync_channel(INPUT_QUEUE);
         let session = Arc::new(Session {
             info: Mutex::new(info),
+            exited: Condvar::new(),
             output: Mutex::new(Scrollback::default()),
             echo: AtomicU8::new(ECHO_UNKNOWN),
             input: Mutex::new(Some(input)),
@@ -884,30 +888,45 @@ impl Terminals {
                 .spawn(move || read_output(&session, reader, &changes))
                 .map_err(|e| failed("a thread could not be started", &e))?;
         }
-        {
-            let session = session.clone();
-            let terminals = Arc::downgrade(self);
-            std::thread::Builder::new()
-                .name(format!("terminal-{id}-waiter"))
-                .spawn(move || {
-                    let status = child.wait();
-                    let exit = finish(&session, status);
-                    if let Some(terminals) = terminals.upgrade() {
-                        terminals.audit_exit(&session, &exit);
-                        info!(
-                            session = id,
-                            code = exit.code,
-                            signal = exit.signal.as_deref(),
-                            terminated = exit.terminated,
-                            "terminal session ended"
-                        );
-                        let _ = terminals.changes.send(id);
-                        terminals.announce();
-                    }
-                })
-                .map_err(|e| failed("a thread could not be started", &e))?;
-        }
+        self.spawn_waiter(&session, id, child)?;
         Ok(session)
+    }
+
+    /// The waiter thread: waits for the program's exit and records it.
+    fn spawn_waiter(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        id: u64,
+        mut child: Box<dyn portable_pty::Child + Send + Sync>,
+    ) -> Result<(), IpcError> {
+        let session = session.clone();
+        let terminals = Arc::downgrade(self);
+        std::thread::Builder::new()
+            .name(format!("terminal-{id}-waiter"))
+            .spawn(move || {
+                let status = child.wait();
+                let exit = finish(&session, status);
+                if let Some(terminals) = terminals.upgrade() {
+                    terminals.audit_exit(&session, &exit);
+                    info!(
+                        session = id,
+                        code = exit.code,
+                        signal = exit.signal.as_deref(),
+                        terminated = exit.terminated,
+                        "terminal session ended"
+                    );
+                    let _ = terminals.changes.send(id);
+                    terminals.announce();
+                }
+            })
+            .map(|_| ())
+            .map_err(|e| {
+                refused(
+                    ErrorCode::Failed,
+                    reason::SPAWN_FAILED,
+                    format!("a thread could not be started: {e}"),
+                )
+            })
     }
 
     /// The session and the output it keeps, for `attachTerminal`.
@@ -939,6 +958,25 @@ impl Terminals {
                 echo: session.echo(),
             }
         }
+    }
+
+    /// Waits up to `timeout` for session `id` to end: its exit, or `None`
+    /// while it still runs. For a caller that runs a program to its end in
+    /// a session (Scripts' interactive runs, in the design); the app
+    /// learns of exits from `terminal` messages instead.
+    #[allow(dead_code)] // The host side of a seam no plugin API level offers yet.
+    pub(crate) fn wait_exit(
+        &self,
+        id: u64,
+        timeout: Duration,
+    ) -> Result<Option<TerminalExit>, IpcError> {
+        let session = self.session(id)?;
+        let info = lock(&session.info);
+        let (info, _) = session
+            .exited
+            .wait_timeout_while(info, timeout, |info| info.exit.is_none())
+            .unwrap_or_else(PoisonError::into_inner);
+        Ok(info.exit.clone())
     }
 
     pub(crate) fn input(&self, id: u64, data: &str) -> Result<(), IpcError> {
@@ -1371,6 +1409,7 @@ fn finish(session: &Session, status: std::io::Result<portable_pty::ExitStatus>) 
     };
     lock(&session.info).exit = Some(exit.clone());
     session.ended.store(true, Ordering::SeqCst);
+    session.exited.notify_all();
     // No more input; the writer thread ends.
     drop(lock(&session.input).take());
     close_terminal(session);
@@ -1481,6 +1520,45 @@ mod tests {
         ] {
             assert!(!env_refused(name), "{name}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_caller_can_wait_for_a_session_to_end() {
+        let terminals = Arc::new(Terminals::new(broadcast::channel(16).0, None));
+        terminals.set_allowed(vec![PathBuf::from("/bin/sh")]);
+        let start = |script: &str| TerminalStart {
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), script.into()],
+            cwd: None,
+            env: BTreeMap::new(),
+            size: TerminalSize::default(),
+            title: None,
+        };
+        let quick = terminals
+            .start(&start("exit 5"), TerminalOrigin::App)
+            .unwrap();
+        let exit = terminals
+            .wait_exit(quick.id, Duration::from_secs(20))
+            .unwrap()
+            .expect("it ended");
+        assert_eq!(exit.code, Some(5));
+        let slow = terminals
+            .start(&start("sleep 30"), TerminalOrigin::App)
+            .unwrap();
+        assert_eq!(
+            terminals
+                .wait_exit(slow.id, Duration::from_millis(50))
+                .unwrap(),
+            None
+        );
+        terminals.terminate(slow.id).unwrap();
+        let ended = terminals
+            .wait_exit(slow.id, Duration::from_secs(20))
+            .unwrap()
+            .expect("it was stopped");
+        assert!(ended.terminated);
+        assert!(terminals.wait_exit(999, Duration::ZERO).is_err());
     }
 
     #[test]
