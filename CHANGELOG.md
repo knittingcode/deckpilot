@@ -126,6 +126,17 @@ These parts are in the code but unavailable or hidden in this release:
 - **Calls**: DeckPilot does not watch the microphone, and Microsoft Teams
   can only be detected, not controlled (`docs/calls.md`).
 
+### Fixed
+
+- Workflow commands (Run Command): when the agent stops, what is still
+  running after its 5 s wait is ended at once with everything it started
+  (its process group on macOS and Linux, its job on Windows) instead of
+  only being reported. On Windows a command now starts in a job object of
+  its own before it runs, so a process whose parent already exited ends
+  with it too; a command that cannot be put in its job does not run.
+  Descendants that leave the process group on macOS and Linux (`setsid`,
+  daemons) are still not reached; `docs/terminal.md` describes this.
+
 ## [0.19.1] - 2026-12-02
 
 **Before you upgrade.** 0.19.1 is a patch release of 0.19.0. There is no

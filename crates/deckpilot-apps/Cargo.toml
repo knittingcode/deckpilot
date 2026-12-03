@@ -46,6 +46,8 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Com",
     # The agent's standard handles (`native_windows::keep_std_handles_from_children`).
     "Win32_System_Console",
+    # Workflow commands start suspended until they are in their job (`native_windows_job::JobTree`).
+    "Win32_System_Diagnostics_ToolHelp",
     # Terminal sessions end with their job (`native_windows_job`).
     "Win32_System_JobObjects",
     "Win32_System_LibraryLoader",
