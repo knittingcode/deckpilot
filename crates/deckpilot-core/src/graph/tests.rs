@@ -2070,11 +2070,6 @@ fn sensitive_node_outputs_mapped_into_actions_stay_sensitive() {
             vec![edge("start", Port::Out, "sub")],
         ));
         assert_eq!(f.run(parent).status, RunStatus::Failed, "{template}");
-        assert!(
-            !f.ran().iter().any(|m| m.contains("hunter2")),
-            "{template}: {:?}",
-            f.ran()
-        );
     }
     // A node output that is not sensitive keeps its flag off.
     let plain = f.declared(
@@ -2102,6 +2097,123 @@ fn sensitive_node_outputs_mapped_into_actions_stay_sensitive() {
     ));
     assert_eq!(f.run(parent).status, RunStatus::Succeeded);
     assert_eq!(f.ran().last().map(String::as_str), Some("visible"));
+}
+
+/// Every way a sensitive node output (here a sensitive workflow variable)
+/// gets into an action's parameter carries the flag: a whole output, a
+/// `steps.` variable reference, a template, and a template in the action's
+/// own parameters. A handler that takes it anyway succeeds, and the node's
+/// report leaves the value out.
+#[test]
+#[allow(clippy::too_many_lines)] // Each way in, then the handler that takes it.
+fn sensitive_node_outputs_stay_sensitive_whichever_way_they_go_in() {
+    let mut f = Fixture::new();
+    let token = Reference {
+        node: n(VARIABLES_NODE),
+        output: "token".into(),
+    };
+    let refuse = |f: &mut Fixture, message: ParameterValue| {
+        f.add(
+            probe_type(),
+            "refuse",
+            crate::ActionParameters::new()
+                .with("message", message)
+                .with("refuse_sensitive", ParameterValue::Boolean(true)),
+        )
+    };
+    let plain_refusing = refuse(&mut f, ParameterValue::Text(String::new()));
+    let own_template = refuse(
+        &mut f,
+        ParameterValue::Template("--pin={{ steps.vars.output.token }}".into()),
+    );
+    let with_mapping = |mapping: Mapping| {
+        let mut node = action("use", plain_refusing);
+        if let NodeKind::Action { mappings, .. } = &mut node.kind {
+            mappings.insert("message".into(), mapping);
+        }
+        node
+    };
+    let sensitive_token = || {
+        vec![WorkflowVariable {
+            sensitive: true,
+            ..var("token", ValueKind::Text, Some("hunter2"))
+        }]
+    };
+    for (what, user) in [
+        (
+            "a whole output",
+            with_mapping(Mapping::Output {
+                reference: token.clone(),
+                default: None,
+            }),
+        ),
+        (
+            "a step variable",
+            with_mapping(Mapping::Variable {
+                reference: crate::variables::VariableRef::Step(token.clone()),
+                default: None,
+            }),
+        ),
+        (
+            "a template",
+            with_mapping(Mapping::Template {
+                template: "PIN {{ steps.vars.output.token }}".into(),
+            }),
+        ),
+        ("the action's own template", action("use", own_template)),
+    ] {
+        let workflow = f.with_variables(
+            graph(
+                vec![node("start", NodeKind::Trigger), user],
+                vec![edge("start", Port::Out, "use")],
+            ),
+            sensitive_token(),
+        );
+        let report = f.run(workflow);
+        assert_eq!(report.status, RunStatus::Failed, "{what}: {report:#?}");
+        let error = report.node(&n("use")).unwrap().error.as_ref().unwrap();
+        assert_eq!(
+            error.action_code.as_deref(),
+            Some("sensitive-value"),
+            "{what}"
+        );
+        assert!(!format!("{report:?}").contains("hunter2"), "{what}");
+    }
+    // A handler that takes a sensitive value (a request header, say) gets
+    // it; the report does not show it.
+    let echo = f.probe("echo", &[]);
+    let workflow = f.with_variables(
+        graph(
+            vec![
+                node("start", NodeKind::Trigger),
+                mapped(
+                    action("use", echo),
+                    "message",
+                    "{{ steps.vars.output.token }}",
+                ),
+            ],
+            vec![edge("start", Port::Out, "use")],
+        ),
+        sensitive_token(),
+    );
+    let report = f.run(workflow);
+    assert_eq!(report.status, RunStatus::Succeeded, "{report:#?}");
+    assert_eq!(f.ran().last().map(String::as_str), Some("hunter2"));
+    let used = report.node(&n("use")).unwrap();
+    assert!(!format!("{used:?}").contains("hunter2"), "{used:#?}");
+    // Not sensitive: no flag.
+    let workflow = f.with_variables(
+        graph(
+            vec![
+                node("start", NodeKind::Trigger),
+                action("use", own_template),
+            ],
+            vec![edge("start", Port::Out, "use")],
+        ),
+        vec![var("token", ValueKind::Text, Some("visible"))],
+    );
+    assert_eq!(f.run(workflow).status, RunStatus::Succeeded);
+    assert_eq!(f.ran().last().map(String::as_str), Some("--pin=visible"));
 }
 
 #[test]

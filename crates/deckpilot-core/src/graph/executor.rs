@@ -281,11 +281,31 @@ pub(crate) type RunAction<'a> = dyn Fn(
         &ActionParameters,
         &mut ActiveProjectContext,
         &crate::ExecutionControl<'_>,
-        &Outputs,
+        &dyn crate::resolution::StepOutputs,
         &std::collections::BTreeSet<String>,
     ) -> Result<ActionResult, EngineError>
     + Sync
     + 'a;
+
+/// The run's node outputs as an action's own `steps.` references see
+/// them: with the executor's knowledge of which are sensitive.
+struct RunOutputs<'r, 'a> {
+    outputs: &'r Outputs,
+    executor: &'r Executor<'a>,
+}
+
+impl crate::resolution::StepOutputs for RunOutputs<'_, '_> {
+    fn output(&self, node: &NodeId, key: &str) -> Option<&str> {
+        self.outputs.output(node, key)
+    }
+
+    fn sensitive(&self, node: &NodeId, key: &str) -> bool {
+        self.executor.output_sensitive(&super::Reference {
+            node: node.clone(),
+            output: key.to_owned(),
+        })
+    }
+}
 
 /// How a nested workflow run (Loop, Call) ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2112,8 +2132,15 @@ impl Executor<'_> {
             .clone();
         summary.elapsed_ms = ms(self.started);
         let control = crate::ExecutionControl::new(&token, &progress).with_summary(summary);
-        let result = (self.run_action)(instance, parameters, working, &control, outputs, sensitive)
-            .map(|result| redactor.redact_result(result));
+        // `steps.` references in the action's own parameters know which
+        // outputs are sensitive, as mapped values do.
+        let outputs = RunOutputs {
+            outputs,
+            executor: self,
+        };
+        let result =
+            (self.run_action)(instance, parameters, working, &control, &outputs, sensitive)
+                .map(|result| redactor.redact_result(result));
         let late = begun.elapsed() > timeout;
         classify(
             result,

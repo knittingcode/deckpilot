@@ -1155,9 +1155,32 @@ async fn a_sensitive_value_never_becomes_an_argument() {
             ),
         )
     };
+    // And in the action's own Arguments, no mapping.
+    let own = support::registry()
+        .create_instance(
+            "Echo the answer",
+            terminal::run_id(),
+            &echo().with(
+                "arguments",
+                ParameterValue::Template("{{ steps.ask.output.answer }}".into()),
+            ),
+        )
+        .unwrap();
+    let own_id = own.id;
+    profile.actions.push(own);
+    let mut own_workflow = asked("title", "Echo");
+    {
+        let graph = own_workflow.graph.as_mut().unwrap();
+        let mut json = serde_json::to_value(&*graph).unwrap();
+        json["nodes"][2]["action"] = json!(own_id);
+        json["nodes"][2]["mappings"] = json!({});
+        *graph = serde_json::from_value(json).unwrap();
+    }
     let answered = [
         asked("arguments", "{{ steps.ask.output.answer }}"),
         asked("title", "PIN {{ steps.ask.output.answer }}"),
+        asked("command", "/bin/echo {{ steps.ask.output.answer }}"),
+        own_workflow,
     ];
     let answered_ids: Vec<_> = answered.iter().map(|w| w.id).collect();
     profile.workflows.extend(answered);

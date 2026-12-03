@@ -313,7 +313,23 @@ async fn a_sensitive_answer_is_never_logged() {
         "{record:#?}"
     );
     wait_logged(&["nswerInteraction"]).await;
+    // Nor the inputs typed for a test run (refused or not).
+    let _ = agent
+        .request(Request::StartWorkflowTest {
+            test: Box::new(deckpilot_ipc::workflows::WorkflowTest {
+                workflow: asking.id,
+                source: deckpilot_ipc::workflows::TestSource::Draft,
+                inputs: [("token".to_owned(), "input-hunter2".to_owned())].into(),
+                mode: deckpilot_core::graph::test_mode::TestMode::default(),
+            }),
+        })
+        .await;
+    wait_logged(&["tartWorkflowTest"]).await;
     let log = support::agent_log::test_log();
+    assert!(
+        !log.contains("input-hunter2"),
+        "a test run's input was logged"
+    );
     assert!(
         !log.contains("answer-hunter2"),
         "a sensitive answer was logged"

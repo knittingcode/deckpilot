@@ -1747,12 +1747,15 @@ impl Agent {
         ) {
             tracing::trace!(?request, "request");
         } else {
-            if let Request::AnswerInteraction {
-                execution, node, ..
-            } = &request
-            {
-                // A text answer may be sensitive: never logged.
-                debug!(%execution, %node, request = request.name(), "request");
+            if matches!(
+                request,
+                Request::AnswerInteraction { .. }
+                    | Request::StartWorkflowTest { .. }
+                    | Request::AnswerPluginDialog { .. }
+            ) {
+                // What the user typed (an answer, a test run's inputs) may
+                // be sensitive: only which request it was is logged.
+                debug!(request = request.name(), "request");
             } else {
                 debug!(?request, "request");
             }
