@@ -949,7 +949,7 @@
     "variableShells": {
       "title": "Powłoki, które mogą otrzymywać wartości zmiennych",
       "description": "Domyślnie wyłączone. Uruchom w terminalu nigdy nie przekazuje wartości zmiennych do powłoki, chyba że wymienisz ją tutaj. Wymieniona powłoka, wybrana jako Program, uruchamia taką wartość jako polecenie, na przykład bash -lc z poleceniem startowym projektu.",
-      "warning": "Każdy, kto może zmienić te wartości (zmienne projektu, zmienne współdzielone, ustawienia zaimportowanego profilu na tym komputerze), może wtedy uruchomić dowolne polecenie jako Ty. Każda wartość jest przekazywana jako jeden cały argument, nigdy nie jest dzielona ani cytowana.",
+      "warning": "Każdy, kto może zmienić te wartości (zmienne projektu, zmienne współdzielone, ustawienia zaimportowanego profilu na tym komputerze), może wtedy uruchomić dowolne polecenie jako Ty. Każda wartość jest przekazywana jako jeden cały argument, nigdy nie jest dzielona ani cytowana. W systemie Windows cmd.exe i PowerShell nigdy nie otrzymują wartości: odczytują cały wiersz polecenia ponownie według własnych reguł.",
       "none": "Brak. Wartości zmiennych nigdy nie trafiają do powłoki.",
       "remove": "Przestań przekazywać wartości zmiennych do {{path}}",
       "notAllowed": "Nie ma jej na liście Dozwolone programy, więc nic nie otrzymuje.",

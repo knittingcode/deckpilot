@@ -4,6 +4,7 @@ import { i18n } from "@/i18n"
 import { AppContext } from "@/lib/app-context"
 import { isBackendError } from "@/lib/backend-error"
 import type { DynamicOption, Interaction } from "@/lib/types"
+import { currentPlatform } from "@/lib/verification"
 import { TERMINAL_MODULE } from "@/modules/terminal/model"
 
 // What the interaction forms of paused runs decide, apart from how they look
@@ -23,12 +24,26 @@ export function useDecisionWorkflows(): boolean {
 
 /**
  * Whether terminal sessions can be opened here: the Terminal module is on
- * and supported (it is not on Windows, where the agent refuses sessions).
+ * and supported (it is not on Windows until sessions are turned on there).
  */
 export function useTerminalSessionsAvailable(): boolean {
   const modules = useContext(AppContext)?.modules ?? []
   const terminal = modules.find((m) => m.id === TERMINAL_MODULE)
   return terminal !== undefined && terminal.supported && terminal.enabled
+}
+
+/**
+ * Whether the agent says its Terminal module is not supported on this
+ * computer (Windows, until sessions are turned on there): Interactive Terminal
+ * steps cannot run here. Decided by the module; by the platform only when
+ * the module is not listed.
+ */
+export function terminalUnsupported(modules: readonly { id: string; supported: boolean }[]) {
+  const terminal = modules.find((m) => m.id === TERMINAL_MODULE)
+  // Not listed (no agent yet, or one without the module): by the platform,
+  // as before, since Windows agents refuse sessions while they are off.
+  if (terminal === undefined) return currentPlatform() === "windows"
+  return !terminal.supported
 }
 
 /** Whether `error` is the agent's refusal to go back (`rewindRefused`). */

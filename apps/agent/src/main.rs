@@ -383,6 +383,17 @@ fn init_logging(
 }
 
 fn main() -> ExitCode {
+    // Before anything loads a DLL by name (`conpty.dll` for the first
+    // terminal session): never from `PATH` or the current folder. Only
+    // while terminal sessions run on Windows (`WINDOWS_SESSIONS`): with
+    // them off nothing loads `conpty.dll`, and the agent loads DLLs as
+    // 0.19.1 did.
+    #[cfg(windows)]
+    if deckpilot_modules::terminal::WINDOWS_SESSIONS
+        && !deckpilot_apps::native_windows::load_dlls_from_app_and_system_only()
+    {
+        eprintln!("the DLL search order could not be restricted");
+    }
     let args = match parse_args() {
         Ok(Ok(args)) => args,
         Ok(Err(message)) => {

@@ -38,9 +38,10 @@ terminal widget (xterm.js 6, `@xterm/xterm`, MIT, with `@xterm/addon-fit`).
   user's explicit consent adds exactly that file to the allowed executables
   (Settings › Modules › Terminal) and starts it. For a program that never
   runs (`terminal.denied`) it says so and offers nothing.
-- On Windows, where terminal sessions are not available yet, the module is
-  unsupported, so the page is not in the rail; reached anyway, it says so
-  and offers no New session.
+- On Windows, while terminal sessions are off there (below, "Windows:
+  off until the physical Windows 11 checks"), the module is unsupported,
+  so the page is not in the rail; reached anyway, it says so and offers no
+  New session.
 - On Windows the agent refuses hidden input (it cannot tell whether the
   program would show it), and the page says to type into the terminal.
 - A session a key starts (`terminal.run`) is chosen on the page if it is
@@ -58,14 +59,40 @@ reaches the page as `agent-terminals`. A secret arrives in the backend as
 `SecureText` and is wiped once sent; the webview's own copy of what was
 typed is the field's value, cleared on send.
 
-**Not available on Windows yet.** The ConPTY path is in the tree and
-compiled, but in its first CI run no session produced output or an exit,
-so the agent refuses every start on Windows (`terminal.unavailable`,
-"terminal sessions are not available on Windows yet", from the app and
-from `terminal.run`) and the `terminal` module declares macOS and Linux
-only, so the app shows it as unavailable there. What follows about
-Windows (ConPTY, the job object, `taskkill`) describes that code, not a
-supported feature.
+**Windows: off until the physical Windows 11 checks.** The ConPTY
+implementation described in this document is in the code and the
+Windows CI runs its tests, but **terminal sessions are off on Windows in
+every shipped build**. One constant decides it,
+`WINDOWS_SESSIONS_RELEASED` in `modules/terminal/src/lib.rs` (read
+through `deckpilot_modules::terminal::WINDOWS_SESSIONS`), and it is
+`false`. While it is:
+
+- the agent refuses every start on Windows, from the app, from keys
+  (`terminal.run`) and from Interactive Terminal steps, before it opens a
+  pseudo console (`terminal.unavailable`, "terminal sessions are not
+  available on Windows yet"; the step fails with `terminal-unsupported`),
+  exactly as 0.19.1 and 0.20.0 did;
+- the `terminal` module declares macOS and Linux only, so the app shows it
+  as unavailable and offers no Interactive Terminal step;
+- the agent does not restrict its DLL search order nor clear its "ignore
+  Ctrl+C" attribute (below, "Windows: what the agent does at start"),
+  and an allowed program of a workflow's Run Command starts by the path
+  it resolved to, not as its canonical file: nothing loads `conpty.dll`,
+  and the Windows agent behaves as 0.20.0's, except that Run Command now
+  also refuses a program whose name ends in a dot or a space and tells
+  a batch file by the file it resolves to (below, "What runs").
+
+It is not a setting, an environment variable or a command-line option:
+nothing in a shipped build turns sessions on. The test-only cargo feature
+`windows-terminal-sessions-tests` turns them on in a **debug** build, so
+that the Windows CI runs `apps/agent/tests/terminal.rs` against ConPTY;
+an optimized (release) build with that feature does not compile.
+
+**Enabling them is one reviewed line**, `WINDOWS_SESSIONS_RELEASED`
+from `false` to `true`, and only after the owner has passed every check of
+[release-validation.md §4f](release-validation.md#4f-checks-for-windows-terminal-sessions-not-enabled)
+on a physical Windows 11 computer with the release-candidate packages
+built with it. CI results alone never enable it.
 
 ## Sessions belong to the agent
 
@@ -87,7 +114,17 @@ wezterm project, MIT). The agent owns it (`apps/agent/src/terminal`):
 - **Interrupt** is Ctrl+C typed into the terminal (`0x03`): the terminal
   turns it into `SIGINT` for the foreground program (Unix) or a Ctrl+C
   event (ConPTY), as in any terminal; a program in raw mode receives it as
-  a key.
+  a key. On Windows a program ignores that Ctrl+C event if it inherited
+  the "ignore Ctrl+C" attribute (`ConsoleFlags` bit 0 of its process
+  parameters), which a process started with `CREATE_NEW_PROCESS_GROUP`
+  has and passes on, as the agent the app and the launcher start does.
+  So the agent clears its own attribute
+  (`SetConsoleCtrlHandler(NULL, FALSE)`) before it starts a session's
+  program; without that, Windows PowerShell in CI never ended on
+  Interrupt (its `ConsoleFlags` were 7, with the reset 6). Windows
+  PowerShell also does not act on Ctrl+C while it is still looking for the
+  module of a command it runs (the first use of a cmdlet, which took 12 to
+  43 s in CI before sessions kept `PSModulePath`).
 
 Per session the agent runs three threads: the reader (output, filtered and
 kept), the writer (input, so a program that does not read never blocks a
@@ -100,13 +137,38 @@ window always receives the whole output before the exit.
 
 What ends with a session, and what may not:
 
+- **Windows, the console host's cursor query**: portable-pty creates the
+  pseudo console with `PSEUDOCONSOLE_INHERIT_CURSOR`, so before it shows
+  anything the console host asks where the cursor is (`CSI 6 n`) and waits
+  for the answer. The agent answers it (row 1, column 1) and takes that
+  query out of the output, so a terminal widget replaying the output never
+  answers it a second time into the program. Without the answer no session
+  printed anything or ended (the first CI run, before Windows was turned
+  off). Only the first query is
+  answered, with a constant, into the program's input, before anything
+  the user typed. The query is looked for in the first 256 bytes of output
+  only (ConPTY sends it first) and is found also when it arrives split
+  across reads (the end of a read that may begin it is held back until
+  the next one): the console host answers the queries of the program
+  itself from its own screen, and a later query that does reach the output
+  passes like any other sequence (an attached widget answers it, as any
+  terminal would; with none attached, nothing does). The pseudo console is
+  closed on a thread of its own: if `ClosePseudoConsole` blocks (older
+  Windows versions wait for the console host), that thread and the pipes
+  it holds wait with it, never the session; the program itself has ended
+  by then, and the job object ends anything it left.
 - **Windows**: the program runs in a job object that ends its processes
   when it is closed (`KILL_ON_JOB_CLOSE`, `deckpilot_apps::native_windows_job`).
   Terminate ends the job; after an exit the job is closed, which ends what
   the program left running; and if the agent itself ends, crash included,
-  the system closes the job and nothing is left behind. A process started
-  in the tiny window between the program's start and its assignment to the
-  job is not in it. Without a job (it could not be created) Terminate uses
+  the system closes the job and nothing is left behind. The program is put
+  into the job just after it starts: `portable-pty` does not start it
+  suspended, so a process it starts in that moment (`cmd /c start /b …` as
+  its very first act) is not in the job and survives Terminate and the
+  end of the session. Closing that gap needs a suspended start, which
+  `portable-pty` 0.9 does not offer (an open item, below;
+  [#599](https://github.com/knittingcode/deckpilot/issues/599)). Without a job
+  (it could not be created) Terminate uses
   `%SystemRoot%\System32\taskkill.exe /T /F`.
 - **Unix**: signals reach the program's process group (the program is a
   session leader, so the group is its id). A descendant that leaves the
@@ -136,9 +198,11 @@ for a session the app starts and one a key starts (`terminal.run`)
 - **Never**, whatever is listed (`terminal.denied`): programs that act as
   another user (privilege escalation: `sudo`, `sudoedit`, `su`, `doas`,
   `pkexec`, `runuser`, `run0`, `systemd-run`, `runas`, `gsudo`, `sudo-rs`,
-  `pfexec`, `osascript`, `launchctl`) and container runtimes, virtual
-  machines and namespace tools (`docker`, `podman`, `nerdctl`, `containerd`,
-  `ctr`, `crictl`, `colima`, `lima`, `wsl`, `lxc`, `incus`, `nsenter`,
+  `pfexec`, `osascript`, `launchctl`, `psexec`, `paexec`, `nsudo`) and
+  container runtimes, virtual machines and namespace tools (`docker`,
+  `podman`, `nerdctl`, `containerd`, `ctr`, `crictl`, `colima`, `lima`,
+  `wsl` and WSL's other launchers: `System32\bash.exe`, `ubuntu*.exe`,
+  `debian.exe`, …; `lxc`, `incus`, `nsenter`,
   `unshare`, `chroot`, `qemu-*`, `vagrant`, … and the cluster tools
   `kubectl` and `oc`): the scripts bridge's lists
   (`deckpilot_core::script_grants::command_class`), checked against the
@@ -155,8 +219,18 @@ for a session the app starts and one a key starts (`terminal.run`)
   up on the agent's `PATH` — the rule of `system.run-command`
   (`deckpilot_module_system::support::program`). A relative path is
   refused. On Windows a batch file (`.bat`, `.cmd`) is refused, as
-  starting one runs `cmd` with the arguments parsed again; choose
-  `cmd.exe` as the program and the file as an argument. The agent's `PATH`
+  starting one runs `cmd` with the arguments parsed again (and
+  `portable-pty` quotes arguments by the C runtime's rules, which `cmd`
+  does not follow); choose `cmd.exe` as the program and the file as an
+  argument. It is told by the file the path resolves to, with the trailing
+  dots and spaces Windows ignores taken off, and a program whose name ends
+  in a dot or a space is refused outright: `deploy.bat.` would otherwise
+  pass as having no extension and start `deploy.bat` (the bypass of
+  CVE-2024-43402); this applies to Run Command too. Once sessions run on
+  Windows (`WINDOWS_SESSIONS`), an allowed program starts as the file it
+  is (its canonical path without the `\\?\` prefix), never as the
+  spelling the start gave; until then it starts by the path it resolved
+  to, as in 0.20.0. The agent's `PATH`
   is the one it was started with: an agent started at login on macOS may
   not have Homebrew's folders on it, so give such a program by its path.
 - **The working folder** is an existing absolute folder, or the user's home
@@ -164,10 +238,24 @@ for a session the app starts and one a key starts (`terminal.run`)
 - **The environment** is the agent's minimal one
   (`deckpilot_core::process::BASE_ENVIRONMENT`: `PATH`, `HOME`, the locale,
   the temporary folders and their Windows counterparts; no tokens or keys
-  the agent happens to have), `TERM=xterm-256color` and
-  `COLORTERM=truecolor`, then the entries the start adds. A start may not
-  set `LD_*`, `DYLD_*` (they load code into a program) or `DECKPILOT_*`
-  (`terminal.invalidEnv`).
+  the agent happens to have), on Windows also `PSModulePath`,
+  `TERM=xterm-256color` and `COLORTERM=truecolor`, then the entries the
+  start adds. Without `PSModulePath`, Windows PowerShell searched for the
+  module of the first cmdlet a session ran for 12 to 43 s in CI, and did
+  not act on Ctrl+C until that search ended. A start may not
+  set, in any case, the known names that load code into a program: the
+  dynamic loader's `LD_*` and `DYLD_*`, and .NET's
+  `COR_ENABLE_PROFILING`, `COR_PROFILER*`, `CORECLR_*`, `COMPLUS_*` and
+  `DOTNET_*` (since .NET 5 `DOTNET_X` sets every runtime setting
+  `COMPlus_X` does, such as `DOTNET_AltJitName` or `DOTNET_JitPath`, and
+  there are `DOTNET_STARTUP_HOOKS` and `DOTNET_ADDITIONAL_DEPS`; Windows
+  PowerShell and PowerShell are .NET programs), except the `dotnet`
+  tool's own names that load no code (`DOTNET_ROOT`, `DOTNET_ROOT_*`,
+  `DOTNET_CLI_*`, `DOTNET_NOLOGO`, `DOTNET_ENVIRONMENT`,
+  `DOTNET_SKIP_FIRST_TIME_EXPERIENCE`); nor DeckPilot's own `DECKPILOT_*`
+  (`terminal.invalidEnv`). The list is of known names, not a guarantee
+  that nothing else a program reads can change what it runs; the
+  environment a start adds comes only from the app.
 - It runs as the user, like the agent: never with more privileges.
 
 ## Output and the escape filter
@@ -308,9 +396,9 @@ or output. History never holds a command's output.
 An **Interactive Terminal** node starts its command as a session under the
 gates of `terminal.run`: *Allow sessions* (`allowSessions`,
 `terminal-sessions-off`), the same judge as Run Command (allow-list,
-denied classes, the shell rule, consent bound to the file shown), not on
-Windows yet (`terminal-unsupported`). The run waits for the session
-(`terminalSessionId` on the paused run); when the program exits the agent
+denied classes, the shell rule, consent bound to the file shown). The run
+waits for the session (`terminalSessionId` on the paused run); when the
+program exits the agent
 continues the run with its exit code (`sessionEnded`, never an answer the
 app may send, like `timedOut` and `event`). Sessions end with the agent:
 after a restart the run asks instead (retry starts a new session, or mark
@@ -414,7 +502,18 @@ program. The same rules as for the app apply, plus those of
   4. each reference is a **whole argument**: alone on its line, never
      joined with written text or another value. The value becomes exactly
      one `argv` element: nothing is split on spaces, quoted or
-     concatenated, and a value with a line break is refused (OD-6);
+     concatenated, and a value with a line break is refused (OD-6). On
+     Windows a program receives one command line, not an `argv`
+     (`portable-pty` joins the arguments with the C runtime's quoting),
+     and `cmd.exe` reads it again by rules of its own (`&`, `|`, `<`, `>`,
+     `^`, `%`, whatever the quoting) while Windows PowerShell and
+     PowerShell join their arguments into one script. So on Windows
+     `cmd.exe`, `powershell.exe`, `pwsh.exe` and `powershell_ise.exe` never
+     receive values of variables, even when listed in both settings
+     (`terminal-shell-interpolation`, the message says why): a branch
+     named `main&calc` would otherwise run `calc`. A shell that takes its
+     arguments as the C runtime splits them (Git's `bash.exe`) can be
+     opted in;
   5. no value is empty or only spaces (`terminal-empty-value`, naming the
      variable): an empty argument would be dropped and the next one would
      take its place, so `-lc`, an empty value and a name would run the
@@ -567,9 +666,18 @@ folder typed as a path, as it leaves out its program and arguments; one
 from a variable stays.
 
 Residual: the agent resolves and judges the program right before it
-starts it, comparing the file a link points to with the allowed files; a
-link changed in the moment between that check and the start could still
-start another file, as for any program started by path.
+starts it, comparing the file a link points to with the allowed files. On
+macOS and Linux it then starts the program by the path as written, so a
+program that acts on the name it was started by (a multi-call binary such
+as `busybox`) keeps working; a link changed in the moment between that
+check and the start could still start another file, as for any program
+started by path. On Windows, once sessions run there
+(`WINDOWS_SESSIONS`), the agent starts the file it judged (its
+canonical path, without the `\\?\` prefix), never the spelling the start
+gave: there Windows itself drops trailing dots and spaces from a name
+(`deploy.bat.` is `deploy.bat`, a batch file), and programs do not act on
+the name they were started by. A link or junction changed between the
+check and the start remains the same residual as on the other systems.
 
 ### Variables in the editor (0.19.1)
 
@@ -685,9 +793,34 @@ tests):**
   Scripts (design)" above is the proposal.
 - An update waits for running workflows but not yet for running terminal
   sessions: an update or a restart of the agent ends them.
-- On Windows `portable-pty` first loads a side-loaded `conpty.dll` by
-  name, with the standard DLL search order (the agent's folder, the system
-  folders, then the current folder and the folders on `PATH`), before it
-  uses the system's ConPTY. A `conpty.dll` planted in a folder on `PATH`
-  that is writable by the user would run in the agent; restricting the
-  agent's DLL search (`SetDefaultDllDirectories`) is open.
+- On Windows the program joins its job object just after it starts, not
+  suspended (above): a process it starts in that moment escapes the job.
+  A suspended start needs a change to `portable-pty`
+  ([#599](https://github.com/knittingcode/deckpilot/issues/599)).
+
+## Windows: what the agent does at start
+
+Only once terminal sessions are on there (`WINDOWS_SESSIONS`, above);
+while they are off the agent does neither.
+
+- **The DLL search order.** `portable-pty` loads `conpty.dll` by name for
+  the first session before it falls back to the system's ConPTY. The
+  agent therefore restricts its DLL search first thing
+  (`SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_APPLICATION_DIR |
+  LOAD_LIBRARY_SEARCH_SYSTEM32)`,
+  `deckpilot_apps::native_windows::load_dlls_from_app_and_system_only`): a
+  DLL loaded by name comes only from the agent's own folder or System32,
+  never from the current folder or a folder on `PATH`. A `conpty.dll`
+  planted in a folder on `PATH` is not loaded. The restriction applies to
+  every DLL the agent loads by name, also the dependencies of one loaded
+  by its full path: a shell icon handler with private DLLs next to it (not
+  in System32) no longer loads, and that program's icon is missing in the
+  app. Nothing else the agent loads depends on the search order.
+- **Ctrl+C.** The app and the launcher start the agent with
+  `CREATE_NEW_PROCESS_GROUP`, which sets the "ignore Ctrl+C" attribute
+  that every program it starts inherits. When the agent prepares terminal
+  sessions it clears that attribute once
+  (`SetConsoleCtrlHandler(NULL, FALSE)`). Only `CTRL_C_EVENT` is affected.
+  The agent started by the app has no console, so nothing changes for the
+  agent itself; an agent run in a console (development) then ends on
+  Ctrl+C there, as a foreground program does.

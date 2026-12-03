@@ -185,16 +185,16 @@ describe("saved actions that read alike", () => {
 })
 
 describe("Interactive Terminal in the palette", () => {
-  it("is offered with the decision nodes, and listed with why on Windows", () => {
-    const entry = (platform: "macos" | "windows") =>
-      flowEntries(undefined, true, true, platform).find((e) => e.kind.type === "terminal")
-    expect(entry("macos")).toMatchObject({
+  it("is offered with the decision nodes, and listed with why where the agent cannot run it", () => {
+    const entry = (unsupported: boolean) =>
+      flowEntries(undefined, true, true, unsupported).find((e) => e.kind.type === "terminal")
+    expect(entry(false)).toMatchObject({
       title: "Interactive terminal",
       kind: { type: "terminal", command: { type: "template", template: "" } },
     })
-    expect(entry("macos")?.unavailable).toBeUndefined()
-    expect(entry("windows")?.unavailable).toBe(
-      "Terminal sessions are not supported on Windows, so this step cannot run here.",
+    expect(entry(false)?.unavailable).toBeUndefined()
+    expect(entry(true)?.unavailable).toBe(
+      "Terminal sessions are not available on this computer (not yet on Windows), so this step cannot run here.",
     )
     // Not offered by an agent that cannot run graph format 2.
     expect(flowEntries(undefined, true, false).some((e) => e.kind.type === "terminal")).toBe(false)
