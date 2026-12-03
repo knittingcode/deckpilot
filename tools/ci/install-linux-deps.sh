@@ -95,10 +95,50 @@ ubuntu_sources_only() {
 # a download that runs out of time moves on to the next mirror and keeps
 # the packages it already has (/var/cache/apt/archives). Only the download
 # is cut short, never dpkg, so no half-installed package is left behind.
+#
+# An update that succeeds but fetches no index at all (no Hit:, Get: or
+# Ign: line) means apt has no usable Ubuntu source, not that a mirror is
+# down. That happened on 3 Dec 2026 (image ubuntu-26.04 20261122.9.1, job
+# 144055229816): the update printed only "Reading package lists...", every
+# package was "Unable to locate", and the fallback mirrors cannot help
+# because use_mirror only rewrites the sources apt already has. The job
+# then prints apt's effective sources and stops with that diagnosis.
 install() {
-  timeout 600 sudo apt-get update -o APT::Update::Error-Mode=any &&
-    timeout "$1" sudo apt-get install -y --download-only "${PACKAGES[@]}" &&
+  local update_log status
+  update_log=$(mktemp)
+  timeout 600 sudo apt-get update -o APT::Update::Error-Mode=any 2>&1 | tee "$update_log"
+  status=${PIPESTATUS[0]}
+  if [ "$status" -ne 0 ]; then
+    rm -f "$update_log"
+    return 1
+  fi
+  if ! grep -Eq '^(Hit|Get|Ign):' "$update_log"; then
+    rm -f "$update_log"
+    no_ubuntu_index
+  fi
+  rm -f "$update_log"
+  timeout "$1" sudo apt-get install -y --download-only "${PACKAGES[@]}" &&
     timeout 1200 sudo apt-get install -y "${PACKAGES[@]}"
+}
+
+# What apt reads its sources from, for a job whose update fetched nothing.
+no_ubuntu_index() {
+  local file
+  echo "::group::apt sources (the update fetched no index)"
+  apt-config dump Dir::Etc::sourcelist Dir::Etc::sourceparts APT::Architecture APT::Architectures APT::Architecture-Variants || true
+  # The files set aside are shown too: if one of them was the Ubuntu
+  # source, ubuntu_sources_only is at fault.
+  for file in /etc/apt/sources.list /etc/apt/sources.list.d/* /etc/apt/apt-mirrors.txt /etc/apt/sources.list.d.deckpilot-aside/*; do
+    [ -f "$file" ] || continue
+    echo "--- $file"
+    cat "$file"
+  done
+  echo "--- apt-get indextargets"
+  # shellcheck disable=SC2016 # apt's own $(FIELD) placeholders
+  apt-get indextargets --format '$(SITE) $(RELEASE) $(TARGET_OF) $(IDENTIFIER) $(ARCHITECTURE)' || true
+  echo "::endgroup::"
+  echo "::error::apt-get update fetched no Ubuntu index: apt has no usable Ubuntu source on this runner (sources above), so no mirror can help"
+  exit 1
 }
 
 # Fallback mirrors lag behind Canonical, by hours or a day: on 2 Dec 2026
