@@ -89,6 +89,12 @@ pub const SLEEP_GAP: Duration = Duration::from_secs(90);
 /// Wall-clock time going back by more than this between two checks means
 /// the clock was set back.
 pub const CLOCK_BACK: Duration = Duration::from_secs(2);
+/// How far the wall clock and the monotonic clock may drift apart inside a
+/// confirmation window before it is closed: more means the computer slept
+/// (the monotonic clock stood still) or the clock was changed, however
+/// briefly. Both are read together, so this covers only their own drift.
+pub const WINDOW_CLOCK_DRIFT: Duration = Duration::from_millis(250);
+
 /// Details of a verification that passed because none is configured (D12).
 pub const NO_VERIFICATION: &str = "no verification configured";
 
@@ -307,6 +313,17 @@ pub(crate) struct ConfirmWindow {
     pub(crate) window_ms: u32,
 }
 
+impl ConfirmWindow {
+    /// Whether the wall clock (`wall_ms`) and the monotonic clock (`mono`),
+    /// read together, have moved alike since the window opened, within
+    /// [`WINDOW_CLOCK_DRIFT`].
+    pub(crate) fn clocks_agree(&self, mono: Instant, wall_ms: i64) -> bool {
+        let on_mono = millis_of(mono.saturating_duration_since(self.opened));
+        let on_wall = wall_ms - self.opened_wall_ms;
+        (on_wall - on_mono).abs() <= millis_of(WINDOW_CLOCK_DRIFT)
+    }
+}
+
 /// The agent's side of the work session.
 pub(crate) struct WorkSessions {
     /// This agent instance; an approval given to another one never
@@ -322,6 +339,8 @@ pub(crate) struct WorkSessions {
     waiting: Option<ExecutionId>,
     /// The monotonic clock (tests move it).
     mono: MonoClock,
+    /// The window's deadline passed while the database was locked.
+    expired_while_locked: bool,
     /// The session already recovered by this agent instance: a later
     /// unlock is not an agent restart.
     seen: Option<WorkSessionId>,
@@ -361,6 +380,7 @@ impl WorkSessions {
                 window: None,
                 waiting: None,
                 mono: Arc::new(Instant::now),
+                expired_while_locked: false,
                 seen: None,
                 last_wall: now,
                 last_mono: mono,
@@ -938,6 +958,8 @@ impl Agent {
         verification: VerificationId,
         result: &VerificationResult,
     ) -> WorkSessionOutcome {
+        // Both clocks at once: the window opens at this instant on each.
+        let mono = self.work.mono_now();
         let now = self.wall_ms();
         let boot = self.work.boot.clone();
         let recorded = self
@@ -951,7 +973,7 @@ impl Agent {
             Ok(Transition::Applied(record)) => {
                 info!(%session, state = record.status.as_str(), "work session verified");
                 if record.status == SessionStatus::ReadyToFinish {
-                    self.open_window(&record);
+                    self.open_window(&record, mono);
                 }
                 WorkSessionOutcome::Applied
             }
@@ -1043,7 +1065,7 @@ impl Agent {
 
     /// Opens the confirmation window of `record`, which just became ready
     /// in this agent instance.
-    fn open_window(&mut self, record: &WorkSessionRecord) {
+    fn open_window(&mut self, record: &WorkSessionRecord, opened: Instant) {
         let Some(approval) = record.approval else {
             return;
         };
@@ -1056,7 +1078,6 @@ impl Agent {
                 deckpilot_core::work_session::DEFAULT_CONFIRM_WINDOW_MS,
                 |s| s.confirm_window_ms,
             );
-        let opened = self.work.mono_now();
         let window = ConfirmWindow {
             session: record.id,
             approval,
@@ -1078,7 +1099,8 @@ impl Agent {
         info!(session = %window.session, approval = %window.approval, "confirmation window closed");
         if self.store.is_none() {
             // Locked: the unlock finds `readyToFinish` without a window and
-            // closes the approval then.
+            // closes the approval then, as expired.
+            self.work.expired_while_locked = true;
             return;
         }
         self.invalidate_approval(Some((
@@ -1160,6 +1182,18 @@ impl Agent {
             return WorkSessionOutcome::Ignored(Ignored::NotArmed);
         }
         if press.at >= window.deadline {
+            return WorkSessionOutcome::Ignored(Ignored::TooLate);
+        }
+        // Both clocks must have moved alike since the window opened: a
+        // sleep (the monotonic clock stood still) or a changed clock, however
+        // brief, closes it.
+        if !window.clocks_agree(now, self.wall_ms()) {
+            warn!(%session, "the clocks disagree inside the confirmation window");
+            self.work.window = None;
+            self.invalidate_approval(Some((
+                WorkSessionProblem::ApprovalInvalidated,
+                "The computer slept or the clock changed during the confirmation; check again",
+            )));
             return WorkSessionOutcome::Ignored(Ignored::TooLate);
         }
         // The press on the wall clock: inside [opened, opened + window).
@@ -1449,7 +1483,9 @@ impl Agent {
         } else {
             self.work.pending_gaps.clear();
         }
-        let invalidate = std::mem::take(&mut self.work.pending_invalidation)
+        let slept = std::mem::take(&mut self.work.pending_invalidation);
+        let expired_locked = std::mem::take(&mut self.work.expired_while_locked);
+        let invalidate = slept
             || self
                 .work
                 .window
@@ -1459,7 +1495,11 @@ impl Agent {
             // restart, a sleep or a deadline passed while locked closes it.
             self.work.window = None;
         }
-        let transition = self.recovery_transition(&record, settings.as_ref(), invalidate, now);
+        // Expired, not withdrawn, when the window's own deadline closed it
+        // while locked (and nothing else happened).
+        let lapsed = expired_locked && !slept && !restarted;
+        let transition =
+            self.recovery_transition(&record, settings.as_ref(), invalidate, lapsed, now);
         if let Some(result) = transition
             && let Err(outcome) = self.take_transition(result)
         {
@@ -1483,6 +1523,7 @@ impl Agent {
         record: &WorkSessionRecord,
         settings: Option<&WorkSessionSettings>,
         invalidate: bool,
+        lapsed: bool,
         now: i64,
     ) -> Option<Result<Transition, deckpilot_storage::StorageError>> {
         let at = |problem, message: &str| notice(problem, message, now);
@@ -1519,7 +1560,7 @@ impl Agent {
                 let other_boot = record.approval_boot.as_deref() != Some(self.work.boot.as_str());
                 match record.approval {
                     Some(approval) if other_boot || invalidate || expired => {
-                        let notice = if expired && !other_boot && !invalidate {
+                        let notice = if !other_boot && (lapsed || expired && !invalidate) {
                             at(
                                 WorkSessionProblem::ApprovalExpired,
                                 "The approval expired; check again",
@@ -1643,6 +1684,7 @@ impl Agent {
                 w.session == record.id
                     && record.approval == Some(w.approval)
                     && mono < w.deadline
+                    && w.clocks_agree(mono, to)
                     && (0..i64::from(w.window_ms)).contains(&(to - w.opened_wall_ms))
             });
             if !open {

@@ -301,10 +301,15 @@ async fn open_window(t: &Timed, agent: &TestAgent) -> WorkSessionSnapshot {
     let ready = wait_state(agent, S::ReadyToFinish).await;
     let window = ready.confirmation.clone().expect("the window is open");
     assert_eq!(window.approval, ready.approval.unwrap());
-    assert_eq!(window.window_ms, WINDOW_MS);
+    let configured = agent
+        .store()
+        .work_session_settings(t.profile.id)
+        .unwrap()
+        .confirm_window_ms;
+    assert_eq!(window.window_ms, configured);
     assert_eq!(
         window.deadline_ms - window.opened_at_ms,
-        i64::from(WINDOW_MS)
+        i64::from(configured)
     );
     ready
 }
@@ -899,6 +904,18 @@ async fn s17_restart_or_suspend_in_the_window_cannot_bypass_the_deadline() {
         press(&agent, Op::Finish, Gesture::Click, &pressed).await,
         WorkSessionOutcome::Applied
     );
+    // A sleep shorter than the time left in the window: on each clock alone
+    // the press is inside, but the clocks moved apart, so it is refused,
+    // whether the press or the periodic check sees it first.
+    let short = open_window(&t, &agent).await;
+    t.pass(1_000);
+    t.jump.by(2_000);
+    let pressed = PressContext::of(&short, t.mono.now());
+    assert_ne!(
+        press(&agent, Op::Finish, Gesture::Click, &pressed).await,
+        WorkSessionOutcome::Applied
+    );
+    wait_state(&agent, S::Working).await;
     let session = woke.session.unwrap();
     let record = agent.store().work_session(session).unwrap().unwrap();
     assert!(record.status.is_active(), "never finished: {record:#?}");
@@ -1448,5 +1465,60 @@ async fn a_verification_that_asks_waits_for_the_answer() {
         WorkSessionProblem::VerificationFailed
     ));
     assert!(cancelled.counting);
+    agent.shutdown().await;
+}
+
+/// Scenario 17, at the press: with no periodic check in between, a short
+/// sleep or a clock set forward by a second inside a long window is caught
+/// by comparing the clocks at the press itself; a lock that outlasts the
+/// window ends it as expired.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s17b_a_short_sleep_or_clock_step_in_the_window_is_caught_at_the_press() {
+    let t = Timed::new(Vec::new(), |s| s.confirm_window_ms = 60_000);
+    let agent = t.agent_checking(Duration::from_secs(3_600)).await;
+    for (step, label) in [(20_000, "a 20 s sleep"), (1_000, "the clock 1 s forward")] {
+        let ready = open_window(&t, &agent).await;
+        t.pass(2_000);
+        t.jump.by(step);
+        let pressed = PressContext::of(&ready, t.mono.now());
+        t.pass(1_000);
+        assert_eq!(
+            press(&agent, Op::Finish, Gesture::Click, &pressed).await,
+            WorkSessionOutcome::Ignored(Ignored::TooLate),
+            "{label}"
+        );
+        let closed = wait_state(&agent, S::Working).await;
+        assert!(
+            has_notice(&closed, WorkSessionProblem::ApprovalInvalidated),
+            "{label}: {closed:#?}"
+        );
+    }
+    // A clock that drifted by less than the tolerance still confirms.
+    let ready = open_window(&t, &agent).await;
+    t.pass(2_000);
+    t.jump.by(100);
+    assert_eq!(
+        press(
+            &agent,
+            Op::Finish,
+            Gesture::Click,
+            &PressContext::of(&ready, t.mono.now())
+        )
+        .await,
+        WorkSessionOutcome::Applied
+    );
+    wait_state(&agent, S::Idle).await;
+    // Locked across the deadline: expired at the unlock.
+    let ready = open_window(&t, &agent).await;
+    agent.request(Request::Lock).await.unwrap();
+    t.pass(61_000);
+    let _ = agent.status().await;
+    agent.unlock().await;
+    let back = wait_state(&agent, S::Working).await;
+    assert_eq!(back.session, ready.session);
+    assert!(
+        has_notice(&back, WorkSessionProblem::ApprovalExpired),
+        "{back:#?}"
+    );
     agent.shutdown().await;
 }

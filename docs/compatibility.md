@@ -202,7 +202,11 @@ upgrade).
   fields (`Response::for_protocol`, `AgentEvent::for_protocol`), so what it
   reads is exactly what 0.20 sent. The app shows the confirmation window
   settings only when the agent's settings answer carries them, and the
-  approval lifetime otherwise.
+  approval lifetime otherwise. What a 0.20 app cannot interpret it shows
+  as before: it derives the running timer from the state, so with
+  `countFrom: press` it shows the time of a session in `starting` as
+  standing still until the start ends, and a session whose start failed
+  appears as `working` with its notice (no longer `aborted`).
 - **Layouts**: a work session key's rules may name the key states
   `failed`, `expired`, `completed` and the operations `status`, `retry`,
   `acknowledge`; rules written before keep their meaning (a refined state

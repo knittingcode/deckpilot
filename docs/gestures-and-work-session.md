@@ -928,9 +928,12 @@ Session):
   `[opened + arming delay, deadline)` on the monotonic clock, the window
   must still be open when the click is handled, and the press's wall-clock
   time (now, less the monotonic time since the press) must lie in
-  `[opened, opened + window)`. A sleep stops the monotonic clock and a
-  changed clock moves the wall clock; either way a press that is late on
-  one of them never finishes. The store checks the window once more
+  `[opened, opened + window)`. Both clocks are read together when the
+  window opens, and at the press they must also have moved alike since
+  then (within 250 ms, `WINDOW_CLOCK_DRIFT`): a sleep stops the monotonic
+  clock and a changed clock moves the wall clock, so even a sleep or a
+  clock step shorter than the time left closes the window. A press that
+  is late on either clock never finishes. The store checks the window once more
   (`approved_at <= stop < approved_at + window`). The periodic check
   (every few seconds) is a backstop that closes a window it finds late on
   either clock.
