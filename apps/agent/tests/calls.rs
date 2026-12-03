@@ -476,34 +476,124 @@ async fn a_multi_action_brings_the_call_back_when_its_last_step_is_over() {
     deck.agent.shutdown().await;
 }
 
+/// Watches key 4's gestures without changing them: when a sequence of it
+/// starts (its press was handled on the service task) and what of it was
+/// dispatched.
+#[derive(Default)]
+struct LongKeyWatch {
+    starts: std::sync::atomic::AtomicUsize,
+    dispatched: std::sync::Mutex<Vec<deckpilot_core::gesture::Gesture>>,
+}
+
+impl deckpilot_agent::GestureHooks for LongKeyWatch {
+    fn bindings(
+        &self,
+        _device: &DeviceId,
+        _page: Option<deckpilot_core::PageId>,
+        control: deckpilot_device::ControlId,
+    ) -> Option<(
+        deckpilot_core::gesture::BoundGestures,
+        deckpilot_core::gesture::GestureTimings,
+    )> {
+        if control == key(4) {
+            self.starts
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        // The page's own bindings and timings.
+        None
+    }
+
+    fn fired(&self, fired: &deckpilot_core::gesture::GestureFired) {
+        if fired.control == key(4) {
+            self.dispatched.lock().unwrap().push(fired.gesture);
+        }
+    }
+}
+
+impl LongKeyWatch {
+    /// Waits until `count` sequences of key 4 have started: every input
+    /// the device read before that press has been handled too.
+    async fn wait_starts(&self, count: usize) {
+        let deadline = tokio::time::Instant::now() + TIMEOUT;
+        while self.starts.load(std::sync::atomic::Ordering::SeqCst) < count {
+            assert!(
+                tokio::time::Instant::now() <= deadline,
+                "press {count} of key 4 was not handled"
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+}
+
 /// T-R10 for gesture keys: a long press that started before the overlay
 /// came and went does not run when it fires; without a switch it does.
+///
+/// Gestures are timed on a clock only the test moves, so the hold reaches
+/// the long-press threshold exactly when the test says: after the switch
+/// in the first case, however slow the machine.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_long_press_across_a_switch_runs_nothing() {
     use deckpilot_device::ControlInput;
     let f = fixture();
-    let deck = start(&f).await;
+    let dir = TempDir::new("deckpilot-calls");
+    let (paths, db) = support::data_dir(&dir, &f.profile, &[]);
+    let mock = MockBackend::new();
+    let device = mock.plug(&models::stream_deck_mk2(), "CALLS-1");
+    let clock = FakeInstant::default();
+    let held = FakeInstant::default();
+    let watch = std::sync::Arc::new(LongKeyWatch::default());
+    let agent =
+        TestAgent::start_with_gesture_clock(&paths, &db, &mock, &clock, &held, watch.clone());
+    agent.unlock().await;
+    agent
+        .handle
+        .install_calls_mock(MockProvider::new(), ActionParameters::new())
+        .await;
+    let deck = Deck {
+        agent,
+        mock,
+        device,
+        clock,
+        _dir: dir,
+    };
+    // The fixture's long press uses the default timing.
+    let threshold = Duration::from_millis(deckpilot_core::gesture::DEFAULT_LONG_PRESS_MS.into());
+
     deck.mock
         .send_input(&deck.device, key(4), ControlInput::Press);
-    deck.agent.status().await;
+    watch.wait_starts(1).await;
     deck.join().await;
     deck.hang_up().await;
     deck.wait_overlay(false).await;
-    tokio::time::sleep(Duration::from_millis(1200)).await;
+    // Only now is the key held long enough; the release, read after
+    // that, fires the long press before it is handled itself.
+    held.advance(threshold);
     deck.mock
         .send_input(&deck.device, key(4), ControlInput::Release);
-    deck.agent.status().await;
+    // The next press starts a sequence only once that release ended the
+    // first one.
+    deck.mock
+        .send_input(&deck.device, key(4), ControlInput::Press);
+    watch.wait_starts(2).await;
     assert!(
         deck.agent.runs(f.quick).await.is_empty(),
         "the long press ran"
     );
+    assert_eq!(
+        *watch.dispatched.lock().unwrap(),
+        [],
+        "the long press across the switch was dispatched"
+    );
+
     // The same long press without a switch runs.
-    deck.mock
-        .send_input(&deck.device, key(4), ControlInput::Press);
-    tokio::time::sleep(Duration::from_millis(1200)).await;
+    held.advance(threshold);
     deck.mock
         .send_input(&deck.device, key(4), ControlInput::Release);
     deck.wait_run(f.quick, ExecutionState::Succeeded).await;
+    assert_eq!(
+        *watch.dispatched.lock().unwrap(),
+        [deckpilot_core::gesture::Gesture::LongPress]
+    );
     deck.agent.shutdown().await;
 }
 
