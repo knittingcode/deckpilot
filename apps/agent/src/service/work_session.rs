@@ -1087,6 +1087,8 @@ impl Agent {
             window_ms,
         };
         info!(session = %record.id, %approval, window_ms, "confirmation window open");
+        // A lock-expiry of an earlier window never words this one's end.
+        self.work.expired_while_locked = false;
         self.work.window = Some(window);
     }
 
@@ -1448,6 +1450,7 @@ impl Agent {
             self.work.record = None;
             self.work.window = None;
             self.work.waiting = None;
+            self.work.expired_while_locked = false;
             self.work.pending_gaps.clear();
             self.work.pending_invalidation = false;
             self.work_session_changed();

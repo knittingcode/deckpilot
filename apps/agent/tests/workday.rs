@@ -1520,5 +1520,22 @@ async fn s17b_a_short_sleep_or_clock_step_in_the_window_is_caught_at_the_press()
         has_notice(&back, WorkSessionProblem::ApprovalExpired),
         "{back:#?}"
     );
+    // That expiry words nothing after it: a fresh window that a sleep
+    // closes is invalidated, not expired.
+    let fresh = open_window(&t, &agent).await;
+    assert_ne!(fresh.approval, ready.approval);
+    t.pass(1_000);
+    t.jump.by(5_000);
+    let pressed = PressContext::of(&fresh, t.mono.now());
+    assert_eq!(
+        press(&agent, Op::Finish, Gesture::Click, &pressed).await,
+        WorkSessionOutcome::Ignored(Ignored::TooLate)
+    );
+    let slept = wait_state(&agent, S::Working).await;
+    assert_eq!(
+        slept.attention(),
+        Some(WorkSessionProblem::ApprovalInvalidated),
+        "{slept:#?}"
+    );
     agent.shutdown().await;
 }
