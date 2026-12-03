@@ -889,6 +889,12 @@ pub struct Agent {
     key_waiters: Vec<oneshot::Sender<Result<Response, IpcError>>>,
     /// Automatic retries after the credential store was unreachable.
     key_retries: u32,
+    /// Counts locks. A key read opens the configuration only if no lock
+    /// happened after it was asked for (`key_read_for`): a lock is never
+    /// undone by a read that was started, or scheduled, before it.
+    locks: u64,
+    /// The value of `locks` when the current key read was asked for.
+    key_read_for: u64,
     runtime: Runtime,
     /// Feature modules with their stored state; the runtime's engine
     /// executes the action types of the enabled ones.
@@ -1096,6 +1102,8 @@ impl Agent {
             key_pending: false,
             key_waiters: Vec::new(),
             key_retries: 0,
+            locks: 0,
+            key_read_for: 0,
             runtime,
             modules,
             brightness: DEFAULT_BRIGHTNESS,
@@ -1445,7 +1453,7 @@ impl Agent {
                 Flow::Continue
             }
             Command::RetrySystemKey => {
-                self.open_automatically(None);
+                self.retry_system_key();
                 Flow::Continue
             }
             Command::Execution(update) => {
