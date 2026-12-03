@@ -4,6 +4,7 @@ import { i18n } from "@/i18n"
 import { AppContext } from "@/lib/app-context"
 import { isBackendError } from "@/lib/backend-error"
 import type { DynamicOption, Interaction } from "@/lib/types"
+import { currentPlatform } from "@/lib/verification"
 import { TERMINAL_MODULE } from "@/modules/terminal/model"
 
 // What the interaction forms of paused runs decide, apart from how they look
@@ -37,7 +38,11 @@ export function useTerminalSessionsAvailable(): boolean {
  * steps cannot run here. Decided by the module, never by the platform.
  */
 export function terminalUnsupported(modules: readonly { id: string; supported: boolean }[]) {
-  return modules.find((m) => m.id === TERMINAL_MODULE)?.supported === false
+  const terminal = modules.find((m) => m.id === TERMINAL_MODULE)
+  // Not listed (no agent yet, or one without the module): by the platform,
+  // as before, since Windows agents refuse sessions while they are off.
+  if (terminal === undefined) return currentPlatform() === "windows"
+  return !terminal.supported
 }
 
 /** Whether `error` is the agent's refusal to go back (`rewindRefused`). */

@@ -26,7 +26,16 @@ released either. 0.6.0 is the first version intended for publication.
   given (`conhost`, `forfiles`, `wmic`, `msiexec`, `regsvr32`, `msbuild`,
   `schtasks`, `wt`, `bitsadmin`, …) count as such: a grant naming one is
   as broad as a shell, and values of variables never reach one in a
-  terminal session. The names are compared on every system, as before.
+  terminal session. The names are compared on every system, as before,
+  wherever these lists apply: workflows' Run Command and
+  `system.run-command` (a value from a variable never reaches such a
+  program), workflow validation and the Scripts grants; on macOS and
+  Linux only a program with exactly such a name (`wt`, `control`, a bare
+  `ubuntu` or `debian`) is affected.
+- Workflows on Windows: Run Command refuses a program whose name ends in
+  a dot or a space (Windows drops them, so `deploy.bat.` would run
+  `deploy.bat`), and tells a batch file by the file the path resolves to,
+  so a batch file never runs through `cmd /c` however it is written.
 - Terminal sessions: the environment a session is started with may no
   longer set .NET's profiler and runtime settings (`COR_ENABLE_PROFILING`,
   `COR_PROFILER*`, `CORECLR_*`, `COMPLUS_*`, and `DOTNET_*` except where

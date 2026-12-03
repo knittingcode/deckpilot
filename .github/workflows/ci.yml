@@ -186,7 +186,7 @@ jobs:
       - name: Terminal sessions on Windows (ConPTY, test-only switch)
         if: runner.os == 'Windows'
         timeout-minutes: 20
-        run: cargo test -p deckpilot-agent --features windows-terminal-sessions-tests --test terminal --test terminal_windows --locked
+        run: cargo test -p deckpilot-agent --features windows-terminal-sessions-tests --lib --test terminal --test terminal_windows --locked
       # What real application, browser and icon discovery finds on this
       # runner, printed (the tests above ran it without output).
       - name: Application discovery on this runner

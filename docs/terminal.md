@@ -75,8 +75,12 @@ through `deckpilot_modules::terminal::WINDOWS_SESSIONS`), and it is
 - the `terminal` module declares macOS and Linux only, so the app shows it
   as unavailable and offers no Interactive Terminal step;
 - the agent does not restrict its DLL search order nor clear its "ignore
-  Ctrl+C" attribute (below, "Windows: what the agent does at start"):
-  nothing loads `conpty.dll`, and the Windows agent behaves as 0.20.0's.
+  Ctrl+C" attribute (below, "Windows: what the agent does at start"),
+  and an allowed program of a workflow's Run Command starts by the path
+  it resolved to, not as its canonical file: nothing loads `conpty.dll`,
+  and the Windows agent behaves as 0.20.0's, except that Run Command now
+  also refuses a program whose name ends in a dot or a space and tells
+  a batch file by the file it resolves to (below, "What runs").
 
 It is not a setting, an environment variable or a command-line option:
 nothing in a shipped build turns sessions on. The test-only cargo feature
@@ -222,9 +226,11 @@ for a session the app starts and one a key starts (`terminal.run`)
   dots and spaces Windows ignores taken off, and a program whose name ends
   in a dot or a space is refused outright: `deploy.bat.` would otherwise
   pass as having no extension and start `deploy.bat` (the bypass of
-  CVE-2024-43402). An allowed program starts as the file it is (its
-  canonical path without the `\\?\` prefix), never as the spelling the
-  start gave. The agent's `PATH`
+  CVE-2024-43402); this applies to Run Command too. Once sessions run on
+  Windows (`WINDOWS_SESSIONS`), an allowed program starts as the file it
+  is (its canonical path without the `\\?\` prefix), never as the
+  spelling the start gave; until then it starts by the path it resolved
+  to, as in 0.20.0. The agent's `PATH`
   is the one it was started with: an agent started at login on macOS may
   not have Homebrew's folders on it, so give such a program by its path.
 - **The working folder** is an existing absolute folder, or the user's home
@@ -665,7 +671,8 @@ macOS and Linux it then starts the program by the path as written, so a
 program that acts on the name it was started by (a multi-call binary such
 as `busybox`) keeps working; a link changed in the moment between that
 check and the start could still start another file, as for any program
-started by path. On Windows the agent starts the file it judged (its
+started by path. On Windows, once sessions run there
+(`WINDOWS_SESSIONS`), the agent starts the file it judged (its
 canonical path, without the `\\?\` prefix), never the spelling the start
 gave: there Windows itself drops trailing dots and spaces from a name
 (`deploy.bat.` is `deploy.bat`, a batch file), and programs do not act on

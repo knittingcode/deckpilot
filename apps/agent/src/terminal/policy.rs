@@ -22,6 +22,7 @@ use std::path::{Path, PathBuf};
 use deckpilot_core::script_grants::{CommandClass, command_class};
 use deckpilot_ipc::terminal::reason;
 use deckpilot_ipc::{ErrorCode, IpcError};
+use deckpilot_modules::terminal::WINDOWS_SESSIONS;
 
 /// Beyond the scripts bridge's container runtimes: tools that run
 /// programs inside containers of a cluster.
@@ -130,8 +131,10 @@ pub fn judge(value: &str, allowed: &[PathBuf]) -> Result<Verdict, IpcError> {
         return Ok(Verdict::Denied(file, why));
     }
     if allowed.iter().any(|entry| file_of(entry) == file) {
-        // Windows starts the file it is, never another spelling of it.
-        Ok(Verdict::Allowed(if cfg!(windows) {
+        // Windows starts the file it is, never another spelling of it;
+        // only once terminal sessions run there (`WINDOWS_SESSIONS`): until
+        // then Run Command starts the program as 0.20.0 did.
+        Ok(Verdict::Allowed(if cfg!(windows) && WINDOWS_SESSIONS {
             startable(&file)
         } else {
             path
@@ -375,6 +378,9 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn an_allowed_program_starts_as_the_file_it_is() {
+        if !WINDOWS_SESSIONS {
+            return;
+        }
         let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
         let cmd = PathBuf::from(format!(r"{root}\System32\cmd.exe"));
         let canonical = file_of(&cmd);
