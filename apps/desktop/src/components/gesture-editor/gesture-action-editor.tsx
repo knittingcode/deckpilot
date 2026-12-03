@@ -13,6 +13,7 @@ import type {
   ActionType,
   ControlBinding,
   DeviceLayout,
+  GestureTimings,
   ParameterSpec,
   ParameterValue,
   Profile,
@@ -20,9 +21,15 @@ import type {
 import { cn } from "@/lib/utils"
 import { setOverride } from "@/lib/workflow-model"
 
-import type { ActionEdit, ActionEditValues } from "./action-edit"
+import { type ActionEdit, type ActionEditValues, timingField } from "./action-edit"
 import { TargetIcon } from "./gesture-card"
-import { GESTURE_LABELS } from "./model"
+import {
+  DEFAULT_TIMINGS,
+  GESTURE_LABELS,
+  TIMING_LIMITS,
+  type TimingField,
+  timingError,
+} from "./model"
 
 export interface GestureActionEditorProps {
   edit: ActionEdit
@@ -42,8 +49,13 @@ export interface GestureActionEditorProps {
   labelPlaceholder?: string
   /** The saved action's own settings (shared with what else uses it). */
   actionSettings?: ReactNode
+  /** Why the gesture may not run (`GestureNotes`), in full; the card only marks it. */
+  notes?: ReactNode
+  /** This computer's default timings, for the key's own timing of the gesture. */
+  timingDefaults?: GestureTimings
   onEditWorkflow?: (workflow: string) => void
-  onChange: (values: ActionEditValues) => void
+  /** The values typed; `timingText`: what is in the timing field now, when it was typed. */
+  onChange: (values: ActionEditValues, timingText?: string) => void
   onSave: () => void
   onCancel: () => void
   /** Back to the device preview, asking first over unsaved changes. */
@@ -97,6 +109,12 @@ export function GestureActionEditor(props: GestureActionEditorProps) {
   const setOverrides = (next: ActionEditValues["overrides"]) => {
     props.onChange({ ...values, overrides: next })
   }
+  // The key's timing this gesture uses (a double click's window, a long
+  // press's time): what was typed, kept in the edit; only a valid value
+  // reaches the values.
+  const field = timingField(gesture)
+  const timingText = edit.timingText ?? textOf(values.timing)
+  const timingInvalid = field !== null && timingError(field, timingText) !== null
 
   return (
     <section
@@ -163,6 +181,25 @@ export function GestureActionEditor(props: GestureActionEditorProps) {
                 }}
               />
             </div>
+          )}
+          {props.notes}
+          {field && (
+            <TimingField
+              id={`${base}--timing`}
+              field={field}
+              text={timingText}
+              value={values.timing ?? null}
+              fallback={(props.timingDefaults ?? DEFAULT_TIMINGS)[field]}
+              onText={(next) => {
+                const timing =
+                  timingError(field, next) === null
+                    ? next.trim() === ""
+                      ? null
+                      : Number(next)
+                    : (values.timing ?? null)
+                props.onChange({ ...values, timing }, next)
+              }}
+            />
           )}
           {steps && props.onEditWorkflow && (
             <Button
@@ -260,12 +297,87 @@ export function GestureActionEditor(props: GestureActionEditorProps) {
         </Button>
         <Button
           size="sm"
-          disabled={!props.dirty || props.saving || props.stale !== null}
+          disabled={!props.dirty || props.saving || props.stale !== null || timingInvalid}
           onClick={props.onSave}
         >
           <Save /> {props.saving ? t("editor:gesture.actionEditor.saving") : t("editor:bar.save")}
         </Button>
       </footer>
     </section>
+  )
+}
+
+function textOf(timing: number | null | undefined): string {
+  return timing === null || timing === undefined ? "" : String(timing)
+}
+
+/**
+ * The key's timing a gesture uses, in milliseconds: empty uses this
+ * computer's default. A value out of range is explained and not taken
+ * (Save stays off while it is typed).
+ */
+function TimingField({
+  id,
+  field,
+  text,
+  value,
+  fallback,
+  onText,
+}: {
+  id: string
+  field: TimingField
+  text: string
+  /** The value taken now; `null`: the default. */
+  value: number | null
+  fallback: number
+  onText: (text: string) => void
+}) {
+  const { t } = useTranslation()
+  const { min, max, label } = TIMING_LIMITS[field]
+  const error = timingError(field, text)
+  return (
+    <div data-slot="gesture-action-timing" className="grid gap-1.5 @2xl:max-w-sm">
+      <Label htmlFor={id}>{t("editor:gesture.timing.label", { label })}</Label>
+      <div className="flex flex-wrap items-center gap-2">
+        <Input
+          id={id}
+          // Text, not a number field: what is typed stays as typed, and
+          // a partial entry is explained instead of read as empty.
+          type="text"
+          inputMode="numeric"
+          autoComplete="off"
+          className="w-28"
+          placeholder={t("editor:gesture.timing.placeholder", { ms: fallback })}
+          value={text}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={`${id}-hint${error ? ` ${id}-error` : ""}`}
+          onChange={(e) => {
+            onText(e.target.value)
+          }}
+        />
+        {(value !== null || text !== "") && (
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label={t("editor:gesture.timing.useDefaultLabel", { label: label.toLowerCase() })}
+            onClick={() => {
+              onText("")
+            }}
+          >
+            {t("editor:gesture.timing.useDefault")}
+          </Button>
+        )}
+      </div>
+      <p id={`${id}-hint`} className="text-xs text-muted-foreground">
+        {value === null
+          ? t("editor:gesture.timing.usingDefault", { min, max, ms: fallback })
+          : t("editor:gesture.timing.default", { min, max, ms: fallback })}
+      </p>
+      {error && (
+        <p id={`${id}-error`} className="text-xs text-destructive" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
   )
 }
