@@ -256,6 +256,33 @@ impl TestAgent {
         )
     }
 
+    /// [`TestAgent::start_with_folder_clock`] with key gestures also timed
+    /// on a clock the test moves (`gestures`: inputs are stamped with it
+    /// and long presses fire on it), and gestures observed by `hooks`.
+    pub fn start_with_gesture_clock(
+        paths: &AgentPaths,
+        key: &DatabaseKey,
+        mock: &MockBackend,
+        folders: &FakeInstant,
+        gestures: &FakeInstant,
+        hooks: std::sync::Arc<dyn deckpilot_agent::GestureHooks>,
+    ) -> Self {
+        let (folders, gestures) = (folders.clone(), gestures.clone());
+        Self::start_configured(
+            paths,
+            key,
+            mock,
+            Box::new(mock.clone()),
+            None,
+            Some(hooks),
+            move |agent| {
+                agent
+                    .with_folder_clock(move || folders.now())
+                    .with_gesture_clock(move || gestures.now())
+            },
+        )
+    }
+
     /// [`TestAgent::start`] with devices retried by `policy` on `clock`, a
     /// clock that moves only when the test moves it.
     pub fn start_with_device_retry(

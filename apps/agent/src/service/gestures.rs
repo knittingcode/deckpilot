@@ -213,7 +213,7 @@ impl Agent {
 
     /// A gesture deadline passed.
     pub(super) fn on_gesture_deadline(&mut self) {
-        let now = Instant::now();
+        let now = (self.gesture_clock)();
         // Inputs read before `now` may still wait on the channel; they come
         // first. Each device sends in the order it reads, so this is
         // timestamp order per device, and devices are independent.

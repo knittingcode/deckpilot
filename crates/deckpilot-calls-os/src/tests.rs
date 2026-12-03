@@ -137,18 +137,55 @@ fn dropping_the_source_ends_its_thread() {
 mod pw_dump {
     use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
+    use std::process::Command;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
 
     const FIXTURE: &str =
         include_str!("../../deckpilot-calls/src/os_signals/fixtures/pw-dump-browser-call.json");
 
-    /// A stand-in `pw-dump`: a script with `body`.
+    /// A stand-in `pw-dump`: a script with `body`, at a path of its own,
+    /// returned once it can be executed.
+    ///
+    /// On Linux a script just written cannot be executed (`ETXTBSY`) while
+    /// some process still holds it open for writing: a child another test
+    /// thread forked while the file was open inherits that descriptor until
+    /// its own `exec`. So the script is run with `DECKPILOT_PW_DUMP_PROBE`
+    /// set, which makes it exit before its body, until that works: once no one
+    /// holds it open for writing, no one can again (the descriptor is
+    /// closed here, so later forks never get it), and every later run,
+    /// the one under test included, gets past `exec`.
     fn program(dir: &tempfile::TempDir, body: &str) -> PathBuf {
-        let path = dir.path().join("pw-dump");
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let path = dir
+            .path()
+            .join(format!("pw-dump-{}", NEXT.fetch_add(1, Ordering::Relaxed)));
+        std::fs::write(
+            &path,
+            format!("#!/bin/sh\n[ -n \"$DECKPILOT_PW_DUMP_PROBE\" ] && exit 0\n{body}\n"),
+        )
+        .unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
-        path
+        let deadline = std::time::Instant::now() + PATIENCE;
+        loop {
+            match Command::new(&path)
+                .env("DECKPILOT_PW_DUMP_PROBE", "1")
+                .status()
+            {
+                Ok(status) => {
+                    assert!(status.success(), "the probe of {} failed", path.display());
+                    return path;
+                }
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::ExecutableFileBusy
+                        && std::time::Instant::now() < deadline =>
+                {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Err(error) => panic!("{} cannot be executed: {error}", path.display()),
+            }
+        }
     }
 
     fn code(result: Result<deckpilot_calls::os_signals::Signals, SourceError>) -> String {
