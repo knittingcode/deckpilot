@@ -5,8 +5,10 @@
 //! the operation from the state at the press, hands it to the service on
 //! the service task, and shows the service's hints.
 //!
-//! Real time with margins: the key's long press takes 300 ms, and the
-//! arming delay and the repeat guard are 1 s each.
+//! Real time with margins: the key's long press takes 300 ms, the arming
+//! delay 300 ms and the repeat guard 400 ms. The confirmation window is
+//! the default 5 s; its deadline is tested with an injected clock in
+//! `workday.rs`.
 
 mod support;
 
@@ -21,8 +23,8 @@ use deckpilot_core::work_session::{
     WorkSessionProblem, WorkSessionSnapshot, WorkSessionState as S,
 };
 use deckpilot_core::{
-    BindingTarget, ControlBinding, DeviceLayout, FaceStyle, Indicator, KeyFace, PageId, Profile,
-    RuntimeOutcome, Trigger, Workflow, WorkflowId,
+    Accent, BindingTarget, ControlBinding, DeviceLayout, FaceStyle, Glyph, Indicator, KeyFace,
+    PageId, Profile, RuntimeOutcome, Trigger, Workflow, WorkflowId,
 };
 use deckpilot_device::mock::MockBackend;
 use deckpilot_device::{ConnectionState, ControlId, ControlInput, DeviceId, models};
@@ -176,17 +178,25 @@ impl Fixture {
 
     /// Waits until key 0 shows `face`.
     fn wait_face(&self, face: &KeyFace) {
+        self.wait_any_face(std::slice::from_ref(face));
+    }
+
+    /// Waits until key 0 shows one of `faces`.
+    fn wait_any_face(&self, faces: &[KeyFace]) {
         let spec = models::stream_deck_mk2()
             .capabilities
             .keys
             .and_then(|keys| keys.image)
             .unwrap();
-        let image = deckpilot_agent::render::render(face, spec.width, spec.height);
+        let images: Vec<_> = faces
+            .iter()
+            .map(|face| deckpilot_agent::render::render(face, spec.width, spec.height))
+            .collect();
         assert!(
             self.mock.wait_for(&self.device, TIMEOUT, |frames, _| {
-                frames.get(&KEY) == Some(&image)
+                frames.get(&KEY).is_some_and(|frame| images.contains(frame))
             }),
-            "key 0 does not show {face:?}"
+            "key 0 does not show {faces:?}"
         );
     }
 
@@ -276,23 +286,75 @@ async fn stays(agent: &TestAgent, before: &WorkSessionSnapshot) {
     );
 }
 
-/// The key's face (W4) with `title`, `detail` and `indicator`.
-fn face(title: &str, detail: Option<&str>, indicator: Option<Indicator>) -> KeyFace {
+/// The key's face (W4) with `title`, `detail`, `indicator`, colour and
+/// icon.
+fn face(
+    title: &str,
+    detail: Option<&str>,
+    indicator: Option<Indicator>,
+    accent: Option<Accent>,
+    glyph: Option<Glyph>,
+) -> KeyFace {
     KeyFace {
         detail: detail.map(str::to_owned),
         indicator,
+        accent,
+        glyph,
         ..KeyFace::new(FaceStyle::Action, title)
             .with_symbol(Some(deckpilot_core::device_runtime::symbols::WORK_SESSION))
     }
 }
 
 fn idle_face() -> KeyFace {
-    face("Start Work", None, None)
+    face("Start Work", None, None, None, Some(Glyph::Play))
 }
 
 /// Working, in the first minute, with `detail` (a hint or "Working").
 fn working_face(detail: &str, indicator: Indicator) -> KeyFace {
-    face("0:00", Some(detail), Some(indicator))
+    face(
+        "0:00",
+        Some(detail),
+        Some(indicator),
+        Some(Accent::Green),
+        Some(Glyph::Timer),
+    )
+}
+
+/// Working with a failure to acknowledge or retry.
+fn failed_face(detail: &str) -> KeyFace {
+    face(
+        "0:00",
+        Some(detail),
+        Some(Indicator::Error),
+        Some(Accent::Red),
+        Some(Glyph::Cross),
+    )
+}
+
+/// The confirmation window, any second of its countdown.
+fn confirm_faces() -> Vec<KeyFace> {
+    (1..=5)
+        .map(|left| {
+            face(
+                "Confirm end",
+                Some(&left.to_string()),
+                Some(Indicator::Warning),
+                Some(Accent::Amber),
+                Some(Glyph::Stop),
+            )
+        })
+        .collect()
+}
+
+/// Idle after a finished session: its duration (under a minute here).
+fn completed_face() -> KeyFace {
+    face(
+        "0:00",
+        Some("Done"),
+        Some(Indicator::Ok),
+        Some(Accent::Grey),
+        Some(Glyph::Check),
+    )
 }
 
 fn sessions(agent: &TestAgent) -> Vec<deckpilot_storage::work_sessions::WorkSessionSummary> {
@@ -315,8 +377,6 @@ async fn runs(agent: &TestAgent, workflow: WorkflowId) -> usize {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_key_starts_verifies_and_finishes_a_session() {
-    // The check takes 1.2 s, so a click right after it passed is past the
-    // repeat guard but inside the arming delay.
     let check = verification("Check", "true", 1200);
     let check_id = check.id;
     let f = Fixture::new(vec![check]);
@@ -329,23 +389,26 @@ async fn the_key_starts_verifies_and_finishes_a_session() {
     f.click();
     let working = wait_state(&agent, S::Working).await;
     tokio::time::sleep(SETTLE).await;
-    // Working with a verification workflow: a click verifies.
+    // Working: a click only shows the status; it verifies nothing.
     f.click();
+    f.wait_face(&working_face("Hold to end", Indicator::Ok));
+    stays(&agent, &working).await;
+    assert_eq!(runs(&agent, check_id).await, 0);
+    // The long press starts the end-of-day check.
+    f.long_press().await;
     let ready = wait_verified(&agent, &working).await;
     assert_eq!(ready.session, working.session);
     assert_eq!(runs(&agent, check_id).await, 1);
-    // Within the arming delay: ignored, still ready.
-    f.click();
-    stays(&agent, &ready).await;
+    f.wait_any_face(&confirm_faces());
     tokio::time::sleep(SETTLE).await;
-    // A long press checks again and gives a fresh approval.
+    // A long press in the window checks again and gives a fresh one.
     f.long_press().await;
     let again = wait_verified(&agent, &ready).await;
     assert_eq!(again.session, working.session);
     assert_eq!(runs(&agent, check_id).await, 2);
     assert!(again.approval.is_some() && again.approval != ready.approval);
     tokio::time::sleep(SETTLE).await;
-    // A click finishes.
+    // A click inside the window finishes.
     f.click();
     let idle = wait_state(&agent, S::Idle).await;
     assert_eq!(idle.session, None);
@@ -357,6 +420,8 @@ async fn the_key_starts_verifies_and_finishes_a_session() {
     assert_eq!(record.status, SessionStatus::Stopped);
     assert!(record.stopped_at_ms.is_some());
     assert_eq!(runs(&agent, check_id).await, 2);
+    // The key shows the finished session's duration.
+    f.wait_face(&completed_face());
 
     // Every operation ran on the agent's service task, never on a device
     // thread.
@@ -381,7 +446,7 @@ async fn a_rejected_verification_keeps_working_and_the_timer() {
     f.click();
     let working = wait_state(&agent, S::Working).await;
     tokio::time::sleep(SETTLE).await;
-    f.click();
+    f.long_press().await;
     let back = wait_for(&agent, "rejected", |s| {
         s.state == S::Working
             && s.notices
@@ -391,25 +456,35 @@ async fn a_rejected_verification_keeps_working_and_the_timer() {
     .await;
     assert_eq!(back.session, working.session);
     assert_eq!(runs(&agent, check_id).await, 1);
-    // The timer runs on; nothing was stopped.
+    // A blocking failure: shown as an error; the timer runs on.
+    f.wait_face(&failed_face("Not ready"));
     let intervals = agent
         .store()
         .work_session_intervals(working.session.unwrap())
         .unwrap();
     assert_eq!(intervals.len(), 1);
     assert_eq!(intervals[0].interval.ended_at_ms, None);
-    // A long press in working with a verification workflow does not
-    // verify; the key says how.
+    // A click acknowledges it; nothing else changes.
     tokio::time::sleep(SETTLE).await;
-    f.long_press().await;
-    f.wait_face(&working_face("Click to check", Indicator::Warning));
+    f.click();
+    f.wait_face(&working_face("Working", Indicator::Ok));
     stays(&agent, &back).await;
     assert_eq!(runs(&agent, check_id).await, 1);
+    // A long press checks again.
+    tokio::time::sleep(SETTLE).await;
+    f.long_press().await;
+    wait_for(&agent, "rejected again", |s| {
+        s.notices
+            .iter()
+            .any(|n| n.problem == WorkSessionProblem::NotReady)
+    })
+    .await;
+    assert_eq!(runs(&agent, check_id).await, 2);
     agent.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn without_verification_a_click_hints_and_a_long_press_approves() {
+async fn without_verification_a_click_hints_and_a_long_press_opens_the_window() {
     let f = Fixture::new(Vec::new());
     let agent = f.agent().await;
 
@@ -422,21 +497,18 @@ async fn without_verification_a_click_hints_and_a_long_press_approves() {
     f.click();
     let working = wait_state(&agent, S::Working).await;
     tokio::time::sleep(SETTLE).await;
-    // D12: a click does nothing but say how.
+    // A click only says how to end the day.
     f.click();
-    f.wait_face(&working_face("Hold to finish", Indicator::Ok));
+    f.wait_face(&working_face("Hold to end", Indicator::Ok));
     stays(&agent, &working).await;
-    // A long press approves at once; its release does not click, so it
-    // does not finish.
+    // A long press passes at once and opens the window; its release does
+    // not click, so it does not finish.
     f.long_press().await;
     let ready = wait_state(&agent, S::ReadyToFinish).await;
-    // A click within 1 s of the approval is ignored.
-    f.click();
-    stays(&agent, &ready).await;
-    // The hint is gone with the state it belonged to.
-    f.wait_face(&face("Finish Work", Some("0:00"), Some(Indicator::Ok)));
-    // A long press in ready approves again at once (D12): a fresh
-    // approval with its own arming delay.
+    // The hint is gone with the state it belonged to; the key counts down.
+    f.wait_any_face(&confirm_faces());
+    // A long press in the window passes again at once (D12): a fresh
+    // window for a fresh approval.
     tokio::time::sleep(SETTLE).await;
     f.long_press().await;
     let fresh = wait_for(&agent, "a fresh approval", |s| {
@@ -447,6 +519,7 @@ async fn without_verification_a_click_hints_and_a_long_press_approves() {
     tokio::time::sleep(SETTLE).await;
     f.click();
     wait_state(&agent, S::Idle).await;
+    f.wait_face(&completed_face());
     agent.shutdown().await;
 }
 
@@ -459,7 +532,7 @@ async fn duplicate_clicks_neither_repeat_nor_chain_operations() {
     f.configure(&agent, |s| s.verification_workflow = Some(check_id))
         .await;
 
-    // A double click on Start starts once and does not verify at once.
+    // A double click on Start starts once and verifies nothing.
     f.click();
     f.click();
     let working = wait_state(&agent, S::Working).await;
@@ -469,7 +542,7 @@ async fn duplicate_clicks_neither_repeat_nor_chain_operations() {
     // Clicks while checking are ignored; the check runs once and the
     // timer keeps running.
     tokio::time::sleep(SETTLE).await;
-    f.click();
+    f.long_press().await;
     let checking = wait_state(&agent, S::VerifyingEnd).await;
     f.click();
     f.click();
@@ -477,8 +550,8 @@ async fn duplicate_clicks_neither_repeat_nor_chain_operations() {
     assert_eq!(ready.session, checking.session);
     assert_eq!(runs(&agent, check_id).await, 1);
 
-    // A double click on Finish finishes once and does not start the next
-    // session.
+    // A double click on the confirmation finishes once and does not start
+    // the next session.
     tokio::time::sleep(SETTLE).await;
     f.click();
     f.click();
@@ -488,6 +561,12 @@ async fn duplicate_clicks_neither_repeat_nor_chain_operations() {
     assert_eq!(history.len(), 1, "{history:#?}");
     assert_eq!(history[0].session.status, SessionStatus::Stopped);
     assert_eq!(Some(history[0].session.id), working.session);
+    // A press after the guard starts the next one (scenario: completed →
+    // a press starts a new session).
+    tokio::time::sleep(SETTLE).await;
+    f.click();
+    let next = wait_state(&agent, S::Working).await;
+    assert_ne!(next.session, working.session);
     agent.shutdown().await;
 }
 
@@ -555,6 +634,21 @@ async fn a_disconnect_drops_the_press_and_keeps_the_session() {
     f.long_press().await;
     let ready = wait_state(&agent, S::ReadyToFinish).await;
     assert_eq!(ready.session, working.session);
+    // Unplugged in the window and back: the countdown is shown again and
+    // nothing was finished.
+    f.mock.unplug(&f.device);
+    while connected(&agent, &f.device).await {
+        assert!(Instant::now() < deadline, "still connected");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    f.mock.plug(&models::stream_deck_mk2(), "STATEFUL-1");
+    f.wait_connected(&agent).await;
+    let after = snapshot(&agent);
+    assert_eq!(after.session, working.session);
+    if after.state == S::ReadyToFinish {
+        f.wait_any_face(&confirm_faces());
+    }
+    assert_ne!(after.state, S::Idle);
     agent.shutdown().await;
 }
 
@@ -565,52 +659,63 @@ async fn after_a_restart_in_each_state_the_key_does_the_right_thing() {
     let (start_id, check_id) = (slow_start.id, slow_check.id);
     let f = Fixture::new(vec![slow_start, slow_check]);
 
-    // Starting → idle (interrupted): a click starts again, and a long
-    // press cancels that start.
+    // Starting → working with the interruption shown: a long press
+    // retries the start, a long press while starting cancels it, and a
+    // click acknowledges what is shown.
     let agent = f.agent().await;
     f.configure(&agent, |s| s.start_workflow = Some(start_id))
         .await;
     f.click();
-    wait_state(&agent, S::Starting).await;
+    let starting = wait_state(&agent, S::Starting).await;
     agent.shutdown().await;
     let agent = f.agent().await;
-    assert_eq!(snapshot(&agent).state, S::Idle);
-    f.click();
+    let kept = snapshot(&agent);
+    assert_eq!((kept.state, kept.session), (S::Working, starting.session));
+    f.wait_face(&failed_face("Interrupted"));
+    f.long_press().await;
     wait_state(&agent, S::Starting).await;
     tokio::time::sleep(SETTLE).await;
     f.long_press().await;
-    let idle = wait_state(&agent, S::Idle).await;
-    assert_eq!(idle.session, None);
+    wait_for(&agent, "the cancelled retry", |s| {
+        s.state == S::Working
+            && s.notices
+                .iter()
+                .any(|n| n.problem == WorkSessionProblem::StartFailed)
+    })
+    .await;
+    tokio::time::sleep(SETTLE).await;
+    f.click();
+    f.wait_face(&working_face("Working", Indicator::Ok));
+    let working = snapshot(&agent);
+    assert_eq!(working.session, starting.session);
 
-    // Working → working: a click verifies.
+    // Working → working: a long press verifies.
     f.configure(&agent, |s| {
         s.start_workflow = None;
         s.verification_workflow = Some(check_id);
     })
     .await;
-    tokio::time::sleep(SETTLE).await;
-    f.click();
-    let working = wait_state(&agent, S::Working).await;
     agent.shutdown().await;
     let agent = f.agent().await;
     assert_eq!(snapshot(&agent).session, working.session);
-    f.click();
+    f.long_press().await;
     wait_state(&agent, S::VerifyingEnd).await;
 
-    // VerifyingEnd → working (interrupted): a click verifies again, and a
-    // long press cancels that check.
+    // VerifyingEnd → working (interrupted): a long press retries the
+    // check, and a long press cancels that check.
     agent.shutdown().await;
     let agent = f.agent().await;
     let back = snapshot(&agent);
     assert_eq!((back.state, back.session), (S::Working, working.session));
-    f.click();
+    f.long_press().await;
     wait_state(&agent, S::VerifyingEnd).await;
     tokio::time::sleep(SETTLE).await;
     f.long_press().await;
     wait_state(&agent, S::Working).await;
 
-    // ReadyToFinish → working (the approval was the earlier agent's): a click
-    // only hints, a long press approves again, then a click finishes.
+    // ReadyToFinish → working (the window was the earlier agent's, in its
+    // memory only): the key shows it expired; a click acknowledges, a long
+    // press opens a fresh window, then a click finishes.
     f.configure(&agent, |s| s.verification_workflow = None)
         .await;
     tokio::time::sleep(SETTLE).await;
@@ -620,9 +725,17 @@ async fn after_a_restart_in_each_state_the_key_does_the_right_thing() {
     let agent = f.agent().await;
     let back = snapshot(&agent);
     assert_eq!((back.state, back.approval), (S::Working, None));
+    f.wait_face(&face(
+        "0:00",
+        Some("Check again"),
+        Some(Indicator::Warning),
+        Some(Accent::Amber),
+        Some(Glyph::Bell),
+    ));
     f.click();
-    f.wait_face(&working_face("Hold to finish", Indicator::Warning));
+    f.wait_face(&working_face("Working", Indicator::Ok));
     stays(&agent, &back).await;
+    tokio::time::sleep(SETTLE).await;
     f.long_press().await;
     wait_state(&agent, S::ReadyToFinish).await;
     tokio::time::sleep(SETTLE).await;

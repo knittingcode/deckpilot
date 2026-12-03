@@ -4,10 +4,17 @@
 //! in-memory [`WorkSessionSnapshot`] while the key is drawn. There is no
 //! provider thread and no polling.
 //!
-//! - **Faces.** Label, detail and indicator per state, as in the table of
-//!   section 8.2. The binding's appearance (colours, title size and
-//!   placement, icon) is kept; a hint the key's last gesture left
-//!   ("Hold to finish", …) replaces the detail line.
+//! - **Faces.** Per key state ([`WorkSessionKeyState`], the machine state
+//!   refined by failures, expiry and a finished session): a title, a
+//!   detail, an indicator, a colour (accent) and an icon (glyph), as in
+//!   the table of section 8.2. Texts DeckPilot writes come from the
+//!   catalog, so they follow the app's language. The binding's own
+//!   appearance (colours, title size and placement, icon) wins; a hint
+//!   the key's last gesture left ("Hold to end", …) replaces the detail
+//!   line.
+//! - **Countdown.** While the confirmation window is open the key shows
+//!   "Confirm end" and the whole seconds left, redrawn once a second only
+//!   then (the window's own timer, `next_confirmation_wake`).
 //! - **Elapsed time.** Transitions redraw by themselves
 //!   ([`Agent::work_session_changed`]). The elapsed text is the only thing
 //!   that ticks: `h:mm` by default, redrawn at each minute boundary of the
@@ -21,8 +28,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
-use deckpilot_core::work_session::{WorkSessionProblem, WorkSessionSnapshot, WorkSessionState};
-use deckpilot_core::{Indicator, KeyFace};
+use deckpilot_core::i18n::{SystemText, TitleSource};
+use deckpilot_core::work_session::{WorkSessionKeyState, WorkSessionProblem, WorkSessionSnapshot};
+use deckpilot_core::{Accent, Glyph, Indicator, KeyFace};
 use deckpilot_device::{ControlId, DeviceId};
 use deckpilot_storage::work_sessions::ElapsedFormat;
 
@@ -53,6 +61,11 @@ impl WorkSessionFaces {
 
     pub(super) fn forget_device(&mut self, device: &DeviceId) {
         self.shown.remove(device);
+    }
+
+    /// Whether a work session key is shown on any connected device.
+    pub(super) fn shows_keys(&self) -> bool {
+        !self.shown.is_empty()
     }
 
     /// When the elapsed text changes next, if a work session key is shown.
@@ -86,7 +99,7 @@ pub(crate) fn elapsed_text(elapsed_ms: u64, format: ElapsedFormat) -> String {
 /// Counted time of `snapshot` at `now_ms`: the published value, moved on
 /// while the timer runs.
 pub(crate) fn elapsed_at(snapshot: &WorkSessionSnapshot, now_ms: i64) -> u64 {
-    if !snapshot.state.timer_running() {
+    if !snapshot.counting {
         return snapshot.elapsed_ms;
     }
     let since = u64::try_from(now_ms.saturating_sub(snapshot.as_of_ms)).unwrap_or(0);
@@ -100,7 +113,7 @@ pub(crate) fn next_change_ms(
     now_ms: i64,
     format: ElapsedFormat,
 ) -> Option<i64> {
-    if !snapshot.state.timer_running() {
+    if !snapshot.counting {
         return None;
     }
     let period = period_ms(format);
@@ -110,67 +123,182 @@ pub(crate) fn next_change_ms(
 }
 
 /// A notice, short enough for a key.
-fn notice_text(problem: WorkSessionProblem) -> &'static str {
+fn notice_text(problem: WorkSessionProblem) -> SystemText {
     match problem {
-        WorkSessionProblem::StartFailed => "Start failed",
+        WorkSessionProblem::StartFailed => SystemText::WorkStartFailed,
         WorkSessionProblem::StartInterrupted | WorkSessionProblem::VerificationInterrupted => {
-            "Interrupted"
+            SystemText::WorkInterrupted
         }
-        WorkSessionProblem::VerificationFailed => "Check failed",
-        WorkSessionProblem::NotReady => "Not ready",
-        WorkSessionProblem::ApprovalExpired => "Expired",
-        WorkSessionProblem::ApprovalInvalidated => "Check again",
-        WorkSessionProblem::NeedsReview => "Review",
+        WorkSessionProblem::VerificationFailed => SystemText::WorkCheckFailed,
+        WorkSessionProblem::NotReady => SystemText::WorkNotReady,
+        WorkSessionProblem::ApprovalExpired => SystemText::WorkExpired,
+        WorkSessionProblem::ApprovalInvalidated => SystemText::WorkCheckAgain,
+        WorkSessionProblem::NeedsReview => SystemText::WorkReview,
     }
+}
+
+/// Whole seconds left in the confirmation window at `now` (rounded up, so
+/// the countdown shows 5…1 for a 5 s window).
+pub(crate) fn seconds_left(deadline: Instant, now: Instant) -> u64 {
+    deadline
+        .saturating_duration_since(now)
+        .as_millis()
+        .div_ceil(1000)
+        .try_into()
+        .unwrap_or(u64::MAX)
+}
+
+/// A title or detail of a work session face: a catalog text, or text of
+/// its own (elapsed time, the countdown).
+enum Text {
+    System(SystemText),
+    Own(String),
+}
+
+/// What a work session key shows in each key state.
+struct Look {
+    title: Text,
+    detail: Option<Text>,
+    indicator: Option<Indicator>,
+    accent: Option<Accent>,
+    glyph: Option<Glyph>,
 }
 
 /// The face of a work session key: `base` (the binding's face, with its
 /// appearance) showing `snapshot` at `now_ms`, with `hint` as the detail
-/// line.
+/// line. `seconds_left`: the countdown of an open confirmation window.
 pub(crate) fn work_session_face(
     base: KeyFace,
     snapshot: &WorkSessionSnapshot,
     now_ms: i64,
     format: ElapsedFormat,
     hint: Option<&str>,
+    seconds_left: Option<u64>,
 ) -> KeyFace {
-    let elapsed = || elapsed_text(elapsed_at(snapshot, now_ms), format);
-    let last_notice = snapshot.notices.last().map(|n| notice_text(n.problem));
-    let (title, detail, indicator) = match snapshot.state {
-        WorkSessionState::Idle => (
-            "Start Work".to_owned(),
-            last_notice.map(str::to_owned),
-            last_notice.map(|_| Indicator::Warning),
-        ),
-        WorkSessionState::Starting => ("Starting…".to_owned(), None, Some(Indicator::Running)),
-        WorkSessionState::Working => (
-            elapsed(),
-            Some("Working".to_owned()),
-            Some(if snapshot.notices.is_empty() {
+    let look = look_of(snapshot, now_ms, format, seconds_left);
+    let mut face = KeyFace {
+        title: String::new(),
+        detail: None,
+        indicator: look.indicator,
+        progress: None,
+        toggle: None,
+        accent: look.accent,
+        glyph: look.glyph,
+        ..base
+    };
+    face.text.title = None;
+    face.text.detail = None;
+    match look.title {
+        Text::System(text) => {
+            text.text(deckpilot_core::i18n::Language::En)
+                .clone_into(&mut face.title);
+            face.text.title = Some(TitleSource::System(text));
+        }
+        Text::Own(text) => face.title = text,
+    }
+    if let Some(hint) = hint {
+        face.detail = Some(hint.to_owned());
+    } else {
+        match look.detail {
+            Some(Text::System(text)) => face = face.with_system_detail(text),
+            Some(Text::Own(text)) => face.detail = Some(text),
+            None => {}
+        }
+    }
+    face
+}
+
+/// What the key shows in the key state of `snapshot`.
+fn look_of(
+    snapshot: &WorkSessionSnapshot,
+    now_ms: i64,
+    format: ElapsedFormat,
+    seconds_left: Option<u64>,
+) -> Look {
+    use WorkSessionKeyState as K;
+    let elapsed = || Text::Own(elapsed_text(elapsed_at(snapshot, now_ms), format));
+    let waiting = snapshot
+        .waiting
+        .then_some(Text::System(SystemText::WorkAnswerInApp));
+    let attention = snapshot.attention().map(notice_text);
+    match K::of(snapshot) {
+        K::Idle => Look {
+            title: Text::System(SystemText::WorkStart),
+            detail: snapshot
+                .notices
+                .last()
+                .map(|n| Text::System(notice_text(n.problem))),
+            indicator: snapshot.notices.last().map(|_| Indicator::Warning),
+            accent: None,
+            glyph: Some(Glyph::Play),
+        },
+        K::Completed => Look {
+            title: Text::Own(elapsed_text(
+                snapshot.completed.as_ref().map_or(0, |c| c.elapsed_ms),
+                format,
+            )),
+            detail: Some(Text::System(SystemText::WorkDone)),
+            indicator: Some(Indicator::Ok),
+            accent: Some(Accent::Grey),
+            glyph: Some(Glyph::Check),
+        },
+        K::Starting => Look {
+            title: if snapshot.counting {
+                elapsed()
+            } else {
+                Text::System(SystemText::WorkStarting)
+            },
+            detail: waiting.or(Some(Text::System(SystemText::WorkStarting))),
+            indicator: Some(Indicator::Running),
+            accent: Some(Accent::Blue),
+            glyph: Some(Glyph::Timer),
+        },
+        K::Working => Look {
+            title: elapsed(),
+            detail: Some(Text::System(SystemText::WorkWorking)),
+            indicator: Some(if snapshot.notices.is_empty() {
                 Indicator::Ok
             } else {
                 Indicator::Warning
             }),
-        ),
-        WorkSessionState::VerifyingEnd => (
-            "Checking…".to_owned(),
-            Some(elapsed()),
-            Some(Indicator::Running),
-        ),
-        WorkSessionState::ReadyToFinish => (
-            "Finish Work".to_owned(),
-            Some(elapsed()),
-            Some(Indicator::Ok),
-        ),
-        WorkSessionState::Stopping => ("Stopping…".to_owned(), None, Some(Indicator::Running)),
-    };
-    KeyFace {
-        title,
-        detail: hint.map(str::to_owned).or(detail),
-        indicator,
-        progress: None,
-        toggle: None,
-        ..base
+            accent: Some(Accent::Green),
+            glyph: Some(Glyph::Timer),
+        },
+        K::Failed => Look {
+            title: elapsed(),
+            detail: attention.map(Text::System),
+            indicator: Some(Indicator::Error),
+            accent: Some(Accent::Red),
+            glyph: Some(Glyph::Cross),
+        },
+        K::VerifyingEnd => Look {
+            title: elapsed(),
+            detail: waiting.or(Some(Text::System(SystemText::WorkChecking))),
+            indicator: Some(Indicator::Running),
+            accent: Some(Accent::Blue),
+            glyph: Some(Glyph::Timer),
+        },
+        K::ReadyToFinish => Look {
+            title: Text::System(SystemText::WorkConfirmEnd),
+            detail: Some(seconds_left.map_or_else(elapsed, |left| Text::Own(left.to_string()))),
+            indicator: Some(Indicator::Warning),
+            accent: Some(Accent::Amber),
+            glyph: Some(Glyph::Stop),
+        },
+        K::Expired => Look {
+            title: elapsed(),
+            detail: attention.map(Text::System),
+            indicator: Some(Indicator::Warning),
+            accent: Some(Accent::Amber),
+            glyph: Some(Glyph::Bell),
+        },
+        K::Stopping => Look {
+            title: Text::System(SystemText::WorkStopping),
+            detail: None,
+            indicator: Some(Indicator::Running),
+            accent: Some(Accent::Blue),
+            glyph: None,
+        },
     }
 }
 
@@ -188,7 +316,12 @@ impl Agent {
         let format = self.work.elapsed_format();
         self.session_faces.due_ms = next_change_ms(&snapshot, now, format);
         let hint = self.stateful_hint(device, control).map(str::to_owned);
-        work_session_face(base, &snapshot, now, format, hint.as_deref())
+        let left = self
+            .work
+            .window()
+            .filter(|w| snapshot.approval == Some(w.approval))
+            .map(|w| seconds_left(w.deadline, self.work.mono_now()));
+        work_session_face(base, &snapshot, now, format, hint.as_deref(), left)
     }
 
     /// When the run loop should wake up to redraw elapsed time: `None`
@@ -220,7 +353,8 @@ impl Agent {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use deckpilot_core::work_session::WorkSessionNotice;
+    use deckpilot_core::i18n::Language;
+    use deckpilot_core::work_session::{CompletedSession, WorkSessionNotice, WorkSessionState};
     use deckpilot_core::{Color, FaceStyle, KeyAppearance, WorkSessionId};
 
     const T0: i64 = 1_800_000_000_000;
@@ -229,6 +363,7 @@ mod tests {
         let mut snapshot = WorkSessionSnapshot::idle(T0);
         snapshot.state = state;
         snapshot.elapsed_ms = elapsed_ms;
+        snapshot.counting = state.timer_running();
         if state.has_session() {
             snapshot.session = Some(WorkSessionId::new());
         }
@@ -239,69 +374,138 @@ mod tests {
         KeyFace::new(FaceStyle::Action, "Work Session")
     }
 
+    fn face_of(snapshot: &WorkSessionSnapshot, left: Option<u64>) -> KeyFace {
+        work_session_face(base(), snapshot, T0, ElapsedFormat::Minutes, None, left)
+    }
+
     fn face(state: WorkSessionState, elapsed_ms: u64) -> KeyFace {
-        work_session_face(
-            base(),
-            &snapshot(state, elapsed_ms),
-            T0,
-            ElapsedFormat::Minutes,
-            None,
-        )
+        face_of(&snapshot(state, elapsed_ms), None)
     }
 
     fn shown(face: &KeyFace) -> (&str, Option<&str>, Option<Indicator>) {
         (face.title.as_str(), face.detail.as_deref(), face.indicator)
     }
 
+    fn notice(problem: WorkSessionProblem) -> WorkSessionNotice {
+        WorkSessionNotice {
+            problem,
+            message: "a long message for the app".into(),
+            at_ms: T0,
+        }
+    }
+
     #[test]
-    fn every_state_has_its_face() {
-        use Indicator::{Ok, Running};
+    fn every_key_state_has_its_face_colour_and_icon() {
+        use Indicator::{Error, Ok, Running, Warning};
         use WorkSessionState as S;
         let hour = 3_900_000; // 1:05
-        assert_eq!(shown(&face(S::Idle, 0)), ("Start Work", None, None));
+        let idle = face(S::Idle, 0);
+        assert_eq!(shown(&idle), ("Start Work", None, None));
+        assert_eq!(idle.glyph, Some(Glyph::Play));
+        let starting = face(S::Starting, 2_000);
+        assert_eq!(shown(&starting), ("0:00", Some("Starting…"), Some(Running)));
+        assert_eq!(starting.accent, Some(Accent::Blue));
+        // Counted from the end of the start: no time yet.
+        let mut not_counting = snapshot(S::Starting, 0);
+        not_counting.counting = false;
         assert_eq!(
-            shown(&face(S::Starting, 0)),
-            ("Starting…", None, Some(Running))
+            shown(&face_of(&not_counting, None)),
+            ("Starting…", Some("Starting…"), Some(Running))
         );
+        let working = face(S::Working, hour);
+        assert_eq!(shown(&working), ("1:05", Some("Working"), Some(Ok)));
         assert_eq!(
-            shown(&face(S::Working, hour)),
-            ("1:05", Some("Working"), Some(Ok))
+            (working.accent, working.glyph),
+            (Some(Accent::Green), Some(Glyph::Timer))
         );
         assert_eq!(
             shown(&face(S::VerifyingEnd, hour)),
-            ("Checking…", Some("1:05"), Some(Running))
+            ("1:05", Some("Checking…"), Some(Running))
         );
-        assert_eq!(
-            shown(&face(S::ReadyToFinish, hour)),
-            ("Finish Work", Some("1:05"), Some(Ok))
-        );
+        // The confirmation window counts down.
+        let ready = snapshot(S::ReadyToFinish, hour);
+        for left in [5, 1] {
+            let face = face_of(&ready, Some(left));
+            assert_eq!(
+                shown(&face),
+                (
+                    "Confirm end",
+                    Some(left.to_string().as_str()),
+                    Some(Warning)
+                )
+            );
+            assert_eq!(
+                (face.accent, face.glyph),
+                (Some(Accent::Amber), Some(Glyph::Stop))
+            );
+        }
         assert_eq!(
             shown(&face(S::Stopping, hour)),
             ("Stopping…", None, Some(Running))
         );
+        // Failed and expired keep the timer on the key.
+        let mut failed = snapshot(S::Working, hour);
+        failed.notices.push(notice(WorkSessionProblem::StartFailed));
+        let face = face_of(&failed, None);
+        assert_eq!(shown(&face), ("1:05", Some("Start failed"), Some(Error)));
+        assert_eq!(
+            (face.accent, face.glyph),
+            (Some(Accent::Red), Some(Glyph::Cross))
+        );
+        let mut expired = snapshot(S::Working, hour);
+        expired
+            .notices
+            .push(notice(WorkSessionProblem::ApprovalExpired));
+        let face = face_of(&expired, None);
+        assert_eq!(shown(&face), ("1:05", Some("Expired"), Some(Warning)));
+        assert_eq!(
+            (face.accent, face.glyph),
+            (Some(Accent::Amber), Some(Glyph::Bell))
+        );
+        // Completed: the final duration.
+        let mut done = snapshot(S::Idle, 0);
+        done.completed = Some(CompletedSession {
+            session: WorkSessionId::new(),
+            elapsed_ms: hour,
+            stopped_at_ms: T0,
+        });
+        let face = face_of(&done, None);
+        assert_eq!(shown(&face), ("1:05", Some("Done"), Some(Ok)));
+        assert_eq!(face.glyph, Some(Glyph::Check));
+        // Waiting for an answer in the app.
+        let mut waiting = snapshot(S::VerifyingEnd, hour);
+        waiting.waiting = true;
+        assert_eq!(
+            face_of(&waiting, None).detail.as_deref(),
+            Some("Answer in app")
+        );
+    }
+
+    #[test]
+    fn texts_follow_the_language() {
+        let mut face = face(WorkSessionState::Working, 0);
+        face.localize(Language::Pl, &|_, _| None);
+        assert_eq!(face.detail.as_deref(), Some("W pracy"));
+        let mut face = face_of(&snapshot(WorkSessionState::ReadyToFinish, 0), Some(3));
+        face.localize(Language::Pl, &|_, _| None);
+        assert_eq!(shown(&face).0, "Potwierdź koniec");
+        assert_eq!(face.detail.as_deref(), Some("3"));
     }
 
     #[test]
     fn notices_warn() {
-        let notice = |problem| WorkSessionNotice {
-            problem,
-            message: "a long message for the app".into(),
-            at_ms: T0,
-        };
         let mut idle = snapshot(WorkSessionState::Idle, 0);
         idle.notices.push(notice(WorkSessionProblem::StartFailed));
-        let face = work_session_face(base(), &idle, T0, ElapsedFormat::Minutes, None);
         assert_eq!(
-            shown(&face),
+            shown(&face_of(&idle, None)),
             ("Start Work", Some("Start failed"), Some(Indicator::Warning))
         );
         let mut working = snapshot(WorkSessionState::Working, 0);
         working
             .notices
             .push(notice(WorkSessionProblem::NeedsReview));
-        let face = work_session_face(base(), &working, T0, ElapsedFormat::Minutes, None);
         assert_eq!(
-            shown(&face),
+            shown(&face_of(&working, None)),
             ("0:00", Some("Working"), Some(Indicator::Warning))
         );
     }
@@ -319,11 +523,23 @@ mod tests {
             &ready,
             T0,
             ElapsedFormat::Minutes,
-            Some("Hold to finish"),
+            Some("Too late"),
+            Some(4),
         );
-        assert_eq!(face.detail.as_deref(), Some("Hold to finish"));
+        assert_eq!(face.detail.as_deref(), Some("Too late"));
         assert_eq!(face.appearance, Some(appearance));
         assert_eq!(face.style, FaceStyle::Action);
+    }
+
+    #[test]
+    fn the_countdown_rounds_up_to_whole_seconds() {
+        let now = Instant::now();
+        let at = |ms| now + Duration::from_millis(ms);
+        assert_eq!(seconds_left(at(5_000), now), 5);
+        assert_eq!(seconds_left(at(4_001), now), 5);
+        assert_eq!(seconds_left(at(4_000), now), 4);
+        assert_eq!(seconds_left(at(1), now), 1);
+        assert_eq!(seconds_left(now, at(10)), 0);
     }
 
     #[test]
@@ -361,16 +577,15 @@ mod tests {
             next_change_ms(&working, T0 + 250, ElapsedFormat::Seconds),
             Some(T0 + 1000)
         );
-        for state in [
-            WorkSessionState::Idle,
-            WorkSessionState::Starting,
-            WorkSessionState::Stopping,
-        ] {
+        for state in [WorkSessionState::Idle, WorkSessionState::Stopping] {
             assert_eq!(
                 next_change_ms(&snapshot(state, 0), T0, ElapsedFormat::Seconds),
                 None
             );
         }
+        let mut starting = snapshot(WorkSessionState::Starting, 0);
+        starting.counting = false;
+        assert_eq!(next_change_ms(&starting, T0, ElapsedFormat::Seconds), None);
     }
 
     #[test]
@@ -384,8 +599,10 @@ mod tests {
             ..WorkSessionFaces::default()
         };
         assert_eq!(faces.due_ms(), None);
+        assert!(!faces.shows_keys());
         faces.set_shown(&device, BTreeSet::from([ControlId::Key { index: 0 }]));
         assert_eq!(faces.due_ms(), Some(T0));
+        assert!(faces.shows_keys());
         faces.set_shown(&device, BTreeSet::new());
         assert_eq!(faces.due_ms(), None);
         faces.set_shown(&device, BTreeSet::from([ControlId::Key { index: 0 }]));

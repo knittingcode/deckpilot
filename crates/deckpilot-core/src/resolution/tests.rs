@@ -1044,6 +1044,7 @@ impl crate::variables::LiveState for Session {
             session: Some(crate::WorkSessionId::new()),
             project: Some(self.0),
             elapsed_ms: 65_000,
+            counting: true,
             ..crate::work_session::WorkSessionSnapshot::idle(0)
         })
     }

@@ -11,14 +11,15 @@ import type { ElapsedFormat, WorkSessionSnapshot } from "@/lib/types"
 
 import {
   STATE_TEXT,
+  counting,
   describeDuration,
   formatElapsed,
+  keyState,
   noticeText,
   outcomeKey,
   showsElapsed,
-  timerRunning,
 } from "./model"
-import { useLiveElapsed } from "./use-work-session"
+import { useLiveElapsed, useSecondsLeft } from "./use-work-session"
 
 /**
  * The live state of the agent's work session. It only shows the state: the
@@ -37,7 +38,8 @@ export function StatusCard({
 }) {
   const { t } = useTranslation()
   const { dateTime } = useFormat()
-  const text = STATE_TEXT[snapshot.state]
+  const shown = keyState(snapshot)
+  const text = STATE_TEXT[shown]
   const notices = snapshot.notices ?? []
   return (
     <SettingsSection
@@ -51,12 +53,24 @@ export function StatusCard({
               {t("workspace:workSession.status.state")}
             </span>
             <p aria-live="polite" className="flex items-center gap-2 text-lg font-medium">
-              <Badge variant={timerRunning(snapshot.state) ? "default" : "secondary"}>
+              <Badge
+                variant={
+                  shown === "failed" ? "destructive" : counting(snapshot) ? "default" : "secondary"
+                }
+              >
                 {t(text.label)}
               </Badge>
             </p>
           </div>
-          {showsElapsed(snapshot.state) && <Elapsed snapshot={snapshot} format={format} />}
+          {showsElapsed(snapshot) && <Elapsed snapshot={snapshot} format={format} />}
+          {shown === "completed" && snapshot.completed && (
+            <Duration
+              label={t("workspace:workSession.status.lastDuration")}
+              ms={snapshot.completed.elapsedMs}
+              format={format}
+            />
+          )}
+          {snapshot.confirmation && <Countdown deadlineMs={snapshot.confirmation.deadlineMs} />}
           {snapshot.project && (
             <div className="grid gap-1">
               <span className="text-xs text-muted-foreground">
@@ -75,6 +89,9 @@ export function StatusCard({
           )}
         </div>
         <p className="text-sm text-muted-foreground">{t(text.hint)}</p>
+        {snapshot.waiting && (
+          <p className="text-sm font-medium">{t("workspace:workSession.status.waiting")}</p>
+        )}
         {snapshot.verification && <LastCheck snapshot={snapshot} />}
         {notices.length > 0 && (
           <section aria-label={t("workspace:workSession.status.notices")} className="grid gap-2">
@@ -138,6 +155,39 @@ function Elapsed({ snapshot, format }: { snapshot: WorkSessionSnapshot; format: 
       >
         {formatElapsed(elapsed, format)}
       </time>
+    </div>
+  )
+}
+
+/** A fixed duration, e.g. the one of the session that ended last. */
+function Duration({ label, ms, format }: { label: string; ms: number; format: ElapsedFormat }) {
+  return (
+    <div className="grid gap-1">
+      <span className="text-xs text-muted-foreground">{label}</span>
+      <span title={describeDuration(ms)} className="font-mono text-3xl font-semibold tabular-nums">
+        {formatElapsed(ms, format)}
+      </span>
+    </div>
+  )
+}
+
+/** The confirmation window's countdown; it ticks only while the window is open. */
+function Countdown({ deadlineMs }: { deadlineMs: number }) {
+  const { t } = useTranslation()
+  const left = useSecondsLeft(deadlineMs)
+  if (left === null || left === 0) return null
+  return (
+    <div className="grid gap-1">
+      <span className="text-xs text-muted-foreground" id="work-session-confirm">
+        {t("workspace:workSession.status.confirm")}
+      </span>
+      <span
+        role="timer"
+        aria-labelledby="work-session-confirm"
+        className="font-mono text-3xl font-semibold text-amber-600 tabular-nums"
+      >
+        {t("workspace:workSession.status.secondsLeft", { count: left })}
+      </span>
     </div>
   )
 }

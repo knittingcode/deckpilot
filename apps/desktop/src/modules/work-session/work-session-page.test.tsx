@@ -16,6 +16,7 @@ import {
   HOUR,
   MINUTE,
   NOW,
+  olderSettings,
   review,
   settings,
   snapshot,
@@ -163,10 +164,10 @@ describe("Work Session page", () => {
     })
     const { user } = await renderPage(failed)
     const notices = screen.getByRole("region", { name: "Notices" })
-    expect(within(notices).getByText("The work session did not start")).toBeInTheDocument()
+    expect(within(notices).getByText("The start workflow failed")).toBeInTheDocument()
     expect(
       within(notices).getByText(
-        "Step Open IDE failed. Check the start workflow's run in its history, then click the key to start again.",
+        "Step Open IDE failed. The session and its time go on. Hold the key to retry the start, or click it to acknowledge.",
       ),
     ).toBeInTheDocument()
 
@@ -182,6 +183,72 @@ describe("Work Session page", () => {
     await waitFor(() => {
       expect(screen.queryByRole("region", { name: "Notices" })).not.toBeInTheDocument()
     })
+  })
+
+  it("counts the confirmation window down, then shows the expiry", async () => {
+    vi.useFakeTimers({ now: NOW, toFake: ["Date", "setTimeout", "clearTimeout"] })
+    api.getWorkSession.mockResolvedValue(
+      snapshot("readyToFinish", {
+        elapsedMs: HOUR,
+        asOfMs: NOW,
+        counting: true,
+        approval: "v-1",
+        confirmation: {
+          approval: "v-1",
+          openedAtMs: NOW,
+          deadlineMs: NOW + 5000,
+          windowMs: 5000,
+        },
+      }),
+    )
+    renderWithApp(<WorkSessionPage />)
+    await act(async () => {})
+    expect(screen.getByText("Confirm end")).toBeInTheDocument()
+    const countdown = screen.getByRole("timer", { name: "Confirm end on the key" })
+    expect(countdown).toHaveTextContent("5 s")
+    act(() => {
+      vi.advanceTimersByTime(1000)
+    })
+    expect(countdown).toHaveTextContent("4 s")
+    // One countdown timer per second, re-armed after each redraw, and only
+    // while the window is open (next to the elapsed time's minute timer).
+    for (const left of ["3 s", "2 s", "1 s"]) {
+      expect(vi.getTimerCount()).toBe(2)
+      act(() => {
+        vi.advanceTimersByTime(1000)
+      })
+      expect(countdown).toHaveTextContent(left)
+    }
+    act(() => {
+      emitBackend(
+        WORK_SESSION_EVENT,
+        snapshot("working", {
+          elapsedMs: HOUR,
+          asOfMs: NOW,
+          counting: true,
+          notices: [{ problem: "approvalExpired", message: "", atMs: NOW }],
+        }),
+      )
+    })
+    expect(screen.getByText("Confirmation expired")).toBeInTheDocument()
+    expect(screen.queryByRole("timer", { name: "Confirm end on the key" })).not.toBeInTheDocument()
+    expect(vi.getTimerCount()).toBe(1)
+    expect(screen.getByRole("timer", { name: "Elapsed" })).toBeInTheDocument()
+  })
+
+  it("shows the finished session's duration and a session that waits for an answer", async () => {
+    await renderPage(
+      snapshot("idle", { completed: { session: "s-0", elapsedMs: 7 * HOUR, stoppedAtMs: NOW } }),
+    )
+    expect(screen.getByText("Finished")).toBeInTheDocument()
+    expect(screen.getByText("7:00")).toBeInTheDocument()
+    act(() => {
+      emitBackend(
+        WORK_SESSION_EVENT,
+        snapshot("verifyingEnd", { elapsedMs: HOUR, asOfMs: Date.now(), waiting: true }),
+      )
+    })
+    expect(screen.getByText(/waits for you in Workflows › Pending tasks/)).toBeInTheDocument()
   })
 
   it("shows the last end check with its details", async () => {
@@ -255,11 +322,57 @@ describe("Work Session settings", () => {
 
   it("flags numbers out of range", async () => {
     const { user } = await renderPage()
-    const approval = await screen.findByLabelText("Approval lasts (minutes)")
-    await user.clear(approval)
-    await user.type(approval, "0")
-    expect(approval).toHaveAccessibleDescription("Enter whole minutes from 1 to 1440.")
+    const window = await screen.findByLabelText("Confirmation window (seconds)")
+    await user.clear(window)
+    await user.type(window, "1")
+    expect(window).toHaveAccessibleDescription("Enter whole seconds from 2 to 60.")
     expect(screen.getByRole("button", { name: "Save settings" })).toBeDisabled()
+    const gap = screen.getByLabelText("Flag gaps longer than (minutes)")
+    await user.clear(gap)
+    await user.type(gap, "0")
+    expect(gap).toHaveAccessibleDescription("Enter whole minutes from 1 to 1440.")
+  })
+
+  it("sets the confirmation window, where time counts from and the end-of-day check", async () => {
+    const { user } = await renderPage()
+    const window = await screen.findByLabelText("Confirmation window (seconds)")
+    expect(window).toHaveValue("5")
+    expect(screen.queryByLabelText("Approval lasts (minutes)")).not.toBeInTheDocument()
+    await user.clear(window)
+    await user.type(window, "10")
+    await user.click(screen.getByRole("combobox", { name: "Count time from" }))
+    await user.click(screen.getByRole("option", { name: "The end of the start workflow" }))
+    const verify = screen.getByRole("combobox", { name: "End-of-day check" })
+    await user.click(verify)
+    await user.click(screen.getByRole("option", { name: "Double-click the key" }))
+    expect(verify).toHaveAccessibleDescription(/must have its double click set/)
+    api.saveWorkSessionSettings.mockImplementation((profile, value) =>
+      Promise.resolve({ ...value, profile, updatedAtMs: NOW }),
+    )
+    await user.click(screen.getByRole("button", { name: "Save settings" }))
+    expect(api.saveWorkSessionSettings).toHaveBeenCalledWith(
+      "profile-1",
+      settings({ confirmWindowMs: 10_000, countFrom: "started", verifyGesture: "doubleClick" }),
+    )
+  })
+
+  it("keeps the approval lifetime with an agent that has no confirmation window", async () => {
+    api.getWorkSessionSettings.mockResolvedValue(olderSettings())
+    const { user } = await renderPage()
+    const approval = await screen.findByLabelText("Approval lasts (minutes)")
+    expect(screen.queryByLabelText("Confirmation window (seconds)")).not.toBeInTheDocument()
+    expect(screen.getByText(/has no confirmation window/)).toBeInTheDocument()
+    await user.clear(approval)
+    await user.type(approval, "15")
+    api.saveWorkSessionSettings.mockImplementation((profile, value) =>
+      Promise.resolve({ ...value, profile, updatedAtMs: NOW }),
+    )
+    await user.click(screen.getByRole("button", { name: "Save settings" }))
+    // Nothing the older agent would drop is sent.
+    expect(api.saveWorkSessionSettings).toHaveBeenCalledWith(
+      "profile-1",
+      olderSettings({ approvalTtlSeconds: 900 }),
+    )
   })
 
   it("shows only the backend's message of a failure, never other parts of the error", async () => {
@@ -269,7 +382,7 @@ describe("Work Session settings", () => {
       cause: { token: secret },
     })
     const { user } = await renderPage()
-    const approval = await screen.findByLabelText("Approval lasts (minutes)")
+    const approval = await screen.findByLabelText("Confirmation window (seconds)")
     await user.clear(approval)
     await user.type(approval, "15")
     api.saveWorkSessionSettings.mockRejectedValue(error)
@@ -284,7 +397,7 @@ describe("Work Session settings", () => {
 
   it("says what failed when saving does not work", async () => {
     const { user } = await renderPage()
-    const approval = await screen.findByLabelText("Approval lasts (minutes)")
+    const approval = await screen.findByLabelText("Confirmation window (seconds)")
     await user.clear(approval)
     await user.type(approval, "15")
     api.saveWorkSessionSettings.mockRejectedValue("the configuration is locked")
@@ -379,11 +492,11 @@ describe("Work Session history", () => {
     ])
     const { user } = await renderPage()
     const list = await screen.findByRole("list", { name: "Work sessions" })
-    expect(within(list).getByText("Did not start")).toBeInTheDocument()
+    expect(within(list).getByText("Did not start (before 0.21)")).toBeInTheDocument()
     await user.click(within(list).getByRole("button", { expanded: false }))
     expect(within(list).getByText(/the timer never started/)).toBeInTheDocument()
     // Its last notice says why.
-    expect(within(list).getByText("The work session did not start")).toBeInTheDocument()
+    expect(within(list).getByText("The start workflow failed")).toBeInTheDocument()
     expect(within(list).getByText(/Step Open IDE failed\./)).toBeInTheDocument()
   })
 

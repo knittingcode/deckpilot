@@ -68,6 +68,7 @@
     "callsAgentTooOld": "Calls is not supported by the running agent ({{agent}})",
     "workSessionAgentNotRunning": "start the DeckPilot agent to see the work session",
     "workSessionAgentTooOld": "work sessions are not supported by the running agent ({{agent}}); restart the agent to use the one of this version",
+    "workSessionSettingNeedsNewerAgent": "the running agent ({{agent}}) cannot store the confirmation window settings; restart the agent to use the one of this version",
     "workflowNameEmpty": "workflow name must not be empty",
     "profileNotActive": "the profile is not active",
     "actionsAgentNotRunning": "start the DeckPilot agent to run actions",

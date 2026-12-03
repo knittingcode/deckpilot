@@ -498,27 +498,39 @@
     "state": {
       "idle": {
         "label": "Brak sesji pracy",
-        "hint": "Kliknij klawisz Sesja pracy, aby ją rozpocząć."
+        "hint": "Kliknij klawisz sesji pracy, aby ją rozpocząć; czas liczy się od tego naciśnięcia."
       },
       "starting": {
-        "label": "Rozpoczynanie…",
-        "hint": "Trwa przepływ pracy rozpoczęcia. Czas jest liczony, gdy zakończy się powodzeniem. Przytrzymaj klawisz, aby anulować."
+        "label": "Uruchamianie…",
+        "hint": "Trwa przepływ startowy; sesja już istnieje. Przytrzymaj klawisz, aby anulować start — sesja zostaje."
       },
       "working": {
-        "label": "Praca",
-        "hint": "Aby zakończyć, kliknij klawisz i uruchom sprawdzenie końcowe. Bez przepływu pracy weryfikacji przytrzymaj klawisz."
+        "label": "W pracy",
+        "hint": "Kliknięcie klawisza pokazuje, co dalej. Aby zakończyć dzień, użyj gestu sprawdzenia (przytrzymaj klawisz albo kliknij dwukrotnie, jeśli tak ustawiono), by uruchomić sprawdzenie końca."
+      },
+      "failed": {
+        "label": "Wymaga uwagi",
+        "hint": "Coś się nie powiodło; sesja i jej czas trwają dalej. Przytrzymaj klawisz (gest sprawdzenia), aby ponowić, albo kliknij, aby potwierdzić."
       },
       "verifyingEnd": {
         "label": "Sprawdzanie…",
-        "hint": "Trwa przepływ pracy weryfikacji; czas jest nadal liczony. Przytrzymaj klawisz, aby anulować sprawdzenie."
+        "hint": "Trwa przepływ sprawdzający; czas liczy się dalej. Przytrzymaj klawisz, aby anulować sprawdzanie."
       },
       "readyToFinish": {
-        "label": "Gotowe do zakończenia",
-        "hint": "Kliknij klawisz, aby zakończyć i zatrzymać licznik czasu. Przytrzymaj go, aby kontynuować pracę."
+        "label": "Potwierdź koniec",
+        "hint": "Kliknij klawisz przed końcem odliczania, aby zakończyć; koniec to chwila naciśnięcia. Użyj gestu sprawdzenia, aby sprawdzić ponownie."
+      },
+      "expired": {
+        "label": "Potwierdzenie wygasło",
+        "hint": "Okno potwierdzenia minęło; sesja i jej czas trwają dalej. Użyj gestu sprawdzenia, aby sprawdzić ponownie, albo kliknij klawisz, aby potwierdzić."
       },
       "stopping": {
-        "label": "Zatrzymywanie…",
+        "label": "Kończenie…",
         "hint": "Sesja jest zamykana. Czas zakończenia jest już ustalony."
+      },
+      "completed": {
+        "label": "Zakończona",
+        "hint": "Czas ostatniej sesji jest widoczny do rozpoczęcia następnej. Kliknij klawisz, aby rozpocząć nową."
       }
     },
     "record": {
@@ -526,16 +538,16 @@
       "active": "Aktywna",
       "stopping": "Zatrzymywanie",
       "stopped": "Zakończona",
-      "aborted": "Nie rozpoczęła się"
+      "aborted": "Nie rozpoczęła się (przed 0.21)"
     },
     "notice": {
       "startFailed": {
-        "title": "Sesja pracy nie rozpoczęła się",
-        "next": "Sprawdź przebieg przepływu pracy rozpoczęcia w jego historii, a następnie kliknij klawisz, aby rozpocząć ponownie."
+        "title": "Przepływ startowy się nie powiódł",
+        "next": "Sesja i jej czas trwają dalej. Przytrzymaj klawisz, aby ponowić start, albo kliknij, aby potwierdzić."
       },
       "startInterrupted": {
-        "title": "Rozpoczynanie sesji pracy zostało przerwane",
-        "next": "Przepływ pracy rozpoczęcia mógł zostać wykonany częściowo. Kliknij klawisz, aby rozpocząć ponownie."
+        "title": "Start został przerwany",
+        "next": "Przepływ startowy mógł wykonać się częściowo. Sesja trwa dalej; przytrzymaj klawisz, aby ponowić start, albo kliknij, aby potwierdzić."
       },
       "verificationFailed": {
         "title": "Sprawdzenie końcowe nie powiodło się",
@@ -550,12 +562,12 @@
         "next": "Przepływ pracy weryfikacji odpowiedział „nie”. Czas jest nadal liczony."
       },
       "approvalExpired": {
-        "title": "Zgoda na zakończenie wygasła",
-        "next": "Uruchom ponownie sprawdzenie końcowe z klawisza, a następnie kliknij go, aby zakończyć."
+        "title": "Okno potwierdzenia minęło",
+        "next": "Sesja trwa dalej. Uruchom ponownie sprawdzenie końca z klawisza, a potem kliknij go przed końcem odliczania."
       },
       "approvalInvalidated": {
-        "title": "Zgoda na zakończenie została wycofana",
-        "next": "Uruchom ponownie sprawdzenie końcowe z klawisza, a następnie kliknij go, aby zakończyć."
+        "title": "Potwierdzenie zostało wycofane",
+        "next": "DeckPilot uruchomił się ponownie, komputer był uśpiony albo zmienił się zegar lub ustawienia. Uruchom ponownie sprawdzenie końca z klawisza."
       },
       "needsReview": {
         "title": "Przerwa w sesji wymaga przejrzenia",
@@ -580,7 +592,8 @@
       "unfilledInputs_many": "Wymaga wejść {{names}}, których sesja pracy nie może podać. Nadaj im wartości domyślne lub ustaw je jako opcjonalne.",
       "unfilledInputs_other": "Wymaga wejść {{names}}, których sesja pracy nie może podać. Nadaj im wartości domyślne lub ustaw je jako opcjonalne.",
       "missingWorkflow": "Ten przepływ pracy już nie istnieje. Wybierz inny lub żaden.",
-      "minutesRange": "Wpisz pełne minuty od {{min}} do {{max}}."
+      "minutesRange": "Wpisz pełne minuty od {{min}} do {{max}}.",
+      "secondsRange": "Podaj pełne sekundy od {{min}} do {{max}}."
     },
     "check": {
       "noResult": "Brak wyniku",
@@ -639,7 +652,14 @@
       "notices": "Komunikaty",
       "clearFailed": "Komunikaty nie zostały wyczyszczone",
       "clearNotices": "Wyczyść komunikaty",
-      "elapsed": "Upłynęło"
+      "elapsed": "Upłynęło",
+      "lastDuration": "Ostatnia sesja",
+      "confirm": "Potwierdź koniec na klawiszu",
+      "secondsLeft_one": "{{count}} s",
+      "secondsLeft_few": "{{count}} s",
+      "secondsLeft_many": "{{count}} s",
+      "secondsLeft_other": "{{count}} s",
+      "waiting": "Pytanie lub zgoda przepływu sesji czeka na Ciebie w Przepływach › Zadania oczekujące."
     },
     "page": {
       "title": "Sesja pracy",
@@ -652,26 +672,48 @@
         "description": "Sesją pracy może sterować dowolny klawisz; nie jest do tego tworzona żadna akcja.",
         "step1": "Otwórz Edytor urządzenia i wybierz klawisz.",
         "step2": "W jego gestach wybierz <em>Zmienia się ze stanem</em>, a następnie <em>Sesja pracy</em>.",
-        "step3": "Klawisz pokazuje wtedy stan i czas, który upłynął. Kliknij go, aby rozpocząć; podczas pracy kliknij go, aby uruchomić sprawdzenie końcowe, lub przytrzymaj, jeśli nie ustawiono przepływu pracy weryfikacji; kliknij go ponownie, gdy pokaże Zakończ pracę.",
+        "step3": "Klawisz pokazuje wtedy stan, czas i odliczanie. Kliknij, aby rozpocząć; przytrzymaj, aby uruchomić sprawdzenie końca; kliknij przed końcem odliczania, aby zakończyć.",
         "open": "Otwórz Edytor urządzenia"
       }
     },
     "settings": {
       "title": "Ustawienia",
-      "description": "Dotyczą sesji rozpoczętych, gdy ten profil jest aktywny. Zapisanie wycofuje zgodę na zakończenie, więc sesja gotowa do zakończenia wymaga nowego sprawdzenia końcowego.",
+      "description": "Dla sesji rozpoczętych, gdy ten profil jest aktywny. Zapisanie zamyka otwarte okno potwierdzenia, więc sesja gotowa do zakończenia wymaga nowego sprawdzenia końca.",
       "loadFailed": "Nie udało się wczytać ustawień sesji pracy",
       "form": "Ustawienia sesji pracy",
       "saved": "Zapisano ustawienia sesji pracy",
       "saveFailed": "Ustawienia sesji pracy nie zostały zapisane",
       "start": {
-        "label": "Przepływ pracy rozpoczęcia",
-        "hint": "Uruchamiany, gdy klawisz rozpoczyna sesję; czas jest liczony po jego powodzeniu. Jeśli się nie powiedzie, sesja się nie rozpocznie."
+        "label": "Przepływ startowy",
+        "hint": "Uruchamia się, gdy klawisz rozpoczyna sesję. Jeśli się nie powiedzie, sesja zostaje, a klawisz pokazuje, co zawiodło: stamtąd można ponowić lub potwierdzić."
       },
       "verification": {
-        "label": "Przepływ pracy weryfikacji końcowej",
-        "hint": "Musi zwracać canFinish (wartość logiczna): true pozwala zakończyć, false utrzymuje sesję. Opcjonalne wyjście tekstowe details jest pokazywane z wynikiem. Bez tego przepływu przytrzymanie klawisza w trwającej sesji od razu pozwala ją zakończyć."
+        "label": "Przepływ sprawdzający koniec",
+        "hint": "Musi zwracać canFinish (wartość logiczna): true otwiera okno potwierdzenia, false pozostawia sesję. Opcjonalne wyjście tekstowe details jest pokazywane z wynikiem. Pytanie lub zgoda w nim czekają na Twoją odpowiedź. Bez niego gest sprawdzenia od razu otwiera okno."
       },
       "unusable": "Przepływy pracy, które nie mogą weryfikować zakończenia",
+      "workday": {
+        "title": "Kończenie dnia",
+        "unsupported": "Uruchomiony agent jest starszy: nie ma okna potwierdzenia. Uruchom agenta ponownie w Ustawieniach › Agent w tle, aby je ustawić."
+      },
+      "confirm": {
+        "label": "Okno potwierdzenia (sekundy)",
+        "hint": "Po udanym sprawdzeniu końca jedno kliknięcie klawisza w tym czasie kończy sesję ({{min}}–{{max}} s)."
+      },
+      "countFrom": {
+        "label": "Licz czas od",
+        "press": "Naciśnięcia klawisza",
+        "started": "Końca przepływu startowego",
+        "pressHint": "Czas sesji zaczyna się w chwili naciśnięcia klawisza, także w trakcie przepływu startowego.",
+        "startedHint": "Czas przepływu startowego nie jest liczony (jak przed 0.21)."
+      },
+      "verifyGesture": {
+        "label": "Sprawdzenie końca dnia",
+        "longPress": "Przytrzymanie klawisza",
+        "doubleClick": "Dwukrotne kliknięcie klawisza",
+        "longPressHint": "Przytrzymaj klawisz sesji pracy, aby uruchomić sprawdzenie końca; kliknięcie pokazuje stan i potwierdza.",
+        "doubleClickHint": "Kliknij dwukrotnie klawisz sesji pracy, aby uruchomić sprawdzenie końca. Dwukrotne kliknięcie klawisza musi być ustawione na sesję pracy w Projektancie układu; pojedyncze kliknięcia czekają wtedy na czas dwukrotnego kliknięcia."
+      },
       "approval": {
         "label": "Ważność zgody (minuty)",
         "hint": "Jak długo pomyślne sprawdzenie końcowe pozwala zakończyć sesję."

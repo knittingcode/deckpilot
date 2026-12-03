@@ -8,9 +8,11 @@
 use serde::Deserialize;
 use tauri::State;
 
-use deckpilot_core::work_session::WorkSessionSnapshot;
+use deckpilot_core::work_session::{CountFrom, VerifyGesture, WorkSessionSnapshot};
 use deckpilot_core::{ProfileId, WorkSessionId, WorkflowId};
-use deckpilot_ipc::work_session::{ElapsedFormat, WorkSessionSettings, WorkSessionSummary};
+use deckpilot_ipc::work_session::{
+    ElapsedFormat, WORK_SESSION_CONFIRMATION_PROTOCOL, WorkSessionSettings, WorkSessionSummary,
+};
 use deckpilot_ipc::{ClientError, Request, Response};
 
 use super::agent::unexpected;
@@ -33,6 +35,20 @@ fn agent_error(error: ClientError) -> CommandError {
             "workSessionAgentNotRunning",
             "start the DeckPilot agent to see the work session",
         ),
+        // A setting of the confirmation window (protocol 27) the running
+        // agent would not store: refused before anything is sent.
+        ClientError::Unsupported { agent, needs, .. }
+            if needs == WORK_SESSION_CONFIRMATION_PROTOCOL =>
+        {
+            CommandError::invalid_with(
+                "workSessionSettingNeedsNewerAgent",
+                format!(
+                    "the running agent ({agent}) cannot store the confirmation window settings; \
+                     restart the agent to use the one of this version"
+                ),
+                [("agent", agent.into())],
+            )
+        }
         ClientError::Unsupported { agent, .. } => CommandError::invalid_with(
             "workSessionAgentTooOld",
             format!(
@@ -129,6 +145,15 @@ pub struct SettingsInput {
     review_gap_seconds: u32,
     #[serde(default)]
     elapsed_format: ElapsedFormat,
+    /// 2000–60000. Since protocol 27; absent keeps what is stored.
+    #[serde(default)]
+    confirm_window_ms: Option<u32>,
+    /// Since protocol 27; absent keeps what is stored.
+    #[serde(default)]
+    count_from: Option<CountFrom>,
+    /// Since protocol 27; absent keeps what is stored.
+    #[serde(default)]
+    verify_gesture: Option<VerifyGesture>,
     /// Echoed from an earlier answer; `profileId` decides.
     #[serde(default, rename = "profile")]
     _profile: Option<ProfileId>,
@@ -154,6 +179,9 @@ pub async fn save_work_session_settings(
         approval_ttl_seconds: settings.approval_ttl_seconds,
         review_gap_seconds: settings.review_gap_seconds,
         elapsed_format: settings.elapsed_format,
+        confirm_window_ms: settings.confirm_window_ms,
+        count_from: settings.count_from,
+        verify_gesture: settings.verify_gesture,
         updated_at_ms: None,
     };
     let request = Request::SaveWorkSessionSettings {
@@ -201,5 +229,28 @@ mod tests {
         assert_eq!(plain.elapsed_format, ElapsedFormat::Minutes);
         assert!(input(serde_json::json!({"profile": ProfileId::new(), "updatedAtMs": 5})).is_ok());
         assert!(input(serde_json::json!({"longPressMs": 800})).is_err());
+        let window = input(serde_json::json!({
+            "confirmWindowMs": 7000, "countFrom": "started", "verifyGesture": "doubleClick"
+        }))
+        .unwrap();
+        assert_eq!(window.confirm_window_ms, Some(7000));
+        assert_eq!(window.count_from, Some(CountFrom::Started));
+        assert_eq!(window.verify_gesture, Some(VerifyGesture::DoubleClick));
+        assert!(input(serde_json::json!({"countFrom": "later"})).is_err());
+        assert_eq!(plain.confirm_window_ms, None);
+    }
+
+    #[test]
+    fn a_window_setting_an_older_agent_cannot_store_is_explained() {
+        let error = agent_error(ClientError::Unsupported {
+            request: "saveWorkSessionSettings".into(),
+            needs: WORK_SESSION_CONFIRMATION_PROTOCOL,
+            protocol: 26,
+            agent: "0.20.0".into(),
+        });
+        let text = error.to_string();
+        assert!(text.contains("confirmation window"), "{text}");
+        assert!(text.contains("0.20.0"), "{text}");
+        assert!(!text.contains("not supported"), "{text}");
     }
 }

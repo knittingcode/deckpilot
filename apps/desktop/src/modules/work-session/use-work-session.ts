@@ -8,10 +8,11 @@ import type { ElapsedFormat, WorkSessionSnapshot } from "@/lib/types"
 
 import {
   WORK_SESSION_EVENT,
+  counting,
   isNotSupported,
   liveElapsedMs,
   nextTickMs,
-  timerRunning,
+  secondsLeft,
 } from "./model"
 
 export type WorkSessionView =
@@ -77,7 +78,7 @@ export function useWorkSession() {
  */
 export function useLiveElapsed(snapshot: WorkSessionSnapshot, format: ElapsedFormat): number {
   const [now, setNow] = useState(() => Date.now())
-  const running = timerRunning(snapshot.state)
+  const running = counting(snapshot)
   const elapsed = liveElapsedMs(snapshot, now)
   useEffect(() => {
     if (!running) return
@@ -92,4 +93,24 @@ export function useLiveElapsed(snapshot: WorkSessionSnapshot, format: ElapsedFor
     }
   }, [running, elapsed, format])
   return elapsed
+}
+
+/**
+ * Whole seconds left in the confirmation window ending at `deadlineMs`,
+ * ticking once a second only while it is open; `null` without a window.
+ */
+export function useSecondsLeft(deadlineMs: number | undefined): number | null {
+  const [now, setNow] = useState(() => Date.now())
+  const left = deadlineMs === undefined ? null : secondsLeft(deadlineMs, now)
+  useEffect(() => {
+    if (deadlineMs === undefined || left === 0) return
+    const untilNext = Math.max(1, (deadlineMs - Date.now()) % 1000 || 1000)
+    const timer = setTimeout(() => {
+      setNow(Date.now())
+    }, untilNext)
+    return () => {
+      clearTimeout(timer)
+    }
+  }, [deadlineMs, left, now])
+  return left
 }

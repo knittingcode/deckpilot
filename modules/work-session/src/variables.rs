@@ -98,7 +98,7 @@ pub fn value(
             .map(VariableValue::String),
         WorkSessionVariable::ElapsedSeconds => {
             let mut elapsed = snapshot.elapsed_ms;
-            if snapshot.state.timer_running() {
+            if snapshot.counting {
                 // A wall clock that went back adds nothing.
                 let since = u64::try_from(now_ms - snapshot.as_of_ms).unwrap_or(0);
                 elapsed = elapsed.saturating_add(since);

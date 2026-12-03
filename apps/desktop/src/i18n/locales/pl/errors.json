@@ -68,6 +68,7 @@
     "callsAgentTooOld": "uruchomiony agent ({{agent}}) nie obsługuje Rozmów",
     "workSessionAgentNotRunning": "uruchom agenta DeckPilot, aby zobaczyć sesję pracy",
     "workSessionAgentTooOld": "uruchomiony agent ({{agent}}) nie obsługuje sesji pracy; uruchom agenta ponownie, aby używać agenta z tej wersji",
+    "workSessionSettingNeedsNewerAgent": "uruchomiony agent ({{agent}}) nie zapisze ustawień okna potwierdzenia; uruchom agenta ponownie, aby używać agenta z tej wersji",
     "workflowNameEmpty": "nazwa przepływu pracy nie może być pusta",
     "profileNotActive": "profil nie jest aktywny",
     "actionsAgentNotRunning": "uruchom agenta DeckPilot, aby wykonywać akcje",

@@ -7,8 +7,11 @@ import { formatList } from "@/i18n/format"
 import { errorCode, rawErrorMessage } from "@/lib/backend-error"
 import { sentence } from "@/lib/failure"
 import type {
+  CountFrom,
   ElapsedFormat,
+  VerifyGesture,
   Workflow,
+  WorkSessionKeyState,
   WorkSessionNotice,
   WorkSessionProblem,
   WorkSessionRecordState,
@@ -22,34 +25,62 @@ import type {
 /** Backend event with the latest {@link WorkSessionSnapshot} (protocol 8). */
 export const WORK_SESSION_EVENT = "agent-work-session"
 
-/** The settings of a profile that never saved any (schema 9 defaults). */
+/** The settings of a profile that never saved any (schema 21 defaults). */
 export const DEFAULT_SETTINGS: WorkSessionSettings = {
   startWorkflow: null,
   verificationWorkflow: null,
   approvalTtlSeconds: 600,
   reviewGapSeconds: 900,
   elapsedFormat: "minutes",
+  confirmWindowMs: 5000,
+  countFrom: "press",
+  verifyGesture: "longPress",
 }
 
-/** Approval lifetime and review threshold, in minutes (60–86400 s stored). */
+/** Approval lifetime (agents before protocol 27) and review threshold, in minutes (60–86400 s stored). */
 export const MINUTES_RANGE = { min: 1, max: 1440 }
+
+/** The confirmation window, in seconds (2000–60000 ms stored). */
+export const CONFIRM_SECONDS_RANGE = { min: 2, max: 60 }
+
+/**
+ * Whether the agent has the confirmation window (protocol 27): its settings
+ * answer always carries `confirmWindowMs`; an older agent's never does.
+ */
+export function hasConfirmationWindow(settings: WorkSessionSettings): boolean {
+  return settings.confirmWindowMs !== undefined
+}
 
 // Elapsed time ---------------------------------------------------------------
 
-/** States in which the timer runs (`WorkSessionState::timer_running`). */
+/** States in which the timer always runs once started (an agent before protocol 27 counts only there). */
 export function timerRunning(state: WorkSessionState): boolean {
   return state === "working" || state === "verifyingEnd" || state === "readyToFinish"
 }
 
-/** States in which elapsed time means something (counted or frozen). */
-export function showsElapsed(state: WorkSessionState): boolean {
-  return timerRunning(state) || state === "stopping"
+/**
+ * Whether the snapshot's time is counted now: `counting` (protocol 27, also
+ * while starting when time counts from the press), or the state for an
+ * older agent.
+ */
+export function counting(snapshot: WorkSessionSnapshot): boolean {
+  return snapshot.counting === true || timerRunning(snapshot.state)
+}
+
+/** Whether elapsed time means something (counted or frozen). */
+export function showsElapsed(snapshot: WorkSessionSnapshot): boolean {
+  return counting(snapshot) || snapshot.state === "stopping"
 }
 
 /** Elapsed time of a snapshot at `nowMs`: it keeps growing while the timer runs. */
 export function liveElapsedMs(snapshot: WorkSessionSnapshot, nowMs: number): number {
-  const since = timerRunning(snapshot.state) ? Math.max(0, nowMs - snapshot.asOfMs) : 0
+  const since = counting(snapshot) ? Math.max(0, nowMs - snapshot.asOfMs) : 0
   return Math.max(0, snapshot.elapsedMs) + since
+}
+
+/** Whole seconds left in the confirmation window at `nowMs` (rounded up: 5…1). */
+export function secondsLeft(deadlineMs: number, nowMs: number): number {
+  return Math.max(0, Math.ceil((deadlineMs - nowMs) / 1000))
 }
 
 /** `h:mm` (D4), or `h:mm:ss` with the `seconds` format. Hours are not capped at 24. */
@@ -80,33 +111,73 @@ export function nextTickMs(elapsedMs: number, format: ElapsedFormat): number {
 
 // States -------------------------------------------------------------------------
 
-export const STATE_TEXT: Record<WorkSessionState, { label: TranslationKey; hint: TranslationKey }> =
-  {
-    idle: {
-      label: "workspace:workSession.state.idle.label",
-      hint: "workspace:workSession.state.idle.hint",
-    },
-    starting: {
-      label: "workspace:workSession.state.starting.label",
-      hint: "workspace:workSession.state.starting.hint",
-    },
-    working: {
-      label: "workspace:workSession.state.working.label",
-      hint: "workspace:workSession.state.working.hint",
-    },
-    verifyingEnd: {
-      label: "workspace:workSession.state.verifyingEnd.label",
-      hint: "workspace:workSession.state.verifyingEnd.hint",
-    },
-    readyToFinish: {
-      label: "workspace:workSession.state.readyToFinish.label",
-      hint: "workspace:workSession.state.readyToFinish.hint",
-    },
-    stopping: {
-      label: "workspace:workSession.state.stopping.label",
-      hint: "workspace:workSession.state.stopping.hint",
-    },
+const FAILURES: WorkSessionProblem[] = [
+  "startFailed",
+  "startInterrupted",
+  "verificationFailed",
+  "verificationInterrupted",
+  "notReady",
+]
+const EXPIRIES: WorkSessionProblem[] = ["approvalExpired", "approvalInvalidated"]
+
+/** What the key shows; like `WorkSessionKeyState::of` in the core. */
+export function keyState(snapshot: WorkSessionSnapshot): WorkSessionKeyState {
+  const notices = snapshot.notices ?? []
+  switch (snapshot.state) {
+    case "idle":
+      return snapshot.completed && notices.length === 0 ? "completed" : "idle"
+    case "working": {
+      const attention = [...notices].reverse().find((n) => n.problem !== "needsReview")
+      if (attention && FAILURES.includes(attention.problem)) return "failed"
+      if (attention && EXPIRIES.includes(attention.problem)) return "expired"
+      return "working"
+    }
+    default:
+      return snapshot.state
   }
+}
+
+export const STATE_TEXT: Record<
+  WorkSessionKeyState,
+  { label: TranslationKey; hint: TranslationKey }
+> = {
+  failed: {
+    label: "workspace:workSession.state.failed.label",
+    hint: "workspace:workSession.state.failed.hint",
+  },
+  expired: {
+    label: "workspace:workSession.state.expired.label",
+    hint: "workspace:workSession.state.expired.hint",
+  },
+  completed: {
+    label: "workspace:workSession.state.completed.label",
+    hint: "workspace:workSession.state.completed.hint",
+  },
+  idle: {
+    label: "workspace:workSession.state.idle.label",
+    hint: "workspace:workSession.state.idle.hint",
+  },
+  starting: {
+    label: "workspace:workSession.state.starting.label",
+    hint: "workspace:workSession.state.starting.hint",
+  },
+  working: {
+    label: "workspace:workSession.state.working.label",
+    hint: "workspace:workSession.state.working.hint",
+  },
+  verifyingEnd: {
+    label: "workspace:workSession.state.verifyingEnd.label",
+    hint: "workspace:workSession.state.verifyingEnd.hint",
+  },
+  readyToFinish: {
+    label: "workspace:workSession.state.readyToFinish.label",
+    hint: "workspace:workSession.state.readyToFinish.hint",
+  },
+  stopping: {
+    label: "workspace:workSession.state.stopping.label",
+    hint: "workspace:workSession.state.stopping.hint",
+  },
+}
 
 export const RECORD_TEXT: Record<WorkSessionRecordState, TranslationKey> = {
   starting: "workspace:workSession.record.starting",
@@ -251,9 +322,16 @@ export interface SettingsDraft {
   approvalMinutes: string
   reviewGapMinutes: string
   elapsedFormat: ElapsedFormat
+  /** Only with an agent of protocol 27 (`hasConfirmationWindow`). */
+  confirmSeconds: string
+  countFrom: CountFrom
+  verifyGesture: VerifyGesture
 }
 
-export type SettingsField = Exclude<keyof SettingsDraft, "elapsedFormat">
+export type SettingsField = Exclude<
+  keyof SettingsDraft,
+  "elapsedFormat" | "countFrom" | "verifyGesture"
+>
 export type SettingsIssues = Partial<Record<SettingsField, string>>
 
 export function draftOf(settings: WorkSessionSettings): SettingsDraft {
@@ -263,6 +341,11 @@ export function draftOf(settings: WorkSessionSettings): SettingsDraft {
     approvalMinutes: String(Math.round(settings.approvalTtlSeconds / 60)),
     reviewGapMinutes: String(Math.round(settings.reviewGapSeconds / 60)),
     elapsedFormat: settings.elapsedFormat,
+    confirmSeconds: String(
+      Math.round((settings.confirmWindowMs ?? DEFAULT_SETTINGS.confirmWindowMs ?? 5000) / 1000),
+    ),
+    countFrom: settings.countFrom ?? "press",
+    verifyGesture: settings.verifyGesture ?? "longPress",
   }
 }
 
@@ -274,11 +357,15 @@ function integerIn(text: string, range: { min: number; max: number }): number | 
 
 /**
  * Checks the form against the workflows of the profile. Returns the settings
- * to save, or `null` with the issues per field.
+ * to save, or `null` with the issues per field. With `windowSupported`
+ * (protocol 27) the confirmation window's settings are checked and sent;
+ * without, they are left out (an older agent would drop them) and the
+ * approval lifetime is edited instead.
  */
 export function validateSettings(
   draft: SettingsDraft,
   workflows: Workflow[],
+  windowSupported = true,
 ): { settings: WorkSessionSettings | null; issues: SettingsIssues } {
   const issues: SettingsIssues = {}
   const missingWorkflow = i18n.t("workspace:workSession.issues.missingWorkflow")
@@ -299,18 +386,33 @@ export function validateSettings(
   if (approval === null) issues.approvalMinutes = minutes
   const reviewGap = integerIn(draft.reviewGapMinutes, MINUTES_RANGE)
   if (reviewGap === null) issues.reviewGapMinutes = minutes
+  const confirm = windowSupported ? integerIn(draft.confirmSeconds, CONFIRM_SECONDS_RANGE) : 0
+  if (confirm === null) {
+    issues.confirmSeconds = i18n.t(
+      "workspace:workSession.issues.secondsRange",
+      CONFIRM_SECONDS_RANGE,
+    )
+  }
 
-  if (Object.keys(issues).length > 0 || approval === null || reviewGap === null) {
+  if (
+    Object.keys(issues).length > 0 ||
+    approval === null ||
+    reviewGap === null ||
+    confirm === null
+  ) {
     return { settings: null, issues }
   }
-  return {
-    settings: {
-      startWorkflow: draft.startWorkflow,
-      verificationWorkflow: draft.verificationWorkflow,
-      approvalTtlSeconds: approval * 60,
-      reviewGapSeconds: reviewGap * 60,
-      elapsedFormat: draft.elapsedFormat,
-    },
-    issues,
+  const settings: WorkSessionSettings = {
+    startWorkflow: draft.startWorkflow,
+    verificationWorkflow: draft.verificationWorkflow,
+    approvalTtlSeconds: approval * 60,
+    reviewGapSeconds: reviewGap * 60,
+    elapsedFormat: draft.elapsedFormat,
   }
+  if (windowSupported) {
+    settings.confirmWindowMs = confirm * 1000
+    settings.countFrom = draft.countFrom
+    settings.verifyGesture = draft.verifyGesture
+  }
+  return { settings, issues }
 }

@@ -590,20 +590,24 @@ mod tests {
         let store = SqliteStore::open_in_memory().unwrap();
         store
             .connection()
-            .execute_batch(
-                "DROP TABLE workflow_revisions; DROP TABLE workflow_trigger_events; \
+            .execute_batch(&format!(
+                "{}DROP TABLE workflow_revisions; DROP TABLE workflow_trigger_events; \
                  ALTER TABLE workflow_waiting_runs DROP COLUMN revision; \
                  ALTER TABLE workflow_waiting_runs DROP COLUMN phase; \
                  ALTER TABLE workflow_waiting_runs DROP COLUMN event_source; \
                  DROP TABLE project_variable_values; DROP TABLE project_variables; \
                  PRAGMA user_version = 18;",
-            )
+                crate::work_sessions::UNDO_21
+            ))
             .unwrap();
         let profile = scenario();
         store.save_profile(&profile).unwrap();
         let before = store.load_profile(profile.id).unwrap().unwrap();
         store.migrate().unwrap();
-        assert_eq!(store.schema_version().unwrap(), 20);
+        assert_eq!(
+            store.schema_version().unwrap(),
+            SqliteStore::supported_schema_version()
+        );
         let after = store.load_profile(profile.id).unwrap().unwrap();
         assert_eq!(after, before);
         assert_eq!(after.projects, profile.projects);

@@ -48,6 +48,14 @@ impl Fixture {
         let mut profile = Profile::new("Work");
         profile.workflows = workflows;
         let (paths, key) = data_dir(&dir, &profile, &[]);
+        // The longest confirmation window: these tests run in real time
+        // and must not lose a window to a slow runner. The window itself
+        // is tested with an injected clock (`workday.rs`).
+        let store = support::open_store(&paths, &key);
+        let mut settings = WorkSessionSettings::defaults(profile.id);
+        settings.confirm_window_ms = 60_000;
+        store.save_work_session_settings(&settings, 0).unwrap();
+        drop(store);
         let mock = MockBackend::new();
         let device = mock.plug(&models::stream_deck_mk2(), "WORK-0001");
         Self {
@@ -66,7 +74,10 @@ impl Fixture {
     }
 
     fn settings(&self) -> WorkSessionSettings {
-        WorkSessionSettings::defaults(self.profile.id)
+        WorkSessionSettings {
+            confirm_window_ms: 60_000,
+            ..WorkSessionSettings::defaults(self.profile.id)
+        }
     }
 
     /// Saves the session settings of the profile and has the agent reload.
@@ -251,13 +262,14 @@ async fn without_verification_a_long_press_approves_and_one_click_finishes_once(
         WorkSessionOutcome::Ignored(Ignored::NotNow)
     );
 
-    // D12: a click in working never leads towards finishing.
+    // A click in working (the default rules' `status`) only shows what to
+    // do; it never leads towards finishing and never touches the timer.
     assert_eq!(
-        op(&agent, Op::Verify, Gesture::Click).await,
-        WorkSessionOutcome::Ignored(Ignored::HoldToFinish)
+        op(&agent, Op::Status, Gesture::Click).await,
+        WorkSessionOutcome::Status("Hold to end")
     );
-    assert_eq!(Ignored::HoldToFinish.hint(), "Hold to finish");
     assert_eq!(snapshot(&agent).state, S::Working);
+    assert_eq!(snapshot(&agent).started_at_ms, working.started_at_ms);
     // Finishing is not possible from working at all.
     assert_eq!(
         op(&agent, Op::Finish, Gesture::Click).await,
@@ -335,8 +347,19 @@ async fn without_verification_a_long_press_approves_and_one_click_finishes_once(
     agent.shutdown().await;
 }
 
+/// Finishes the session of `agent` (no verification workflow).
+async fn finish_now(agent: &TestAgent) {
+    let ready = ready_without_verification(agent).await;
+    wait_armed().await;
+    assert_eq!(
+        press(agent, Op::Finish, Gesture::Click, &armed(&ready)).await,
+        WorkSessionOutcome::Applied
+    );
+    wait_state(agent, S::Idle).await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_start_workflow_runs_first_and_its_failure_leaves_idle_with_the_error() {
+async fn the_start_workflow_runs_first_and_its_failure_keeps_the_session_with_the_error() {
     let fast = waiting_workflow("Prepare", 300);
     let slow = waiting_workflow("Prepare slowly", 30_000);
     let broken = failing("Broken start");
@@ -344,26 +367,35 @@ async fn the_start_workflow_runs_first_and_its_failure_leaves_idle_with_the_erro
     let f = Fixture::new(vec![fast, slow, broken]);
     let agent = f.agent().await;
 
-    // A failing start workflow: idle, with its error, and no time counted.
+    // A failing start workflow: the session stays, working, with the
+    // error; its time counts from the press.
     f.configure(&agent, |s| s.start_workflow = Some(broken_id))
         .await;
     assert_eq!(
         op(&agent, Op::Start, Gesture::Click).await,
         WorkSessionOutcome::Applied
     );
-    let idle = wait_for(&agent, "the failed start", |s| {
-        s.state == S::Idle && has_notice(s, WorkSessionProblem::StartFailed)
+    let failed = wait_for(&agent, "the failed start", |s| {
+        s.state == S::Working && has_notice(s, WorkSessionProblem::StartFailed)
     })
     .await;
     assert!(
-        idle.notices[0].message.contains("start workflow failed"),
-        "{idle:#?}"
+        failed.notices[0].message.contains("start workflow failed"),
+        "{failed:#?}"
     );
+    assert!(failed.counting);
     let runs = agent.wait_for_runs(broken_id, |r| r.len() == 1).await;
     assert_eq!(
         runs[0].trigger,
         deckpilot_core::ExecutionTrigger::WorkSession
     );
+    let store = agent.store();
+    let record = store
+        .work_session(failed.session.unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.started_at_ms, Some(record.requested_at_ms));
+    finish_now(&agent).await;
 
     // A start workflow that cannot run (it no longer exists): the same.
     f.configure(&agent, |s| s.start_workflow = Some(WorkflowId::new()))
@@ -372,13 +404,15 @@ async fn the_start_workflow_runs_first_and_its_failure_leaves_idle_with_the_erro
         op(&agent, Op::Start, Gesture::Click).await,
         WorkSessionOutcome::Failed(_)
     ));
-    assert_eq!(snapshot(&agent).state, S::Idle);
+    assert_eq!(snapshot(&agent).state, S::Working);
     assert!(has_notice(
         &snapshot(&agent),
         WorkSessionProblem::StartFailed
     ));
+    finish_now(&agent).await;
 
-    // Cancelled while it runs: idle, nothing counted.
+    // Cancelled while it runs: the session stays, with the cancellation
+    // shown, and the time counted since the press.
     f.configure(&agent, |s| s.start_workflow = Some(slow_id))
         .await;
     assert_eq!(
@@ -386,24 +420,28 @@ async fn the_start_workflow_runs_first_and_its_failure_leaves_idle_with_the_erro
         WorkSessionOutcome::Applied
     );
     let starting = wait_state(&agent, S::Starting).await;
+    assert!(starting.counting);
     let cancelled = starting.session.unwrap();
     assert_eq!(
         op(&agent, Op::CancelStart, Gesture::LongPress).await,
         WorkSessionOutcome::Applied
     );
-    let idle = wait_for(&agent, "the cancelled start", |s| s.state == S::Idle).await;
-    assert!(idle.notices[0].message.contains("cancelled"), "{idle:#?}");
-    let store = agent.store();
-    assert_eq!(
-        store.work_session(cancelled).unwrap().unwrap().status,
-        SessionStatus::Aborted
-    );
-    assert_eq!(store.work_session_intervals(cancelled).unwrap().len(), 0);
+    let kept = wait_for(&agent, "the cancelled start", |s| {
+        s.state == S::Working && has_notice(s, WorkSessionProblem::StartFailed)
+    })
+    .await;
+    assert!(kept.notices[0].message.contains("cancelled"), "{kept:#?}");
+    assert_eq!(kept.session, Some(cancelled));
+    assert_eq!(store.work_session_intervals(cancelled).unwrap().len(), 1);
+    finish_now(&agent).await;
 
-    // Success: working, and the time of the start workflow is not counted
-    // (D10).
-    f.configure(&agent, |s| s.start_workflow = Some(fast_id))
-        .await;
+    // Counting from the end of the start (`countFrom: started`, D10 as it
+    // was): the time of the start workflow is not counted.
+    f.configure(&agent, |s| {
+        s.start_workflow = Some(fast_id);
+        s.count_from = deckpilot_core::work_session::CountFrom::Started;
+    })
+    .await;
     // Read from the announced changes: the 300 ms start workflow may have
     // ended by the time the test looks at the snapshot.
     let mut events = agent.events().await;
@@ -412,6 +450,7 @@ async fn the_start_workflow_runs_first_and_its_failure_leaves_idle_with_the_erro
         WorkSessionOutcome::Applied
     );
     let starting = next_state(&mut events, S::Starting).await;
+    assert!(!starting.counting);
     let working = next_state(&mut events, S::Working).await;
     assert_eq!(starting.session, working.session);
     let record = store
@@ -446,12 +485,6 @@ async fn verification_results_are_typed_and_never_stop_the_timer() {
     let working = wait_state(&agent, S::Working).await;
     let session = working.session.unwrap();
     let started = working.started_at_ms;
-
-    // With a verification workflow, the click checks; a long press does not.
-    assert_eq!(
-        op(&agent, Op::Verify, Gesture::LongPress).await,
-        WorkSessionOutcome::Ignored(Ignored::ClickToCheck)
-    );
 
     // canFinish = false: back to working with the details.
     assert_eq!(
@@ -633,7 +666,7 @@ async fn stale_results_and_approvals_never_move_the_current_session() {
     ));
     assert_eq!(
         press(&agent, Op::Finish, Gesture::Click, &armed(&ready)).await,
-        WorkSessionOutcome::Ignored(Ignored::StateChanged)
+        WorkSessionOutcome::Ignored(Ignored::TooLate)
     );
     let _ = op(&agent, Op::Verify, Gesture::Click).await;
     let checking = wait_state(&agent, S::VerifyingEnd).await;
@@ -686,7 +719,8 @@ async fn restarts_recover_every_persisted_state() {
     let (start_id, check_id) = (slow_start.id, slow_check.id);
     let f = Fixture::new(vec![slow_start, slow_check]);
 
-    // Starting: the start is interrupted (T3); nothing was counted.
+    // Starting: the start is interrupted (T3); the session and the time
+    // since the press are kept.
     let agent = f.agent().await;
     f.configure(&agent, |s| s.start_workflow = Some(start_id))
         .await;
@@ -697,18 +731,11 @@ async fn restarts_recover_every_persisted_state() {
     let starting = wait_state(&agent, S::Starting).await.session.unwrap();
     agent.shutdown().await;
     let agent = f.agent().await;
-    let idle = snapshot(&agent);
-    assert_eq!(idle.state, S::Idle);
-    assert!(has_notice(&idle, WorkSessionProblem::StartInterrupted));
-    assert_eq!(
-        agent
-            .store()
-            .work_session(starting)
-            .unwrap()
-            .unwrap()
-            .status,
-        SessionStatus::Aborted
-    );
+    let kept = snapshot(&agent);
+    assert_eq!((kept.state, kept.session), (S::Working, Some(starting)));
+    assert!(has_notice(&kept, WorkSessionProblem::StartInterrupted));
+    assert!(kept.counting);
+    finish_now(&agent).await;
 
     // Working, and the agent was down longer than the review threshold:
     // the time is counted and flagged (D8).
@@ -737,7 +764,7 @@ async fn restarts_recover_every_persisted_state() {
     assert_eq!(reviews[0].kind, GapKind::AgentDown);
 
     // VerifyingEnd: the verification is interrupted (T7), the timer runs.
-    let _ = op(&agent, Op::Verify, Gesture::Click).await;
+    let _ = op(&agent, Op::Verify, Gesture::LongPress).await;
     wait_state(&agent, S::VerifyingEnd).await;
     agent.shutdown().await;
     let agent = f.agent().await;
@@ -760,7 +787,7 @@ async fn restarts_recover_every_persisted_state() {
     wait_armed().await;
     assert_eq!(
         press(&agent, Op::Finish, Gesture::Click, &armed(&ready)).await,
-        WorkSessionOutcome::Ignored(Ignored::StateChanged)
+        WorkSessionOutcome::Ignored(Ignored::TooLate)
     );
     let intervals = agent.store().work_session_intervals(session).unwrap();
     assert_eq!(intervals.len(), 1);
@@ -783,6 +810,7 @@ async fn a_stop_cut_short_is_completed_at_the_next_start() {
             project: None,
             start_workflow: None,
             at_ms: now,
+            count_from: deckpilot_core::work_session::CountFrom::Press,
         })
         .unwrap();
     store.work_session_start_succeeded(id, now).unwrap();
@@ -816,16 +844,16 @@ async fn a_stop_cut_short_is_completed_at_the_next_start() {
 async fn approvals_expire_and_changed_settings_invalidate_them() {
     let f = Fixture::new(Vec::new());
     let agent = f.agent().await;
-    f.configure(&agent, |s| s.approval_ttl_seconds = 60).await;
     let ready = ready_without_verification(&agent).await;
-    // Past the lifetime (shorter than a sleep): T9 approvalExpired.
+    // The wall clock moves past the window (shorter than a sleep, so not
+    // one): the periodic check closes it, T9 approvalExpired.
     f.jump.by(61_000);
     let expired = wait_for(&agent, "the expiry", |s| s.state == S::Working).await;
     assert!(has_notice(&expired, WorkSessionProblem::ApprovalExpired));
     wait_armed().await;
     assert_eq!(
         press(&agent, Op::Finish, Gesture::Click, &armed(&ready)).await,
-        WorkSessionOutcome::Ignored(Ignored::StateChanged)
+        WorkSessionOutcome::Ignored(Ignored::TooLate)
     );
 
     // Saving the settings unchanged keeps it; a change drops it.
@@ -966,6 +994,7 @@ async fn start_and_verify_need_the_sessions_profile_finish_does_not() {
     );
     let idle_press = PressContext {
         state: S::Idle,
+        key_state: deckpilot_core::work_session::WorkSessionKeyState::Idle,
         session: None,
         approval: None,
         at: Instant::now(),
@@ -1078,13 +1107,10 @@ async fn a_long_press_in_ready_verifies_again_with_a_fresh_approval() {
     );
     let session = wait_state(&agent, S::Working).await.session.unwrap();
 
-    // A long press in working still does not check (a click does).
+    // The long press checks (the gesture is the rules' choice, not the
+    // service's).
     assert_eq!(
         op(&agent, Op::Verify, Gesture::LongPress).await,
-        WorkSessionOutcome::Ignored(Ignored::ClickToCheck)
-    );
-    assert_eq!(
-        op(&agent, Op::Verify, Gesture::Click).await,
         WorkSessionOutcome::Applied
     );
     let ready = wait_state(&agent, S::ReadyToFinish).await;

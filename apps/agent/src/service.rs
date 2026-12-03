@@ -66,6 +66,7 @@ mod workflow_keys;
 pub use device_retry::RetryPolicy;
 pub use gestures::GestureHooks;
 pub use security::{AUTO_LOCK_CHECK, Clock, system_clock};
+pub use stateful::{NEW_SESSION_GUARD, REPEAT_GUARD};
 pub use work_session::{
     Ignored, PressContext, WorkSessionOperation, WorkSessionOutcome, WorkSessionRequest,
 };
@@ -1175,6 +1176,19 @@ impl Agent {
         self
     }
 
+    /// Measures the work session's confirmation window, sleep detection and
+    /// heartbeat with `clock` instead of the system's monotonic clock
+    /// (before [`Agent::run`]; tests move it). Key presses a test sends
+    /// through `work_session_operation` without a press are stamped on it.
+    #[must_use]
+    pub fn with_work_session_clock(
+        mut self,
+        clock: impl Fn() -> std::time::Instant + Send + Sync + 'static,
+    ) -> Self {
+        self.work.set_clock(Arc::new(clock));
+        self
+    }
+
     /// Measures folders' Auto Exit countdowns with `clock` instead of the
     /// system's monotonic clock (before [`Agent::run`]; tests move it).
     #[must_use]
@@ -1227,6 +1241,7 @@ impl Agent {
     }
 
     /// Runs until `shutdown` completes or a client or the tray requests it.
+    #[allow(clippy::too_many_lines)] // One loop: every timer and source has its arm.
     pub async fn run(mut self, shutdown: impl Future<Output = ()>) -> Result<(), AgentError> {
         tokio::pin!(shutdown);
         // A database with a system-managed key opens without the user; a new
@@ -1277,6 +1292,13 @@ impl Agent {
                 || tokio::time::Instant::now() + Duration::from_secs(3600),
                 tokio::time::Instant::from_std,
             );
+            // The confirmation window's own timer: its deadline exactly, and
+            // its countdown once a second while a key shows it. A deadline
+            // already passed is applied here.
+            let confirm_due = tokio::time::Instant::now()
+                + self
+                    .next_confirmation_wake()
+                    .unwrap_or(Duration::from_secs(3600));
             let flow = tokio::select! {
                 () = &mut shutdown => Flow::Stop(ShutdownReason::Signal),
                 Some(command) = self.commands.recv() => self.handle_command(command),
@@ -1331,6 +1353,10 @@ impl Agent {
                 () = tokio::time::sleep_until(calls_due) => Flow::Continue,
                 () = tokio::time::sleep_until(face_due) => {
                     self.on_work_session_face_due();
+                    Flow::Continue
+                }
+                () = tokio::time::sleep_until(confirm_due) => {
+                    self.on_confirmation_wake();
                     Flow::Continue
                 }
                 () = tokio::time::sleep_until(display_due) => {
@@ -1565,7 +1591,7 @@ impl Agent {
                 reply,
             } => {
                 let press = press.unwrap_or_else(|| {
-                    PressContext::of(&self.work_session_snapshot(), std::time::Instant::now())
+                    PressContext::of(&self.work_session_snapshot(), self.work.mono_now())
                 });
                 let outcome = self.work_session_operation(&WorkSessionRequest {
                     operation,
