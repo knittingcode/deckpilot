@@ -110,6 +110,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Windows: the Security log records every process start (with its
+      # command line) and end (with its exit status), so a bundle build
+      # that ends early (Bundle layout dry run, #607) leaves the Windows
+      # exit status of its shell and the processes around it.
+      - name: Audit process starts and ends (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          auditpol /set /subcategory:"Process Creation" /success:enable
+          auditpol /set /subcategory:"Process Termination" /success:enable
+          New-ItemProperty -Path "HKLM:\Software\Microsoft\Windows\CurrentVersion\Policies\System\Audit" -Name ProcessCreationIncludeCmdLine_Enabled -Value 1 -PropertyType DWord -Force | Out-Null
+          wevtutil sl Security /ms:1073741824
       - name: Install Linux system dependencies
         if: runner.os == 'Linux'
         run: tools/ci/install-linux-deps.sh
@@ -371,8 +383,30 @@ jobs:
           # too; this also covers a shell that ends with status 0 from
           # outside, before build.sh's own check runs).
           want=$(jq -s '[.[].plugins[]] | length' plugins/first-party/bundled.json plugins/first-party/test-fixtures/bundled.json | tr -d '\r')
+          # On Windows the shell running build.sh has ended in the middle
+          # with status 0, without running its EXIT trap (#502, #607). Git
+          # for Windows' bash reports status 0 for a child bash that is ended
+          # from outside (TerminateProcess, any exit code), so neither the
+          # trap nor the status shows it. There each build runs under
+          # `bash -x`, its trace on descriptor 9 (the log keeps stdout and
+          # stderr) to a file uploaded on failure, with the last command
+          # before such an end; the process audit (above) records the
+          # shell's Windows exit status.
+          [ "$RUNNER_OS" != Windows ] || echo "DRY_RUN_START=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
+          trace=()
           for run in a b; do
-            plugins/first-party/build.sh --test-fixtures --out "$RUNNER_TEMP/bundle-$run" --target-dir "$RUNNER_TEMP/first-party-$run" "${artifacts[@]}"
+            if [ "$RUNNER_OS" = Windows ]; then
+              mkdir -p "$RUNNER_TEMP/build-trace"
+              exec 9> "$RUNNER_TEMP/build-trace/build-$run.trace"
+              # shellcheck disable=SC2016 # PS4 is expanded by the traced shell.
+              trace=(env BASH_XTRACEFD=9 'PS4=+ ${EPOCHREALTIME} ${BASH_SOURCE##*/}:${LINENO}: ' bash -x)
+            fi
+            ${trace[@]+"${trace[@]}"} plugins/first-party/build.sh --test-fixtures --out "$RUNNER_TEMP/bundle-$run" --target-dir "$RUNNER_TEMP/first-party-$run" "${artifacts[@]}"
+            [ "$RUNNER_OS" != Windows ] || exec 9>&-
+            [ -s "$RUNNER_TEMP/bundle-$run/bundled/pins.json" ] || {
+              echo "::error::build.sh (bundle-$run) ended with status 0 but wrote no pins.json: its shell was ended from outside, the Windows early end (#607); the step 'Process ends of the dry run' and the build-trace artifact show its Windows exit status and last command"
+              exit 1
+            }
             got=$(jq '.plugins | length' "$RUNNER_TEMP/bundle-$run/bundled/pins.json" | tr -d '\r')
             [ "$got" = "$want" ] || { echo "::error::bundle-$run pins $got plugins, the lists name $want"; exit 1; }
           done
@@ -393,6 +427,57 @@ jobs:
           exe=""; [ "$RUNNER_OS" = Windows ] && exe=.exe
           cargo build --locked -p deckpilot-plugin-registry --features publish --bin deckpilot-registry
           plugins/first-party/test-build.sh "$RUNNER_TEMP/first-party-artifacts-test" "target/debug/deckpilot-registry$exe"
+      # A failed dry run on Windows: the Windows exit status of each shell
+      # of the dry run's fixture builds that did not end with 0x0 (an MSYS2 shell exits with
+      # N * 256 for status N and with the signal's number for a signal;
+      # TerminateProcess from outside leaves its own code, such as 0x1 for
+      # taskkill /F or 0xffffffff, and a crash an 0xC... code) and every
+      # process start and end of the dry run, kept with the traces.
+      - name: Process ends of the dry run (Windows)
+        if: failure() && runner.os == 'Windows' && env.DRY_RUN_START != ''
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\build-trace" | Out-Null
+          $start = [datetime]::Parse($env:DRY_RUN_START).ToLocalTime()
+          $starts = @{}
+          $lines = foreach ($e in (Get-WinEvent -FilterHashtable @{LogName='Security'; Id=4688,4689; StartTime=$start} -ErrorAction SilentlyContinue | Sort-Object RecordId)) {
+            $d = @{}; foreach ($n in ([xml]$e.ToXml()).Event.EventData.Data) { $d[$n.Name] = $n.'#text' }
+            $t = $e.TimeCreated.ToUniversalTime().ToString('HH:mm:ss.fff')
+            if ($e.Id -eq 4688) {
+              $winpid = [Convert]::ToInt32($d.NewProcessId, 16)
+              $starts[$winpid] = $d.CommandLine
+              "$t start pid=$winpid parent=$([Convert]::ToInt32($d.ProcessId, 16)) $($d.CommandLine)"
+            } else {
+              $winpid = [Convert]::ToInt32($d.ProcessId, 16)
+              if ($d.Status -ne '0x0' -and $starts[$winpid] -match 'build\.sh --test-fixtures --out \S*bundle-[ab] ') { Write-Host "a build.sh shell (pid $winpid) ended at $t with Windows exit status $($d.Status): $($starts[$winpid])" }
+              "$t end   pid=$winpid status=$($d.Status) $($d.ProcessName)"
+            }
+          }
+          $lines | Out-File "$env:RUNNER_TEMP\build-trace\process-events.txt" -Width 4000
+      # The dry run's build.sh traces and process events (Windows, on
+      # failure, see above). The step has no token or secret in its
+      # environment (persist-credentials: false, no secrets in this
+      # workflow), and build.sh only expands its own variables; a trace
+      # that still looks like it holds a GitHub token is deleted instead of
+      # uploaded.
+      - name: Check the build traces for tokens
+        if: failure() && runner.os == 'Windows'
+        run: |
+          shopt -s nullglob
+          for file in "$RUNNER_TEMP"/build-trace/*.trace "$RUNNER_TEMP"/build-trace/*.txt; do
+            if grep -E -q 'gh[opsur]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}' "$file"; then
+              echo "::warning::$(basename "$file") looks like it holds a token; not uploaded"
+              rm -f "$file"
+            fi
+          done
+      - name: Upload the build traces
+        if: failure() && runner.os == 'Windows'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bundle-build-trace-${{ matrix.os }}
+          path: ${{ runner.temp }}/build-trace
+          if-no-files-found: ignore
+          retention-days: 3
       # The release set the dry run built (pins.json and every plugin's
       # files), to compare byte for byte with a build on another machine
       # when this platform's recorded pins (released-pins.json) differ.
