@@ -5,11 +5,11 @@ import {
   type Connection,
   Controls,
   type Edge,
-  type EdgeChange,
+  type EdgeChangeset,
   type FinalConnectionState,
   MarkerType,
   MiniMap,
-  type NodeChange,
+  type NodeChangeset,
   ReactFlow,
   type ReactFlowInstance,
   ReactFlowProvider,
@@ -107,6 +107,7 @@ import { type FlowNode, type NodeRun, NodeView } from "./node-view"
 import { useInteractiveWorkflows } from "./pending-tasks"
 import { headRevision } from "./decision-model"
 import { useDecisionWorkflows } from "./decision-support"
+import { terminalUnsupported } from "./run-interaction-model"
 import { RevisionsPanel } from "./revisions-panel"
 import { StatesEditor } from "./states-editor"
 import { chooseExportPath, commandNode, importWorkflowFile } from "./workflow-file"
@@ -239,7 +240,9 @@ function readableFit(instance: ReactFlowInstance<FlowNode>, canvas: HTMLElement 
   const { width, height } = canvas.getBoundingClientRect()
   const fit = Math.min(1, (width * 0.85) / bounds.width, (height * 0.85) / bounds.height)
   if (fit >= 0.7) {
-    void instance.fitView({ padding: 0.15, maxZoom: 1, duration: 150 })
+    // React Flow 13 reads a bare number as pixels; "6.5%" is what the
+    // former relative padding of 0.15 amounted to (0.15 / 2.3).
+    void instance.fitView({ padding: "6.5%", maxZoom: 1, duration: 150 })
     return
   }
   const zoom = 0.8
@@ -399,7 +402,7 @@ function Builder({
       {
         id: "flow",
         title: t("workflows:builder.flowGroup"),
-        entries: flowEntries(loopTarget, interactive, decisions),
+        entries: flowEntries(loopTarget, interactive, decisions, terminalUnsupported(modules)),
         types: [],
       },
       ...moduleGroups(modules, actions),
@@ -918,7 +921,10 @@ function Builder({
     return removal.current
   }
 
-  const onNodesChange = (changes: NodeChange<FlowNode>[]) => {
+  // React Flow 13 passes a NodeChangeset (iterable, one queued change per
+  // element and type); the handler reads it as a plain list.
+  const onNodesChange = (changeset: NodeChangeset<FlowNode>) => {
+    const changes = changeset.toArray()
     let next = graph
     let selection: string[] | null = null
     let settled = false
@@ -962,7 +968,8 @@ function Builder({
     }
   }
 
-  const onEdgesChange = (changes: EdgeChange[]) => {
+  const onEdgesChange = (changeset: EdgeChangeset) => {
+    const changes = changeset.toArray()
     const removed = changes.filter((c) => c.type === "remove").map((c) => c.id)
     if (removed.length > 0) {
       const step = removalStep()
@@ -1134,10 +1141,12 @@ function Builder({
               selectOnly([])
             }}
             deleteKeyCode={["Backspace", "Delete"]}
+            // React Flow 13 lifts a selected connection above the steps by
+            // default; keep it under them, as before the upgrade.
+            elevateEdgesOnSelect={false}
             multiSelectionKeyCode={IS_MAC ? "Meta" : "Control"}
             minZoom={0.2}
             maxZoom={2}
-            colorMode="system"
           >
             <Background gap={20} size={1} />
             <Controls showInteractive={false} position="bottom-left" />

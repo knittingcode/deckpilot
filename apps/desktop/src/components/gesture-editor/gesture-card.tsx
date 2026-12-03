@@ -4,26 +4,32 @@ import {
   CircleHelp,
   Folder,
   HandGrab,
+  Info,
   ListOrdered,
   MousePointerClick,
   Pencil,
+  Plus,
+  SlidersHorizontal,
+  Tag,
   Timer,
+  TriangleAlert,
   X,
 } from "lucide-react"
-import { useState } from "react"
+import { type KeyboardEvent, type MouseEvent, type ReactNode, useState } from "react"
 
 import { ActionIcon } from "@/components/action-icon"
+import { ContextMigrations, type MigrationOffer } from "@/components/context-migrations"
 import { IncompatibleNote } from "@/components/incompatible-note"
 import { MissingActionNote } from "@/components/missing-action-note"
-import { missingForUse } from "@/lib/draft-actions"
 import { NeedsConfiguration } from "@/components/needs-configuration"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { useTranslation } from "@/i18n"
 import type { MissingAction } from "@/lib/action-availability"
+import { missingForUse } from "@/lib/draft-actions"
 import { targetLabel } from "@/lib/layout-model"
+import { actionTypeName } from "@/lib/system-actions"
 import type {
   ActionType,
   BindingTarget,
@@ -34,8 +40,7 @@ import type {
 } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
-import { TIMING_LIMITS, timingError, type TimingField } from "./model"
-import { ContextMigrations, type MigrationOffer } from "@/components/context-migrations"
+import { TIMING_LIMITS, type TimingField } from "./model"
 
 /** One option of the target selects; the layout editor's `TargetGroup`. */
 export interface GestureTargetGroup {
@@ -92,13 +97,68 @@ function UnavailableNote({ note }: { note: { reason: string; readOnly: boolean }
   )
 }
 
-/** A timing of the key shown in a gesture's card. */
-export interface CardTiming {
-  id: string
+/** The key's own timing a gesture uses, when it is not this computer's default. */
+export interface CustomTiming {
   field: TimingField
-  value: number | undefined
+  ms: number
+  /** This computer's default. */
   fallback: number
-  onCommit: (value: number | undefined) => void
+}
+
+/** What a gesture's card and its action editor say about why it may not run. */
+export interface GestureNotesProps {
+  binding: ControlBinding
+  groups: GestureTargetGroup[]
+  encode: (target: BindingTarget | undefined) => string
+  /** Why the binding is kept but not run, if it is. */
+  notRun?: string | undefined
+  /** What the kept binding can become (its action's contexts), if anything. */
+  migrate?: MigrationOffer | undefined
+  /** The assigned action only shows something on the key: its press does nothing. */
+  displayOnly?: boolean
+  details?: GestureCardProps["details"]
+  /** Removes the assignment (offered with a missing plugin), if it can be here. */
+  onRemove?: () => void
+}
+
+/**
+ * Why an assigned gesture does not run, or not as it looks, in full: its
+ * plugin is missing (and how to get it back), it cannot be run or changed
+ * now, it cannot run from this gesture (and what it can become), or it only
+ * shows something. In the gesture's action editor; on the card of a
+ * gesture without one (the raw release).
+ */
+export function GestureNotes(props: GestureNotesProps) {
+  const { t } = useTranslation()
+  const { binding } = props
+  const notes = unavailableIn(props.groups, props.encode(binding.target))
+  return (
+    <>
+      {notes?.missing ? (
+        // Its plugin is missing: the gesture says why and how to get it
+        // back; its assignment and settings stay as they are.
+        <MissingActionNote
+          missing={notes.missing}
+          target={binding.target}
+          actions={props.details?.profile.actions ?? []}
+          types={props.details?.types ?? []}
+          projects={props.details?.profile.projects ?? []}
+          title={binding.label}
+          replaceByDrop
+          {...(props.onRemove ? { onRemove: props.onRemove } : {})}
+        />
+      ) : (
+        <UnavailableNote note={notes} />
+      )}
+      <IncompatibleNote reason={props.notRun} />
+      <ContextMigrations offer={props.migrate} />
+      {props.displayOnly && (
+        <p className="text-xs text-muted-foreground" role="note">
+          {t("editor:context.displayOnly")}
+        </p>
+      )}
+    </>
+  )
 }
 
 export interface GestureCardProps {
@@ -133,8 +193,8 @@ export interface GestureCardProps {
   pageId?: string
   /** What the gesture does, behind a help icon next to its name. */
   help?: string
-  /** The key's timing this gesture uses, edited here. */
-  timing?: CardTiming
+  /** The key's own timing this gesture uses, shown as a status (edited in its action editor). */
+  customTiming?: CustomTiming
   /**
    * What the summary of the assignment reads: the names of targets and
    * whether its required settings are filled in.
@@ -145,21 +205,31 @@ export interface GestureCardProps {
     types: ActionType[]
   }
   /**
-   * Opens the assignment's editor (its label, parameter overrides, steps),
-   * in place of the device preview; without it the card only chooses.
+   * Opens the assignment's editor (its label, parameter overrides, steps,
+   * the key's timing), in place of the device preview; without it the card
+   * only takes drops and says in full why its assignment may not run.
    */
   onEdit?: () => void
   /** The assignment is the one open in the editor now. */
   editing?: boolean
 }
 
+/** Whether a double-click landed on one of the card's own controls (its buttons). */
+function onControl(event: MouseEvent<HTMLElement>): boolean {
+  const control = (event.target as Element).closest("button, a, input, select, textarea")
+  return control !== null && event.currentTarget.contains(control)
+}
+
 /**
- * One gesture of a key as a card: its name, what it does (or a compact
- * "Add action" when nothing) with a summary of how it is set up, and the
- * buttons that edit and remove the assignment. Its settings are edited in
- * the gesture's action editor, never in the card, so cards stay compact
- * whatever the action. The same card for every gesture, and for the raw
- * release.
+ * One gesture of a key as a compact card of one size: its name, the
+ * action it runs and that action's type, and a row of small status marks
+ * (needs configuration, overridden parameters, its own label, the key's
+ * own timing, why it may not run). Everything else is edited in the
+ * gesture's action editor, which a double-click, Enter or Space on the
+ * card, or its pencil (for touch), opens. A click only focuses the card;
+ * nothing on it ever runs the action. An empty card is where an action
+ * from the Action Library is dropped. The same card for every gesture, and
+ * for the raw release.
  */
 export function GestureCard(props: GestureCardProps) {
   const { t } = useTranslation()
@@ -168,7 +238,6 @@ export function GestureCard(props: GestureCardProps) {
     id: slot ?? `${id}-card`,
     disabled: slot === undefined || props.droppable !== true,
   })
-  const notes = binding ? unavailableIn(props.groups, props.encode(binding.target)) : undefined
   const refused =
     active !== null &&
     dropRefused(active.data.current, props.trigger, props.incompatible, props.pageId)
@@ -185,20 +254,49 @@ export function GestureCard(props: GestureCardProps) {
         : refused
           ? undefined
           : "available"
+  const onEdit = binding ? props.onEdit : undefined
+  // Never while something is dragged: a drop is not an edit.
+  const openEditor = () => {
+    if (active === null) onEdit?.()
+  }
   return (
     <div
       ref={setNodeRef}
       role="group"
       aria-labelledby={`${id}-label`}
+      aria-describedby={onEdit ? `${id}-hint` : undefined}
       data-slot="gesture-card"
       data-gesture-slot={slot === undefined ? undefined : binding ? "filled" : "empty"}
       data-drop={drop}
       data-editing={props.editing ? "" : undefined}
       aria-current={props.editing ? "true" : undefined}
+      tabIndex={onEdit ? 0 : undefined}
+      onDoubleClick={
+        onEdit
+          ? (event) => {
+              if (onControl(event)) return
+              event.preventDefault()
+              openEditor()
+            }
+          : undefined
+      }
+      onKeyDown={
+        onEdit
+          ? (event: KeyboardEvent<HTMLDivElement>) => {
+              // The card itself, not one of its buttons.
+              if (event.target !== event.currentTarget) return
+              if (event.key !== "Enter" && event.key !== " ") return
+              event.preventDefault()
+              openEditor()
+            }
+          : undefined
+      }
       className={cn(
         // The state is the border's colour and style, never its width.
         "flex min-w-0 flex-1 flex-col gap-2 rounded-lg border bg-card p-3 text-card-foreground transition-[border-color,background-color,box-shadow]",
         !binding && "border-dashed",
+        onEdit &&
+          "cursor-default outline-none select-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50",
         props.editing && drop === undefined && "border-workspace-selection",
         drop === "available" && "border-workspace-selection/50",
         drop === "accepted" && "border-workspace-selection bg-workspace-selection/5",
@@ -216,14 +314,14 @@ export function GestureCard(props: GestureCardProps) {
           </Label>
           {props.help && <HelpTip title={title} text={props.help} />}
         </div>
-        {binding && props.onEdit && (
+        {onEdit && (
+          // Visible, for touch: no double tap needed.
           <Button
             variant="ghost"
             size="icon-xs"
             aria-label={t("editor:gesture.edit", { gesture: title })}
             title={t("editor:gesture.editTitle", { gesture: title.toLowerCase() })}
-            aria-pressed={props.editing === true}
-            onClick={props.onEdit}
+            onClick={openEditor}
           >
             <Pencil />
           </Button>
@@ -254,33 +352,38 @@ export function GestureCard(props: GestureCardProps) {
       ) : (
         <EmptySlot id={id} title={title} droppable={slot !== undefined} />
       )}
-      {binding && notes?.missing ? (
-        // Its plugin is missing: the gesture says why and how to get it
-        // back; its assignment and settings stay as they are.
-        <MissingActionNote
-          missing={notes.missing}
-          target={binding.target}
-          actions={props.details?.profile.actions ?? []}
-          types={props.details?.types ?? []}
-          projects={props.details?.profile.projects ?? []}
-          title={binding.label}
-          replaceByDrop
+      {binding && (
+        <StatusMarks
+          binding={binding}
+          groups={props.groups}
+          encode={props.encode}
+          details={props.details}
+          customTiming={props.customTiming}
+          // Without an editor (the raw release) the card says it in full.
+          problems={onEdit !== undefined}
+          notRun={props.notRun}
+          displayOnly={props.displayOnly}
+        />
+      )}
+      {binding && !onEdit && (
+        <GestureNotes
+          binding={binding}
+          groups={props.groups}
+          encode={props.encode}
+          notRun={props.notRun}
+          migrate={props.migrate}
+          displayOnly={props.displayOnly}
+          details={props.details}
           onRemove={() => {
             props.onAssign(null)
           }}
         />
-      ) : (
-        <UnavailableNote note={notes} />
       )}
-      <IncompatibleNote reason={binding ? props.notRun : undefined} />
-      {binding && <ContextMigrations offer={props.migrate} />}
-      {binding && props.displayOnly && (
-        <p className="text-xs text-muted-foreground" role="note">
-          {t("editor:context.displayOnly")}
-        </p>
+      {onEdit && (
+        <span id={`${id}-hint`} className="sr-only">
+          {t("editor:gesture.card.hint")}
+        </span>
       )}
-      {binding && props.details && <AssignmentSummary binding={binding} details={props.details} />}
-      {props.timing && <TimingInput key={props.timing.id} {...props.timing} />}
     </div>
   )
 }
@@ -374,9 +477,39 @@ export function TargetIcon({
 }
 
 /**
- * What an assigned gesture does: its icon and name, for information only.
- * It never opens a menu; the Action Library is the one way to choose:
- * another action dragged onto the card replaces it, its X removes it.
+ * What kind of thing a gesture runs, in words: an action's type (in the
+ * window's language for built-in ones), a Multi Action or a workflow,
+ * navigation, the Work Session controller.
+ */
+function useKindOf() {
+  const { t } = useTranslation()
+  return (target: BindingTarget, details: GestureCardProps["details"]): string => {
+    switch (target.type) {
+      case "action": {
+        const action = details?.profile.actions.find((a) => a.id === target.action)
+        const type = action ? details?.types.find((c) => c.id === action.actionType) : undefined
+        return type ? actionTypeName(type) : t("editor:drag.action")
+      }
+      case "workflow": {
+        const workflow = details?.profile.workflows.find((w) => w.id === target.workflow)
+        return workflow && !workflow.graph
+          ? t("editor:library.multiAction")
+          : t("editor:drag.workflow")
+      }
+      case "openPage":
+      case "back":
+        return t("editor:targets.navigation")
+      case "stateful":
+        return t("editor:targets.workSessionController")
+    }
+  }
+}
+
+/**
+ * What an assigned gesture does: its icon, its name and its kind, for
+ * information only. It never opens a menu; the Action Library is the one
+ * way to choose: another action dragged onto the card replaces it, its X
+ * removes it.
  */
 function AssignedTarget({
   id,
@@ -393,6 +526,7 @@ function AssignedTarget({
   details: GestureCardProps["details"]
 }) {
   const { t } = useTranslation()
+  const kindOf = useKindOf()
   const target = binding.target
   const option = optionOf(groups, value)
   const action =
@@ -404,35 +538,38 @@ function AssignedTarget({
     (details
       ? targetLabel(target, details.profile.actions, details.profile.workflows, details.draft)
       : t("editor:drag.missingAction"))
-  // A draft: its required settings are not all filled in yet.
-  const incomplete =
-    target.type === "action" && details
-      ? missingForUse(target.action, target.overrides, details.profile.actions, (id) =>
-          details.types.find((type) => type.id === id),
-        ).length > 0
-      : false
+  const kind = kindOf(target, details)
   return (
     <div
       id={id}
       data-slot="gesture-card-action"
-      className="flex min-w-0 items-center gap-2 rounded-md bg-muted/40 px-2 py-1.5 text-sm"
+      className="flex min-w-0 items-center gap-2 rounded-md bg-muted/40 px-2 py-1.5"
     >
       <TargetIcon
         target={target}
         icon={action?.icon ?? option?.icon}
         className="size-4 shrink-0 text-muted-foreground"
       />
-      <span className="min-w-0 flex-1 truncate" title={name}>
-        {name}
-      </span>
-      {incomplete && <NeedsConfiguration name={name} className="shrink-0" />}
+      <div className="grid min-w-0 flex-1">
+        <span data-slot="gesture-card-name" className="truncate text-sm" title={name}>
+          {name}
+        </span>
+        <span
+          data-slot="gesture-card-type"
+          className="truncate text-xs text-muted-foreground"
+          title={kind}
+        >
+          {kind}
+        </span>
+      </div>
     </div>
   )
 }
 
 /**
  * The body of a gesture with nothing assigned: where an action from the
- * Action Library is dropped. Not a control of its own: nothing opens.
+ * Action Library is dropped, and (in the layout editor) "Add action",
+ * which takes the focus to the library's search to pick one to drag here.
  */
 function EmptySlot({ id, title, droppable }: { id: string; title: string; droppable: boolean }) {
   const { t } = useTranslation()
@@ -450,115 +587,189 @@ function EmptySlot({ id, title, droppable }: { id: string; title: string; droppa
         <MousePointerClick aria-hidden className="size-5 opacity-70" />
       )}
       {t("editor:gesture.empty.drop")}
-    </div>
-  )
-}
-
-/**
- * How an assigned gesture is set up, in a line: its own label and how many
- * of its action's parameters it overrides. Edited in the action editor.
- */
-function AssignmentSummary({
-  binding,
-  details,
-}: {
-  binding: ControlBinding
-  details: NonNullable<GestureCardProps["details"]>
-}) {
-  const { t } = useTranslation()
-  const target = binding.target
-  const action =
-    target.type === "action"
-      ? details.profile.actions.find((a) => a.id === target.action)
-      : undefined
-  const type = action ? details.types.find((c) => c.id === action.actionType) : undefined
-  const count = target.type === "action" ? Object.keys(target.overrides ?? {}).length : 0
-  const parts: string[] = []
-  if (binding.label) parts.push(t("editor:gesture.summary.label", { label: binding.label }))
-  if (type && type.parameters.length > 0) {
-    parts.push(
-      count > 0
-        ? t("editor:gesture.summary.overrides", { count })
-        : t("editor:gesture.summary.inherits"),
-    )
-  }
-  if (parts.length === 0) return null
-  return (
-    <p
-      data-slot="gesture-card-summary"
-      className="min-w-0 truncate text-xs text-muted-foreground"
-      title={parts.join(" · ")}
-    >
-      {parts.join(" · ")}
-    </p>
-  )
-}
-
-/**
- * A timing of the key in milliseconds. Empty uses the default. Values out of
- * range are explained and not applied.
- */
-function TimingInput({ id, field, value, fallback, onCommit }: CardTiming) {
-  const { t } = useTranslation()
-  const { min, max, label } = TIMING_LIMITS[field]
-  const [text, setText] = useState(value === undefined ? "" : String(value))
-  // Follow changes made elsewhere (undo, "Use default"), not the typing.
-  const [shown, setShown] = useState(value)
-  if (shown !== value) {
-    setShown(value)
-    setText(value === undefined ? "" : String(value))
-  }
-  const error = timingError(field, text)
-  return (
-    <div className="mt-auto grid gap-1 border-t pt-2">
-      <Label htmlFor={id} className="leading-snug">
-        {t("editor:gesture.timing.label", { label })}
-      </Label>
-      <div className="flex flex-wrap items-center gap-2">
-        <Input
-          id={id}
-          type="number"
-          inputMode="numeric"
-          min={min}
-          max={max}
-          step={10}
-          className="w-28"
-          placeholder={t("editor:gesture.timing.placeholder", { ms: fallback })}
-          value={text}
-          aria-invalid={error ? true : undefined}
-          aria-describedby={`${id}-hint${error ? ` ${id}-error` : ""}`}
-          onChange={(e) => {
-            const next = e.target.value
-            setText(next)
-            if (timingError(field, next) === null) {
-              onCommit(next.trim() === "" ? undefined : Number(next))
-            }
-          }}
-        />
-        {value !== undefined && (
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-label={t("editor:gesture.timing.useDefaultLabel", { label: label.toLowerCase() })}
-            onClick={() => {
-              setText("")
-              onCommit(undefined)
-            }}
-          >
-            {t("editor:gesture.timing.useDefault")}
-          </Button>
-        )}
-      </div>
-      <p id={`${id}-hint`} className="text-xs text-muted-foreground">
-        {value === undefined
-          ? t("editor:gesture.timing.usingDefault", { min, max, ms: fallback })
-          : t("editor:gesture.timing.default", { min, max, ms: fallback })}
-      </p>
-      {error && (
-        <p id={`${id}-error`} className="text-xs text-destructive" role="alert">
-          {error}
-        </p>
+      {droppable && (
+        <Button
+          variant="outline"
+          size="xs"
+          data-slot="gesture-card-add"
+          aria-label={t("editor:gesture.empty.addLabel", { gesture: title })}
+          title={t("editor:gesture.empty.addTitle")}
+          onClick={focusLibrary}
+        >
+          <Plus /> {t("editor:gesture.empty.add")}
+        </Button>
       )}
     </div>
+  )
+}
+
+/** Takes the focus to the Action Library's search, where an action is picked to drag. */
+function focusLibrary() {
+  const search = document.querySelector<HTMLInputElement>(
+    '[data-slot="library-dock"] input[type="search"]',
+  )
+  if (!search) return
+  search.scrollIntoView({ block: "nearest" })
+  search.focus()
+  search.select()
+}
+
+/** One line of one height, whatever is set: cards keep their size. */
+const STATUS_ROW = "flex h-5 min-w-0 items-center gap-1 overflow-hidden"
+
+interface Mark {
+  key: string
+  icon: ReactNode
+  /** What the mark shows next to its icon, if anything. */
+  short?: string
+  /** What it says in full: its tooltip and its accessible text. */
+  full: string
+  destructive?: boolean
+}
+
+/**
+ * A row of small marks of one height under what a gesture runs: needs
+ * configuration, how many parameters it overrides, its own label, the
+ * key's own timing and (with an editor to explain them) why it may not
+ * run. Each says in full what it means in its tooltip and to assistive
+ * technology.
+ */
+function StatusMarks({
+  binding,
+  groups,
+  encode,
+  details,
+  customTiming,
+  problems,
+  notRun,
+  displayOnly,
+}: {
+  binding: ControlBinding | undefined
+  groups: GestureTargetGroup[]
+  encode: GestureCardProps["encode"]
+  details: GestureCardProps["details"]
+  customTiming: CustomTiming | undefined
+  problems: boolean
+  notRun: string | undefined
+  displayOnly: boolean | undefined
+}) {
+  const { t } = useTranslation()
+  const target = binding?.target
+  const marks: Mark[] = []
+  if (binding && target && problems) {
+    const notes = unavailableIn(groups, encode(target))
+    if (notes?.missing) {
+      marks.push({
+        key: "missing",
+        icon: <TriangleAlert />,
+        short: t("editor:gesture.status.missing"),
+        full: t("editor:gesture.unavailable", { reason: notes.reason }),
+        destructive: true,
+      })
+    } else if (notes) {
+      marks.push({
+        key: notes.readOnly ? "readOnly" : "unavailable",
+        icon: notes.readOnly ? <Info /> : <TriangleAlert />,
+        short: notes.readOnly
+          ? t("editor:gesture.status.readOnly")
+          : t("editor:gesture.status.unavailable"),
+        full: notes.readOnly
+          ? t("editor:gesture.readOnly", { reason: notes.reason })
+          : t("editor:gesture.unavailable", { reason: notes.reason }),
+        destructive: !notes.readOnly,
+      })
+    }
+    if (notRun) {
+      marks.push({
+        key: "notRun",
+        icon: <TriangleAlert />,
+        short: t("editor:gesture.status.notRun"),
+        full: notRun,
+        destructive: true,
+      })
+    }
+    if (displayOnly) {
+      marks.push({
+        key: "displayOnly",
+        icon: <Info />,
+        short: t("editor:gesture.status.displayOnly"),
+        full: t("editor:context.displayOnly"),
+      })
+    }
+  }
+  if (target?.type === "action") {
+    const count = Object.keys(target.overrides ?? {}).length
+    if (count > 0) {
+      marks.push({
+        key: "overrides",
+        icon: <SlidersHorizontal />,
+        short: String(count),
+        full: t("editor:gesture.summary.overrides", { count }),
+      })
+    }
+  }
+  if (binding?.label) {
+    marks.push({
+      key: "label",
+      icon: <Tag />,
+      full: t("editor:gesture.summary.label", { label: binding.label }),
+    })
+  }
+  if (customTiming) {
+    marks.push({
+      key: "timing",
+      icon: <Timer />,
+      short: t("editor:gesture.status.ms", { ms: customTiming.ms }),
+      full: t("editor:gesture.status.timing", {
+        label: TIMING_LIMITS[customTiming.field].label,
+        ms: customTiming.ms,
+        fallback: customTiming.fallback,
+      }),
+    })
+  }
+  // A draft: its required settings are not all filled in yet.
+  const incomplete =
+    target?.type === "action" && details
+      ? missingForUse(target.action, target.overrides, details.profile.actions, (id) =>
+          details.types.find((type) => type.id === id),
+        ).length > 0
+      : false
+  const name =
+    target && details
+      ? targetLabel(target, details.profile.actions, details.profile.workflows, details.draft)
+      : undefined
+  if (!incomplete && marks.length === 0) {
+    // Nothing to mark: the same height all the same.
+    return <div data-slot="gesture-card-status" aria-hidden className={STATUS_ROW} />
+  }
+  return (
+    <ul
+      data-slot="gesture-card-status"
+      aria-label={t("editor:gesture.status.label")}
+      className={STATUS_ROW}
+    >
+      {incomplete && (
+        <li className="flex shrink-0">
+          <NeedsConfiguration name={name} />
+        </li>
+      )}
+      {marks.map((mark) => (
+        <li
+          key={mark.key}
+          data-status={mark.key}
+          title={mark.full}
+          className={cn(
+            "inline-flex h-5 min-w-0 shrink-0 items-center gap-1 rounded-sm border px-1.5 text-[11px] text-muted-foreground tabular-nums [&_svg]:size-3 [&_svg]:shrink-0",
+            mark.destructive && "border-destructive/60 text-destructive",
+          )}
+        >
+          <span aria-hidden className="inline-flex min-w-0 items-center gap-1">
+            {mark.icon}
+            {mark.short && <span className="truncate">{mark.short}</span>}
+          </span>
+          <span className="sr-only">{mark.full}</span>
+        </li>
+      ))}
+    </ul>
   )
 }

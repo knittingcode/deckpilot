@@ -236,7 +236,10 @@
     "empty": {
       "drop": "Przeciągnij akcję tutaj",
       "description": "Przeciągnij na tę kartę akcję, przepływ pracy lub stronę z biblioteki akcji.",
-      "label": "Nic nie przypisano do: {{gesture}}"
+      "label": "Nic nie przypisano do: {{gesture}}",
+      "add": "Dodaj akcję",
+      "addLabel": "Dodaj akcję do: {{gesture}}",
+      "addTitle": "Otwiera wyszukiwanie w bibliotece akcji: wybierz tam akcję i przeciągnij ją na tę kartę."
     },
     "carousel": {
       "role": "karuzela",
@@ -262,7 +265,6 @@
     "readOnly": "Tylko do odczytu: {{reason}}. Klawisze zachowują ten przepływ pracy, ale go nie uruchamiają, dopóki wtyczka jest wyłączona; po jej włączeniu (Marketplace › Zainstalowane) znów działa i można go wybrać lub zmienić.",
     "summary": {
       "label": "Etykieta „{{label}}”",
-      "inherits": "Parametry akcji",
       "overrides_one": "{{count}} parametr nadpisany",
       "overrides_few": "{{count}} parametry nadpisane",
       "overrides_many": "{{count}} parametrów nadpisanych",
@@ -281,6 +283,19 @@
         "title": "Odrzucić zmiany gestu „{{gesture}}”?",
         "description": "Gest „{{gesture}}” ({{control}}) ma niezapisane zmiany. Zostaną utracone, jeśli przejdziesz dalej."
       }
+    },
+    "card": {
+      "hint": "Kliknij dwukrotnie albo naciśnij Enter lub spację, aby edytować akcję."
+    },
+    "status": {
+      "label": "Stan",
+      "ms": "{{ms}} ms",
+      "timing": "{{label}}: {{ms}} ms (domyślnie na tym komputerze: {{fallback}} ms)",
+      "missing": "Brak wtyczki",
+      "unavailable": "Niedostępne",
+      "readOnly": "Tylko do odczytu",
+      "notRun": "Nie działa",
+      "displayOnly": "Tylko wyświetla"
     }
   },
   "variables": {

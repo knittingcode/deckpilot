@@ -249,6 +249,19 @@ pub const CONTAINER_RUNTIMES: &[&str] = &[
     "orbctl",
     "container",
     "wsl",
+    // WSL's other launchers and the distributions' own (`ubuntu2204.exe`,
+    // `debian.exe`); `System32\bash.exe` is WSL's too ([`command_class`]).
+    "wslhost",
+    "wslconfig",
+    "ubuntu",
+    "debian",
+    "kali",
+    "fedoraremix",
+    "oraclelinux",
+    "opensuse-leap",
+    "opensuse-tumbleweed",
+    "sles",
+    "archlinux",
     "lxc",
     "lxd",
     "incus",
@@ -304,6 +317,11 @@ pub const ELEVATION: &[&str] = &[
     "launchctl",
     "sudo-rs",
     "pfexec",
+    // Windows: as another user or as SYSTEM.
+    "psexec",
+    "paexec",
+    "nsudo",
+    "nsudolc",
 ];
 
 /// Shells: only through `shell.run` and its own grant, never as a
@@ -392,6 +410,24 @@ pub const RUNS_ANY_PROGRAM: &[&str] = &[
     "caffeinate",
     "nix-shell",
     "just",
+    // Windows programs that run a program or a command they are given.
+    "conhost",
+    "forfiles",
+    "pcalua",
+    "wmic",
+    "msiexec",
+    "regsvr32",
+    "msbuild",
+    "cmstp",
+    "schtasks",
+    "installutil",
+    "regasm",
+    "regsvcs",
+    "wt",
+    "bitsadmin",
+    "control",
+    "mavinject",
+    "odbcconf",
 ];
 
 /// What a granted command is, by its file name (without case and a
@@ -484,7 +520,12 @@ pub fn command_class(command: &str) -> CommandClass {
         || std::path::Path::new(&name)
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("lima"));
-    if is(CONTAINER_RUNTIMES) || helper || name == "qemu" {
+    // `C:\Windows\System32\bash.exe` is WSL's launcher, not a shell.
+    let path = command.to_lowercase().replace('/', "\\");
+    let wsl_bash = ["\\system32\\bash", "\\sysnative\\bash"]
+        .iter()
+        .any(|end| path.strip_suffix(".exe").unwrap_or(&path).ends_with(end));
+    if is(CONTAINER_RUNTIMES) || helper || name == "qemu" || wsl_bash {
         CommandClass::ContainerRuntime
     } else if is(ELEVATION) {
         CommandClass::Elevation
@@ -753,12 +794,55 @@ mod tests {
             "kind",
             "bwrap",
             "flatpak-spawn",
+            r"C:\Windows\System32\bash.exe",
+            "c:/windows/sysnative/bash",
+            "ubuntu2204.exe",
+            "Ubuntu-24.04.exe",
+            "debian.exe",
+            "kali.exe",
+            "wslhost.exe",
         ] {
             assert_eq!(
                 command_class(command),
                 CommandClass::ContainerRuntime,
                 "{command}"
             );
+        }
+        // Git's bash is a shell, not WSL.
+        assert_eq!(
+            command_class(r"C:\Program Files\Git\bin\bash.exe"),
+            CommandClass::Shell
+        );
+    }
+
+    #[test]
+    fn windows_elevation_and_programs_that_run_what_they_are_given() {
+        for command in ["PsExec.exe", "psexec64", "paexec.exe", "NSudoLC.exe"] {
+            assert_eq!(command_class(command), CommandClass::Elevation, "{command}");
+        }
+        for command in [
+            "conhost.exe",
+            "forfiles",
+            "pcalua.exe",
+            "wmic.exe",
+            "msiexec",
+            "regsvr32.exe",
+            r"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\MSBuild.exe",
+            "cmstp.exe",
+            "schtasks.exe",
+            "InstallUtil.exe",
+            "wt.exe",
+            "bitsadmin",
+            "control.exe",
+            "mavinject.exe",
+            "odbcconf",
+        ] {
+            assert_eq!(
+                command_class(command),
+                CommandClass::RunsAnyProgram,
+                "{command}"
+            );
+            assert!(runs_what_arguments_say(command), "{command}");
         }
     }
 

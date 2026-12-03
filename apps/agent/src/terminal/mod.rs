@@ -37,6 +37,7 @@
 
 mod audit;
 mod filter;
+pub(crate) mod plugin;
 pub(crate) mod policy;
 mod scrollback;
 
@@ -162,6 +163,10 @@ const DRAIN: Duration = Duration::from_secs(2);
 /// Ctrl+C as the terminal reads it.
 const ETX: u8 = 0x03;
 
+/// Where Windows PowerShell looks for modules; a session keeps it from the
+/// agent's environment (Windows).
+const POWERSHELL_MODULE_PATH: &str = "PSModulePath";
+
 /// Echo states (`Session::echo`).
 const ECHO_UNKNOWN: u8 = 0;
 const ECHO_OFF: u8 = 1;
@@ -189,15 +194,51 @@ fn not_found(id: u64) -> IpcError {
     )
 }
 
-/// Environment names a start may not set: what loads code into a program
-/// (`LD_*`, `DYLD_*`) and DeckPilot's own (`DECKPILOT_*`). The user may
-/// set anything else for a program they chose.
+/// Environment names a start may not set: the known ones that load code
+/// into a program, the dynamic loader's (`LD_*`, `DYLD_*`) and .NET's
+/// (profilers and runtime settings: `COR_ENABLE_PROFILING`,
+/// `COR_PROFILER*`, `CORECLR_*`, `COMPLUS_*`, and `DOTNET_*`, which since
+/// .NET 5 sets every `COMPlus_` setting too, such as `DOTNET_AltJitName`
+/// or `DOTNET_JitPath`, besides `DOTNET_STARTUP_HOOKS` and
+/// `DOTNET_ADDITIONAL_DEPS`; Windows PowerShell and PowerShell are .NET
+/// programs), and DeckPilot's own (`DECKPILOT_*`), in any case. Of
+/// `DOTNET_*`, only the names of the `dotnet` tool itself that load no
+/// code may be set ([`DOTNET_ALLOWED`]). The user may set anything else
+/// for a program they chose.
 pub fn env_refused(name: &str) -> bool {
     let upper = name.to_ascii_uppercase();
-    ["LD_", "DYLD_", "DECKPILOT_"]
-        .iter()
-        .any(|prefix| upper.starts_with(prefix))
+    if upper.starts_with("DOTNET_") {
+        return !DOTNET_ALLOWED.iter().any(|allowed| {
+            allowed
+                .strip_suffix('*')
+                .map_or(upper == *allowed, |prefix| upper.starts_with(prefix))
+        });
+    }
+    [
+        "LD_",
+        "DYLD_",
+        "COR_ENABLE_PROFILING",
+        "COR_PROFILER",
+        "CORECLR_",
+        "COMPLUS_",
+        "DECKPILOT_",
+    ]
+    .iter()
+    .any(|prefix| upper.starts_with(prefix))
 }
+
+/// The `DOTNET_*` names a start may set (upper case; `*` ends a prefix):
+/// where the `dotnet` tool finds the runtime, and the tool's own
+/// messages and telemetry. None of them is a runtime (`COMPlus_`)
+/// setting.
+const DOTNET_ALLOWED: &[&str] = &[
+    "DOTNET_ROOT",
+    "DOTNET_ROOT_*",
+    "DOTNET_CLI_*",
+    "DOTNET_NOLOGO",
+    "DOTNET_ENVIRONMENT",
+    "DOTNET_SKIP_FIRST_TIME_EXPERIENCE",
+];
 
 /// What the writer thread writes.
 enum Input {
@@ -208,6 +249,8 @@ enum Input {
 /// One session.
 struct Session {
     info: Mutex<TerminalSession>,
+    /// Signalled when the exit is recorded in `info` ([`Terminals::wait_exit`]).
+    exited: Condvar,
     output: Mutex<Scrollback>,
     /// [`ECHO_UNKNOWN`], [`ECHO_OFF`] or [`ECHO_ON`], as last read.
     echo: AtomicU8,
@@ -401,6 +444,16 @@ impl Terminals {
     /// The sessions of an agent whose audit log is in `log_dir` (none:
     /// no audit log, tests of the service alone).
     pub(crate) fn new(events: broadcast::Sender<AgentEvent>, log_dir: Option<PathBuf>) -> Self {
+        // A session's program inherits whether Ctrl+C is ignored, and an
+        // agent the app started in a new process group ignores it: cleared
+        // once, before any session starts (Windows, while sessions run
+        // there: `WINDOWS_SESSIONS`).
+        #[cfg(windows)]
+        if deckpilot_modules::terminal::WINDOWS_SESSIONS
+            && !deckpilot_apps::native_windows::pass_ctrl_c_to_children()
+        {
+            warn!("Ctrl+C may not reach the programs of terminal sessions");
+        }
         Self {
             sessions: Mutex::new(BTreeMap::new()),
             next: Mutex::new(1),
@@ -678,9 +731,10 @@ impl Terminals {
         start: &TerminalStart,
         origin: TerminalOrigin,
     ) -> Result<TerminalSession, IpcError> {
-        // The ConPTY path does not work yet (no output, no exit in CI): it
-        // stays compiled, and nothing starts on Windows until it does.
-        if cfg!(windows) {
+        // Off on Windows until the owner's checks on a physical Windows 11
+        // computer have passed (`WINDOWS_SESSIONS`, docs/terminal.md): the
+        // ConPTY path stays compiled and tested in CI, and nothing starts.
+        if cfg!(windows) && !deckpilot_modules::terminal::WINDOWS_SESSIONS {
             return Err(refused(
                 ErrorCode::Unsupported,
                 reason::UNAVAILABLE,
@@ -777,20 +831,7 @@ impl Terminals {
         let pair = portable_pty::native_pty_system()
             .openpty(pty_size(start.size))
             .map_err(|e| failed("the terminal could not be opened", &e))?;
-        let mut command = CommandBuilder::new(program.as_os_str());
-        command.args(&start.args);
-        command.cwd(cwd.as_os_str());
-        command.env_clear();
-        for name in deckpilot_core::process::BASE_ENVIRONMENT {
-            if let Some(value) = std::env::var_os(name) {
-                command.env(name, value);
-            }
-        }
-        command.env("TERM", "xterm-256color");
-        command.env("COLORTERM", "truecolor");
-        for (name, value) in &start.env {
-            command.env(name, value);
-        }
+        let command = session_command(program, cwd, start);
         let mut child = pair
             .slave
             .spawn_command(command)
@@ -817,6 +858,7 @@ impl Terminals {
         let (input, inputs) = std::sync::mpsc::sync_channel(INPUT_QUEUE);
         let session = Arc::new(Session {
             info: Mutex::new(info),
+            exited: Condvar::new(),
             output: Mutex::new(Scrollback::default()),
             echo: AtomicU8::new(ECHO_UNKNOWN),
             input: Mutex::new(Some(input)),
@@ -846,30 +888,45 @@ impl Terminals {
                 .spawn(move || read_output(&session, reader, &changes))
                 .map_err(|e| failed("a thread could not be started", &e))?;
         }
-        {
-            let session = session.clone();
-            let terminals = Arc::downgrade(self);
-            std::thread::Builder::new()
-                .name(format!("terminal-{id}-waiter"))
-                .spawn(move || {
-                    let status = child.wait();
-                    let exit = finish(&session, status);
-                    if let Some(terminals) = terminals.upgrade() {
-                        terminals.audit_exit(&session, &exit);
-                        info!(
-                            session = id,
-                            code = exit.code,
-                            signal = exit.signal.as_deref(),
-                            terminated = exit.terminated,
-                            "terminal session ended"
-                        );
-                        let _ = terminals.changes.send(id);
-                        terminals.announce();
-                    }
-                })
-                .map_err(|e| failed("a thread could not be started", &e))?;
-        }
+        self.spawn_waiter(&session, id, child)?;
         Ok(session)
+    }
+
+    /// The waiter thread: waits for the program's exit and records it.
+    fn spawn_waiter(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        id: u64,
+        mut child: Box<dyn portable_pty::Child + Send + Sync>,
+    ) -> Result<(), IpcError> {
+        let session = session.clone();
+        let terminals = Arc::downgrade(self);
+        std::thread::Builder::new()
+            .name(format!("terminal-{id}-waiter"))
+            .spawn(move || {
+                let status = child.wait();
+                let exit = finish(&session, status);
+                if let Some(terminals) = terminals.upgrade() {
+                    terminals.audit_exit(&session, &exit);
+                    info!(
+                        session = id,
+                        code = exit.code,
+                        signal = exit.signal.as_deref(),
+                        terminated = exit.terminated,
+                        "terminal session ended"
+                    );
+                    let _ = terminals.changes.send(id);
+                    terminals.announce();
+                }
+            })
+            .map(|_| ())
+            .map_err(|e| {
+                refused(
+                    ErrorCode::Failed,
+                    reason::SPAWN_FAILED,
+                    format!("a thread could not be started: {e}"),
+                )
+            })
     }
 
     /// The session and the output it keeps, for `attachTerminal`.
@@ -901,6 +958,25 @@ impl Terminals {
                 echo: session.echo(),
             }
         }
+    }
+
+    /// Waits up to `timeout` for session `id` to end: its exit, or `None`
+    /// while it still runs. For a caller that runs a program to its end in
+    /// a session (Scripts' interactive runs, in the design); the app
+    /// learns of exits from `terminal` messages instead.
+    #[allow(dead_code)] // The host side of a seam no plugin API level offers yet.
+    pub(crate) fn wait_exit(
+        &self,
+        id: u64,
+        timeout: Duration,
+    ) -> Result<Option<TerminalExit>, IpcError> {
+        let session = self.session(id)?;
+        let info = lock(&session.info);
+        let (info, _) = session
+            .exited
+            .wait_timeout_while(info, timeout, |info| info.exit.is_none())
+            .unwrap_or_else(PoisonError::into_inner);
+        Ok(info.exit.clone())
     }
 
     pub(crate) fn input(&self, id: u64, data: &str) -> Result<(), IpcError> {
@@ -1069,6 +1145,34 @@ impl deckpilot_core::terminal::TerminalLauncher for ActionLauncher {
     }
 }
 
+/// The program, its arguments and folder, and the session's environment:
+/// the agent's minimal one, the terminal's type, then the start's entries.
+fn session_command(program: &Path, cwd: &Path, start: &TerminalStart) -> CommandBuilder {
+    let mut command = CommandBuilder::new(program.as_os_str());
+    command.args(&start.args);
+    command.cwd(cwd.as_os_str());
+    command.env_clear();
+    for name in deckpilot_core::process::BASE_ENVIRONMENT {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    // Windows PowerShell finds its own modules through `PSModulePath`:
+    // without it the first cmdlet a session runs waits 10 to 40 s for
+    // the module search, and Ctrl+C does nothing until that ends.
+    if cfg!(windows)
+        && let Some(value) = std::env::var_os(POWERSHELL_MODULE_PATH)
+    {
+        command.env(POWERSHELL_MODULE_PATH, value);
+    }
+    command.env("TERM", "xterm-256color");
+    command.env("COLORTERM", "truecolor");
+    for (name, value) in &start.env {
+        command.env(name, value);
+    }
+    command
+}
+
 fn pty_size(size: TerminalSize) -> PtySize {
     PtySize {
         rows: size.rows,
@@ -1119,6 +1223,10 @@ fn read_output(
     let mut filter = EscapeFilter::new();
     let mut buffer = vec![0u8; READ_CHUNK];
     let mut filtered = Vec::with_capacity(READ_CHUNK);
+    // ConPTY asks where the cursor is before it shows anything, and waits
+    // for the answer (portable-pty creates it with
+    // `PSEUDOCONSOLE_INHERIT_CURSOR`); nothing else may answer for it.
+    let mut cursor_query = CursorQuery::new(cfg!(windows));
     loop {
         match reader.read(&mut buffer) {
             Ok(0) => break,
@@ -1126,8 +1234,14 @@ fn read_output(
                 if session.ended.load(Ordering::SeqCst) {
                     break;
                 }
+                let (raw, asked) = cursor_query.take(&buffer[..read]);
+                if asked {
+                    // The top left corner: a new console starts there.
+                    let _ = session.send(Input::Bytes(CURSOR_AT_ORIGIN.to_vec()));
+                }
+                let raw = raw.as_ref();
                 filtered.clear();
-                filter.filter(&buffer[..read], &mut filtered);
+                filter.filter(raw, &mut filtered);
                 session.read_echo();
                 if !filtered.is_empty() {
                     lock(&session.output).append(&filtered);
@@ -1143,7 +1257,111 @@ fn read_output(
             }
         }
     }
+    // What was held back as the possible start of the query, unless the
+    // session has ended (nothing is kept after that).
+    let rest = std::mem::take(&mut cursor_query.held);
+    if !rest.is_empty() && !session.ended.load(Ordering::SeqCst) {
+        filtered.clear();
+        filter.filter(&rest, &mut filtered);
+        lock(&session.output).append(&filtered);
+        let _ = changes.send(id);
+    }
     session.mark_reader_done();
+}
+
+/// Closing a pseudo console that takes longer than this is logged.
+const CLOSE_SLOW: Duration = Duration::from_secs(5);
+
+/// The cursor position report ConPTY waits for: row 1, column 1.
+const CURSOR_AT_ORIGIN: &[u8] = b"\x1b[1;1R";
+/// The cursor position query (`CSI 6 n`, DSR).
+const CURSOR_QUERY: &[u8] = b"\x1b[6n";
+
+/// The console host's query is looked for only in this much output:
+/// ConPTY sends it before anything else, so a query a program prints later
+/// is never answered by the agent.
+const CURSOR_QUERY_WITHIN: usize = 256;
+
+/// Takes the console host's first cursor position query out of a session's
+/// output, also when it arrives split across reads. Answered by the agent,
+/// the query is not passed on: a terminal widget that later replays the
+/// output would answer it again, into the program.
+struct CursorQuery {
+    armed: bool,
+    /// The end of the last read that may begin the query (at most three
+    /// bytes), held back until the next read says whether it does.
+    held: Vec<u8>,
+    seen: usize,
+}
+
+impl CursorQuery {
+    fn new(armed: bool) -> Self {
+        Self {
+            armed,
+            held: Vec::new(),
+            seen: 0,
+        }
+    }
+
+    /// The output to pass on, and whether the query was in it (to be
+    /// answered once).
+    fn take<'a>(&mut self, read: &'a [u8]) -> (std::borrow::Cow<'a, [u8]>, bool) {
+        use std::borrow::Cow;
+        if !self.armed {
+            return (Cow::Borrowed(read), false);
+        }
+        let mut data = std::mem::take(&mut self.held);
+        data.extend_from_slice(read);
+        self.seen += read.len();
+        if let Some(at) = data
+            .windows(CURSOR_QUERY.len())
+            .position(|window| window == CURSOR_QUERY)
+        {
+            self.armed = false;
+            data.drain(at..at + CURSOR_QUERY.len());
+            return (Cow::Owned(data), true);
+        }
+        if self.seen > CURSOR_QUERY_WITHIN {
+            self.armed = false;
+            return (Cow::Owned(data), false);
+        }
+        // Hold back the longest end that begins the query.
+        let keep = (1..CURSOR_QUERY.len())
+            .rev()
+            .find(|&n| n <= data.len() && data.ends_with(&CURSOR_QUERY[..n]))
+            .unwrap_or(0);
+        self.held = data.split_off(data.len() - keep);
+        (Cow::Owned(data), false)
+    }
+}
+
+/// Closes the pseudo terminal without holding the session's lock while it
+/// closes: `ClosePseudoConsole` may wait for the console host, and on
+/// Windows it runs on a thread of its own, so a slow close never keeps the
+/// exit from being recorded.
+fn close_terminal(session: &Session) {
+    // Closed once: `finish` may come here twice.
+    let Some(master) = lock(&session.master).take() else {
+        return;
+    };
+    if cfg!(windows) {
+        let _ = std::thread::Builder::new()
+            .name("terminal-close".into())
+            .spawn(move || {
+                let started = Instant::now();
+                drop(master);
+                // Older Windows versions may keep this thread waiting for
+                // the console host: one thread per session that was closed.
+                if started.elapsed() > CLOSE_SLOW {
+                    warn!(
+                        seconds = started.elapsed().as_secs(),
+                        "closing a pseudo console took long"
+                    );
+                }
+            });
+    } else {
+        drop(master);
+    }
 }
 
 /// After the program exited: lets the reader take the last output, closes
@@ -1153,7 +1371,7 @@ fn finish(session: &Session, status: std::io::Result<portable_pty::ExitStatus>) 
     // closed; a PTY does once every process closed its side.
     let drained = !cfg!(windows) && session.wait_reader(DRAIN);
     if !drained {
-        drop(lock(&session.master).take());
+        close_terminal(session);
         #[cfg(unix)]
         if let Some(group) = session
             .pid
@@ -1191,9 +1409,10 @@ fn finish(session: &Session, status: std::io::Result<portable_pty::ExitStatus>) 
     };
     lock(&session.info).exit = Some(exit.clone());
     session.ended.store(true, Ordering::SeqCst);
+    session.exited.notify_all();
     // No more input; the writer thread ends.
     drop(lock(&session.input).take());
-    drop(lock(&session.master).take());
+    close_terminal(session);
     // What the program left running ends with its job.
     #[cfg(windows)]
     drop(lock(&session.job).take());
@@ -1205,18 +1424,141 @@ mod tests {
     use super::*;
 
     #[test]
+    fn windows_powershell_keeps_its_module_path() {
+        let start = TerminalStart {
+            program: "powershell.exe".into(),
+            args: Vec::new(),
+            cwd: None,
+            env: BTreeMap::new(),
+            size: TerminalSize::default(),
+            title: None,
+        };
+        let command = session_command(Path::new("powershell.exe"), Path::new("."), &start);
+        let expected = std::env::var_os(POWERSHELL_MODULE_PATH).filter(|_| cfg!(windows));
+        assert_eq!(command.get_env(POWERSHELL_MODULE_PATH), expected.as_deref());
+        assert_eq!(
+            command.get_env("TERM"),
+            Some(std::ffi::OsStr::new("xterm-256color"))
+        );
+    }
+
+    #[test]
+    fn the_console_hosts_cursor_query_is_taken_out_once() {
+        let mut query = CursorQuery::new(true);
+        let (out, asked) = query.take(b"\x1b[?25l\x1b[6nhello");
+        assert_eq!((out.as_ref(), asked), (&b"\x1b[?25lhello"[..], true));
+        // Answered once: a later query is the program's own.
+        let (out, asked) = query.take(b"\x1b[6n");
+        assert_eq!((out.as_ref(), asked), (&b"\x1b[6n"[..], false));
+        let mut query = CursorQuery::new(true);
+        assert_eq!(query.take(b"plain output").0.as_ref(), b"plain output");
+        // Off (Unix): passed on as it is.
+        let mut query = CursorQuery::new(false);
+        assert_eq!(query.take(b"\x1b[6n"), (b"\x1b[6n"[..].into(), false));
+    }
+
+    #[test]
+    fn a_cursor_query_split_across_reads_is_answered() {
+        for split in 1..CURSOR_QUERY.len() {
+            let mut query = CursorQuery::new(true);
+            let mut first = b"\x1b[?25l".to_vec();
+            first.extend_from_slice(&CURSOR_QUERY[..split]);
+            let (out, asked) = query.take(&first);
+            assert_eq!((out.as_ref(), asked), (&b"\x1b[?25l"[..], false), "{split}");
+            let mut second = CURSOR_QUERY[split..].to_vec();
+            second.extend_from_slice(b"hello");
+            let (out, asked) = query.take(&second);
+            assert_eq!((out.as_ref(), asked), (&b"hello"[..], true), "{split}");
+        }
+        // What only looked like the start of it is passed on.
+        let mut query = CursorQuery::new(true);
+        assert_eq!(query.take(b"a\x1b[").0.as_ref(), b"a");
+        assert_eq!(query.take(b"1mb").0.as_ref(), b"\x1b[1mb");
+    }
+
+    #[test]
+    fn no_cursor_query_is_answered_after_the_first_output() {
+        let mut query = CursorQuery::new(true);
+        let early = vec![b'x'; CURSOR_QUERY_WITHIN + 1];
+        let (out, asked) = query.take(&early);
+        assert_eq!((out.len(), asked), (early.len(), false));
+        let (out, asked) = query.take(CURSOR_QUERY);
+        assert_eq!((out.as_ref(), asked), (CURSOR_QUERY, false));
+    }
+
+    #[test]
     fn loaders_and_deckpilot_names_are_refused() {
         for name in [
             "LD_PRELOAD",
             "ld_library_path",
             "DYLD_INSERT_LIBRARIES",
             "DECKPILOT_DATA_DIR",
+            "COR_ENABLE_PROFILING",
+            "COR_PROFILER",
+            "COR_PROFILER_PATH_64",
+            "CORECLR_PROFILER",
+            "COMPlus_ETWEnabled",
+            "DOTNET_STARTUP_HOOKS",
+            "DOTNET_ADDITIONAL_DEPS",
+            "DOTNET_AltJit",
+            "DOTNET_AltJitName",
+            "dotnet_jitpath",
+            "DOTNET_gcServer",
+            "DOTNET_ROOTX",
         ] {
             assert!(env_refused(name), "{name}");
         }
-        for name in ["BONPRIX_ENV", "PATH_EXTRA", "LANG"] {
+        for name in [
+            "BONPRIX_ENV",
+            "PATH_EXTRA",
+            "LANG",
+            "DOTNET_ROOT",
+            "DOTNET_ROOT_X64",
+            "DOTNET_CLI_TELEMETRY_OPTOUT",
+            "dotnet_nologo",
+            "DOTNET_ENVIRONMENT",
+        ] {
             assert!(!env_refused(name), "{name}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_caller_can_wait_for_a_session_to_end() {
+        let terminals = Arc::new(Terminals::new(broadcast::channel(16).0, None));
+        terminals.set_allowed(vec![PathBuf::from("/bin/sh")]);
+        let start = |script: &str| TerminalStart {
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), script.into()],
+            cwd: None,
+            env: BTreeMap::new(),
+            size: TerminalSize::default(),
+            title: None,
+        };
+        let quick = terminals
+            .start(&start("exit 5"), TerminalOrigin::App)
+            .unwrap();
+        let exit = terminals
+            .wait_exit(quick.id, Duration::from_secs(20))
+            .unwrap()
+            .expect("it ended");
+        assert_eq!(exit.code, Some(5));
+        let slow = terminals
+            .start(&start("sleep 30"), TerminalOrigin::App)
+            .unwrap();
+        assert_eq!(
+            terminals
+                .wait_exit(slow.id, Duration::from_millis(50))
+                .unwrap(),
+            None
+        );
+        terminals.terminate(slow.id).unwrap();
+        let ended = terminals
+            .wait_exit(slow.id, Duration::from_secs(20))
+            .unwrap()
+            .expect("it was stopped");
+        assert!(ended.terminated);
+        assert!(terminals.wait_exit(999, Duration::ZERO).is_err());
     }
 
     #[test]

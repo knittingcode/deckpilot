@@ -27,10 +27,11 @@ import type {
 
 import {
   GestureCard,
-  type CardTiming,
+  type CustomTiming,
   type GestureCardProps,
   type GestureTargetGroup,
 } from "./gesture-card"
+import { timingField } from "./action-edit"
 import { GestureCarousel } from "./gesture-carousel"
 import {
   GESTURE_LABELS,
@@ -39,18 +40,17 @@ import {
   convertToGestures,
   gestureBinding,
   gestureSlotId,
+  isDisplayOnlyBinding,
   keyMode,
   keyTimings,
   needsConversion,
   setGesture,
-  setKeyTiming,
   releaseSlotId,
   slotGesture,
   triggerFor,
   type ClickTiming,
 } from "./model"
 import type { MigrationOffer } from "@/components/context-migrations"
-import { contextOf, isDisplayOnly } from "@/lib/action-context"
 
 export type { GestureTargetGroup } from "./gesture-card"
 
@@ -179,9 +179,10 @@ const CLICK_NOTES: Record<ClickTiming, TranslationKey> = {
 }
 
 /**
- * Click, double click and long press of one key or pressable dial, each
- * with its own target, parameter overrides and label, plus the key's
- * timings (docs/gestures-and-work-session.md, section 10).
+ * Click, double click and long press of one key or pressable dial as
+ * compact cards, each with its own target, parameter overrides and label,
+ * and the key's timings, all edited in the gesture's action editor
+ * (docs/gestures-and-work-session.md, section 10).
  */
 export function GestureEditor(props: GestureEditorProps) {
   const { t } = useTranslation()
@@ -250,15 +251,6 @@ export function GestureEditor(props: GestureEditorProps) {
    * missing, a read-only workflow); `null` when it can, and for what the
    * gesture already does.
    */
-  /** A press or click bound to an action that only shows something (its contexts). */
-  const displayOnlyBinding = (binding: ControlBinding | undefined): boolean => {
-    const target = binding?.target
-    if (!binding || target?.type !== "action") return false
-    if (contextOf({ kind: "binding", trigger: binding.trigger }) !== "key") return false
-    const action = props.profile.actions.find((a) => a.id === target.action)
-    const type = props.types.find((ty) => ty.id === action?.actionType)
-    return type !== undefined && isDisplayOnly(type)
-  }
   const notPlaceable = (target: BindingTarget): string | null => {
     const value = props.encode(target)
     if (bindingsFor(draft, pageId, control).some((b) => props.encode(b.target) === value)) {
@@ -311,25 +303,14 @@ export function GestureEditor(props: GestureEditorProps) {
     }
   }
 
-  const bound = (gesture: Gesture) =>
-    bindingsFor(draft, pageId, control).some((b) => b.trigger.type === gesture)
   const allGroups = [...props.groups, ...(props.gestureGroups ?? [])]
 
-  /** The key's timing a gesture's card edits, once it matters. */
-  const timingOf = (gesture: Gesture): CardTiming | undefined => {
-    const field =
-      gesture === "doubleClick" ? "doubleClickMs" : gesture === "longPress" ? "longPressMs" : null
-    if (!field || (!bound(gesture) && own?.[field] === undefined)) return undefined
-    const id = `${base}-${field === "doubleClickMs" ? "double" : "long"}-ms`
-    return {
-      id,
-      field,
-      value: own?.[field],
-      fallback: defaults[field],
-      onCommit: (value) => {
-        onChange(setKeyTiming(draft, pageId, control, field, value), id)
-      },
-    }
+  /** The key's own timing a gesture uses, shown on its card when it has one. */
+  const customTimingOf = (gesture: Gesture): CustomTiming | undefined => {
+    const field = timingField(gesture)
+    const ms = field ? own?.[field] : undefined
+    if (!field || ms === undefined) return undefined
+    return { field, ms, fallback: defaults[field] }
   }
 
   // One card per gesture, and the raw release while the key has no gestures.
@@ -348,10 +329,10 @@ export function GestureEditor(props: GestureEditorProps) {
       incompatible: props.incompatible,
       notRun: notRunReason(props.notRun, trigger, binding),
       migrate: notRunMigrate(props.notRun, trigger, binding),
-      displayOnly: displayOnlyBinding(binding),
+      displayOnly: isDisplayOnlyBinding(binding, props.profile, props.types),
       slot: props.resolveDrop ? gestureSlotId(control, gesture) : undefined,
       pageId,
-      timing: timingOf(gesture),
+      customTiming: customTimingOf(gesture),
       onAssign: (target) => {
         assign(gesture, target)
       },

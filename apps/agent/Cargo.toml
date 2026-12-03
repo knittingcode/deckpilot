@@ -24,6 +24,11 @@ path = "src/bin/deckpilot-test-plugin-host.rs"
 required-features = ["plugins", "test-hooks"]
 
 [features]
+# Test only: terminal sessions run on Windows in a debug build, for the
+# Windows CI's ConPTY tests (`deckpilot-module-terminal`'s feature of the
+# same name; `deckpilot_modules::terminal::WINDOWS_SESSIONS`). A release
+# build with it does not compile. Never part of a shipped build.
+windows-terminal-sessions-tests = ["deckpilot-modules/windows-terminal-sessions-tests"]
 # Entry points of the work session for agent tests, until key gestures
 # drive them. Never part of a release build: the configuration app has no
 # way to start, verify or finish a session (decision D11). With `plugins`,

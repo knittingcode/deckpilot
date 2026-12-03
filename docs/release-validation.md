@@ -356,7 +356,7 @@ project variable.
 | 5 | Any | A shared variable or project variable whose value has a line break, used in Run in terminal's arguments | Press the key | The run fails with a message about the line break; no program starts |
 | 6 | Any | A workflow with Run command `bonprix` (or any program you allow), *Allow running commands* off in Settings › Modules › System | Run it; turn the setting on; run it; allow the program; run it again | Refused while off; then a Pending task asks to allow exactly that file; afterwards it runs without asking; the output is not in the run history |
 | 7 | macOS and Ubuntu | A workflow with Interactive terminal running a program you allow | Run it; end the program in the terminal; run it again and choose to go on while it runs | The run waits until the session ends and continues with its exit code; going on early continues without one |
-| 8 | Windows 11 | A workflow with Interactive terminal | Open it in the editor; run it | The palette and the inspector say terminal sessions are not supported on Windows; the run fails at that step |
+| 8 | Windows 11 | A workflow with Interactive terminal | Open it in the editor; run it | The palette and the inspector say terminal sessions are not supported on Windows; the run fails at that step (0.19.x, and every release until Windows sessions are enabled: section 4f) |
 | 9 | Any | A saved workflow | Edit it and **Save as draft**; run it from a key; **Publish**; open revision 1 and **Restore**; turn the workflow off and press its key | The key runs the published revision until the draft is published; Restore publishes revision 1's content as a new revision; turned off, the key starts nothing and the list marks it "(off)" |
 | 10 | Any | A workflow with Run command and a project variable | Export the workflow to a file; import it on another test user | The file has no program, arguments or secrets; the import is a draft, its triggers paused, and the editor lists the commands to set, missing actions and project variables; nothing runs until it is published |
 | 11 | Any | A workflow paused on a question, then on a step that opened a link | **Back** on the first; try **Back** after the link opened; **Cancel** | Back returns to the previous question; after the link it is disabled with the reason; Cancel ends the run |
@@ -391,7 +391,7 @@ administrator rights.
 | 2 | Any | 0.19.0: a key *Run in terminal* with Program `bash`, Arguments `-lc` and `{{ projects.current.start_command }}` typed as text (saved literally by 0.19.0); then install 0.19.1 | Press the key; open the action; choose **Use as variables**; save; press it again (with `bash` opted in as in check 1) | The first press is refused before anything starts (`terminal-literal-reference`), the message names the reference and says to use *Use as variables*; the editor shows the warning with **Use as variables**; after converting it, the run gets the project's value |
 | 3 | Any | Check 1's key with `bash` opted in; a project whose own `start_command` is empty (or only spaces) | Activate that project; press the key | Refused before anything starts (`terminal-empty-value`), naming the variable; no program starts |
 | 4 | Any | Check 1's key with `bash` opted in; a sensitive variable used as the second argument instead of `start_command` | Press the key | Refused before anything starts (`terminal-sensitive-value`); the message does not contain the value |
-| 5 | Windows 11 | 0.19.1; a key *Run in terminal* as in check 1 | Press the key; open Settings › Modules › Terminal | Refused: "terminal sessions are not available on Windows yet"; the Terminal module is shown as unavailable; nothing starts |
+| 5 | Windows 11 | 0.19.1; a key *Run in terminal* as in check 1 | Press the key; open Settings › Modules › Terminal | Refused: "terminal sessions are not available on Windows yet"; the Terminal module is shown as unavailable; nothing starts (0.19.1 only; section 4f for the release that turns sessions on) |
 | 6 | Any, upgrade | 0.19.0, configured with projects, variables and workflows | Install 0.19.1 | No migration and no new backup; the same configuration; app and agent at 0.19.1 |
 | 7 | macOS, signed in-app update | 0.19.0 from its release, configured | After 0.19.1 is published: Check for updates, install | No keychain prompt; same configuration; app and agent at 0.19.1 |
 | 8 | Any | — | Look at Arguments with references, the *Use as variables* warning and Settings › Modules › Terminal in English and Polish | Text fits, no clipped buttons |
@@ -399,6 +399,42 @@ administrator rights.
 Record the OS version, package and result of each check in the release's
 validation notes. Check 7 can only run after publication; every other
 check can run on the release-candidate packages before the tag.
+
+## 4f. Checks for Windows terminal sessions (not enabled)
+
+Terminal sessions on Windows (ConPTY) are in the code but **off in every
+shipped build**: the constant `WINDOWS_SESSIONS_RELEASED` in
+`modules/terminal/src/lib.rs` is `false` ([terminal.md](terminal.md),
+"Windows: off until the physical Windows 11 checks"). They are verified
+on the Windows CI runners only, in a debug test build with the test-only
+`windows-terminal-sessions-tests` feature, where the agent runs inside
+the test process and is not started by the app. **None of the checks
+below has been performed yet**, and CI results alone never enable
+sessions.
+
+**Enabling** is one line, `WINDOWS_SESSIONS_RELEASED` from `false` to
+`true`, in a pull request of its own that stays unmerged until every
+check below has passed: the owner runs them on a **physical Windows 11
+computer** (not a virtual machine or a CI runner) with the Windows
+packages that the *Packaging* workflow built from that pull request's
+commit (unsigned, like the release's), started from the app, so that the
+agent runs as the app starts it (`DETACHED_PROCESS |
+CREATE_NEW_PROCESS_GROUP`). Record the Windows build, the package and the
+result of each check in the pull request; any failure keeps the switch
+off. Until then, every release's Windows checks expect sessions to be
+refused (as 4g check 9).
+
+| # | Platform | Setup | Steps | Expected |
+| - | -------- | ----- | ----- | -------- |
+| 1 | Windows 11 | Windows PowerShell, `cmd.exe` and `python.exe` in Allowed executables | Start each in Terminals; in PowerShell run `Start-Sleep 60`, in cmd `ping -t 127.0.0.1`, in Python `import time; time.sleep(60)`; press **Interrupt** in each | Each program stops what it runs at once (PowerShell and cmd show a new prompt, Python raises `KeyboardInterrupt`); the sessions keep running |
+| 2 | Windows 11 | As check 1 | **Terminate** a session that runs `ping -t`; close the app's window and reopen Terminals | The session ends as terminated; no `ping.exe` is left in Task Manager; a running session survives the window and shows its output again |
+| 3 | Windows 11 | A key *Run in terminal* with Program Windows PowerShell and Arguments `-NoExit`, `-Command` and `{{ projects.current.start_command }}`; PowerShell in both settings lists | Press the key | Refused before anything starts (`terminal-shell-interpolation`); the message says PowerShell reads its command line again on Windows |
+| 4 | Windows 11 | A file `C:\tools\deploy.bat` in Allowed executables | Start `C:\tools\deploy.bat` and `C:\tools\deploy.bat.` in Terminals | Both refused (a batch file; a name ending in a dot); nothing starts |
+| 5 | Windows 11 | A workflow with Interactive terminal running `cmd.exe /k echo hi` | Open the workflow editor; add an Interactive terminal from the palette; run it | The node can be placed and shows no warning; the run waits for the session and continues with its exit code |
+| 6 | Windows 11 | A file `conpty.dll` (any DLL, renamed) in a folder on the user's `PATH` | Start a session | The session works; Process Explorer shows no `conpty.dll` from that folder loaded in `deckpilot-agent.exe` |
+| 7 | Windows 11 | — | Look at Terminals, the Interactive terminal inspector and Settings › Modules › Terminal in English and Polish | Text fits; no "not supported on Windows" message remains |
+| 8 | Windows 11 | Apps with their own icons installed (e.g. Visual Studio Code, a JetBrains IDE, Microsoft Office) | Pick each as an Open action's app; look at the app list and the key previews | Their icons show as with the release before (the agent's restricted DLL search, terminal.md "Windows: what the agent does at start", may hide an icon whose shell handler needs private DLLs: note any that is missing) |
+| 9 | Windows 11 | A session running `ping -t 127.0.0.1` in cmd | Close the app's window, quit DeckPilot from the tray (the agent stops), start it again | The session ended with the agent; no `ping.exe` or `conhost.exe` of it is left in Task Manager |
 
 ## 4g. Checks for 0.20.0 (Run in terminal Program modes, Scripts 0.1.0)
 
