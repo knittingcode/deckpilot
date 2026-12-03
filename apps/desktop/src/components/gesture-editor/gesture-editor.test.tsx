@@ -734,7 +734,7 @@ describe("gesture editor", () => {
     await user.click(key("Key 2"))
     // The cards only mark the key's own long-press time; no field in a card.
     const long = screen.getByRole("group", { name: "Long press" })
-    expect(within(long).queryByRole("spinbutton")).toBeNull()
+    expect(within(long).queryByLabelText("Long-press time (ms)")).toBeNull()
     expect(long.querySelector("[data-status=timing]")).toHaveTextContent("1500 ms")
     expect(
       screen.getByRole("group", { name: "Double click" }).querySelector("[data-status=timing]"),
@@ -742,7 +742,7 @@ describe("gesture editor", () => {
 
     await user.click(screen.getByRole("button", { name: "Edit Double click" }))
     const double = within(actionEditor()).getByLabelText("Double-click window (ms)")
-    expect(double).toHaveValue(null)
+    expect(double).toHaveValue("")
     expect(double).toHaveAttribute("placeholder", "Default (350)")
     await user.type(double, "90")
     expect(double).toHaveAttribute("aria-invalid", "true")
@@ -767,9 +767,9 @@ describe("gesture editor", () => {
     // The long press's editor: its time loaded as saved, back to the default.
     await user.click(screen.getByRole("button", { name: "Edit Long press" }))
     const press = within(actionEditor()).getByLabelText("Long-press time (ms)")
-    expect(press).toHaveValue(1500)
+    expect(press).toHaveValue("1500")
     await user.click(screen.getByRole("button", { name: "Use the default long-press time" }))
-    expect(press).toHaveValue(null)
+    expect(press).toHaveValue("")
     const saved = await editorSave(user)
     expect(saved.pages[0]?.gestures).toEqual([
       { control: { kind: "key", index: 1 }, doubleClickMs: 450 },
@@ -1294,7 +1294,7 @@ describe("gesture cards open the action editor", () => {
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }))
     // Kept, the long press still open.
     expect(actionEditor()).toHaveAttribute("data-gesture", "longPress")
-    expect(press).toHaveValue(900)
+    expect(press).toHaveValue("900")
     // Saved by the editing bar's Save too, where it always was.
     const saved = await save(user)
     expect(saved.pages[0]?.gestures).toEqual([
@@ -1320,7 +1320,7 @@ describe("gesture cards open the action editor", () => {
     const user = renderEditor()
     await user.click(key("Key 2"))
     await user.dblClick(row("Long press"))
-    expect(within(actionEditor()).getByLabelText("Long-press time (ms)")).toHaveValue(1500)
+    expect(within(actionEditor()).getByLabelText("Long-press time (ms)")).toHaveValue("1500")
     await user.click(
       within(actionEditor()).getByRole("button", { name: "Back to the device preview" }),
     )
@@ -1333,5 +1333,69 @@ describe("gesture cards open the action editor", () => {
     const keyTwo = (page: DeviceLayout["pages"][number] | undefined) =>
       page?.bindings.filter((b) => b.control.index === 1)
     expect(keyTwo(saved.pages[0])).toEqual(keyTwo(layout.pages[0]))
+  })
+
+  it("never saves an invalid timing as another value, from the editing bar or ⌘S either", async () => {
+    const user = renderEditor()
+    await user.click(key("Key 2"))
+    await user.dblClick(row("Long press"))
+    const press = within(actionEditor()).getByLabelText("Long-press time (ms)")
+    // Cleared (the default, valid) on the way to an invalid value.
+    await user.clear(press)
+    await user.type(press, "90")
+    expect(within(actionEditor()).getByRole("button", { name: /Save/ })).toBeDisabled()
+    // Unsaved: the editing bar's Save is on, but saves nothing and says why.
+    await user.click(barSave())
+    expect(api.saveLayout).not.toHaveBeenCalled()
+    expect(
+      within(actionEditor())
+        .getAllByRole("alert")
+        .map((a) => a.textContent),
+    ).toContain("Not saved: Long-press time must be between 300 and 5000 ms.")
+    await user.keyboard("{Meta>}s{/Meta}")
+    await user.keyboard("{Control>}s{/Control}")
+    expect(api.saveLayout).not.toHaveBeenCalled()
+    expect(press).toHaveValue("90")
+    // Fixed, it saves what is shown.
+    await user.clear(press)
+    await user.type(press, "2000")
+    const saved = await save(user)
+    expect(saved.pages[0]?.gestures).toEqual([
+      { control: { kind: "key", index: 1 }, longPressMs: 2000 },
+    ])
+  })
+
+  it("asks before dropping an invalid timing typed over the value it had", async () => {
+    const user = renderEditor()
+    await user.click(key("Key 2"))
+    await user.dblClick(row("Double click"))
+    // The default before and after: only the invalid text is unsaved.
+    await user.type(within(actionEditor()).getByLabelText("Double-click window (ms)"), "5")
+    expect(screen.getByRole("toolbar", { name: "Layout editing" })).toHaveTextContent("Unsaved")
+    await user.click(
+      within(actionEditor()).getByRole("button", { name: "Back to the device preview" }),
+    )
+    const dialog = await screen.findByRole("alertdialog")
+    await user.click(within(dialog).getByRole("button", { name: "Discard changes" }))
+    await waitFor(() => {
+      expect(editorOpen()).toBe(false)
+    })
+    expect(api.saveLayout).not.toHaveBeenCalled()
+  })
+
+  it("follows an undo that changes only the timing while nothing is typed", async () => {
+    const user = renderEditor()
+    await user.click(key("Key 2"))
+    await user.dblClick(row("Long press"))
+    const press = () => within(actionEditor()).getByLabelText("Long-press time (ms)")
+    await user.clear(press())
+    await user.type(press(), "900")
+    await editorSave(user)
+    await user.dblClick(row("Long press"))
+    expect(press()).toHaveValue("900")
+    await user.click(screen.getByRole("button", { name: "Undo" }))
+    await waitFor(() => {
+      expect(press()).toHaveValue("1500")
+    })
   })
 })

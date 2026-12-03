@@ -13,7 +13,7 @@ import type { ActionType, BindingTarget, ControlId, DeviceLayout } from "@/lib/t
 import { installDomStubs } from "@/test/dom"
 
 import { DRAG_EDGE_DELAY_MS, carouselGeometry } from "./carousel-geometry"
-import type { ActionEdit } from "./action-edit"
+import { type ActionEdit, isDirty, timingProblem } from "./action-edit"
 import { GestureActionEditor } from "./gesture-action-editor"
 import { GestureEditor, type GestureTargetGroup } from "./gesture-editor"
 import { gestureSlotId } from "./model"
@@ -588,6 +588,7 @@ describe("gesture cards", () => {
       expect(within(card).queryByRole("combobox")).toBeNull()
       expect(within(card).queryByRole("textbox")).toBeNull()
       expect(within(card).queryByRole("spinbutton")).toBeNull()
+      expect(within(card).queryByLabelText(/Long-press time|Double-click window/)).toBeNull()
       expect(within(card).queryByText(/\{|\}/)).toBeNull()
       expect(card.querySelector("[data-slot=gesture-card-status]")).toHaveClass(
         "h-5",
@@ -698,16 +699,13 @@ describe("gesture cards", () => {
     const double = screen.getByRole("group", { name: "Double click" })
     expect(double).toHaveAttribute("aria-current", "true")
     expect(double).toHaveClass("border-workspace-selection")
-    expect(within(double).getByRole("button", { name: "Edit Double click" })).toHaveAttribute(
+    // Not a toggle: the card says which one is open.
+    expect(within(double).getByRole("button", { name: "Edit Double click" })).not.toHaveAttribute(
       "aria-pressed",
-      "true",
     )
     const click = screen.getByRole("group", { name: "Single press" })
     expect(click).not.toHaveAttribute("aria-current")
-    expect(within(click).getByRole("button", { name: "Edit Single press" })).toHaveAttribute(
-      "aria-pressed",
-      "false",
-    )
+    expect(within(click).getByRole("button", { name: "Edit Single press" })).toBeInTheDocument()
   })
 
   it("draws a plugin action's parameters with the shared parameter fields in its editor", async () => {
@@ -793,57 +791,101 @@ describe("gesture cards", () => {
       initial: { label: null, overrides: {}, timing: 1200 },
       values: { label: null, overrides: {}, timing: 1200 },
     }
-    const onChange = vi.fn()
-    const props = {
-      binding,
-      stale: null,
-      saving: false,
-      error: null,
-      draft: timed,
-      profile,
-      types: [pluginType],
-      titleInHeader: false,
-      timingDefaults: { doubleClickMs: 300, longPressMs: 700 },
-      onChange,
-      onSave: vi.fn(),
-      onCancel: vi.fn(),
-      onBack: vi.fn(),
+    const changes: { timing: number | null | undefined; text: string | undefined }[] = []
+    /** The editor with its edit kept as the layout editor keeps it (use-action-edit.ts). */
+    function Stateful() {
+      const [current, setCurrent] = useState(edit)
+      return (
+        <GestureActionEditor
+          edit={current}
+          binding={binding}
+          stale={null}
+          dirty={isDirty(current)}
+          saving={false}
+          error={null}
+          draft={timed}
+          profile={profile}
+          types={[pluginType]}
+          titleInHeader={false}
+          timingDefaults={{ doubleClickMs: 300, longPressMs: 700 }}
+          onChange={(values, timingText) => {
+            changes.push({ timing: values.timing, text: timingText })
+            setCurrent((c) => ({
+              ...c,
+              values,
+              ...(timingText === undefined ? {} : { timingText }),
+            }))
+          }}
+          onSave={vi.fn()}
+          onCancel={vi.fn()}
+          onBack={vi.fn()}
+        />
+      )
     }
-    const view = render(<GestureActionEditor edit={edit} dirty={false} {...props} />)
+    render(<Stateful />)
     const long = screen.getByLabelText("Long-press time (ms)")
-    expect(long).toHaveValue(1200)
+    const saveButton = () => screen.getByRole("button", { name: /Save/ })
+    expect(long).toHaveValue("1200")
     expect(long).toHaveAttribute("placeholder", "Default (700)")
     expect(long).toHaveAccessibleDescription(/300–5000 ms/)
+    expect(saveButton()).toBeDisabled()
 
     await user.clear(long)
     await user.type(long, "90")
+    // What is typed stays as typed, explained, and Save stays off.
+    expect(long).toHaveValue("90")
     expect(long).toHaveAttribute("aria-invalid", "true")
     expect(screen.getByRole("alert")).toHaveTextContent(
       "Long-press time must be between 300 and 5000 ms.",
     )
-    // Only valid values reach the edit: empty (the default) on the way, not 9 or 90.
-    expect(onChange.mock.calls.map(([values]) => (values as { timing: unknown }).timing)).toEqual([
-      null,
-    ])
-    // Save stays off while the value is not valid, even with other changes.
-    view.rerender(
-      <GestureActionEditor
-        edit={{ ...edit, values: { ...edit.values, label: "x" } }}
-        dirty
-        {...props}
-      />,
-    )
-    expect(screen.getByRole("button", { name: /Save/ })).toBeDisabled()
+    expect(saveButton()).toBeDisabled()
+    // Only valid values reach the timing: empty (the default) on the way, not 9 or 90.
+    expect(changes.map((c) => c.timing)).toEqual([null, null, null])
+    expect(changes.map((c) => c.text)).toEqual(["", "9", "90"])
+    // A partial entry is not read as empty.
     await user.clear(long)
-    await user.type(long, "900")
+    await user.type(long, "1e")
+    expect(long).toHaveAttribute("aria-invalid", "true")
+    expect(saveButton()).toBeDisabled()
+
+    await user.clear(long)
+    await user.type(long, "0900")
+    // Valid: taken as 900, the text left as typed.
+    expect(long).toHaveValue("0900")
     expect(long).not.toHaveAttribute("aria-invalid")
-    expect(onChange).toHaveBeenLastCalledWith({ label: "x", overrides: {}, timing: 900 })
-    expect(screen.getByRole("button", { name: /Save/ })).toBeEnabled()
+    expect(changes.at(-1)).toEqual({ timing: 900, text: "0900" })
+    expect(saveButton()).toBeEnabled()
 
     // "Use default" clears it.
     await user.click(screen.getByRole("button", { name: "Use the default long-press time" }))
-    expect(onChange).toHaveBeenLastCalledWith({ label: "x", overrides: {}, timing: null })
-    expect(long).toHaveValue(null)
+    expect(changes.at(-1)).toEqual({ timing: null, text: "" })
+    expect(long).toHaveValue("")
+  })
+
+  it("counts an invalid timing typed as unsaved, and never as a value to save", () => {
+    const edit = (timingText?: string): ActionEdit => ({
+      context: {
+        profileId: "p",
+        modelId: "elgato.streamdeck.mk2",
+        layoutId: "layout",
+        pageId: "home",
+        control: KEY,
+        gesture: "longPress",
+      },
+      target: { type: "action", action: "mail" },
+      initial: { label: null, overrides: {}, timing: null },
+      values: { label: null, overrides: {}, timing: null },
+      ...(timingText === undefined ? {} : { timingText }),
+    })
+    expect(isDirty(edit())).toBe(false)
+    expect(timingProblem(edit())).toBeNull()
+    expect(isDirty(edit("5"))).toBe(true)
+    expect(timingProblem(edit("5"))).toBe("Long-press time must be between 300 and 5000 ms.")
+    expect(timingProblem(edit("1e3"))).toBe(
+      "Long-press time must be a whole number of milliseconds.",
+    )
+    // Valid text is the value itself: nothing more to save.
+    expect(isDirty(edit(""))).toBe(false)
   })
 
   it("offers no timing in a single press's editor", () => {
@@ -880,7 +922,7 @@ describe("gesture cards", () => {
         onBack={vi.fn()}
       />,
     )
-    expect(screen.queryByRole("spinbutton")).toBeNull()
+    expect(screen.queryByLabelText(/Long-press time|Double-click window/)).toBeNull()
   })
 })
 

@@ -1,5 +1,5 @@
 import { ArrowLeft, ListOrdered, Save } from "lucide-react"
-import { type ReactNode, useState } from "react"
+import type { ReactNode } from "react"
 
 import { ParameterField } from "@/components/parameter-field"
 import { Button } from "@/components/ui/button"
@@ -54,7 +54,8 @@ export interface GestureActionEditorProps {
   /** This computer's default timings, for the key's own timing of the gesture. */
   timingDefaults?: GestureTimings
   onEditWorkflow?: (workflow: string) => void
-  onChange: (values: ActionEditValues) => void
+  /** The values typed; `timingText`: what is in the timing field now, when it was typed. */
+  onChange: (values: ActionEditValues, timingText?: string) => void
   onSave: () => void
   onCancel: () => void
   /** Back to the device preview, asking first over unsaved changes. */
@@ -109,16 +110,10 @@ export function GestureActionEditor(props: GestureActionEditorProps) {
     props.onChange({ ...values, overrides: next })
   }
   // The key's timing this gesture uses (a double click's window, a long
-  // press's time), typed as text: only a valid value reaches the values.
+  // press's time): what was typed, kept in the edit; only a valid value
+  // reaches the values.
   const field = timingField(gesture)
-  const [timingText, setTimingText] = useState(textOf(values.timing))
-  const timingKey = `${base}|${String(values.timing ?? null)}`
-  const [shownTiming, setShownTiming] = useState(timingKey)
-  if (shownTiming !== timingKey) {
-    // Another gesture, an undo, "Use default": what it has now.
-    setShownTiming(timingKey)
-    setTimingText(textOf(values.timing))
-  }
+  const timingText = edit.timingText ?? textOf(values.timing)
   const timingInvalid = field !== null && timingError(field, timingText) !== null
 
   return (
@@ -196,11 +191,13 @@ export function GestureActionEditor(props: GestureActionEditorProps) {
               value={values.timing ?? null}
               fallback={(props.timingDefaults ?? DEFAULT_TIMINGS)[field]}
               onText={(next) => {
-                setTimingText(next)
-                if (timingError(field, next) === null) {
-                  const timing = next.trim() === "" ? null : Number(next)
-                  props.onChange({ ...values, timing })
-                }
+                const timing =
+                  timingError(field, next) === null
+                    ? next.trim() === ""
+                      ? null
+                      : Number(next)
+                    : (values.timing ?? null)
+                props.onChange({ ...values, timing }, next)
               }}
             />
           )}
@@ -344,11 +341,11 @@ function TimingField({
       <div className="flex flex-wrap items-center gap-2">
         <Input
           id={id}
-          type="number"
+          // Text, not a number field: what is typed stays as typed, and
+          // a partial entry is explained instead of read as empty.
+          type="text"
           inputMode="numeric"
-          min={min}
-          max={max}
-          step={10}
+          autoComplete="off"
           className="w-28"
           placeholder={t("editor:gesture.timing.placeholder", { ms: fallback })}
           value={text}

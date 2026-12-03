@@ -97,7 +97,11 @@ export function useActionEdit({
     })
     if (discard) {
       // Back to what the gesture has; following the draft takes it from there.
-      setEdit((current) => (current ? { ...current, values: current.initial } : current))
+      setEdit((current) => {
+        if (!current) return current
+        const { context, target, initial } = current
+        return { context, target, initial, values: initial }
+      })
       setError(null)
     }
     return discard
@@ -143,8 +147,17 @@ export function useActionEdit({
       setEdit(openEdit(draft, contextOf(control, gesture)))
       setError(null)
     },
-    setValues: (values: ActionEditValues) => {
-      setEdit((current) => (current ? { ...current, values } : current))
+    /** The values typed; `timingText`: what is in the timing field now, when it was typed. */
+    setValues: (values: ActionEditValues, timingText?: string) => {
+      setEdit((current) =>
+        current
+          ? {
+              ...current,
+              values,
+              ...(timingText === undefined ? {} : { timingText }),
+            }
+          : current,
+      )
     },
     /** Back to the device preview, asking first over unsaved values. */
     close: async () => {

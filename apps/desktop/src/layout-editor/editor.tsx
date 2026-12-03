@@ -72,7 +72,7 @@ import {
   isDisplayOnlyBinding,
   readableTriggers,
 } from "@/components/gesture-editor/model"
-import { applyEdit, bindingOf } from "@/components/gesture-editor/action-edit"
+import { applyEdit, bindingOf, timingProblem } from "@/components/gesture-editor/action-edit"
 import { GestureActionEditor } from "@/components/gesture-editor/gesture-action-editor"
 import { GestureNotes } from "@/components/gesture-editor/gesture-card"
 import { isStepWorkflow, newMultiAction } from "@/lib/multi-action"
@@ -1431,6 +1431,13 @@ export function LayoutEditor({
   const saveActionEdit = async (): Promise<boolean> => {
     const edit = actionEdit.edit
     if (!edit || actionEdit.saving) return false
+    // An invalid timing typed is never saved as another value (the bar's
+    // Save and ⌘S come here too): it says why and keeps everything.
+    const invalid = timingProblem(edit)
+    if (invalid) {
+      actionEdit.setError([invalid])
+      return false
+    }
     const applied = applyEdit(draft, edit)
     if ("error" in applied) {
       actionEdit.setError([

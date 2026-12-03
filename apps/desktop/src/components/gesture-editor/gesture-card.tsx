@@ -321,7 +321,6 @@ export function GestureCard(props: GestureCardProps) {
             size="icon-xs"
             aria-label={t("editor:gesture.edit", { gesture: title })}
             title={t("editor:gesture.editTitle", { gesture: title.toLowerCase() })}
-            aria-pressed={props.editing === true}
             onClick={openEditor}
           >
             <Pencil />
@@ -353,7 +352,7 @@ export function GestureCard(props: GestureCardProps) {
       ) : (
         <EmptySlot id={id} title={title} droppable={slot !== undefined} />
       )}
-      {(binding || props.customTiming) && (
+      {binding && (
         <StatusMarks
           binding={binding}
           groups={props.groups}

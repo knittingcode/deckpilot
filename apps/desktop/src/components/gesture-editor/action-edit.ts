@@ -19,6 +19,7 @@ import {
   keyTimings,
   sameTarget,
   setKeyTiming,
+  timingError,
   updateBinding,
 } from "./model"
 
@@ -82,6 +83,12 @@ export interface ActionEdit {
   initial: ActionEditValues
   /** The values as typed now. */
   values: ActionEditValues
+  /**
+   * What is typed in the timing field, once something is: it only reaches
+   * `values.timing` while it is valid, so an invalid entry is kept here,
+   * counts as unsaved and keeps the edit from being saved.
+   */
+  timingText?: string
 }
 
 /** The values of a binding (and the key's timing for it), as the editor shows them. */
@@ -133,9 +140,16 @@ export function sameValues(a: ActionEditValues, b: ActionEditValues): boolean {
   )
 }
 
-/** Whether the edit has values that are not saved. */
+/** Why the timing typed into the edit cannot be used; `null` when it can (or none is typed). */
+export function timingProblem(edit: ActionEdit | null): string | null {
+  const field = edit ? timingField(edit.context.gesture) : null
+  if (!edit || !field || edit.timingText === undefined) return null
+  return timingError(field, edit.timingText)
+}
+
+/** Whether the edit has values that are not saved (an invalid timing typed too). */
 export function isDirty(edit: ActionEdit | null): boolean {
-  return edit !== null && !sameValues(edit.initial, edit.values)
+  return edit !== null && (!sameValues(edit.initial, edit.values) || timingProblem(edit) !== null)
 }
 
 /**

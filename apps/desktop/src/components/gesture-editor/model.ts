@@ -298,7 +298,8 @@ export function timingError(field: TimingField, text: string): string | null {
   const { min, max, label } = TIMING_LIMITS[field]
   if (text.trim() === "") return null
   const value = Number(text)
-  if (!Number.isInteger(value)) return i18n.t("editor:gesture.timing.wholeNumber", { label })
+  if (!/^\s*\d+\s*$/.test(text) || !Number.isInteger(value))
+    return i18n.t("editor:gesture.timing.wholeNumber", { label })
   if (value < min || value > max) return i18n.t("editor:gesture.timing.range", { label, min, max })
   return null
 }
