@@ -342,10 +342,10 @@ jobs:
       - name: Only the pinned Rust toolchain
         shell: bash
         run: tools/ci/rust-pinned-toolchain.sh
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: upgrade-tools
-          save-if: ${{ env.SAVE_RUST_CACHE == 'true' }}
+      # No Rust cache: this job took a median 3-4 minutes without its own
+      # (0.43 GB) and 2 with it, and the CI workspace cache is
+      # built on a newer Ubuntu than this job's 24.04, so its build scripts
+      # and proc macros could need a newer glibc than this runner has.
       - name: Build deckpilot-dev
         run: cargo build --locked -p deckpilot-dev
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -238,13 +238,13 @@ jobs:
       - name: Only the pinned Rust toolchain
         shell: bash
         run: tools/ci/rust-pinned-toolchain.sh
-      # Restores main's workspace cache; never saves one of its own.
+      # Restores main's workspace cache; never saves one of its own. Only
+      # the root workspace: the cache's paths are part of its version, so a
+      # second workspace (plugins/runtime) made every restore a miss. The
+      # plugin host builds cold here (about 2 minutes).
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: ci-workspace
-          workspaces: |
-            . -> target
-            plugins/runtime -> target
           save-if: false
       # Built first so that compile time stays out of the test's timeouts
       # (the test builds it itself when it is missing).
