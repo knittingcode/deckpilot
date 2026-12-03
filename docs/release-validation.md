@@ -37,8 +37,10 @@ For a pre-release that is meant to be published:
    The MSI gets a numeric version computed by the tag gate (`0.6.0.N`). RPM
    does not accept `-` in versions, so pre-releases build `.deb` and the
    AppImage on Linux; final versions build all packages.
-2. Tag that commit and push:
-   `git tag -s v0.6.0-alpha.N <sha> -m "DeckPilot 0.6.0-alpha.N" && git push origin v0.6.0-alpha.N`.
+2. Tag that commit and push it with the pre-tag check, which refuses until
+   the release gate would accept the tag
+   ([releasing.md](releasing.md#the-pre-tag-check)):
+   `tools/release-pipeline/pre-tag.sh 0.6.0-alpha.N <sha> --wait 60 --push`.
 3. The workflow refuses to continue if the tag, its commit, versions, the
    required checks, release notes (a pre-release uses the notes of
    `0.6.0`), updater or Apple signing are not in order; the release then

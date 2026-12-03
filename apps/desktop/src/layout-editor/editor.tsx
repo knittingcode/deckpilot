@@ -51,7 +51,7 @@ import {
   useIsPluginActive,
 } from "@/lib/plugin-features"
 import { isSystemBack, systemBackControl } from "@/lib/folder-back"
-import { isFolderControl } from "@/lib/folder-control"
+import { brokenFolderControl, isFolderControl, pressFolderControl } from "@/lib/folder-control"
 import {
   bindingsFor,
   controlKey,
@@ -65,12 +65,20 @@ import {
   targetLabel,
   triggerLabel,
 } from "@/lib/layout-model"
-import { DEFAULT_TIMINGS, readableTriggers } from "@/components/gesture-editor/model"
+import {
+  DEFAULT_TIMINGS,
+  GESTURES,
+  gestureBinding,
+  readableTriggers,
+} from "@/components/gesture-editor/model"
+import { applyEdit, bindingOf } from "@/components/gesture-editor/action-edit"
+import { GestureActionEditor } from "@/components/gesture-editor/gesture-action-editor"
 import { isStepWorkflow, newMultiAction } from "@/lib/multi-action"
 import {
   SWITCH_LAYOUT,
   backUnavailable,
   layoutSwitchParameters,
+  switchLayoutTitle,
   switchableLayouts,
 } from "@/lib/layout-navigation"
 import { StepEditor } from "@/pages/workflow-steps"
@@ -96,7 +104,7 @@ import type {
 } from "@/lib/types"
 import type { LabelBox, LabelPosition } from "@/lib/key-labels"
 
-import { defaultAppearanceOf, effectiveUsage, shownBinding } from "./appearance"
+import { defaultAppearanceOf, effectiveUsage, shownBinding, stylable } from "./appearance"
 import type { IconState } from "./icon-library"
 import {
   type KeyLook,
@@ -150,6 +158,7 @@ import {
   presetUnavailable,
 } from "./gesture-presets"
 import { useSavedActionTools } from "./saved-actions"
+import { useActionEdit } from "./use-action-edit"
 import { useActionGrants } from "@/plugins/use-action-grants"
 import { dragLook } from "./drag-look"
 import { DragPreview } from "./drag-preview"
@@ -412,9 +421,22 @@ export function LayoutEditor({
     rememberPlace?.(placeKey, { pageId, trail, selection })
   }, [rememberPlace, placeKey, pageId, trail, selection])
   const [errors, setErrors] = useState<string[]>([])
+  // The draft action whose editor opened by itself (see `pendingSetup`).
+  const [autoOpened, setAutoOpened] = useState<string | null>(null)
   // Empty labels however written (`null` in the draft, left out by the
   // agent) are the same layout: a drop that was saved is not "unsaved".
   const dirty = !sameLayout(draft, editing.baseline)
+  // The gesture whose assignment is open in place of the device preview,
+  // with the values typed there (use-action-edit.ts). They are unsaved
+  // changes of the editor as much as the draft's are.
+  const actionEdit = useActionEdit({
+    draft,
+    profileId,
+    modelId: model.id,
+    pageId,
+    focus: selection.focus,
+  })
+  const unsaved = dirty || actionEdit.dirty
   const { projects } = view.profile
   // Multi Actions created here, likewise until the reloaded profile has them.
   const [createdWorkflows, setCreatedWorkflows] = useState<Workflow[]>([])
@@ -1136,8 +1158,8 @@ export function LayoutEditor({
   }
 
   useEffect(() => {
-    onDirtyChange(dirty)
-  }, [dirty, onDirtyChange])
+    onDirtyChange(unsaved)
+  }, [unsaved, onDirtyChange])
 
   useEditorShortcuts({
     undo: commands.undo,
@@ -1147,7 +1169,7 @@ export function LayoutEditor({
     paste: commands.paste,
     duplicate: commands.duplicate,
     save: () => {
-      if (dirty) void save()
+      if (unsaved) void saveAll()
     },
   })
 
@@ -1295,6 +1317,8 @@ export function LayoutEditor({
   }) => {
     const effect = escapeEffect(event, dragging !== null)
     if (effect === "leaveField" && event.target instanceof HTMLElement) event.target.blur()
+    // The gesture action editor goes back to the device preview first.
+    else if (effect === "deselect" && actionEdit.edit) void actionEdit.close()
     else if (effect === "deselect" && selected.length > 0) commands.clearSelection()
   }
   const onPageEscape = useEffectEvent((event: globalThis.KeyboardEvent) => {
@@ -1330,6 +1354,8 @@ export function LayoutEditor({
       const shownPage = shown.stack.at(-1)
       setDeviceCountdown(counting && shownPage ? { page: shownPage, countdown: counting } : null)
       if (shown.profile !== profileId || !shown.layout) return
+      // Values typed in the gesture action editor keep the editor where it is.
+      if (actionEdit.dirty) return
       const page = shown.stack.at(-1)
       const through = shown.stack.slice(0, -1)
       if (shown.layout === draft.id) {
@@ -1355,12 +1381,13 @@ export function LayoutEditor({
   // Without a live preview the agent reports no countdown: the plain Back.
   if (live.status !== "live" && deviceCountdown !== null) setDeviceCountdown(null)
 
-  const save = async (): Promise<boolean> => {
+  /** Saves `layout`; `null` when saved, else the messages of the failure. */
+  const persist = async (layout: DeviceLayout): Promise<string[] | null> => {
     setErrors([])
     // The device has the draft that is saved: nothing to draw afterwards.
     live.flush()
     try {
-      const saved = await api.saveLayout(profileId, draft)
+      const saved = await api.saveLayout(profileId, layout)
       toastSaved(
         profiles.activeProfileId === profileId && appliedByAgent(saved.agentReload)
           ? t("editor:shell.saved.sent")
@@ -1377,11 +1404,66 @@ export function LayoutEditor({
       }
       onSaved()
       refresh()
-      return true
+      return null
     } catch (e) {
-      setErrors(errorMessage(e).split("\n"))
+      const messages = errorMessage(e).split("\n")
+      setErrors(messages)
+      return messages
+    }
+  }
+  const save = async (): Promise<boolean> => (await persist(draft)) === null
+
+  /**
+   * Save in the gesture action editor: its values on its gesture (only
+   * there, and only while the gesture still runs what was edited), saved
+   * with the layout. On a failure nothing changes: the values stay in the
+   * editor with the reason, the draft stays as it was.
+   */
+  const saveActionEdit = async (): Promise<boolean> => {
+    const edit = actionEdit.edit
+    if (!edit || actionEdit.saving) return false
+    const applied = applyEdit(draft, edit)
+    if ("error" in applied) {
+      actionEdit.setError([
+        applied.error === "missing"
+          ? t("editor:gesture.actionEditor.missing")
+          : t("editor:gesture.actionEditor.changed"),
+      ])
       return false
     }
+    const { pageId: page, control } = edit.context
+    if (brokenFolderControl(applied.layout, page, control)) {
+      actionEdit.setError([t("editor:folderControl.needsFreeKey")])
+      return false
+    }
+    actionEdit.setError(null)
+    actionEdit.setSaving(true)
+    const failure = await persist(pressFolderControl(applied.layout, page, control))
+    actionEdit.setSaving(false)
+    if (failure) {
+      actionEdit.setError(failure)
+      return false
+    }
+    // The draft as it is now, with the values that were saved.
+    commands.update((latest) => {
+      const next = applyEdit(latest, edit)
+      return "error" in next ? latest : pressFolderControl(next.layout, page, control)
+    })
+    actionEdit.saved()
+    return true
+  }
+  /**
+   * The editing bar's Save (and ⌘S): with the gesture action editor's
+   * values, if any can still go to their gesture; otherwise the layout
+   * alone, the values staying in the editor.
+   */
+  const saveAll = async () => {
+    if (!actionEdit.dirty) return save()
+    if (actionEdit.stale === null) return saveActionEdit()
+    const saved = await save()
+    // Saving told the shell all is saved; the editor's values are not.
+    if (saved) onDirtyChange(true)
+    return saved
   }
 
   // The double-click of the preview: editor navigation only, resolved from
@@ -1407,7 +1489,7 @@ export function LayoutEditor({
       if (page && findPage(draft, page)) commands.openPage(page)
       return
     }
-    if (dirty) {
+    if (unsaved) {
       const discard = dialogs
         ? await dialogs.destructive({
             title: t("editor:editing.discard.title"),
@@ -1511,6 +1593,22 @@ export function LayoutEditor({
   )
   const isFolderPage = pageId !== draft.homePage
   const hasControls = controls.length > 0
+  const editedBinding = actionEdit.edit ? bindingOf(draft, actionEdit.edit.context) : undefined
+  // A draft action just put on a gesture of the shown key (its required
+  // settings not filled in yet): its editor opens, its first missing
+  // setting focused, as it was in the gesture's card. Once per draft.
+  const pendingSetup = savedActionTools.pendingSetup
+  if (pendingSetup !== null && pendingSetup !== autoOpened && selection.focus) {
+    const focus = selection.focus
+    const gesture = GESTURES.find((g) => {
+      const target = gestureBinding(draft, pageId, focus, g)?.target
+      return target?.type === "action" && target.action === pendingSetup
+    })
+    if (gesture) {
+      setAutoOpened(pendingSetup)
+      actionEdit.openUnasked(focus, gesture)
+    }
+  }
 
   return (
     <DndContext
@@ -1563,7 +1661,7 @@ export function LayoutEditor({
               className="min-w-0 flex-1 truncate text-xs text-muted-foreground"
               data-slot="editing-state"
             >
-              {dirty ? (
+              {unsaved ? (
                 <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
                   <span aria-hidden className="size-1.5 rounded-full bg-warning" />
                   {t("editor:bar.unsaved")}
@@ -1602,9 +1700,11 @@ export function LayoutEditor({
             <Button
               variant="ghost"
               size="sm"
-              disabled={!dirty}
+              disabled={!unsaved}
               onClick={() => {
+                // Every unsaved change, the gesture action editor's too.
                 commands.revert()
+                actionEdit.cancel()
                 setErrors([])
               }}
             >
@@ -1612,12 +1712,12 @@ export function LayoutEditor({
             </Button>
             <Button
               size="sm"
-              disabled={!dirty}
+              disabled={!unsaved || actionEdit.saving}
               title={t("navigation:toolbar.withShortcut", {
                 label: t("editor:bar.save"),
                 shortcut: shortcutLabel("S"),
               })}
-              onClick={() => void save()}
+              onClick={() => void saveAll()}
             >
               <Save /> {t("editor:bar.save")}
             </Button>
@@ -1625,7 +1725,41 @@ export function LayoutEditor({
           <p className="sr-only" role="status" aria-live="assertive" data-slot="drop-announcement">
             {rejected?.message ?? ""}
           </p>
-          {hasControls ? (
+          {actionEdit.edit ? (
+            // The gesture action editor, in the device preview's place.
+            <GestureActionEditor
+              edit={actionEdit.edit}
+              binding={editedBinding}
+              stale={actionEdit.stale}
+              dirty={actionEdit.dirty}
+              saving={actionEdit.saving}
+              error={actionEdit.error}
+              draft={draft}
+              profile={profile}
+              types={gestureContext.types}
+              titleInHeader={
+                editedBinding !== undefined &&
+                stylable(actionEdit.edit.context.control) &&
+                shownBinding(draft, actionEdit.edit.context.pageId, actionEdit.edit.context.control)
+                  ?.trigger.type === editedBinding.trigger.type
+              }
+              labelPlaceholder={
+                editedBinding
+                  ? switchLayoutTitle(editedBinding, actions, layoutsOfModel)
+                  : undefined
+              }
+              actionSettings={
+                editedBinding?.target.type === "action"
+                  ? savedActionTools.settingsFor(editedBinding.target.action)
+                  : undefined
+              }
+              onEditWorkflow={setStepsOf}
+              onChange={actionEdit.setValues}
+              onSave={() => void saveActionEdit()}
+              onCancel={actionEdit.cancel}
+              onBack={() => void actionEdit.close()}
+            />
+          ) : hasControls ? (
             <DeviceViewport
               model={model}
               onKeySizeSettled={setUnit}
@@ -1869,7 +2003,13 @@ export function LayoutEditor({
                       onUpdate={commands.update}
                       onClear={commands.clear}
                       resolveDrop={resolveSlotDrop}
-                      onEditWorkflow={setStepsOf}
+                      editingGesture={
+                        selection.focus ? actionEdit.editingOf(selection.focus) : null
+                      }
+                      onEditGesture={(gesture) => {
+                        if (selection.focus) void actionEdit.open(selection.focus, gesture)
+                      }}
+                      confirmGestureChange={actionEdit.confirmDiscard}
                       incompatible={incompatibleFor}
                       actionSettings={savedActionTools.settingsFor}
                       layoutNavigation={{

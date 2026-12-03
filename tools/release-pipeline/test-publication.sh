@@ -420,8 +420,13 @@ tag_ruleset '.rules -= [{type: "creation"}]'
 expect_failure "no reviewer, and anyone with write access may create v* tags" "no tag ruleset protects" "$here/check-environment.sh" production-release
 tag_ruleset '.enforcement = "evaluate"'
 expect_failure "no reviewer, and the tag ruleset only evaluates" "no tag ruleset protects" "$here/check-environment.sh" production-release
+expect_failure "before tagging (--maintainer), a ruleset that only evaluates" "no tag ruleset protects" "$here/check-environment.sh" --maintainer production-release
 tag_ruleset '.current_user_can_bypass = "always"'
 expect_failure "no reviewer, and the workflow could create tags itself" "no tag ruleset protects" "$here/check-environment.sh" production-release
+# Before tagging, the maintainer's token is the release identity's, which
+# may bypass the ruleset by design (pre-tag.sh).
+run env.log "$here/check-environment.sh" --maintainer production-release && grep -q "creating a v\* tag is the authorization" "$work/env.log" \
+  && ok "before tagging (--maintainer), the release identity's own bypass is accepted" || bad "--maintainer: $(cat "$work/env.log")"
 tag_ruleset '.conditions.ref_name.include = ["refs/tags/release-*"]'
 expect_failure "no reviewer, and the ruleset covers other tags" "no tag ruleset protects" "$here/check-environment.sh" production-release
 tag_ruleset '.conditions.ref_name.exclude = ["refs/tags/v0.*"]'

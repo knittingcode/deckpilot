@@ -225,6 +225,8 @@
     "releaseHint": "Runs without delay when the key is released. Keys with a double click or long press can't use it.",
     "remove": "Remove {{gesture}}",
     "removeTitle": "Remove what {{gesture}} does",
+    "edit": "Edit {{gesture}}",
+    "editTitle": "Edit what {{gesture}} does",
     "empty": {
       "drop": "Drag an action here",
       "description": "Drag an action, a workflow or a page from the Action Library onto this card.",
@@ -239,10 +241,6 @@
     "labelPlaceholder": "Label (optional)",
     "editSteps": "Edit steps ({{count}})",
     "overrides": {
-      "hide": "Hide parameters",
-      "some_one": "Parameters for this key/gesture only ({{count}} overridden)",
-      "some_other": "Parameters for this key/gesture only ({{count}} overridden)",
-      "none": "Override parameters for this key/gesture only",
       "hint": "Overrides apply to this {{gesture}} only; “{{action}}” itself stays unchanged.",
       "override": "Override “{{label}}”"
     },
@@ -255,7 +253,27 @@
       "untilSaved": "Nothing changes on the device until you save the layout.",
       "confirm": "Switch to gestures"
     },
-    "readOnly": "Read-only: {{reason}}. Keys keep this workflow but do not run it while the plugin is off; once the plugin is on (Marketplace › Installed) it runs again and can be chosen or changed."
+    "readOnly": "Read-only: {{reason}}. Keys keep this workflow but do not run it while the plugin is off; once the plugin is on (Marketplace › Installed) it runs again and can be chosen or changed.",
+    "summary": {
+      "label": "Label “{{label}}”",
+      "inherits": "Action's parameters",
+      "overrides_one": "{{count}} parameter overridden",
+      "overrides_other": "{{count}} parameters overridden"
+    },
+    "actionEditor": {
+      "back": "Back to the device preview",
+      "context": "{{control}} · {{gesture}}",
+      "parameters": "Parameters for this {{gesture}} only",
+      "missing": "Nothing is assigned to this gesture any more, so these changes can't be saved to it. Cancel to discard them.",
+      "changed": "This gesture runs another action now, so these changes can't be saved to it. Cancel to discard them.",
+      "saveFailed": "Not saved: {{reason}}",
+      "saving": "Saving…",
+      "unsavedWarning": "Save or cancel the changes to the {{gesture}} of {{control}} first",
+      "discard": {
+        "title": "Discard changes to the {{gesture}}?",
+        "description": "The {{gesture}} of {{control}} has changes that are not saved. They are lost if you continue."
+      }
+    }
   },
   "shell": {
     "switchPreset": {

@@ -164,3 +164,20 @@ export function backUnavailable(
   }
   return keys
 }
+
+/**
+ * The title a binding shows without a label of its own, when it is not
+ * its action's name: a Switch layout key shows its layout's name.
+ */
+export function switchLayoutTitle(
+  binding: ControlBinding,
+  actions: ActionInstance[],
+  layouts: { id: string; name: string }[] | undefined,
+): string | undefined {
+  if (binding.target.type !== "action" || !layouts) return undefined
+  const id = binding.target.action
+  const action = actions.find((a) => a.id === id)
+  if (action?.actionType !== SWITCH_LAYOUT) return undefined
+  const layout = layoutSwitchOf(action, binding.target.overrides).layout
+  return layouts.find((l) => l.id === layout)?.name
+}

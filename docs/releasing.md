@@ -83,10 +83,60 @@ the jobs that write to the draft release (draft, build, manifest, verify)
 and the publishing job (publish, in the `production-release` environment,
 behind the publication gate) have `contents: write`.
 
+The gate refuses a tag pushed before main's CI on its commit has
+finished (v0.20.0 was refused that way). It is never relaxed for that;
+instead the tag is created only after the **pre-tag check**
+(`tools/release-pipeline/pre-tag.sh`, [release steps](#release-steps))
+has run this very gate on the commit, before the tag exists.
+
 The tests (`tools/release-pipeline/test.sh`, run by
 `.github/workflows/release-tests.yml` on pull requests that touch the
 pipeline; not a required check) use a synthetic repository and mocked API
 answers (`tools/release-pipeline/gh-stub.sh`); no real tag is created.
+They cover the pre-tag check as well, against a local bare repository as
+`origin`.
+
+### The pre-tag check
+
+```sh
+tools/release-pipeline/pre-tag.sh <version> <sha> [--wait <minutes>] [--push [--sign]]
+```
+
+Run from a checkout of the repository, with `gh` logged in as the release
+identity (the repository is taken from `origin`'s URL, or `REPOSITORY`). Read only, unless `--push` is given. It refuses, with
+a message naming what is wrong, unless:
+
+1. `v<version>` is a release tag (the gate's expression; a leading `v` in
+   `<version>` is accepted);
+2. `<sha>` is on `origin/main` (fetched first);
+3. the tag exists neither locally nor on `origin`;
+4. for a stable version, `CHANGELOG.md` at `<sha>` has the dated section
+   `## [X.Y.Z] - YYYY-MM-DD` that `prepare-release` writes (a pre-release
+   uses its `X.Y.Z` section, which may still say `Unreleased`);
+5. `production-release` is set up as the release needs it to read the
+   signing secrets: `check-environment.sh --maintainer`, the check of the
+   *Protected release environment* job, except that the release identity's
+   own token may bypass the tag ruleset (it must, to create the tag; the
+   workflow checks its own token on every run). No secret is read;
+6. **the release gate passes**: `<sha>`'s own
+   `tools/release-pipeline/validate-tag.sh` — the script the release
+   workflow will run, with `deckpilot-dev` built from `<sha>` as well — in a
+   throwaway clone that holds the tag locally, so nothing is created here. That is the same version check (every version
+   file at `<sha>` and a non-empty `CHANGELOG.md` section), MSI version,
+   and the same required checks (`required-checks.txt` of `<sha>` plus the
+   *Protect main* rules), each of which must have **completed with
+   success on exactly `<sha>`**: queued, running, not yet reported,
+   cancelled, skipped or failed all refuse. There is no second list of
+   checks to maintain.
+
+`--wait <minutes>` polls (every 30 seconds) while the only problem is
+required checks that are queued, running or not yet reported, up to the
+given time; a check that concluded with anything but success refuses at
+once. `--push` then creates the annotated tag (`git tag -a`, message
+`DeckPilot <version>`; `--sign` for `git tag -s`) on `<sha>` and pushes it
+to `origin`, which starts the release workflow. Without `--push` it prints
+the `git tag`/`git push` commands instead. The workflow still runs the
+gate itself; the pre-tag check only makes sure it will pass.
 
 ### The former `vX.Y.Z-N` test tags
 
@@ -417,18 +467,22 @@ are the authority; the Linux and Windows pins (`bundled/pins.json` in the
 `.deb` and the MSI) may be added with `--platform linux` and
 `--platform windows`.
 
-After the pull request is merged and the required checks have passed on
-the merge commit, a maintainer tags **that commit** by hand and pushes the
-tag; that push starts the release workflow.
+After the pull request is merged, a maintainer tags **that commit** with
+the [pre-tag check](#the-pre-tag-check) once the required checks have
+passed on it; pushing the tag starts the release workflow. A bare
+`git tag`/`git push` is not part of the procedure: it races main's CI.
 
 ## Release steps
 
 1. `cargo run -p deckpilot-dev -- prepare-release <version>` (see
    [version management](#version-management)), review and merge the pull
    request.
-2. Wait until the required checks have passed on the merge commit, then tag
-   that commit:
-   `git tag -s v<version> <sha> -m "DeckPilot <version>" && git push origin v<version>`.
+2. Tag the merge commit with the [pre-tag check](#the-pre-tag-check), which
+   waits for main's CI on it and creates and pushes the tag only if the
+   release gate will accept it:
+   `tools/release-pipeline/pre-tag.sh <version> <sha> --wait 60 --push`.
+   Never tag with a bare `git tag`/`git push`: a tag pushed while main's CI
+   is still running is refused by the gate.
    Only the release identity can create the tag
    ([release authorization](#release-authorization)); pushing it is the
    authorization of the whole release.
@@ -844,10 +898,10 @@ cargo run -p deckpilot-dev -- prepare-release 0.6.0-alpha.3   # branch, commit, 
 gh pr checks --watch <pr-number>                                # the owner merges the PR
 git fetch origin
 sha=$(git rev-parse origin/main)                                # the merge commit
-gh api "repos/knittingcode/deckpilot/commits/$sha/check-runs" \
-  --jq '.check_runs[] | "\(.name): \(.status) \(.conclusion)"'  # required checks passed?
-git tag -s v0.6.0-alpha.3 "$sha" -m "DeckPilot 0.6.0-alpha.3"
-git push origin v0.6.0-alpha.3                                  # the authorization; starts stage A
+tools/release-pipeline/pre-tag.sh 0.6.0-alpha.3 "$sha"           # dry run: would the gate pass?
+tools/release-pipeline/pre-tag.sh 0.6.0-alpha.3 "$sha" --wait 60 --push
+                                                                # waits for main's CI, tags, pushes:
+                                                                # the authorization; starts stage A
 gh run watch "$(gh run list --workflow release.yml --limit 1 --json databaseId --jq '.[0].databaseId')"
 # No approval is asked for: stage B publishes the pre-release as soon as
 # every check of the draft has passed again.

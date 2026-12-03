@@ -249,6 +249,181 @@ checks "$stable"
 accepts "unreadable branch rules: the pinned list applies" v0.6.0 channel=stable
 grep -q "pinned required checks" "$work/gate.log" && ok "unreadable branch rules are reported" || bad "no warning for unreadable branch rules"
 
+echo "== pre-tag check (before the tag exists)"
+# A repository with an origin (a local bare repository), the stub's
+# production-release environment, and pre-tag.sh with this checkout's gate.
+gate_repo="$repo"
+origin="$work/origin.git"
+repo="$work/pretag"
+rm -rf "$origin" "$repo"
+git init -q --bare -b main "$origin"
+git init -q -b main "$repo"
+git -C "$repo" config user.name "Release test"
+git -C "$repo" config user.email "release-test@example.invalid"
+git -C "$repo" config commit.gpgsign false
+git -C "$repo" config tag.gpgsign false
+git -C "$repo" remote add origin "$origin"
+sources 0.8.0 # "## [0.8.0] - Unreleased"
+undated=$(git -C "$repo" rev-parse HEAD)
+sed -i.bak 's/^## \[0\.8\.0\] - Unreleased$/## [0.8.0] - 2026-12-03/' "$repo/CHANGELOG.md" && rm "$repo/CHANGELOG.md.bak"
+git -C "$repo" commit -q -am "date 0.8.0"
+dated=$(git -C "$repo" rev-parse HEAD)
+sources 0.8.1-rc.1
+prerelease=$(git -C "$repo" rev-parse HEAD)
+git -C "$repo" push -q origin main
+sources 0.8.1-rc.2 # committed, not pushed: not on origin/main
+unpushed=$(git -C "$repo" rev-parse HEAD)
+for sha in "$undated" "$dated" "$prerelease" "$unpushed"; do checks "$sha"; done
+rm -f "$STUB_DIR/rules.json"
+mkdir -p "$STUB_DIR/environments"
+jq -n '{name: "production-release", can_admins_bypass: false,
+    protection_rules: [{type: "required_reviewers", reviewers: [{type: "User", reviewer: {login: "maintainer"}}]}],
+    deployment_branch_policy: {custom_branch_policies: true, protected_branches: false}}' \
+  > "$STUB_DIR/environments/production-release.json"
+echo '{"total_count": 1, "branch_policies": [{"type": "tag", "name": "v*"}]}' \
+  > "$STUB_DIR/environments/production-release-policies.json"
+
+# pretag <args...>: pre-tag.sh in the repository, output in pretag.log.
+pretag() {
+  (cd "$repo" && GATE="$here/validate-tag.sh" POLL_SECONDS=1 "$here/pre-tag.sh" "$@") > "$work/pretag.log" 2>&1
+}
+# no_tags <what>: no tag was created, here or on origin.
+no_tags() {
+  if [ -z "$(git -C "$repo" tag -l)" ] && [ -z "$(git -C "$origin" tag -l)" ]; then
+    ok "$1: no tag created"
+  else
+    bad "$1: a tag was created: $(git -C "$repo" tag -l) / $(git -C "$origin" tag -l)"
+  fi
+}
+# pretag_accepts <what> <args...>
+pretag_accepts() {
+  local what="$1"
+  shift
+  if pretag "$@" && grep -q "pre-tag check passed" "$work/pretag.log"; then
+    ok "$what"
+  else
+    bad "$what: refused: $(grep '::error::' "$work/pretag.log" || tail -n 3 "$work/pretag.log")"
+  fi
+}
+# pretag_refuses <what> <expected message> <args...>
+pretag_refuses() {
+  local what="$1" message="$2"
+  shift 2
+  if pretag "$@"; then
+    bad "$what: accepted"
+  elif grep -q -F -- "$message" "$work/pretag.log"; then
+    ok "$what"
+  else
+    bad "$what: unexpected failure: $(cat "$work/pretag.log")"
+  fi
+}
+
+pretag_accepts "a stable version on main, checks passed" 0.8.0 "$dated"
+grep -q -F "git tag -a v0.8.0 $dated" "$work/pretag.log" && ok "the tag command is printed" || bad "no tag command: $(cat "$work/pretag.log")"
+no_tags "a check without --push"
+pretag_accepts "a pre-release whose X.Y.Z section is not dated yet" 0.8.1-rc.1 "$prerelease"
+pretag_accepts "a leading v is accepted" v0.8.1-rc.1 "$prerelease"
+pretag_refuses "a malformed version" "is not a release tag" 0.8 "$dated"
+pretag_refuses "a malformed pre-release" "is not a release tag" 0.8.1-rc.01 "$prerelease"
+pretag_refuses "no commit given" "usage" 0.8.0
+pretag_refuses "a commit that does not exist" "is not a commit" 0.8.0 0123456789abcdef0123456789abcdef01234567
+pretag_refuses "a commit not on origin/main" "is not on origin/main" 0.8.1-rc.2 "$unpushed"
+pretag_refuses "a stable version without a dated CHANGELOG.md section" "no dated section" 0.8.0 "$undated"
+pretag_refuses "a version the sources do not declare" "do not match v0.8.1-rc.2" 0.8.1-rc.2 "$prerelease"
+pretag_refuses "a stable version without notes" "no dated section '## [0.8.1]" 0.8.1 "$prerelease"
+git -C "$repo" tag v0.8.0 "$dated"
+pretag_refuses "a tag that exists locally" "already exists locally" 0.8.0 "$dated"
+git -C "$repo" tag -d v0.8.0 > /dev/null
+git -C "$origin" tag v0.8.0 "$undated"
+pretag_refuses "a tag that exists on origin" "already exists on origin" 0.8.0 "$dated"
+git -C "$origin" tag -d v0.8.0 > /dev/null
+no_tags "refusals"
+
+# The required checks, as the gate reads them.
+checks "$dated" "Rust (macos-latest)=completed/failure"
+pretag_refuses "a required check failed" "Rust (macos-latest): failure" 0.8.0 "$dated"
+checks "$dated" "Frontend=in_progress/none"
+pretag_refuses "a required check still running" "required checks have not finished" 0.8.0 "$dated"
+checks "$dated" "Frontend=queued/none"
+pretag_refuses "a required check queued" "Frontend: queued" 0.8.0 "$dated"
+checks "$dated" "Storage with SQLCipher=completed/cancelled"
+pretag_refuses "a required check cancelled" "Storage with SQLCipher: cancelled" 0.8.0 "$dated"
+checks "$dated" "Rust (windows-latest)=completed/skipped"
+pretag_refuses "a required check skipped" "Rust (windows-latest): skipped" 0.8.0 "$dated"
+rm -f "$STUB_DIR/check-runs-$dated.json"
+pretag_refuses "no check runs yet (CI not started)" "required checks have not finished" 0.8.0 "$dated"
+checks "$dated"
+jq --arg other "$undated" '.check_runs |= map(if .name == "Dependency licenses" then .head_sha = $other else . end)' \
+  "$STUB_DIR/check-runs-$dated.json" > "$work/c.json"
+mv "$work/c.json" "$STUB_DIR/check-runs-$dated.json"
+pretag_refuses "a check run of another commit" "Dependency licenses: no check run" 0.8.0 "$dated"
+no_tags "failed checks"
+
+# --wait: pending checks are polled; a concluded failure is not.
+checks "$dated" "Frontend=in_progress/none"
+# Written aside and moved in, so the poll never reads half a file.
+(sleep 3 && mkdir -p "$work/next" && STUB_DIR="$work/next" checks "$dated" "Frontend=in_progress/none@1" \
+  && mv "$work/next/check-runs-$dated.json" "$STUB_DIR/") &
+if pretag 0.8.0 "$dated" --wait 1 && grep -q "waiting for required checks" "$work/pretag.log"; then
+  ok "--wait: polls until the running check has passed"
+else
+  bad "--wait: $(cat "$work/pretag.log")"
+fi
+wait
+checks "$dated" "Updater signing keys match=completed/failure"
+start=$SECONDS
+pretag_refuses "--wait: a failed check refuses at once" "Updater signing keys match: failure" 0.8.0 "$dated" --wait 1
+[ $((SECONDS - start)) -lt 30 ] && ! grep -q "waiting for" "$work/pretag.log" \
+  && ok "--wait does not wait for a failed check" || bad "--wait waited for a failed check"
+checks "$dated" "Frontend=queued/none"
+pretag_refuses "--wait: still pending at the deadline" "required checks have not finished" 0.8.0 "$dated" --wait 0
+pretag_refuses "--wait without minutes" "--wait needs a number" 0.8.0 "$dated" --wait
+pretag_refuses "--sign without --push" "--sign only applies with --push" 0.8.0 "$dated" --sign
+no_tags "--wait"
+
+# The signing environment.
+mv "$STUB_DIR/environments/production-release.json" "$work/env.json"
+checks "$dated"
+pretag_refuses "no production-release environment" "the release environment would block the release" 0.8.0 "$dated"
+mv "$work/env.json" "$STUB_DIR/environments/production-release.json"
+
+# --push: the annotated tag on exactly that commit, on origin.
+checks "$dated" "Frontend=completed/failure"
+pretag_refuses "--push with a failed check" "Frontend: failure" 0.8.0 "$dated" --push
+no_tags "--push with a failed check"
+checks "$dated"
+if pretag 0.8.0 "$dated" --push \
+  && [ "$(git -C "$origin" cat-file -t v0.8.0)" = tag ] \
+  && [ "$(git -C "$origin" rev-parse 'v0.8.0^{commit}')" = "$dated" ] \
+  && [ "$(git -C "$origin" for-each-ref --format='%(contents:subject)' refs/tags/v0.8.0)" = "DeckPilot 0.8.0" ]; then
+  ok "--push: an annotated tag v0.8.0 on the commit, pushed to origin"
+else
+  bad "--push: $(cat "$work/pretag.log")"
+fi
+pretag_refuses "--push again" "already exists" 0.8.0 "$dated" --push
+# Without REPOSITORY: owner/name from origin's URL (a GitHub URL that git
+# rewrites to the local origin), and it reaches the environment check.
+git -C "$repo" remote set-url origin https://github.com/example/DeckPilot.git
+git -C "$repo" config url."$origin".insteadOf https://github.com/example/DeckPilot.git
+if (unset REPOSITORY && pretag 0.8.1-rc.1 "$prerelease") && grep -q "pre-tag check passed" "$work/pretag.log" \
+  && grep -q "repos/example/DeckPilot/environments/production-release" "$STUB_DIR/calls.log"; then
+  ok "without REPOSITORY, the repository comes from origin's URL"
+else
+  bad "REPOSITORY from origin's URL: $(cat "$work/pretag.log")"
+fi
+git -C "$repo" remote set-url origin "$origin"
+if (unset REPOSITORY && pretag 0.8.1-rc.1 "$prerelease"); then
+  bad "an origin that is not on GitHub, without REPOSITORY: accepted"
+elif grep -q -F "set REPOSITORY=owner/name" "$work/pretag.log"; then
+  ok "an origin that is not on GitHub, without REPOSITORY"
+else
+  bad "an origin that is not on GitHub: $(cat "$work/pretag.log")"
+fi
+# A required check list from the caller's environment is not used.
+checks "$prerelease" "Frontend=completed/failure"
+REQUIRED_CHECKS_FILE=/dev/null pretag_refuses "REQUIRED_CHECKS_FILE from the environment is ignored" "Frontend: failure" 0.8.1-rc.1 "$prerelease"
+repo="$gate_repo"
+
 echo "== release workflow structure"
 if python3 "$here/check-workflow-gate.py" "$root/.github/workflows/release.yml" > "$work/structure.log" 2>&1; then
   ok "every job of release.yml depends on validate-tag"

@@ -52,11 +52,12 @@ on:
 permissions:
   contents: read
 
-# Pull requests: a new push cancels the obsolete run. main and manual runs:
-# every commit has a group of its own, so a quick second merge never
-# cancels the check of the first.
+# Pull requests: a new push cancels the obsolete run. main, merge groups and
+# manual runs: every event and commit has a group of its own, so a quick
+# second merge never cancels the check of the first, and a manual run never
+# replaces a pending push run of the same commit.
 concurrency:
-  group: compatibility-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.ref, github.sha) }}
+  group: compatibility-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}-{2}', github.event_name, github.ref, github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # The CARGO* variables of ci.yml: Swatinem/rust-cache hashes every CARGO*
