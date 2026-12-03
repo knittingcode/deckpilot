@@ -147,6 +147,10 @@ function renderLayout(plugins: ModuleInfo[]) {
 }
 
 const notes = () => [...document.querySelectorAll<HTMLElement>("[data-slot=missing-action-note]")]
+/** The compact "Plugin missing" marks of the gesture cards. */
+const marks = () => [...document.querySelectorAll<HTMLElement>("[data-status=missing]")]
+/** The gesture action editor, open in place of the device preview. */
+const actionEditor = () => document.querySelector<HTMLElement>("[data-slot=gesture-action-editor]")
 
 function firstNote(): HTMLElement {
   const [note] = notes()
@@ -278,11 +282,16 @@ describe("a key whose plugin is missing", () => {
   it("shows the missing state on the affected gesture only, and keeps everything", async () => {
     const { user } = renderLayout(await helloModules("disabled"))
     await user.click(screen.getByRole("button", { name: "Key 1" }))
-    const shown = notes()
-    expect(shown).toHaveLength(1)
+    // The card marks it compactly; the explanation is in its action editor.
+    expect(marks()).toHaveLength(1)
+    expect(cardOf("Single press")).toContainElement(marks()[0] ?? null)
+    expect(marks()[0]).toHaveTextContent("Plugin missing")
+    expect(marks()[0]).toHaveAttribute("title", expect.stringMatching(/Plugin turned off/))
+    expect(notes()).toHaveLength(0)
+    await user.click(screen.getByRole("button", { name: "Edit Single press" }))
+    expect(notes()).toHaveLength(1)
     const note = firstNote()
-    expect(cardOf("Single press")).toContainElement(note)
-    expect(cardOf("Long press")).not.toContainElement(note)
+    expect(actionEditor()).toContainElement(note)
     expect(note).toHaveTextContent("Plugin turned off")
     expect(note).toHaveTextContent("Title “Hi”")
     expect(note).toHaveTextContent("Name: Ada")
@@ -296,16 +305,16 @@ describe("a key whose plugin is missing", () => {
   it("removes only that gesture's assignment, undoably, and Revert brings it back", async () => {
     const { user } = renderLayout(await helloModules("uninstalled"))
     await user.click(screen.getByRole("button", { name: "Key 1" }))
-    await user.click(within(firstNote()).getByRole("button", { name: "Remove assignment" }))
-    expect(notes()).toHaveLength(0)
+    await user.click(screen.getByRole("button", { name: "Remove Single press" }))
+    expect(marks()).toHaveLength(0)
     expect(assignedIn("Long press")).toHaveTextContent("Open docs")
     await user.click(screen.getByRole("button", { name: "Undo" }))
-    expect(notes()).toHaveLength(1)
+    expect(marks()).toHaveLength(1)
     await user.click(screen.getByRole("button", { name: "Redo" }))
-    expect(notes()).toHaveLength(0)
+    expect(marks()).toHaveLength(0)
     await user.click(screen.getByRole("button", { name: /Revert/ }))
     await waitFor(() => {
-      expect(notes()).toHaveLength(1)
+      expect(marks()).toHaveLength(1)
     })
     expect(api.saveLayout).not.toHaveBeenCalled()
   })
@@ -313,6 +322,7 @@ describe("a key whose plugin is missing", () => {
   it("opens the Marketplace at the plugin, to install it or to manage it", async () => {
     const installed = renderLayout(await helloModules("uninstalled"))
     await installed.user.click(screen.getByRole("button", { name: "Key 1" }))
+    await installed.user.click(screen.getByRole("button", { name: "Edit Single press" }))
     await installed.user.click(within(firstNote()).getByRole("button", { name: "Install plugin" }))
     expect(installed.context.navigate).toHaveBeenCalledWith("marketplace")
     expect(takeFocusedPlugin()).toBe(HELLO)
@@ -320,6 +330,7 @@ describe("a key whose plugin is missing", () => {
 
     const waiting = renderLayout(await waitingForPermission())
     await waiting.user.click(screen.getByRole("button", { name: "Key 1" }))
+    await waiting.user.click(screen.getByRole("button", { name: "Edit Single press" }))
     const note = firstNote()
     expect(note).toHaveAttribute("data-reason", "permission")
     expect(note).toHaveTextContent("Permission needed")
@@ -353,6 +364,8 @@ describe("a key whose plugin is missing", () => {
     try {
       const { user } = renderLayout(await helloModules("disabled"))
       await user.click(screen.getByRole("button", { name: "Klawisz 1" }))
+      expect(marks()[0]).toHaveTextContent("Brak wtyczki")
+      await user.click(screen.getByRole("button", { name: "Edytuj: Pojedyncze kliknięcie" }))
       const note = firstNote()
       expect(note).toHaveTextContent("Wtyczka jest wyłączona")
       expect(within(note).getByRole("button", { name: "Włącz wtyczkę" })).toBeInTheDocument()

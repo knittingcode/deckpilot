@@ -143,7 +143,7 @@ function cardOf(name: string): HTMLElement {
 /** What a gesture's card shows it does; `null` when nothing. */
 function assigned(name: string): string | null {
   return (
-    cardOf(name).querySelector<HTMLElement>("[data-slot=gesture-card-action]")?.textContent ?? null
+    cardOf(name).querySelector<HTMLElement>("[data-slot=gesture-card-name]")?.textContent ?? null
   )
 }
 
@@ -620,7 +620,8 @@ describe("a plugin's preset", () => {
       greetBob,
     ])
     await user.click(screen.getByRole("button", { name: "Key 1" }))
-    const notes = () => document.querySelectorAll("[data-slot=missing-action-note]")
+    // The cards mark the missing plugin (their action editors explain it).
+    const notes = () => document.querySelectorAll("[data-status=missing]")
     expect(notes()).toHaveLength(2)
     expect(assigned("Single press")).toBe("Greet Ada")
     expect(assigned("Long press")).toBe("Greet Bob loudly")

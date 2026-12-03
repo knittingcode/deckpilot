@@ -683,16 +683,25 @@ As built (W3):
 ## 10. UI
 
 - **Gesture editor** (`apps/desktop/src/components/gesture-editor/**`, G3),
-  shown in the layout designer's key inspector. It has one card each for
-  single click, double click and long press: what the gesture runs, a
-  one-line summary (its label, how many parameters it overrides) and Edit
-  and Remove. Edit opens the gesture's action editor in place of the device
-  preview (`gesture-action-editor.tsx`, state in
-  `layout-editor/use-action-edit.ts`): the label, the steps or saved action,
-  and the parameter overrides through the schema-driven `ParameterField`
-  with F's picker, with Cancel and Save; unsaved values are never dropped
-  without asking. The timings show "default" or a value, with the limits
-  enforced. A note says
+  shown in the layout designer's key inspector. It has one compact card of
+  one size each for single click, double click and long press, in a
+  horizontally scrolled row: the gesture's name, the action it runs and
+  that action's type, and a row of small status marks (needs
+  configuration, overridden parameters, its own label, the key's own
+  timing, why it may not run), with a pencil (for touch) and Remove. A
+  double-click on the card, Enter or Space on it, or the pencil opens the
+  gesture's action editor in place of the device preview
+  (`gesture-action-editor.tsx`, state in `layout-editor/use-action-edit.ts`);
+  a click only focuses the card, and nothing on a card ever runs the
+  action. An empty card takes a drop from the Action Library and offers
+  "Add action", which takes the focus to the library's search. The editor
+  holds the label, the steps or saved action, the parameter overrides
+  through the schema-driven `ParameterField` with F's picker, the key's
+  timing of the gesture (the double-click window of a double click, the
+  long-press time of a long press; "default" or a value, with the limits
+  enforced, stored with the key as before), why the gesture may not run in
+  full, and Cancel and Save; unsaved values are never dropped without
+  asking. A note says
   whether single click is immediate, on release, or after the
   double-click window. The raw-to-gesture conversion of section 3.3 is
   confirmed in a dialog. A "Changes with state" mode edits stateful rules

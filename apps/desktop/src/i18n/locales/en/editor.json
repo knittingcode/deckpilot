@@ -230,7 +230,10 @@
     "empty": {
       "drop": "Drag an action here",
       "description": "Drag an action, a workflow or a page from the Action Library onto this card.",
-      "label": "Nothing assigned to {{gesture}}"
+      "label": "Nothing assigned to {{gesture}}",
+      "add": "Add action",
+      "addLabel": "Add an action to {{gesture}}",
+      "addTitle": "Opens the Action Library search: pick an action there and drag it onto this card."
     },
     "carousel": {
       "role": "carousel",
@@ -256,7 +259,6 @@
     "readOnly": "Read-only: {{reason}}. Keys keep this workflow but do not run it while the plugin is off; once the plugin is on (Marketplace › Installed) it runs again and can be chosen or changed.",
     "summary": {
       "label": "Label “{{label}}”",
-      "inherits": "Action's parameters",
       "overrides_one": "{{count}} parameter overridden",
       "overrides_other": "{{count}} parameters overridden"
     },
@@ -273,6 +275,19 @@
         "title": "Discard changes to the {{gesture}}?",
         "description": "The {{gesture}} of {{control}} has changes that are not saved. They are lost if you continue."
       }
+    },
+    "card": {
+      "hint": "Double-click, or press Enter or Space, to edit its action."
+    },
+    "status": {
+      "label": "Status",
+      "ms": "{{ms}} ms",
+      "timing": "{{label}}: {{ms}} ms (this computer's default: {{fallback}} ms)",
+      "missing": "Plugin missing",
+      "unavailable": "Unavailable",
+      "readOnly": "Read-only",
+      "notRun": "Not run",
+      "displayOnly": "Display only"
     }
   },
   "shell": {
