@@ -1140,6 +1140,9 @@ function Builder({
               selectOnly([])
             }}
             deleteKeyCode={["Backspace", "Delete"]}
+            // React Flow 13 lifts a selected connection above the steps by
+            // default; keep it under them, as before the upgrade.
+            elevateEdgesOnSelect={false}
             multiSelectionKeyCode={IS_MAC ? "Meta" : "Control"}
             minZoom={0.2}
             maxZoom={2}
