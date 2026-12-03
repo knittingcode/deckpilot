@@ -25,6 +25,7 @@ page says what happens then and how it is tested.
 | Release 0.19.0 | 0.19.0 | 26 | 20 |
 | Release 0.19.1 | 0.19.1 | 26 | 20 |
 | Release 0.20.0 | 0.20.0 | 26 | 20 |
+| Release 0.21.0 | 0.21.0 | 27 | 21 |
 | Current main | see `Cargo.toml` | 27 | 21 |
 
 Besides these, 0.10.0 provides plugin API 1.9 (0.9.0 provides 1.4): the
@@ -157,12 +158,18 @@ with a resource are unaffected either way. The editor finds the allowed executab
 existing `resolveTerminalProgram` (protocol 23), one request per entry of
 the allow-list, so it needs no new request.
 
-Current main (0.21, the Workday confirmation window,
+0.21.0 (the Workday confirmation window,
 [gestures-and-work-session.md §14](gestures-and-work-session.md#14-workday-021-the-confirmation-window))
 moves the configuration database from schema 20 to 21 after its encrypted
 backup (`backups/deckpilot-schema20-*.db`); the plugin store stays at
-schema 7. IPC protocol 27, export payload 9 (only for an export that needs
-it, below), plugin API 1.14 and the bundled plugins unchanged. The
+schema 7 and the workflow file at format 1. IPC protocol 27 and export
+payload 9 (only for an export that needs it, below); plugin API 1.14 is
+unchanged, and the bundled plugins are the ten of 0.20.0, same ids,
+versions and bytes (`plugins/first-party/released-pins.json`). Terminal
+sessions stay off on Windows (`WINDOWS_SESSIONS_RELEASED` is `false`, as
+in 0.20.0). A workflow that maps a sensitive output of an earlier step
+into `terminal.run` now fails that step with `terminal-sensitive-value`
+(#622), with no schema, protocol or format change. The
 migration is forward-only: a 0.20.x agent refuses the upgraded database
 with `UnsupportedSchema` and changes nothing, and the way back to 0.20.x is
 restoring that backup, which holds none of the three new settings (the
