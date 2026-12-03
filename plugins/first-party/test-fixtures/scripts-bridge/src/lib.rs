@@ -167,10 +167,9 @@ mod tests {
 
     use super::*;
 
-    /// The manifest DeckPilot's privileged policy reviewed for 0.1.0.
-    const MANIFEST: &str = include_str!(
-        "../../../../../crates/deckpilot-plugin-registry/publisher/reviewed/deckpilot.scripts-0.1.0/manifest.json"
-    );
+    /// The manifest DeckPilot's privileged policy reviewed for 0.1.0, its
+    /// release's (the contract).
+    const MANIFEST: &str = include_str!("../../../contracts/deckpilot.scripts/manifest.json");
 
     /// The same actions and parameter keys as the reviewed manifest (the
     /// host checks the actions; the kinds the SDK has no type for, `script`

@@ -174,12 +174,18 @@ jobs:
       - name: Only the pinned Rust toolchain
         shell: bash
         run: tools/ci/rust-pinned-toolchain.sh
+      # Restores the CI Rust job's workspace cache for this OS (same
+      # toolchain and CARGO_* variables, so the same key) and saves none.
+      # Its own cache (key e2e, shared with plugins-agent.yml through
+      # the job id) took about 1.1-1.8 GB per OS and pushed the repository
+      # over its 10 GB cache limit, which evicted the required jobs' caches.
+      # Only the root workspace: the cache's paths are part of its version,
+      # so adding plugins/runtime would miss ci-workspace entirely. The
+      # plugin host and the guest plugins build cold.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: |
-            . -> target
-            plugins/runtime -> target
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: ci-workspace
+          save-if: false
       # The vendored OpenSSL (SQLCipher) is configured with Perl; Git's
       # minimal Perl lacks modules it needs.
       - name: Use Strawberry Perl for OpenSSL (Windows)

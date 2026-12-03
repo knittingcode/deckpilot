@@ -2,10 +2,10 @@
 //! 0.1.0) at the agent's `PLUGIN_API` 1.14, through the real agent and the
 //! real sandboxed host (feature `plugins`; `docs/scripts-bridge.md`).
 //!
-//! Scripts 0.1.0 is not released yet, so it is staged as the privileged
-//! policy reviewed it: the reviewed files
-//! (`crates/deckpilot-plugin-registry/publisher/reviewed/deckpilot.scripts-0.1.0/`:
-//! manifest, LICENSE, locales, icon) over the module of the test fixture
+//! Scripts 0.1.0 is staged as the privileged policy reviewed it and as it
+//! was released: its contract
+//! (`plugins/first-party/contracts/deckpilot.scripts/`: manifest, LICENSE,
+//! locales, icon) over the module of the test fixture
 //! `plugins/first-party/test-fixtures/scripts-bridge`, which has no
 //! JavaScript runtime and sends the bridge requests a script's source lists,
 //! verbatim. Every decision below is the agent's.
@@ -19,10 +19,10 @@
 //! * `an_untrusted_script_never_runs`: refused at `script.load`
 //!   (`script-needs-review`), and a script the profile does not have is
 //!   `script-missing`.
-//! * `the_call_budget_and_the_time_limit_hold`: past the manifest's 4,096
-//!   host calls the host answers `throttled` (`limit`) itself and the run
-//!   ends normally; a sleep past the script's time limit is cut off with
-//!   `timedOut`.
+//! * `the_call_budget_holds`: past the manifest's 4,096 host calls the
+//!   host answers `throttled` (`limit`) itself and the run ends normally.
+//! * `the_time_limit_holds`: a sleep past the script's time limit is cut
+//!   off with `timedOut`.
 //! * `a_confirmation_round_deletes_only_what_the_user_confirmed`: a
 //!   deletion is refused with a token, confirmed in the app's dialog, then
 //!   carried out once with the token.
@@ -63,10 +63,10 @@ fn runtime() -> PathBuf {
     first_party::repo().join("plugins/runtime")
 }
 
-/// The files the privileged policy reviewed for Scripts 0.1.0.
+/// The files the privileged policy reviewed for Scripts 0.1.0, its
+/// release's (the contract).
 fn reviewed() -> PathBuf {
-    first_party::repo()
-        .join("crates/deckpilot-plugin-registry/publisher/reviewed/deckpilot.scripts-0.1.0")
+    first_party::repo().join("plugins/first-party/contracts/deckpilot.scripts")
 }
 
 /// The fixture's module, built with the `guest` profile (or taken from
@@ -354,13 +354,50 @@ async fn an_untrusted_script_never_runs() {
     agent.stop().await;
 }
 
+/// 4,096 calls in all (`runtime.hostCalls`), `script.load` the first,
+/// whatever the broker's rate limit refused on the way; then the host
+/// answers `throttled` with the script code `limit` itself, and the run
+/// ends normally (`ok`: the host is not stopped).
+///
+/// The repeated call is `script.sleep` of 0 ms, a call that waits on the
+/// agent and so starts a new segment of the continuous-CPU deadline
+/// (`continuousMs`, `scripts::resets_deadline`): the budget is reached
+/// however slow each round trip is. A loop of `script.log` would not start
+/// one; it must reach the budget within a single 2 s segment, which a slow
+/// runner misses (the guest traps with `Deadline` first, as the deadline
+/// is meant to: `docs/scripts-bridge.md`, "Call budget and the
+/// continuous-CPU deadline"; the host's `scripts_bridge` tests cover that
+/// trap).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_call_budget_and_the_time_limit_hold() {
-    let f = fixture(
-        "plugins-scripts-budget",
-        None,
-        |_| json!({"repeat": {"request": {"op": "script.log", "args": {"level": "info", "message": "x"}}, "times": 5000, "until": "limit"}}),
-    );
+async fn the_call_budget_holds() {
+    let f = fixture("plugins-scripts-budget", None, |_| {
+        json!({
+            "calls": [{"op": "script.log", "args": {"level": "info", "message": "x"}}],
+            "repeat": {"request": {"op": "script.sleep", "args": {"ms": 0}}, "times": 5000, "until": "limit"},
+        })
+    });
+    let agent = f.env.start().await;
+    agent.seeded().await;
+    agent.enable().await;
+    // 4,096 calls: `script.load`, one `script.log` and 4,094 sleeps; the
+    // 4,095th sleep is the host's `throttled` answer.
+    let ran = result(&run(&agent, f.trusted).await);
+    assert_eq!(ran["replies"][0], json!({"ok": null}), "{}", ran["replies"]);
+    assert_eq!(ran["repeated"], 4095, "{}", ran["last"]);
+    assert_eq!(ran["last"]["error"]["code"], "throttled", "{}", ran["last"]);
+    assert_eq!(script_code(&ran["last"]), "limit");
+    // The budget is per invocation: the next run gets all of it again.
+    let again = result(&run(&agent, f.trusted).await);
+    assert_eq!(again["repeated"], 4095, "{}", again["last"]);
+    assert_eq!(script_code(&again["last"]), "limit");
+    agent.stop().await;
+}
+
+/// The script's time limit (1.5 s) ends a sleep of a minute: the agent
+/// answers `timedOut` when the run's time is up.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_time_limit_holds() {
+    let f = fixture("plugins-scripts-time-limit", None, |_| json!({"calls": []}));
     let mut slow = Script::new(
         "Slow",
         json!({"calls": [{"op": "script.sleep", "args": {"ms": 60000}}]}).to_string(),
@@ -370,18 +407,6 @@ async fn the_call_budget_and_the_time_limit_hold() {
     let agent = f.env.start().await;
     agent.seeded().await;
     agent.enable().await;
-
-    // 4,096 calls in all (`runtime.hostCalls`), `script.load` the first,
-    // whatever the broker's rate limit refused on the way; then the host
-    // answers `throttled` with the script code `limit` itself, and the
-    // run ends normally (the host is not stopped).
-    let ran = result(&run(&agent, f.trusted).await);
-    assert_eq!(ran["repeated"], 4096, "{}", ran["last"]);
-    assert_eq!(ran["last"]["error"]["code"], "throttled", "{}", ran["last"]);
-    assert_eq!(script_code(&ran["last"]), "limit");
-
-    // The script's time limit (1.5 s) ends a sleep of a minute: the
-    // agent answers `timedOut` when the run's time is up.
     let started = Instant::now();
     let ran = result(&run(&agent, slow.id).await);
     let took = started.elapsed();

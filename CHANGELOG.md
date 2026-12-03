@@ -15,6 +15,28 @@ released either. 0.6.0 is the first version intended for publication.
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-03
+
+**Before you upgrade.** There is no database migration (schema 20 stays),
+and the plugin store (schema 7), export payloads (8) and the workflow file
+format (1) are unchanged. Upgrading from 0.19.1 needs no backup and no
+step of its own; upgrading from an older version is the upgrade of 0.19.0
+(`docs/compatibility.md`).
+
+- The app and the agent still speak IPC protocol 26.
+- DeckPilot provides plugin API 1.14 (0.19.1 provides 1.13). The bundled
+  plugins are the nine of 0.19.1, with the same versions and bytes, plus
+  Scripts 0.1.0, which arrives **disabled** and runs nothing until you
+  consent to its permissions. 0.19.x, which provides plugin API 1.13,
+  does not run Scripts.
+- Run in terminal actions saved before keep their Program and Working
+  folder unchanged. An action that uses a System program or a folder
+  written as a path is reported as invalid by 0.19.x and runs nothing
+  there.
+- Values of variables reach a shell chosen as a System program only with
+  the existing shell opt-in (Settings › Modules › Terminal, *Shells that
+  may receive values from variables*).
+
 ### Added
 
 - Plugin API 1.14: the agent provides the Scripts host bridge and
@@ -24,8 +46,11 @@ released either. 0.6.0 is the first version intended for publication.
   the `javascript` language of a code parameter. An older DeckPilot reports a plugin that
   needs 1.14 as incompatible and never installs it.
 - The Scripts plugin (`deckpilot.scripts`) is an official DeckPilot plugin:
-  it is never taken from a plugin registry. It is not bundled yet; it
-  will be once its signed release exists.
+  it is never taken from a plugin registry.
+- DeckPilot bundles Scripts 0.1.0 (plugin API 1.14), its signed release.
+  It arrives disabled: it can read and write files, run programs and
+  shells for the scripts you allow, so it asks for your consent before it
+  is turned on, and nothing of it runs until you give it.
 - Run in terminal: the Program has three modes. **System program** picks
   an executable on this computer (for example `/usr/bin/bash`) from a
   searchable list of the allowed executables, by path, by name on `PATH`
@@ -41,11 +66,65 @@ released either. 0.6.0 is the first version intended for publication.
   a project or fixed resource. A folder that does not exist fails the run;
   it is never created or replaced by the home folder.
 
-Actions saved before keep their Program and Working folder unchanged.
-Values of variables reach a shell chosen as a System program only with the
-existing shell opt-in. No database migration; IPC protocol 26, export
-payload 8 and the workflow file format are unchanged. An action that uses
-a System program or a folder written as a path does not run on 0.19.x.
+### Changed
+
+- Exporting a workflow to a file leaves out a Run in terminal working
+  folder written as a path of this computer, as it already leaves out the
+  program and its arguments.
+
+### Verification status
+
+- The three Program modes are checked by automated tests of the core, the
+  agent and the app with fixture data only: a real agent with a mock
+  Stream Deck MK.2 and a stand-in `bonprix` script. A key with System
+  program `/usr/bin/bash` (`/bin/bash` on macOS) and Arguments `-lc` and
+  `bonprix start fr --allow-local-cert` starts nothing before `bash` is
+  allowed and afterwards runs exactly those two arguments; a project's
+  working folder with a space, a missing variable, and project variables
+  with and without the shell opt-in are covered as well.
+  **Nothing has been tried on a physical Stream Deck, and nothing with the
+  real `bonprix`.**
+- Scripts 0.1.0 is the signed release, verified with both pinned
+  publisher keys when DeckPilot is built. Automated tests run the
+  released module in the real agent: a fresh install seeds it disabled,
+  nothing runs before consent (also after a restart), and after consent a
+  script reads and writes inside its folder grant and is refused outside
+  it; an agent of plugin API 1.13 refuses it. The consent dialog, enabling
+  Scripts in an installed build and the upgrade of a real 0.19.1
+  installation have not been tried by hand.
+- Windows installers and Linux packages are not code-signed: Windows
+  SmartScreen warns when an installer starts. The release's *Code
+  signing* table lists what each build carries.
+
+### Known issues
+
+- When the agent stops, it waits up to 5 seconds for programs that
+  workflow steps started and then only warns about any still running; on
+  Windows a program's own child processes can outlive it. Follow-up:
+  [#591](https://github.com/knittingcode/deckpilot/issues/591) (fix in
+  progress, [#601](https://github.com/knittingcode/deckpilot/pull/601),
+  not in this release).
+- **Terminal sessions on Windows** are still refused, and with them a
+  repository's **Run**, Run in terminal (all three Program modes) and the
+  **Interactive terminal** workflow step: the agent refuses every start
+  and the Terminals page is not offered. Windows sessions wait for a test
+  on a physical Windows 11 computer
+  ([#577](https://github.com/knittingcode/deckpilot/pull/577)).
+- For those future Windows sessions, a process that the program starts in
+  its very first moment may not be ended with the session
+  ([#599](https://github.com/knittingcode/deckpilot/issues/599)). It does
+  not affect this release, where Windows sessions are refused.
+
+### Development status (not usable in this release)
+
+These parts are in the code but unavailable or hidden in this release:
+
+- **Git Providers** (with Settings › Connections, linking a repository to
+  a remote and importing the server of the old GitHub or GitLab plugin)
+  and **Calls** remain held: their bundled plugins do not ship, and their
+  settings stay hidden.
+- **Calls**: DeckPilot does not watch the microphone, and Microsoft Teams
+  can only be detected, not controlled (`docs/calls.md`).
 
 ### Fixed
 

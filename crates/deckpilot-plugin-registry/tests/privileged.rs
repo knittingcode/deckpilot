@@ -46,24 +46,19 @@ fn first_party() -> PathBuf {
 }
 
 /// Every privileged plugin at a version the policy reviewed, with the
-/// directory of what its release ships but the module: the five bundled at
-/// 0.1.1 (their contracts), and Scripts 0.1.0 (plugin API 1.14), whose
-/// release is not locked yet (its reviewed files). Every id of
+/// directory of what its release ships but the module (its contract): the
+/// five bundled at 0.1.1, and Scripts 0.1.0 (plugin API 1.14). Every id of
 /// [`PRIVILEGED_PLUGIN_IDS`] is here.
 fn reviewed_releases() -> Vec<(&'static str, &'static str, PathBuf)> {
     let all: Vec<(&'static str, &'static str, PathBuf)> = PRIVILEGED_PLUGIN_IDS
         .iter()
         .map(|&plugin| {
-            if plugin == "deckpilot.scripts" {
-                (
-                    plugin,
-                    "0.1.0",
-                    Path::new(env!("CARGO_MANIFEST_DIR"))
-                        .join("publisher/reviewed/deckpilot.scripts-0.1.0"),
-                )
+            let version = if plugin == "deckpilot.scripts" {
+                "0.1.0"
             } else {
-                (plugin, "0.1.1", first_party().join(plugin))
-            }
+                "0.1.1"
+            };
+            (plugin, version, first_party().join(plugin))
         })
         .collect();
     assert_eq!(all.len(), PRIVILEGED_PLUGIN_IDS.len());
