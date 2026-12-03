@@ -26,8 +26,9 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
 use deckpilot_core::work_session::{
-    MAX_DETAILS, VerificationOutcome, WorkInterval, WorkSessionEvent, WorkSessionNotice,
-    WorkSessionProblem, WorkSessionState, elapsed_ms,
+    CONFIRM_WINDOW_MS, CountFrom, DEFAULT_CONFIRM_WINDOW_MS, MAX_DETAILS, VerificationOutcome,
+    VerifyGesture, WorkInterval, WorkSessionEvent, WorkSessionNotice, WorkSessionProblem,
+    WorkSessionState, elapsed_ms,
 };
 use deckpilot_core::{
     ExecutionId, ProfileId, ProjectId, VerificationId, WorkSessionId, WorkflowId,
@@ -114,7 +115,36 @@ pub(crate) const SCHEMA: &str = r"
     );
 ";
 
-/// How long an approval to finish lasts by default (decision D9).
+/// Schema migration 21 (the Workday confirmation window): three settings
+/// of a profile, with deterministic defaults for every existing row (the
+/// owner's decision of 2026-12-03): a 5 s confirmation window, time counted
+/// from the press, and the long press as the verify gesture. Additive: no
+/// session, interval or transition is rewritten, and an active session
+/// keeps the intervals it has.
+///
+/// `approval_ttl_seconds` (and its `BETWEEN 60 AND 86400` check) stays for
+/// an older reader of a backup and for older apps, which still send it; the
+/// confirmation window replaces it and nothing reads it any more, so its
+/// 60 s floor no longer limits anything. Rebuilding the table only to drop
+/// the check would rewrite every row for no gain.
+pub(crate) const SCHEMA_21: &str = r"
+    ALTER TABLE work_session_settings ADD COLUMN confirm_window_ms INTEGER NOT NULL DEFAULT 5000
+        CHECK (confirm_window_ms BETWEEN 2000 AND 60000);
+    ALTER TABLE work_session_settings ADD COLUMN count_from TEXT NOT NULL DEFAULT 'press'
+        CHECK (count_from IN ('press', 'started'));
+    ALTER TABLE work_session_settings ADD COLUMN verify_gesture TEXT NOT NULL DEFAULT 'longPress'
+        CHECK (verify_gesture IN ('longPress', 'doubleClick'));
+";
+
+/// What migration 21 adds, undone (tests that take a store back to an older
+/// schema).
+#[cfg(test)]
+pub(crate) const UNDO_21: &str = "ALTER TABLE work_session_settings DROP COLUMN confirm_window_ms; \
+     ALTER TABLE work_session_settings DROP COLUMN count_from; \
+     ALTER TABLE work_session_settings DROP COLUMN verify_gesture; ";
+
+/// How long an approval to finish lasted by default (decision D9). Kept
+/// for older apps; the confirmation window replaced it.
 pub const DEFAULT_APPROVAL_TTL_SECONDS: u32 = 600;
 /// Gaps longer than this are flagged for review by default (decision D8).
 pub const DEFAULT_REVIEW_GAP_SECONDS: u32 = 900;
@@ -153,6 +183,14 @@ pub struct WorkSessionSettings {
     pub approval_ttl_seconds: u32,
     pub review_gap_seconds: u32,
     pub elapsed_format: ElapsedFormat,
+    /// How long the confirmation window after an accepted verification
+    /// stays open, in ms ([`CONFIRM_WINDOW_MS`]).
+    pub confirm_window_ms: u32,
+    /// Where the time of a new session starts.
+    pub count_from: CountFrom,
+    /// What starts the end-of-day verification on a key with the default
+    /// rules.
+    pub verify_gesture: VerifyGesture,
     /// When the settings were last saved (ms); `None` for defaults never
     /// saved. Ignored when saving.
     #[serde(default)]
@@ -168,23 +206,26 @@ impl WorkSessionSettings {
             approval_ttl_seconds: DEFAULT_APPROVAL_TTL_SECONDS,
             review_gap_seconds: DEFAULT_REVIEW_GAP_SECONDS,
             elapsed_format: ElapsedFormat::Minutes,
+            confirm_window_ms: DEFAULT_CONFIRM_WINDOW_MS,
+            count_from: CountFrom::Press,
+            verify_gesture: VerifyGesture::LongPress,
             updated_at_ms: None,
         }
     }
 
-    pub fn approval_ttl_ms(&self) -> i64 {
-        i64::from(self.approval_ttl_seconds) * 1000
+    pub fn confirm_window_ms(&self) -> i64 {
+        i64::from(self.confirm_window_ms)
     }
 
     pub fn review_gap_ms(&self) -> i64 {
         i64::from(self.review_gap_seconds) * 1000
     }
 
-    /// Whether an approval given at `approved_at_ms` still holds at
-    /// `now_ms`: not older than the lifetime, and not from the future (the
-    /// clock was set back).
+    /// Whether a confirmation window opened at `approved_at_ms` is still
+    /// open at `now_ms` (wall clock): `[opened, opened + window)`, and not
+    /// from the future (the clock was set back).
     pub fn approval_holds(&self, approved_at_ms: i64, now_ms: i64) -> bool {
-        approved_at_ms <= now_ms && now_ms - approved_at_ms <= self.approval_ttl_ms()
+        approved_at_ms <= now_ms && now_ms - approved_at_ms < self.confirm_window_ms()
     }
 }
 
@@ -200,7 +241,9 @@ pub enum SessionStatus {
     Stopping,
     /// Finished (T11).
     Stopped,
-    /// The start failed or was interrupted (T3); no time was counted.
+    /// Before 0.21: the start failed or was interrupted (T3) and the
+    /// session ended without counted time. No longer written; a failed
+    /// start keeps the session.
     Aborted,
 }
 
@@ -247,13 +290,22 @@ impl SessionStatus {
         !matches!(self, Self::Stopped | Self::Aborted)
     }
 
+    /// Whether time may be counted in this status (an interval may be
+    /// open).
+    pub fn may_count(self) -> bool {
+        matches!(
+            self,
+            Self::Starting | Self::Working | Self::VerifyingEnd | Self::ReadyToFinish
+        )
+    }
+
     /// The status after `event`, following
     /// [`deckpilot_core::work_session::TRANSITIONS`]. Ending in idle is
-    /// `Aborted` after a failed start and `Stopped` after a stop.
+    /// `Stopped`; `Aborted` is history of releases before 0.21, where a
+    /// failed start ended the session.
     fn next(self, event: WorkSessionEvent) -> Option<Self> {
         let to = self.state().next(event).ok()?;
         Some(match to {
-            WorkSessionState::Idle if event == WorkSessionEvent::StartFailed => Self::Aborted,
             WorkSessionState::Idle => Self::Stopped,
             WorkSessionState::Starting => Self::Starting,
             WorkSessionState::Working => Self::Working,
@@ -273,7 +325,9 @@ pub struct WorkSessionRecord {
     pub project: Option<ProjectId>,
     pub status: SessionStatus,
     pub requested_at_ms: i64,
-    /// Entering working (T2); time counts from here (D10).
+    /// Where counted time begins: the press (T1) with
+    /// [`CountFrom::Press`], else the end of the start workflow (T2 or a
+    /// failed start). Set exactly when interval 1 opens.
     pub started_at_ms: Option<i64>,
     /// The fixed stop time (T10).
     pub stopped_at_ms: Option<i64>,
@@ -298,6 +352,14 @@ pub struct WorkSessionRecord {
     pub last_alive_at_ms: i64,
     pub problem: Option<WorkSessionNotice>,
     pub updated_at_ms: i64,
+}
+
+impl WorkSessionRecord {
+    /// Whether time is counted now: the session may count and its first
+    /// interval was opened.
+    pub fn counting(&self) -> bool {
+        self.status.may_count() && self.started_at_ms.is_some()
+    }
 }
 
 /// Why a stored interval ended.
@@ -471,7 +533,9 @@ pub struct NewWorkSession {
     pub project: Option<ProjectId>,
     /// As configured when the session is requested.
     pub start_workflow: Option<WorkflowId>,
+    /// The press; with [`CountFrom::Press`] time counts from here.
     pub at_ms: i64,
+    pub count_from: CountFrom,
 }
 
 /// The result of a verification run, for T5–T7.
@@ -748,7 +812,26 @@ pub(crate) fn begin(tx: &Connection, new: &NewWorkSession) -> Result<Transition>
         SessionStatus::Starting.as_str(),
         new.at_ms,
     )?;
+    if new.count_from == CountFrom::Press {
+        open_first_interval(tx, new.id, new.at_ms)?;
+    }
     Ok(Transition::Applied(reload(tx, new.id)?))
+}
+
+/// Opens interval 1 at `at_ms` and records it as where counted time
+/// begins, unless it is open already (counted from the press).
+fn open_first_interval(tx: &Connection, id: WorkSessionId, at_ms: i64) -> Result<()> {
+    let opened = tx.execute(
+        "UPDATE work_sessions SET started_at = ?2 WHERE id = ?1 AND started_at IS NULL",
+        params![id.to_string(), at_ms],
+    )?;
+    if opened == 1 {
+        tx.execute(
+            "INSERT INTO work_session_intervals (session_id, seq, started_at) VALUES (?1, 1, ?2)",
+            params![id.to_string(), at_ms],
+        )?;
+    }
+    Ok(())
 }
 
 /// Records the execution of the start run (while starting).
@@ -781,7 +864,8 @@ pub(crate) fn set_verification_execution(
     )? == 1)
 }
 
-/// T2: the start workflow succeeded (or none is set). Opens interval 1.
+/// T2: the start workflow succeeded (or none is set). Opens interval 1
+/// unless time already counts from the press.
 pub(crate) fn start_succeeded(
     tx: &Connection,
     id: WorkSessionId,
@@ -805,19 +889,19 @@ pub(crate) fn start_succeeded(
         at_ms,
     )?;
     tx.execute(
-        "UPDATE work_sessions SET started_at = ?2, last_alive_at = ?2, problem = NULL,
+        "UPDATE work_sessions SET last_alive_at = ?2, problem = NULL,
              problem_message = NULL, problem_at = NULL
          WHERE id = ?1",
         params![id.to_string(), at_ms],
     )?;
-    tx.execute(
-        "INSERT INTO work_session_intervals (session_id, seq, started_at) VALUES (?1, 1, ?2)",
-        params![id.to_string(), at_ms],
-    )?;
+    open_first_interval(tx, id, at_ms)?;
     Ok(Transition::Applied(reload(tx, id)?))
 }
 
-/// T3: the start failed or was interrupted. No interval was opened.
+/// T3: the start failed, was cancelled or was interrupted. The session
+/// goes on working with the notice (Retry or Acknowledge from its key);
+/// its time keeps counting from the press, or starts counting now when it
+/// counts from the end of the start.
 pub(crate) fn start_failed(
     tx: &Connection,
     id: WorkSessionId,
@@ -837,13 +921,49 @@ pub(crate) fn start_failed(
     match session.status {
         SessionStatus::Starting => {}
         SessionStatus::Aborted => return Ok(Transition::Repeated(session)),
+        SessionStatus::Working
+            if session
+                .problem
+                .as_ref()
+                .is_some_and(|p| p.problem.is_start_failure()) =>
+        {
+            return Ok(Transition::Repeated(session));
+        }
         _ => return Ok(wrong_state(&session)),
     }
     change_state(tx, id, session.status, WorkSessionEvent::StartFailed, at_ms)?;
     set_problem(tx, id, Some(notice))?;
-    let record = reload(tx, id)?;
-    prune(tx)?;
-    Ok(Transition::Applied(record))
+    open_first_interval(tx, id, at_ms)?;
+    Ok(Transition::Applied(reload(tx, id)?))
+}
+
+/// Retry after a failed start: working → starting, to run `workflow` (the
+/// start workflow as configured now) again. Only while the session shows
+/// a start failure; its time is untouched.
+pub(crate) fn retry_start(
+    tx: &Connection,
+    id: WorkSessionId,
+    workflow: Option<WorkflowId>,
+    at_ms: i64,
+) -> Result<Transition> {
+    let Some(session) = get(tx, id)? else {
+        return Ok(Transition::Refused(Refusal::UnknownSession));
+    };
+    let failed = session
+        .problem
+        .as_ref()
+        .is_some_and(|p| p.problem.is_start_failure());
+    if session.status != SessionStatus::Working || !failed {
+        return Ok(wrong_state(&session));
+    }
+    change_state(tx, id, session.status, WorkSessionEvent::RetryStart, at_ms)?;
+    tx.execute(
+        "UPDATE work_sessions SET start_workflow = ?2, start_execution = NULL, problem = NULL,
+             problem_message = NULL, problem_at = NULL
+         WHERE id = ?1",
+        params![id.to_string(), workflow.map(|w| w.to_string())],
+    )?;
+    Ok(Transition::Applied(reload(tx, id)?))
 }
 
 /// T4 (from working) and T8 (from readyToFinish): a new verification
@@ -1055,8 +1175,10 @@ pub(crate) fn invalidate_approval(
 }
 
 /// T10: the final stop with approval `approval`, given to agent instance
-/// `boot` and still within the profile's approval lifetime. Fixes the stop
-/// time and closes the open interval at `at_ms`.
+/// `boot`, at `at_ms` (the wall-clock time of the confirming press) inside
+/// the profile's confirmation window. Fixes the stop time and closes the
+/// open interval at `at_ms`. The agent enforces the window on its
+/// monotonic clock as well; this is the last, durable check.
 pub(crate) fn finish(
     tx: &Connection,
     id: WorkSessionId,
@@ -1162,6 +1284,35 @@ pub(crate) fn idle_notice(
     Ok(newest.and_then(|session| session.problem.map(|notice| (session.id, notice))))
 }
 
+/// The session that ended last, while none is active: its id, counted
+/// time and stop, if it finished (not if its start was aborted, before
+/// 0.21).
+pub(crate) fn last_completed(connection: &Connection) -> Result<Option<(WorkSessionId, u64, i64)>> {
+    if active(connection)?.is_some() {
+        return Ok(None);
+    }
+    let newest = connection
+        .query_row(
+            &format!(
+                "SELECT {COLUMNS} FROM work_sessions ORDER BY requested_at DESC, id DESC LIMIT 1"
+            ),
+            [],
+            record,
+        )
+        .optional()?;
+    let Some(session) = newest.filter(|s| s.status == SessionStatus::Stopped) else {
+        return Ok(None);
+    };
+    let Some(stopped_at) = session.stopped_at_ms else {
+        return Ok(None);
+    };
+    Ok(Some((
+        session.id,
+        elapsed(connection, session.id, stopped_at)?,
+        stopped_at,
+    )))
+}
+
 /// Clears the notices of every finished or aborted session (what clearing
 /// the notice of an idle snapshot means). Returns how many were cleared.
 pub(crate) fn clear_idle_notices(tx: &Connection) -> Result<usize> {
@@ -1193,7 +1344,7 @@ pub(crate) fn flag_gap(
     let Some(session) = get(tx, id)? else {
         return Ok(None);
     };
-    if !session.status.state().timer_running() {
+    if !session.counting() {
         return Ok(None);
     }
     let length = to_ms.saturating_sub(from_ms);
@@ -1537,11 +1688,14 @@ pub(crate) fn settings(connection: &Connection, profile: ProfileId) -> Result<Wo
     let stored = connection
         .query_row(
             "SELECT start_workflow, verification_workflow, approval_ttl_seconds,
-                 review_gap_seconds, elapsed_format, updated_at
+                 review_gap_seconds, elapsed_format, updated_at, confirm_window_ms, count_from,
+                 verify_gesture
              FROM work_session_settings WHERE profile_id = ?1",
             [profile.to_string()],
             |row| {
                 let format: String = row.get(4)?;
+                let count_from: String = row.get(7)?;
+                let verify: String = row.get(8)?;
                 Ok(WorkSessionSettings {
                     profile,
                     start_workflow: optional_id(row, 0)?,
@@ -1553,6 +1707,11 @@ pub(crate) fn settings(connection: &Connection, profile: ProfileId) -> Result<Wo
                         "minutes" => ElapsedFormat::Minutes,
                         _ => return Err(invalid_text(4, &format)),
                     },
+                    confirm_window_ms: row.get(6)?,
+                    count_from: CountFrom::parse(&count_from)
+                        .ok_or_else(|| invalid_text(7, &count_from))?,
+                    verify_gesture: VerifyGesture::parse(&verify)
+                        .ok_or_else(|| invalid_text(8, &verify))?,
                     updated_at_ms: row.get(5)?,
                 })
             },
@@ -1578,15 +1737,25 @@ pub(crate) fn save_settings(
             )));
         }
     }
+    if !CONFIRM_WINDOW_MS.contains(&settings.confirm_window_ms) {
+        return Err(StorageError::Invalid(format!(
+            "the confirmation window must be between {} and {} seconds",
+            CONFIRM_WINDOW_MS.start() / 1000,
+            CONFIRM_WINDOW_MS.end() / 1000
+        )));
+    }
     let saved = tx.execute(
         "INSERT INTO work_session_settings (profile_id, start_workflow, verification_workflow,
-             approval_ttl_seconds, review_gap_seconds, elapsed_format, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             approval_ttl_seconds, review_gap_seconds, elapsed_format, updated_at,
+             confirm_window_ms, count_from, verify_gesture)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
          ON CONFLICT (profile_id) DO UPDATE SET start_workflow = excluded.start_workflow,
              verification_workflow = excluded.verification_workflow,
              approval_ttl_seconds = excluded.approval_ttl_seconds,
              review_gap_seconds = excluded.review_gap_seconds,
-             elapsed_format = excluded.elapsed_format, updated_at = excluded.updated_at",
+             elapsed_format = excluded.elapsed_format, updated_at = excluded.updated_at,
+             confirm_window_ms = excluded.confirm_window_ms,
+             count_from = excluded.count_from, verify_gesture = excluded.verify_gesture",
         params![
             settings.profile.to_string(),
             settings.start_workflow.map(|w| w.to_string()),
@@ -1594,7 +1763,10 @@ pub(crate) fn save_settings(
             settings.approval_ttl_seconds,
             settings.review_gap_seconds,
             settings.elapsed_format.as_str(),
-            at_ms
+            at_ms,
+            settings.confirm_window_ms,
+            settings.count_from.as_str(),
+            settings.verify_gesture.as_str(),
         ],
     );
     match saved {

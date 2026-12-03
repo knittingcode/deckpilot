@@ -488,27 +488,39 @@
     "state": {
       "idle": {
         "label": "No work session",
-        "hint": "Click the Work Session key to start one."
+        "hint": "Click the Work Session key to start one; the time counts from that press."
       },
       "starting": {
         "label": "Starting…",
-        "hint": "The start workflow is running. Time counts once it succeeds. Hold the key to cancel."
+        "hint": "The start workflow is running; the session already exists. Hold the key to cancel the start — the session stays."
       },
       "working": {
         "label": "Working",
-        "hint": "To finish, click the key to run the end check. Without a verification workflow, hold the key instead."
+        "hint": "A click on the key shows what to do. To end the day, use the verify gesture (hold the key, or double-click it if set so) to run the end check."
+      },
+      "failed": {
+        "label": "Needs attention",
+        "hint": "Something failed; the session and its time go on. Hold the key (the verify gesture) to retry, or click it to acknowledge."
       },
       "verifyingEnd": {
         "label": "Checking…",
         "hint": "The verification workflow is running; the timer keeps going. Hold the key to cancel the check."
       },
       "readyToFinish": {
-        "label": "Ready to finish",
-        "hint": "Click the key to finish and stop the timer. Hold it to keep working."
+        "label": "Confirm end",
+        "hint": "Click the key before the countdown ends to finish; the end is the moment you press. Use the verify gesture to check again."
+      },
+      "expired": {
+        "label": "Confirmation expired",
+        "hint": "The confirmation window closed; the session and its time go on. Use the verify gesture to check again, or click the key to acknowledge."
       },
       "stopping": {
         "label": "Stopping…",
         "hint": "The session is being closed. The stop time is already fixed."
+      },
+      "completed": {
+        "label": "Finished",
+        "hint": "The last session's duration is shown until the next starts. Click the key to start a new one."
       }
     },
     "record": {
@@ -516,16 +528,16 @@
       "active": "Active",
       "stopping": "Stopping",
       "stopped": "Finished",
-      "aborted": "Did not start"
+      "aborted": "Did not start (before 0.21)"
     },
     "notice": {
       "startFailed": {
-        "title": "The work session did not start",
-        "next": "Check the start workflow's run in its history, then click the key to start again."
+        "title": "The start workflow failed",
+        "next": "The session and its time go on. Hold the key to retry the start, or click it to acknowledge."
       },
       "startInterrupted": {
-        "title": "Starting the work session was interrupted",
-        "next": "The start workflow may have run partly. Click the key to start again."
+        "title": "The start was interrupted",
+        "next": "The start workflow may have run partly. The session goes on; hold the key to retry the start, or click it to acknowledge."
       },
       "verificationFailed": {
         "title": "The end check failed",
@@ -540,12 +552,12 @@
         "next": "The verification workflow answered no. The timer keeps running."
       },
       "approvalExpired": {
-        "title": "The approval to finish expired",
-        "next": "Run the end check again from the key, then click it to finish."
+        "title": "The confirmation window closed",
+        "next": "The session goes on. Run the end check again from the key, then click it before the countdown ends."
       },
       "approvalInvalidated": {
-        "title": "The approval to finish was withdrawn",
-        "next": "Run the end check again from the key, then click it to finish."
+        "title": "The confirmation was withdrawn",
+        "next": "DeckPilot restarted, the computer slept, the clock or the settings changed. Run the end check again from the key."
       },
       "needsReview": {
         "title": "A gap in the session needs review",
@@ -568,7 +580,8 @@
       "unfilledInputs_one": "Needs the input {{names}}, which a work session cannot give. Give it a default or make it optional.",
       "unfilledInputs_other": "Needs the inputs {{names}}, which a work session cannot give. Give them a default or make them optional.",
       "missingWorkflow": "This workflow no longer exists. Choose another one or none.",
-      "minutesRange": "Enter whole minutes from {{min}} to {{max}}."
+      "minutesRange": "Enter whole minutes from {{min}} to {{max}}.",
+      "secondsRange": "Enter whole seconds from {{min}} to {{max}}."
     },
     "check": {
       "noResult": "No result",
@@ -625,7 +638,12 @@
       "notices": "Notices",
       "clearFailed": "The notices were not cleared",
       "clearNotices": "Clear notices",
-      "elapsed": "Elapsed"
+      "elapsed": "Elapsed",
+      "lastDuration": "Last session",
+      "confirm": "Confirm end on the key",
+      "secondsLeft_one": "{{count}} s",
+      "secondsLeft_other": "{{count}} s",
+      "waiting": "A question or consent of the session's workflow waits for you in Workflows › Pending tasks."
     },
     "page": {
       "title": "Work Session",
@@ -638,26 +656,48 @@
         "description": "Any key can control the work session; no action is created for it.",
         "step1": "Open the Layout Designer and select a key.",
         "step2": "In its gestures, choose <em>Changes with state</em> and then <em>Work Session</em>.",
-        "step3": "The key then shows the state and the elapsed time. Click it to start; when working, click it to run the end check, or hold it if no verification workflow is set; click it again when it shows Finish Work.",
+        "step3": "The key then shows the state, the elapsed time and the countdown. Click it to start; hold it to run the end check; click it before the countdown ends to finish.",
         "open": "Open Layout Designer"
       }
     },
     "settings": {
       "title": "Settings",
-      "description": "For sessions started while this profile is active. Saving withdraws an approval to finish, so a session that is ready to finish needs a new end check.",
+      "description": "For sessions started while this profile is active. Saving closes an open confirmation window, so a session ready to finish needs a new end check.",
       "loadFailed": "The work session settings could not be loaded",
       "form": "Work session settings",
       "saved": "Work session settings saved",
       "saveFailed": "The work session settings were not saved",
       "start": {
         "label": "Start workflow",
-        "hint": "Runs when the key starts a session; time counts once it succeeds. If it fails, the session does not start."
+        "hint": "Runs when the key starts a session. If it fails, the session stays, with what failed shown on the key: retry or acknowledge from there."
       },
       "verification": {
         "label": "End verification workflow",
-        "hint": "Must output canFinish (Boolean): true allows finishing, false keeps the session running. An optional text output details is shown with the result. Without one, holding the key in a running session makes it ready to finish at once."
+        "hint": "Must output canFinish (Boolean): true opens the confirmation window, false keeps the session running. An optional text output details is shown with the result. A question or consent in it waits for your answer. Without one, the verify gesture opens the window at once."
       },
       "unusable": "Workflows that cannot verify the end",
+      "workday": {
+        "title": "Ending the day",
+        "unsupported": "The running agent is older: it has no confirmation window. Restart the agent in Settings › Background Agent to set it."
+      },
+      "confirm": {
+        "label": "Confirmation window (seconds)",
+        "hint": "After a passed end check, one click on the key within this time ends the session ({{min}}–{{max}} s)."
+      },
+      "countFrom": {
+        "label": "Count time from",
+        "press": "The key press",
+        "started": "The end of the start workflow",
+        "pressHint": "The session's time starts the moment you press the key, through the start workflow.",
+        "startedHint": "The time of the start workflow is not counted (as before 0.21)."
+      },
+      "verifyGesture": {
+        "label": "End-of-day check",
+        "longPress": "Hold the key",
+        "doubleClick": "Double-click the key",
+        "longPressHint": "Hold the Work Session key to run the end check; a click shows the status and confirms.",
+        "doubleClickHint": "Double-click the Work Session key to run the end check. The key must have its double click set to the Work Session in the Layout Designer; single clicks then wait for the double-click time."
+      },
       "approval": {
         "label": "Approval lasts (minutes)",
         "hint": "How long a passed end check allows finishing."

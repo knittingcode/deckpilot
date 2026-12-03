@@ -22,9 +22,18 @@
 //! - **"Nothing happened".** Checked after a barrier: a click on a
 //!   click-only key, which fires on its press. The device's inputs are
 //!   handled in order, so everything sent before it has been handled.
-//! - **Guards.** The only real waits are the lower bounds of the 1 s
-//!   repeat guard and arming delay (D9), measured from instants the agent
-//!   reported; waiting longer cannot change an outcome.
+//! - **Guards.** The only real waits are the lower bounds of the repeat
+//!   guard and the arming delay (400 and 300 ms), measured from instants
+//!   the agent reported; waiting longer cannot change an outcome.
+//! - **Confirmation window.** It is checked against both clocks, so a
+//!   test lets the wall clock follow real time before a session gets
+//!   ready to finish; the default 5 s window is far longer than any wait
+//!   here. Its deadline is tested with an injected monotonic clock in
+//!   `workday.rs`.
+//! - **Counting.** These sessions count from the end of their start
+//!   (`countFrom: started`), so times are exact on the standing clock;
+//!   the first test counts from the press (the default), where the start
+//!   is the press's own time.
 //!
 //! Each test runs under the support watchdog with bounded waits.
 
@@ -34,6 +43,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use deckpilot_agent::service::REPEAT_GUARD;
 use deckpilot_agent::service::work_session::{ARMING_DELAY, NO_VERIFICATION};
 use deckpilot_agent::{
     Clock, GestureHooks, Ignored, PressContext, WorkSessionOperation as Op, WorkSessionOutcome,
@@ -48,9 +58,9 @@ use deckpilot_core::work_session::{
     WorkSessionProblem, WorkSessionSnapshot, WorkSessionState as S,
 };
 use deckpilot_core::{
-    ActionParameters, BindingTarget, ControlBinding, DeviceLayout, FaceStyle, Indicator, KeyFace,
-    PageId, ParameterValue, Profile, Project, ProjectKey, RuntimeOutcome, Trigger, Workflow,
-    WorkflowId,
+    Accent, ActionParameters, BindingTarget, ControlBinding, DeviceLayout, FaceStyle, Glyph,
+    Indicator, KeyFace, PageId, ParameterValue, Profile, Project, ProjectKey, RuntimeOutcome,
+    Trigger, Workflow, WorkflowId,
 };
 use deckpilot_device::mock::MockBackend;
 use deckpilot_device::{ConnectionState, ControlId, ControlInput, DeviceId, models};
@@ -72,8 +82,12 @@ const MINUTE: i64 = 60_000;
 /// 2026-11-13T08:00:00Z, when every test's clock starts.
 const T0: i64 = 1_794_556_800_000;
 const T0_TEXT: &str = "2026-11-13T08:00:00Z";
-/// The repeat guard of stateful keys and the arming delay are both 1 s.
-const GUARD: Duration = ARMING_DELAY;
+/// The longer of the repeat guard of stateful keys and the arming delay.
+const GUARD: Duration = if REPEAT_GUARD.as_millis() > ARMING_DELAY.as_millis() {
+    REPEAT_GUARD
+} else {
+    ARMING_DELAY
+};
 
 /// The agent's wall clock: stands at `T0` until a test moves it, or also
 /// moves with real time once a test lets it follow.
@@ -256,6 +270,7 @@ impl Fixture {
         let store = support::open_store(&paths, &key);
         let mut settings = WorkSessionSettings::defaults(profile.id);
         settings.verification_workflow = check_id;
+        settings.count_from = deckpilot_core::work_session::CountFrom::Started;
         store
             .save_work_session_settings(&settings, clock.now_ms())
             .unwrap();
@@ -393,17 +408,25 @@ impl Fixture {
 
     /// Waits until key 0 shows `face`.
     fn wait_face(&self, face: &KeyFace) {
+        self.wait_any_face(std::slice::from_ref(face));
+    }
+
+    /// Waits until key 0 shows one of `faces`.
+    fn wait_any_face(&self, faces: &[KeyFace]) {
         let spec = models::stream_deck_mk2()
             .capabilities
             .keys
             .and_then(|keys| keys.image)
             .unwrap();
-        let image = deckpilot_agent::render::render(face, spec.width, spec.height);
+        let images: Vec<_> = faces
+            .iter()
+            .map(|face| deckpilot_agent::render::render(face, spec.width, spec.height))
+            .collect();
         assert!(
             self.mock.wait_for(&self.device, TIMEOUT, |frames, _| {
-                frames.get(&KEY) == Some(&image)
+                frames.get(&KEY).is_some_and(|frame| images.contains(frame))
             }),
-            "key 0 does not show {face:?}"
+            "key 0 does not show {faces:?}"
         );
     }
 
@@ -484,25 +507,72 @@ async fn reported(agent: &TestAgent) -> WorkSessionSnapshot {
     }
 }
 
-fn face(title: &str, detail: Option<&str>, indicator: Option<Indicator>) -> KeyFace {
+fn face(
+    title: &str,
+    detail: Option<&str>,
+    indicator: Option<Indicator>,
+    accent: Option<Accent>,
+    glyph: Option<Glyph>,
+) -> KeyFace {
     KeyFace {
         detail: detail.map(str::to_owned),
         indicator,
+        accent,
+        glyph,
         ..KeyFace::new(FaceStyle::Action, title)
             .with_symbol(Some(deckpilot_core::device_runtime::symbols::WORK_SESSION))
     }
 }
 
 fn idle_face() -> KeyFace {
-    face("Start Work", None, None)
+    face("Start Work", None, None, None, Some(Glyph::Play))
 }
 
 fn working_face(elapsed: &str, indicator: Indicator) -> KeyFace {
-    face(elapsed, Some("Working"), Some(indicator))
+    face(
+        elapsed,
+        Some("Working"),
+        Some(indicator),
+        Some(Accent::Green),
+        Some(Glyph::Timer),
+    )
 }
 
-fn ready_face(elapsed: &str) -> KeyFace {
-    face("Finish Work", Some(elapsed), Some(Indicator::Ok))
+/// A hint on the working face.
+fn hinted_face(elapsed: &str, hint: &str) -> KeyFace {
+    face(
+        elapsed,
+        Some(hint),
+        Some(Indicator::Ok),
+        Some(Accent::Green),
+        Some(Glyph::Timer),
+    )
+}
+
+/// The confirmation window counting down, any of its seconds.
+fn ready_faces() -> Vec<KeyFace> {
+    (1..=5)
+        .map(|left| {
+            face(
+                "Confirm end",
+                Some(&left.to_string()),
+                Some(Indicator::Warning),
+                Some(Accent::Amber),
+                Some(Glyph::Stop),
+            )
+        })
+        .collect()
+}
+
+/// Idle after a finished session of `elapsed`.
+fn completed_face(elapsed: &str) -> KeyFace {
+    face(
+        elapsed,
+        Some("Done"),
+        Some(Indicator::Ok),
+        Some(Accent::Grey),
+        Some(Glyph::Check),
+    )
 }
 
 /// The states the store's audit log went through, oldest first.
@@ -525,13 +595,23 @@ async fn the_key_runs_a_session_through_its_verification_workflow() {
     let check = check();
     let check_id = check.id;
     let f = Fixture::new(Some(check));
+    {
+        // The default: time counts from the press.
+        let store = support::open_store(&f.paths, &f.key);
+        let mut settings = store.work_session_settings(f.profile.id).unwrap();
+        settings.count_from = deckpilot_core::work_session::CountFrom::Press;
+        store.save_work_session_settings(&settings, T0).unwrap();
+    }
     let agent = f.agent().await;
     f.wait_face(&idle_face());
 
-    // Idle: a click starts; time counts from now, and the key shows it.
+    // Idle: a click starts; time counts from the press (on the standing
+    // clock, the press's own time is a few ms before `T0`), and the key
+    // shows it.
     f.click().await;
     let working = wait_state(&agent, S::Working).await;
-    assert_eq!(working.started_at_ms, Some(T0));
+    let started = working.started_at_ms.unwrap();
+    assert!((T0 - 1_000..=T0).contains(&started), "{started}");
     f.wait_face(&working_face("0:00", Indicator::Ok));
     f.clock.advance(5 * MINUTE);
     f.wait_face(&working_face("0:05", Indicator::Ok));
@@ -543,13 +623,18 @@ async fn the_key_runs_a_session_through_its_verification_workflow() {
     // the clock follows real time, so a slow runner is no clock set back.
     f.clock.follow_real_time();
 
-    // Working with a verification workflow: a click runs it.
+    // Working: a click only shows the status...
     f.past_guards().await;
     f.click().await;
+    f.wait_face(&hinted_face("0:05", "Hold to end"));
+    assert_eq!(runs(&agent, check_id).await, 0);
+    // ...and the long press runs the verification workflow.
+    f.past_guards().await;
+    f.long_press().await;
     let ready = wait_state(&agent, S::ReadyToFinish).await;
     assert_eq!(ready.session, working.session);
     assert_eq!(runs(&agent, check_id).await, 1);
-    f.wait_face(&ready_face("0:05"));
+    f.wait_any_face(&ready_faces());
 
     // Ready: a long press verifies again (T8): the workflow runs once
     // more and gives a fresh approval; the hold never finishes.
@@ -578,20 +663,24 @@ async fn the_key_runs_a_session_through_its_verification_workflow() {
     let idle = wait_state(&agent, S::Idle).await;
     let stopped_by = f.clock.now_ms();
     assert_eq!(idle.session, None);
-    f.wait_face(&idle_face());
+    // The key shows the finished session's duration.
+    f.wait_face(&completed_face("0:05"));
 
-    // Stopped at the finish click; the whole session counts, from the
-    // start click (`T0`) through the 5 minutes to the stop.
+    // Stopped at the finish click (its press); the whole session counts,
+    // from the start click through the 5 minutes to the stop.
     let history = f.history(&agent);
     assert_eq!(history.len(), 1);
     assert_eq!(history[0].session.status, SessionStatus::Stopped);
     let stopped = history[0].session.stopped_at_ms.unwrap();
     assert!(
-        (clicked..=stopped_by).contains(&stopped),
+        (clicked - 5..=stopped_by).contains(&stopped),
         "stopped at {stopped}, the click was within {clicked}..={stopped_by}"
     );
     assert!(clicked >= T0 + 5 * MINUTE);
-    assert_eq!(i64::try_from(history[0].elapsed_ms).unwrap(), stopped - T0);
+    assert_eq!(
+        i64::try_from(history[0].elapsed_ms).unwrap(),
+        stopped - started
+    );
     let intervals = agent
         .store()
         .work_session_intervals(working.session.unwrap())
@@ -626,14 +715,15 @@ async fn without_a_verification_workflow_a_long_press_passes_at_once() {
 
     f.click().await;
     let working = wait_state(&agent, S::Working).await;
-    // D12: a click in working only says how to finish.
+    // A click in working only says how to end the day.
     f.past_guards().await;
     f.click().await;
-    f.wait_face(&face("0:00", Some("Hold to finish"), Some(Indicator::Ok)));
+    f.wait_face(&hinted_face("0:00", "Hold to end"));
     f.barrier().await;
     assert_eq!(snapshot(&agent).state, S::Working);
 
     // A long press passes at once: no workflow runs.
+    f.clock.follow_real_time();
     f.past_guards().await;
     f.long_press().await;
     let ready = snapshot(&agent);
@@ -766,12 +856,15 @@ async fn a_restart_resumes_the_session_and_flags_only_long_gaps() {
     f.wait_face(&working_face("0:08", Indicator::Warning));
 
     // The key goes on from where it was.
+    f.clock.follow_real_time();
     f.long_press().await;
     assert_eq!(snapshot(&agent).state, S::ReadyToFinish);
     f.past_guards().await;
     f.click().await;
     wait_state(&agent, S::Idle).await;
-    assert_eq!(f.history(&agent)[0].elapsed_ms, 8 * 60_000);
+    // Plus the real time the confirmation took.
+    let elapsed = f.history(&agent)[0].elapsed_ms;
+    assert!((8 * 60_000..9 * 60_000).contains(&elapsed), "{elapsed}");
     agent.shutdown().await;
 }
 
@@ -799,14 +892,16 @@ async fn a_disconnect_never_stops_the_session_and_the_face_comes_back() {
     f.wait_connected(&agent, true).await;
     f.wait_face(&working_face("0:02", Indicator::Ok));
 
-    // Unplugged while ready: the approval stays.
+    // Unplugged while the confirmation window is open: the window stays,
+    // and nothing is finished by the disconnect or the reconnect.
+    f.clock.advance(MINUTE);
+    f.clock.follow_real_time();
     f.past_guards().await;
     f.long_press().await;
     let ready = snapshot(&agent);
     assert_eq!(ready.state, S::ReadyToFinish);
     f.unplug();
     f.wait_connected(&agent, false).await;
-    f.clock.advance(MINUTE);
     let now = reported(&agent).await;
     assert_eq!(
         (now.state, now.session, now.approval),
@@ -814,7 +909,9 @@ async fn a_disconnect_never_stops_the_session_and_the_face_comes_back() {
     );
     f.plug();
     f.wait_connected(&agent, true).await;
-    f.wait_face(&ready_face("0:03"));
+    // The face comes back as it is: counting down.
+    f.wait_any_face(&ready_faces());
+    assert_eq!(snapshot(&agent).state, S::ReadyToFinish);
 
     // The key finishes it, with all the time counted.
     f.past_guards().await;
@@ -822,7 +919,8 @@ async fn a_disconnect_never_stops_the_session_and_the_face_comes_back() {
     wait_state(&agent, S::Idle).await;
     let history = f.history(&agent);
     assert_eq!(history[0].session.status, SessionStatus::Stopped);
-    assert_eq!(history[0].elapsed_ms, 3 * 60_000);
+    let elapsed = history[0].elapsed_ms;
+    assert!((3 * 60_000..4 * 60_000).contains(&elapsed), "{elapsed}");
     agent.shutdown().await;
 }
 
@@ -946,9 +1044,10 @@ async fn variables_and_workflow_steps_see_the_session_the_key_runs() {
     );
 
     // Ready, three minutes in: the state and canFinish follow.
+    f.clock.advance(MINUTE);
+    f.clock.follow_real_time();
     f.past_guards().await;
     f.long_press().await;
-    f.clock.advance(MINUTE);
     let values = previews(&agent, &f.profile, &PATHS).await;
     assert_eq!(values[1]["value"]["value"], "readyToFinish");
     assert_eq!(values[3]["value"]["value"], 180);

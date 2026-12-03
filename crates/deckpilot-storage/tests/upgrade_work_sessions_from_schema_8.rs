@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use deckpilot_core::variables::{
     ProjectSource, Resolution, ResolutionContext, ScopeKey, VariableKey, VariableValue,
 };
-use deckpilot_core::work_session::VerificationOutcome;
+use deckpilot_core::work_session::{CountFrom, VerificationOutcome};
 use deckpilot_core::{VerificationId, WorkSessionId};
 use deckpilot_storage::crypto::Password;
 use deckpilot_storage::vault::Vault;
@@ -165,13 +165,14 @@ fn a_work_session_on_the_upgraded_database_survives_a_reopen() {
             project: Some(work.projects[0].id),
             start_workflow: None,
             at_ms: 1_000,
+            count_from: CountFrom::Started,
         })
         .unwrap();
     assert!(matches!(started, Transition::Applied(_)));
     store.work_session_start_succeeded(id, 2_000).unwrap();
     let v = VerificationId::new();
     store
-        .begin_work_session_verification(id, SessionStatus::Working, v, None, 60_000)
+        .begin_work_session_verification(id, SessionStatus::Working, v, None, 58_000)
         .unwrap();
     store
         .record_work_session_verification(
@@ -182,7 +183,7 @@ fn a_work_session_on_the_upgraded_database_survives_a_reopen() {
                 details: Some("all green".into()),
             }),
             "boot",
-            61_000,
+            59_000,
         )
         .unwrap();
     drop(store);
@@ -235,6 +236,7 @@ fn the_backup_restores_the_schema_8_database() {
             project: None,
             start_workflow: None,
             at_ms: 1,
+            count_from: CountFrom::Press,
         })
         .unwrap();
     drop(store);

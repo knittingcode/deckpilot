@@ -96,9 +96,7 @@ pub fn changed_work_session_variables(
                     WorkSessionVariable::Id => false,
                     WorkSessionVariable::State => before.state != after.state,
                     WorkSessionVariable::StartedAt => before.started_at_ms != after.started_at_ms,
-                    WorkSessionVariable::ElapsedSeconds => {
-                        before.state.timer_running() != after.state.timer_running()
-                    }
+                    WorkSessionVariable::ElapsedSeconds => before.counting != after.counting,
                     WorkSessionVariable::ProjectId => before.project != after.project,
                     WorkSessionVariable::CanFinish => can_finish(before) != can_finish(after),
                 }
@@ -886,6 +884,16 @@ mod tests {
             }),
             approval: None,
             notices: Vec::new(),
+            // Counted from the end of the start (`countFrom: started`).
+            counting: matches!(
+                state,
+                deckpilot_core::work_session::WorkSessionState::Working
+                    | deckpilot_core::work_session::WorkSessionState::VerifyingEnd
+                    | deckpilot_core::work_session::WorkSessionState::ReadyToFinish
+            ),
+            confirmation: None,
+            completed: None,
+            waiting: false,
         }
     }
 
@@ -959,7 +967,8 @@ mod tests {
                 VariableValue::Integer(185)
             );
         }
-        // Not counted before the start succeeded or once stopping.
+        // Not counted before the start ended (counted from there) or once
+        // stopping.
         for state in [S::Starting, S::Stopping] {
             assert_eq!(
                 elapsed(&session(state), 70_000),
@@ -1036,6 +1045,7 @@ mod tests {
         );
         let stopping = WorkSessionSnapshot {
             state: S::Stopping,
+            counting: false,
             ..working.clone()
         };
         assert_eq!(

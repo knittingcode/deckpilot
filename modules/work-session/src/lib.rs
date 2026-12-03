@@ -151,6 +151,7 @@ mod tests {
             session: Some(deckpilot_core::WorkSessionId::new()),
             elapsed_ms: 5_000,
             as_of_ms: 10_000,
+            counting: true,
             ..WorkSessionSnapshot::idle(10_000)
         });
         let environment = VariableEnvironment {

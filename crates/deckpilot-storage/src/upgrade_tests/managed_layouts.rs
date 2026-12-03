@@ -76,11 +76,12 @@ fn a_schema_14_store_gets_migrations_15_and_16() {
     {
         let connection = raw(&copy.database(), &copy.key);
         connection
-            .execute_batch(
-                "DROP TABLE workflow_revisions; DROP TABLE workflow_trigger_events; DROP TABLE workflow_waiting_runs; DROP TABLE script_trust; DROP TABLE scripts; \
+            .execute_batch(&format!(
+                "{}DROP TABLE workflow_revisions; DROP TABLE workflow_trigger_events; DROP TABLE workflow_waiting_runs; DROP TABLE script_trust; DROP TABLE scripts; \
                  DROP TABLE managed_layouts; DROP TABLE project_variable_values; DROP TABLE project_variables; ALTER TABLE projects DROP COLUMN default_ide; \
                  PRAGMA user_version = 14;",
-            )
+                crate::work_sessions::UNDO_21
+            ))
             .unwrap();
     }
     let at_14 = dump(&raw(&copy.database(), &copy.key));
@@ -102,6 +103,12 @@ fn a_schema_14_store_gets_migrations_15_and_16() {
                 .map(|row| format!("{}, Null]", row.strip_suffix(']').unwrap()))
                 .collect();
             assert_eq!(*new_rows, expected, "rows of projects changed");
+            continue;
+        }
+        if table == "work_session_settings" {
+            // Migration 21 adds three columns with defaults.
+            assert!(new_sql.contains("confirm_window_ms"), "{new_sql}");
+            assert_eq!(new_rows.len(), rows.len());
             continue;
         }
         assert_eq!(new_sql, sql, "the definition of {table} changed");

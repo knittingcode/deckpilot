@@ -25,7 +25,9 @@ export default defineConfig({
     port,
     strictPort: true,
     host: host ?? false,
-    hmr: host ? { protocol: "ws", host, port: port + 1 } : undefined,
+    // The HMR WebSocket for a device on the network (TAURI_DEV_HOST); the
+    // `server.hmr` address fields are deprecated in favour of `server.ws`.
+    ws: host ? { protocol: "ws", host, port: port + 1 } : undefined,
     watch: { ignored: ["**/src-tauri/**"] },
   },
   envPrefix: ["VITE_", "TAURI_ENV_*"],

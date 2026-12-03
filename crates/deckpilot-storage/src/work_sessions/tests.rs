@@ -21,6 +21,8 @@ fn store_with_profile() -> (SqliteStore, Profile) {
     (store, profile)
 }
 
+/// A session that counts from the end of its start (the behaviour before
+/// 0.21), so the start and its time can be told apart.
 fn new_session(profile: &Profile, at_ms: i64) -> NewWorkSession {
     NewWorkSession {
         id: WorkSessionId::new(),
@@ -28,6 +30,15 @@ fn new_session(profile: &Profile, at_ms: i64) -> NewWorkSession {
         project: profile.projects.first().map(|p| p.id),
         start_workflow: None,
         at_ms,
+        count_from: CountFrom::Started,
+    }
+}
+
+/// A session that counts from the press (the default since 0.21).
+fn pressed_session(profile: &Profile, at_ms: i64) -> NewWorkSession {
+    NewWorkSession {
+        count_from: CountFrom::Press,
+        ..new_session(profile, at_ms)
     }
 }
 
@@ -102,7 +113,8 @@ fn a_full_cycle_counts_time_from_working_to_the_stop() {
     assert_eq!(started.status, SessionStatus::Starting);
     assert_eq!(started.start_workflow, Some(workflow));
     assert_eq!(store.active_work_session().unwrap(), Some(started));
-    // The start workflow's duration is not counted (D10).
+    // Counted from the end of the start: the start workflow's duration is
+    // not counted (D10, kept as `countFrom: started`).
     assert_eq!(store.work_session_elapsed_ms(new.id, 50_000).unwrap(), 0);
     let execution = ExecutionId::new();
     assert!(
@@ -127,7 +139,7 @@ fn a_full_cycle_counts_time_from_working_to_the_stop() {
     assert_eq!(ready.approval, Some(v));
     assert_eq!(ready.can_finish, Some(true));
 
-    let stop = 10_000 + 31 * MIN;
+    let stop = 10_000 + 30 * MIN + 3_000;
     let stopping = applied(store.finish_work_session(new.id, v, BOOT, stop).unwrap());
     assert_eq!(stopping.status, SessionStatus::Stopping);
     assert_eq!(stopping.stopped_at_ms, Some(stop));
@@ -140,7 +152,7 @@ fn a_full_cycle_counts_time_from_working_to_the_stop() {
         store
             .work_session_elapsed_ms(new.id, stop + 600 * MIN)
             .unwrap(),
-        31 * 60_000
+        30 * 60_000 + 3_000
     );
     let intervals = store.work_session_intervals(new.id).unwrap();
     assert_eq!(intervals.len(), 1);
@@ -176,7 +188,7 @@ fn a_full_cycle_counts_time_from_working_to_the_stop() {
         )
         .unwrap();
     assert_eq!(history.len(), 1);
-    assert_eq!(history[0].elapsed_ms, 31 * 60_000);
+    assert_eq!(history[0].elapsed_ms, 30 * 60_000 + 3_000);
     assert_eq!(history[0].session.status, SessionStatus::Stopped);
 }
 
@@ -258,8 +270,9 @@ fn only_one_session_is_active() {
         [],
     );
     assert!(constraint_violation(&inserted.unwrap_err()));
-    // After a failed start (T3) a new session can begin.
-    let aborted = applied(
+    // A failed start (T3) keeps the session: still the active one, working
+    // with the failure shown, and counting from the end of the start.
+    let kept = applied(
         store
             .work_session_start_failed(
                 first.id,
@@ -268,13 +281,17 @@ fn only_one_session_is_active() {
             )
             .unwrap(),
     );
-    assert_eq!(aborted.status, SessionStatus::Aborted);
+    assert_eq!(kept.status, SessionStatus::Working);
+    assert_eq!(kept.started_at_ms, Some(3_000));
     assert_eq!(
-        aborted.problem.unwrap().problem,
+        kept.problem.unwrap().problem,
         WorkSessionProblem::StartFailed
     );
-    // No interval was ever opened.
-    assert_eq!(store.work_session_intervals(first.id).unwrap(), Vec::new());
+    assert_eq!(store.work_session_intervals(first.id).unwrap().len(), 1);
+    assert_eq!(
+        store.begin_work_session(&second).unwrap(),
+        Transition::Refused(Refusal::AnotherSessionActive { active: first.id })
+    );
     assert!(matches!(
         store
             .work_session_start_failed(
@@ -297,6 +314,10 @@ fn only_one_session_is_active() {
         );
         assert!(constraint_violation(&inserted.unwrap_err()), "{state}");
     }
+    // Only finishing ends it.
+    let v = approve(&store, first.id, 4_000);
+    applied(store.finish_work_session(first.id, v, BOOT, 4_000).unwrap());
+    applied(store.complete_work_session_stop(first.id, 4_000).unwrap());
     applied(store.begin_work_session(&second).unwrap());
 }
 
@@ -471,7 +492,7 @@ fn an_old_sessions_verification_cannot_stop_a_new_one() {
     let old_approval = approve(&store, old, MIN);
     applied(
         store
-            .finish_work_session(old, old_approval, BOOT, 2 * MIN)
+            .finish_work_session(old, old_approval, BOOT, MIN + 1_000)
             .unwrap(),
     );
     applied(store.complete_work_session_stop(old, 2 * MIN).unwrap());
@@ -527,7 +548,7 @@ fn an_old_sessions_verification_cannot_stop_a_new_one() {
 fn the_final_stop_is_atomic_and_idempotent() {
     let (store, profile) = store_with_profile();
     let id = working(&store, &profile, 0);
-    let v = approve(&store, id, 10 * MIN);
+    let v = approve(&store, id, 11 * MIN - 1_000);
     let stopping = applied(store.finish_work_session(id, v, BOOT, 11 * MIN).unwrap());
     // A second click, or a duplicated signal, with the same approval.
     for at in [11 * MIN + 1, 12 * MIN] {
@@ -561,22 +582,22 @@ fn the_final_stop_is_atomic_and_idempotent() {
 }
 
 #[test]
-fn an_approval_holds_for_its_lifetime_and_its_boot_only() {
+fn the_confirmation_window_holds_for_its_length_and_its_boot_only() {
     let (store, profile) = store_with_profile();
     let id = working(&store, &profile, 0);
     let v = approve(&store, id, 10 * MIN);
     let ready = everything(&store, id);
-    // D9: ten minutes by default.
+    // 5 s by default; the window is [opened, opened + 5 s).
     assert_eq!(
         store
             .work_session_settings(profile.id)
             .unwrap()
-            .approval_ttl_seconds,
-        600
+            .confirm_window_ms,
+        5_000
     );
     assert_eq!(
         store
-            .finish_work_session(id, v, BOOT, 20 * MIN + 1)
+            .finish_work_session(id, v, BOOT, 10 * MIN + 5_000)
             .unwrap(),
         Transition::Refused(Refusal::ApprovalExpired)
     );
@@ -589,25 +610,33 @@ fn an_approval_holds_for_its_lifetime_and_its_boot_only() {
     );
     assert_eq!(
         store
-            .finish_work_session(id, v, "boot-2", 11 * MIN)
+            .finish_work_session(id, v, "boot-2", 10 * MIN + 1_000)
             .unwrap(),
         Transition::Refused(Refusal::ApprovalFromAnotherBoot)
     );
     assert_eq!(everything(&store, id), ready);
 
-    // The lifetime is the profile's setting.
+    // The window is the profile's setting, 2–60 s; the old approval
+    // lifetime no longer counts.
     let mut settings = store.work_session_settings(profile.id).unwrap();
-    settings.approval_ttl_seconds = 60;
+    settings.confirm_window_ms = 2_000;
+    settings.approval_ttl_seconds = 86_400;
     store
         .save_work_session_settings(&settings, 10 * MIN)
         .unwrap();
     assert_eq!(
         store
-            .finish_work_session(id, v, BOOT, 11 * MIN + 1)
+            .finish_work_session(id, v, BOOT, 10 * MIN + 2_000)
             .unwrap(),
         Transition::Refused(Refusal::ApprovalExpired)
     );
-    applied(store.finish_work_session(id, v, BOOT, 11 * MIN).unwrap());
+    let stopping = applied(
+        store
+            .finish_work_session(id, v, BOOT, 10 * MIN + 1_999)
+            .unwrap(),
+    );
+    // The stop is the press, not the time the request was handled.
+    assert_eq!(stopping.stopped_at_ms, Some(10 * MIN + 1_999));
 }
 
 #[test]
@@ -846,6 +875,33 @@ fn re_including_a_gap_keeps_other_exclusions_and_the_stop() {
     );
 }
 
+/// A session whose start failed before 0.21: `aborted`, no interval.
+fn legacy_aborted(
+    store: &SqliteStore,
+    profile: &Profile,
+    at_ms: i64,
+    notice: &WorkSessionNotice,
+) -> WorkSessionId {
+    let id = WorkSessionId::new();
+    store
+        .connection_for_tests()
+        .execute(
+            "INSERT INTO work_sessions (id, profile_id, state, active, requested_at, last_alive_at,
+                 updated_at, problem, problem_message, problem_at)
+             VALUES (?1, ?2, 'aborted', NULL, ?3, ?3, ?3, ?4, ?5, ?6)",
+            rusqlite::params![
+                id.to_string(),
+                profile.id.to_string(),
+                at_ms,
+                problem_name(notice.problem),
+                notice.message,
+                notice.at_ms
+            ],
+        )
+        .unwrap();
+    id
+}
+
 #[test]
 fn an_idle_snapshot_shows_and_clears_the_last_notice() {
     let (store, profile) = store_with_profile();
@@ -860,9 +916,16 @@ fn an_idle_snapshot_shows_and_clears_the_last_notice() {
             .work_session_start_failed(new.id, &failed, MIN)
             .unwrap(),
     );
+    assert_eq!(store.idle_work_session_notice().unwrap(), None);
+    // A start that failed before 0.21 ended its session (`aborted`); its
+    // notice is what an idle key shows.
+    let v = approve(&store, new.id, 2 * MIN);
+    applied(store.finish_work_session(new.id, v, BOOT, 2 * MIN).unwrap());
+    applied(store.complete_work_session_stop(new.id, 2 * MIN).unwrap());
+    let legacy = legacy_aborted(&store, &profile, 3 * MIN, &failed);
     assert_eq!(
         store.idle_work_session_notice().unwrap(),
-        Some((new.id, failed))
+        Some((legacy, failed))
     );
     assert_eq!(store.clear_idle_work_session_notices().unwrap(), 1);
     assert_eq!(store.idle_work_session_notice().unwrap(), None);
@@ -952,10 +1015,16 @@ fn settings_have_defaults_bounds_and_belong_to_their_profile() {
     assert_eq!(defaults.review_gap_seconds, 900);
     assert_eq!(defaults.elapsed_format, ElapsedFormat::Minutes);
 
+    assert_eq!(defaults.confirm_window_ms, 5_000);
+    assert_eq!(defaults.count_from, CountFrom::Press);
+    assert_eq!(defaults.verify_gesture, VerifyGesture::LongPress);
     let settings = WorkSessionSettings {
         start_workflow: Some(WorkflowId::new()),
         verification_workflow: Some(WorkflowId::new()),
         elapsed_format: ElapsedFormat::Seconds,
+        confirm_window_ms: 60_000,
+        count_from: CountFrom::Started,
+        verify_gesture: VerifyGesture::DoubleClick,
         ..defaults.clone()
     };
     let saved = store.save_work_session_settings(&settings, 1_234).unwrap();
@@ -977,6 +1046,32 @@ fn settings_have_defaults_bounds_and_belong_to_their_profile() {
         );
         assert!(matches!(refused, Err(StorageError::Invalid(_))), "{bad}");
     }
+    for bad in [0, 1_999, 60_001] {
+        let refused = store.save_work_session_settings(
+            &WorkSessionSettings {
+                confirm_window_ms: bad,
+                ..settings.clone()
+            },
+            1,
+        );
+        assert!(matches!(refused, Err(StorageError::Invalid(_))), "{bad}");
+    }
+    // The database refuses them too, whoever writes.
+    assert!(
+        store
+            .connection_for_tests()
+            .execute(
+                "UPDATE work_session_settings SET confirm_window_ms = 1000",
+                []
+            )
+            .is_err()
+    );
+    assert!(
+        store
+            .connection_for_tests()
+            .execute("UPDATE work_session_settings SET count_from = 'later'", [])
+            .is_err()
+    );
     assert!(matches!(
         store.save_work_session_settings(&WorkSessionSettings::defaults(ProfileId::new()), 1),
         Err(StorageError::UnknownProfile)
@@ -1061,14 +1156,12 @@ fn only_the_newest_finished_sessions_are_kept() {
     let (store, profile) = store_with_profile();
     let mut first = None;
     for index in 0..=KEPT_SESSIONS {
-        let new = new_session(&profile, i64::try_from(index).unwrap());
-        applied(store.begin_work_session(&new).unwrap());
-        applied(
-            store
-                .work_session_start_failed(new.id, &notice(WorkSessionProblem::StartFailed, 0), 0)
-                .unwrap(),
-        );
-        first.get_or_insert(new.id);
+        let at = i64::try_from(index).unwrap();
+        let id = working(&store, &profile, at);
+        let v = approve(&store, id, at);
+        applied(store.finish_work_session(id, v, BOOT, at).unwrap());
+        applied(store.complete_work_session_stop(id, at).unwrap());
+        first.get_or_insert(id);
     }
     let count: i64 = store
         .connection_for_tests()
@@ -1154,7 +1247,7 @@ fn every_persisted_state_survives_a_restart_and_recovers_without_losing_time() {
         if state == S::Stopping {
             applied(
                 store
-                    .finish_work_session(id, verification, BOOT, 4 * MIN)
+                    .finish_work_session(id, verification, BOOT, 3 * MIN + 1_000)
                     .unwrap(),
             );
         }
@@ -1231,13 +1324,18 @@ fn every_persisted_state_survives_a_restart_and_recovers_without_losing_time() {
         let elapsed = store.work_session_elapsed_ms(id, now).unwrap();
         match state {
             S::Starting => {
-                assert_eq!(recovered.status, SessionStatus::Aborted);
+                // The session is kept; counting from the end of its start,
+                // its time starts at the recovery.
+                assert_eq!(recovered.status, SessionStatus::Working);
                 assert_eq!(elapsed, 0);
+                let v = approve(&store, id, now);
+                applied(store.finish_work_session(id, v, BOOT, now).unwrap());
+                applied(store.complete_work_session_stop(id, now).unwrap());
             }
             S::Stopping => {
                 assert_eq!(recovered.status, SessionStatus::Stopped);
-                assert_eq!(recovered.stopped_at_ms, Some(4 * MIN));
-                assert_eq!(elapsed, 3 * 60_000);
+                assert_eq!(recovered.stopped_at_ms, Some(3 * MIN + 1_000));
+                assert_eq!(elapsed, 2 * 60_000 + 1_000);
             }
             _ => {
                 // The timer ran on through the restart.
@@ -1273,7 +1371,7 @@ fn two_connections_cannot_both_finish() {
                 .unwrap()
         })
     };
-    let (a, b) = (finish(2 * MIN), finish(2 * MIN + 7));
+    let (a, b) = (finish(MIN + 1_000), finish(MIN + 1_007));
     let results = [a.join().unwrap(), b.join().unwrap()];
     assert_eq!(
         results
@@ -1291,7 +1389,7 @@ fn two_connections_cannot_both_finish() {
         1
     );
     let stopped_at = first.work_session(id).unwrap().unwrap().stopped_at_ms;
-    assert!(matches!(stopped_at, Some(at) if at == 2 * MIN || at == 2 * MIN + 7));
+    assert!(matches!(stopped_at, Some(at) if at == MIN + 1_000 || at == MIN + 1_007));
     drop(first);
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -1320,4 +1418,132 @@ fn details_are_cleaned_and_bounded() {
             .set_work_session_verification_execution(id, v, ExecutionId::new())
             .unwrap()
     );
+}
+
+#[test]
+fn time_counts_from_the_press_through_the_start_and_a_failed_start() {
+    let (store, profile) = store_with_profile();
+    let new = NewWorkSession {
+        start_workflow: Some(WorkflowId::new()),
+        ..pressed_session(&profile, 1_000)
+    };
+    let started = applied(store.begin_work_session(&new).unwrap());
+    assert_eq!(started.status, SessionStatus::Starting);
+    assert_eq!(started.started_at_ms, Some(1_000));
+    assert!(started.counting());
+    assert_eq!(
+        store.work_session_elapsed_ms(new.id, 31_000).unwrap(),
+        30_000
+    );
+    // A gap while starting is flagged: the time counts.
+    assert!(
+        store
+            .flag_work_session_gap(new.id, GapKind::Sleep, 2_000, 40 * MIN, 40 * MIN)
+            .unwrap()
+            .is_some()
+    );
+    // The start fails: the session and its time stay.
+    let failed = applied(
+        store
+            .work_session_start_failed(
+                new.id,
+                &notice(WorkSessionProblem::StartFailed, 41 * MIN),
+                41 * MIN,
+            )
+            .unwrap(),
+    );
+    assert_eq!(failed.status, SessionStatus::Working);
+    assert_eq!(failed.started_at_ms, Some(1_000));
+    assert_eq!(store.work_session_intervals(new.id).unwrap().len(), 1);
+    // Repeated (a duplicated end of the same run).
+    assert!(matches!(
+        store
+            .work_session_start_failed(
+                new.id,
+                &notice(WorkSessionProblem::StartFailed, 41 * MIN),
+                41 * MIN
+            )
+            .unwrap(),
+        Transition::Repeated(_)
+    ));
+    // Retry: back to starting, the time untouched; it succeeds this time.
+    let workflow = WorkflowId::new();
+    let retried = applied(
+        store
+            .retry_work_session_start(new.id, Some(workflow), 42 * MIN)
+            .unwrap(),
+    );
+    assert_eq!(retried.status, SessionStatus::Starting);
+    assert_eq!(retried.problem, None);
+    assert_eq!(retried.start_workflow, Some(workflow));
+    let working = applied(
+        store
+            .work_session_start_succeeded(new.id, 43 * MIN)
+            .unwrap(),
+    );
+    assert_eq!(working.started_at_ms, Some(1_000));
+    let intervals = store.work_session_intervals(new.id).unwrap();
+    assert_eq!(intervals.len(), 1);
+    assert_eq!(intervals[0].interval.started_at_ms, 1_000);
+    assert_eq!(
+        store
+            .work_session_elapsed_ms(new.id, 43 * MIN + 1_000)
+            .unwrap(),
+        u64::try_from(43 * MIN).unwrap()
+    );
+    // Nothing to retry once the start worked.
+    assert_eq!(
+        store
+            .retry_work_session_start(new.id, None, 44 * MIN)
+            .unwrap(),
+        Transition::Refused(Refusal::WrongState {
+            status: SessionStatus::Working
+        })
+    );
+    let log: Vec<_> = store
+        .work_session_transitions(new.id)
+        .unwrap()
+        .into_iter()
+        .map(|t| format!("{} -{}-> {}", t.from, t.event, t.to))
+        .collect();
+    assert_eq!(
+        log,
+        [
+            "idle -start-> starting",
+            "starting -startFailed-> working",
+            "working -retryStart-> starting",
+            "starting -startSucceeded-> working",
+        ]
+    );
+}
+
+#[test]
+fn the_last_finished_session_is_shown_while_idle() {
+    let (store, profile) = store_with_profile();
+    assert_eq!(store.last_completed_work_session().unwrap(), None);
+    let new = pressed_session(&profile, 0);
+    applied(store.begin_work_session(&new).unwrap());
+    applied(store.work_session_start_succeeded(new.id, 10_000).unwrap());
+    assert_eq!(store.last_completed_work_session().unwrap(), None);
+    let v = approve(&store, new.id, 60 * MIN);
+    applied(
+        store
+            .finish_work_session(new.id, v, BOOT, 60 * MIN + 2_000)
+            .unwrap(),
+    );
+    // Not before the stop is complete.
+    assert_eq!(store.last_completed_work_session().unwrap(), None);
+    applied(store.complete_work_session_stop(new.id, 61 * MIN).unwrap());
+    assert_eq!(
+        store.last_completed_work_session().unwrap(),
+        Some((new.id, 3_602_000, 60 * MIN + 2_000))
+    );
+    // A newer legacy aborted start hides it.
+    legacy_aborted(
+        &store,
+        &profile,
+        70 * MIN,
+        &notice(WorkSessionProblem::StartFailed, 70 * MIN),
+    );
+    assert_eq!(store.last_completed_work_session().unwrap(), None);
 }

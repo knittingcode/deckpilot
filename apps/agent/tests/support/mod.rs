@@ -256,6 +256,34 @@ impl TestAgent {
         )
     }
 
+    /// [`TestAgent::start`] whose work session (its confirmation window,
+    /// sleep check and heartbeat) runs on `mono`, a clock that moves only
+    /// when the test moves it, with the wall clock `clock`.
+    ///
+    /// `periodic`: how often the agent runs its periodic checks (sleep and
+    /// clock jumps, the work session's backstop); a test of what happens
+    /// between them takes a long one.
+    pub fn start_with_work_session_clock(
+        paths: &AgentPaths,
+        key: &DatabaseKey,
+        mock: &MockBackend,
+        clock: Option<Clock>,
+        mono: &FakeInstant,
+        periodic: Duration,
+    ) -> Self {
+        let mono = mono.clone();
+        Self::start_configured_with(
+            paths,
+            key,
+            mock,
+            Box::new(mock.clone()),
+            clock,
+            None,
+            periodic,
+            move |agent| agent.with_work_session_clock(move || mono.now()),
+        )
+    }
+
     /// [`TestAgent::start`] with devices retried by `policy` on `clock`, a
     /// clock that moves only when the test moves it.
     pub fn start_with_device_retry(
@@ -286,6 +314,29 @@ impl TestAgent {
         gestures: Option<std::sync::Arc<dyn deckpilot_agent::GestureHooks>>,
         configure: impl FnOnce(Agent) -> Agent,
     ) -> Self {
+        Self::start_configured_with(
+            paths,
+            key,
+            mock,
+            backend,
+            clock,
+            gestures,
+            Duration::from_millis(50),
+            configure,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start_configured_with(
+        paths: &AgentPaths,
+        key: &DatabaseKey,
+        mock: &MockBackend,
+        backend: Box<dyn deckpilot_device::DeviceBackend>,
+        clock: Option<Clock>,
+        gestures: Option<std::sync::Arc<dyn deckpilot_agent::GestureHooks>>,
+        periodic: Duration,
+        configure: impl FnOnce(Agent) -> Agent,
+    ) -> Self {
         let lock = InstanceLock::acquire_waiting(&paths.lock_file, Duration::from_secs(2)).unwrap();
         let options = AgentOptions {
             paths: paths.clone(),
@@ -296,7 +347,7 @@ impl TestAgent {
             open_desktop: None,
             open_window: None,
             key_store: None,
-            auto_lock_check: Duration::from_millis(50),
+            auto_lock_check: periodic,
             cancel_grace: Duration::from_secs(10),
             clock: clock.unwrap_or_else(deckpilot_agent::system_clock),
             notifier: None,

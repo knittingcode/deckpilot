@@ -13,13 +13,15 @@
 //!   [`Agent::work_session_operation`] on this task, never on a device
 //!   thread; the binding never sets state.
 //! - **Repeats.** A press that comes less than [`REPEAT_GUARD`] after an
-//!   operation of the machine was applied does nothing, so a double click
-//!   on Finish does not start the next session, and a double click on
-//!   Start does not verify at once. (The arming delay of a finish after an
-//!   approval, D9, is the service's.)
-//! - **Hints.** An operation the service ignores with a hint ("Hold to
-//!   finish", "Unlock DeckPilot", …) puts the hint on that key until the
-//!   session changes or the key's next gesture.
+//!   operation of the machine was applied does nothing, so a bounced or
+//!   doubled press never asks twice. A start needs [`NEW_SESSION_GUARD`]
+//!   after a finish, so a double click on the confirmation never starts
+//!   the next session. Both are short, so they do not eat a 2 s
+//!   confirmation window. (The arming delay of a finish after the window
+//!   opened, D9, is the service's.)
+//! - **Hints.** A status press, and an operation the service ignores with
+//!   a hint ("Too late", "Unlock DeckPilot", …), put the hint on that key
+//!   until the session changes or the key's next gesture.
 //! - **Bounded.** One captured press per key whose sequence has not ended
 //!   and one hint per key; both are dropped with the device, the profile
 //!   or the lock.
@@ -29,8 +31,8 @@ use std::time::{Duration, Instant};
 
 use deckpilot_core::WorkSessionId;
 use deckpilot_core::gesture::{Gesture, GestureFired};
-use deckpilot_core::stateful::StatefulBinding;
-use deckpilot_core::work_session::{WorkSessionSnapshot, WorkSessionState};
+use deckpilot_core::stateful::{StatefulBinding, WorkSessionOperation};
+use deckpilot_core::work_session::{WorkSessionKeyState, WorkSessionSnapshot, WorkSessionState};
 use deckpilot_device::{ControlId, ControlInput, DeviceId};
 use tracing::{debug, warn};
 
@@ -38,8 +40,11 @@ use super::Agent;
 use super::work_session::{PressContext, WorkSessionOutcome, WorkSessionRequest};
 
 /// A press this soon after an applied operation of the machine does
-/// nothing.
-pub const REPEAT_GUARD: Duration = Duration::from_secs(1);
+/// nothing (was 1 s before 0.21; it must not eat the confirmation window).
+pub const REPEAT_GUARD: Duration = Duration::from_millis(400);
+/// A start this soon after a finish does nothing: a double click on the
+/// confirmation never starts the next session.
+pub const NEW_SESSION_GUARD: Duration = Duration::from_secs(1);
 
 /// The state a sequence started in.
 #[derive(Debug)]
@@ -64,6 +69,8 @@ pub(super) struct StatefulKeys {
     hints: BTreeMap<(DeviceId, ControlId), Hint>,
     /// When an operation was last applied from a key.
     last_applied: Option<Instant>,
+    /// When a key last finished a session.
+    last_finished: Option<Instant>,
 }
 
 impl StatefulKeys {
@@ -132,14 +139,17 @@ impl Agent {
             .filter(|press| press.at == fired.pressed_at);
         self.stateful.hints.remove(&(device.clone(), fired.control));
         let outcome = self.stateful_outcome(press, binding, gesture, fired.at);
-        if let Some(WorkSessionOutcome::Ignored(reason)) = &outcome
-            && !reason.hint().is_empty()
-        {
+        let hint = match &outcome {
+            Some(WorkSessionOutcome::Ignored(reason)) => reason.hint(),
+            Some(WorkSessionOutcome::Status(hint)) => hint,
+            _ => "",
+        };
+        if !hint.is_empty() {
             let now = self.work.snapshot();
             self.stateful.hints.insert(
                 (device.clone(), fired.control),
                 Hint {
-                    text: reason.hint(),
+                    text: hint,
                     state: now.state,
                     session: now.session,
                 },
@@ -170,10 +180,21 @@ impl Agent {
             debug!(?gesture, "pressed again too soon after an operation");
             return None;
         }
-        let Some(operation) = binding.work_session_operation(press.snapshot.state, gesture) else {
-            debug!(state = press.snapshot.state.name(), ?gesture, "no rule");
+        let key_state = WorkSessionKeyState::of(&press.snapshot);
+        let options = self.work_session_rule_options();
+        let Some(operation) = binding.work_session_operation(key_state, gesture, options) else {
+            debug!(state = key_state.name(), ?gesture, "no rule");
             return None;
         };
+        if operation == WorkSessionOperation::Start
+            && self
+                .stateful
+                .last_finished
+                .is_some_and(|finished| press.at < finished + NEW_SESSION_GUARD)
+        {
+            debug!("a start right after a finish ignored");
+            return None;
+        }
         let outcome = self.work_session_operation(&WorkSessionRequest {
             operation,
             gesture,
@@ -181,6 +202,9 @@ impl Agent {
         });
         if outcome == WorkSessionOutcome::Applied {
             self.stateful.last_applied = Some(fired_at);
+            if operation == WorkSessionOperation::Finish {
+                self.stateful.last_finished = Some(fired_at);
+            }
         }
         Some(outcome)
     }

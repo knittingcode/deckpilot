@@ -36,8 +36,20 @@ export function settings(change: Partial<WorkSessionSettings> = {}): WorkSession
     approvalTtlSeconds: 600,
     reviewGapSeconds: 900,
     elapsedFormat: "minutes",
+    confirmWindowMs: 5000,
+    countFrom: "press",
+    verifyGesture: "longPress",
     ...change,
   }
+}
+
+/** Settings as an agent before protocol 27 answers: no confirmation window. */
+export function olderSettings(change: Partial<WorkSessionSettings> = {}): WorkSessionSettings {
+  const older = settings(change)
+  delete older.confirmWindowMs
+  delete older.countFrom
+  delete older.verifyGesture
+  return older
 }
 
 export function review(change: Partial<WorkSessionReview> = {}): WorkSessionReview {
