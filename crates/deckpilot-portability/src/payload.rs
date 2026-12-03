@@ -47,7 +47,17 @@ use crate::{PortabilityError, archive};
 /// keeps its version. Revisions, drafts, paused runs and this computer's
 /// command settings (the allow-list, *Allow running commands*) are never
 /// exported.
-pub const PAYLOAD_VERSION: u32 = 8;
+/// Version 9 marks an export whose layouts have work session keys with
+/// rules that name a state or an operation of 0.21 (`failed`, `expired`,
+/// `completed`; `status`, `retry`, `acknowledge`; see
+/// [`uses_workday_rules`]): a release that reads at most 8 refuses it
+/// instead of failing on, or dropping, those rules. An export without them
+/// keeps its version.
+pub const PAYLOAD_VERSION: u32 = 9;
+
+/// The version of an export with decision workflows and no 0.21 work
+/// session rules.
+pub const PAYLOAD_VERSION_WITH_DECISION_WORKFLOWS: u32 = 8;
 
 /// The version of an export with project variables and no decision
 /// workflows.
@@ -92,6 +102,26 @@ pub fn has_decision_graph(workflow: &deckpilot_core::Workflow) -> bool {
     }) || workflow.states.is_some()
 }
 
+/// Whether a layout of `profiles` or of the library has a work session key
+/// whose rules name a state or an operation of 0.21 (payload version 9).
+pub fn uses_workday_rules(profiles: &[Profile], library: &LibraryExport) -> bool {
+    profiles
+        .iter()
+        .flat_map(|profile| &profile.layouts)
+        .chain(&library.layouts)
+        .flat_map(|layout| {
+            layout
+                .pages
+                .iter()
+                .flat_map(|page| &page.bindings)
+                .chain(layout.recovered_bindings())
+        })
+        .any(|binding| match &binding.target {
+            deckpilot_core::BindingTarget::Stateful(stateful) => stateful.uses_workday_rules(),
+            _ => false,
+        })
+}
+
 /// The version an export is written as: the oldest that holds it.
 pub fn payload_version(
     profiles: &[Profile],
@@ -123,8 +153,10 @@ pub fn payload_version(
             .iter()
             .flat_map(|profile| &profile.projects)
             .any(|project| !project.variables.is_empty());
-    if uses_decision_workflows(profiles) {
+    if uses_workday_rules(profiles, library) {
         PAYLOAD_VERSION
+    } else if uses_decision_workflows(profiles) {
+        PAYLOAD_VERSION_WITH_DECISION_WORKFLOWS
     } else if with_project_variables {
         PAYLOAD_VERSION_WITH_PROJECT_VARIABLES
     } else if !scripts.is_empty() {

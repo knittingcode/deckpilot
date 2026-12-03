@@ -1,6 +1,8 @@
 //! Work session messages of protocol 8 (see
 //! `docs/gestures-and-work-session.md` §9): the shapes the agent sends for
 //! the history and settings, and the bounds applied to every text it sends.
+//! Protocol 27 adds the settings and snapshot fields of the Workday
+//! confirmation window.
 //!
 //! The snapshot itself is [`WorkSessionSnapshot`] from `deckpilot-core`.
 //! Nothing here starts, verifies or finishes a session (decision D11): only
@@ -9,9 +11,14 @@
 use serde::{Deserialize, Serialize};
 
 use deckpilot_core::work_session::{
-    MAX_DETAILS, VerificationRecord, WorkSessionNotice, WorkSessionSnapshot,
+    CountFrom, MAX_DETAILS, VerificationRecord, VerifyGesture, WorkSessionNotice,
+    WorkSessionSnapshot,
 };
 use deckpilot_core::{ProfileId, ProjectId, WorkSessionId, WorkflowId};
+
+/// The protocol of the Workday confirmation window
+/// ([`crate::protocol::Capability::WorkSessionConfirmation`]).
+pub const WORK_SESSION_CONFIRMATION_PROTOCOL: u32 = 27;
 
 /// Most sessions one `listWorkSessions` returns.
 pub const MAX_WORK_SESSION_LIST: u32 = 100;
@@ -38,18 +45,47 @@ pub struct WorkSessionSettings {
     /// Runs before the timer starts; `None`: the session starts at once.
     #[serde(default)]
     pub start_workflow: Option<WorkflowId>,
-    /// Must fulfil the verification contract; `None`: hold the key to
-    /// finish (D12).
+    /// Must fulfil the verification contract; `None`: the verify gesture
+    /// passes at once (D12).
     #[serde(default)]
     pub verification_workflow: Option<WorkflowId>,
+    /// No longer used (the confirmation window replaced it); kept because
+    /// clients before protocol 27 send and expect it.
     pub approval_ttl_seconds: u32,
     pub review_gap_seconds: u32,
     #[serde(default)]
     pub elapsed_format: ElapsedFormat,
+    /// How long the confirmation window stays open, in ms (2000–60000).
+    /// Since protocol 27: always in an answer to such a client; absent from
+    /// a save keeps what is stored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirm_window_ms: Option<u32>,
+    /// Since protocol 27, as `confirm_window_ms`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count_from: Option<CountFrom>,
+    /// Since protocol 27, as `confirm_window_ms`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verify_gesture: Option<VerifyGesture>,
     /// When the settings were last saved; absent for defaults never saved.
     /// Ignored when saving.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_at_ms: Option<i64>,
+}
+
+impl WorkSessionSettings {
+    /// Whether any setting of protocol 27 is set.
+    pub fn has_confirmation_settings(&self) -> bool {
+        self.confirm_window_ms.is_some()
+            || self.count_from.is_some()
+            || self.verify_gesture.is_some()
+    }
+
+    /// The settings as a peer before protocol 27 knows them.
+    pub fn without_confirmation_settings(&mut self) {
+        self.confirm_window_ms = None;
+        self.count_from = None;
+        self.verify_gesture = None;
+    }
 }
 
 /// The stored state of a session: an active one, or history.
@@ -63,7 +99,9 @@ pub enum WorkSessionRecordState {
     Stopping,
     /// Finished.
     Stopped,
-    /// The start failed or was interrupted; no time was counted.
+    /// Before 0.21: the start failed or was interrupted and the session
+    /// ended without counted time. Still in such history; no longer
+    /// written.
     Aborted,
 }
 

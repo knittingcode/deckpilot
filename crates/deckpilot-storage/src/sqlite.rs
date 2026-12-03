@@ -121,6 +121,10 @@ const MIGRATIONS: &[&str] = &[
     // occurrences that started a workflow. Revision 1 of every workflow is
     // published (`workflow_revisions::migrate`); no row is rewritten.
     crate::workflow_revisions::SCHEMA,
+    // Schema 21: the Workday confirmation window (`work_sessions::SCHEMA_21`),
+    // three settings columns with defaults (5 s window, counted from the
+    // press, long press to verify). Additive: no session is rewritten.
+    crate::work_sessions::SCHEMA_21,
 ];
 
 /// A release build does not compile while a migration place is held
@@ -1246,6 +1250,23 @@ impl SqliteStore {
         at_ms: i64,
     ) -> Result<Transition> {
         self.work_session_write(|tx| crate::work_sessions::start_succeeded(tx, id, at_ms))
+    }
+
+    /// Retry after a failed start: back to `starting`, to run `workflow`
+    /// again. The session's time is untouched.
+    pub fn retry_work_session_start(
+        &self,
+        id: WorkSessionId,
+        workflow: Option<WorkflowId>,
+        at_ms: i64,
+    ) -> Result<Transition> {
+        self.work_session_write(|tx| crate::work_sessions::retry_start(tx, id, workflow, at_ms))
+    }
+
+    /// The session that ended last while none is active, if it finished:
+    /// its id, counted time and stop time.
+    pub fn last_completed_work_session(&self) -> Result<Option<(WorkSessionId, u64, i64)>> {
+        crate::work_sessions::last_completed(&self.connection)
     }
 
     /// T3 with `startFailed` or `startInterrupted`.
@@ -2754,9 +2775,10 @@ mod tests {
         let connection = store.connection_for_tests();
         // Back to schema 17: the column of migration 18 is not there.
         connection
-            .execute_batch(
-                "DROP TABLE workflow_revisions; DROP TABLE workflow_trigger_events; ALTER TABLE workflow_waiting_runs DROP COLUMN revision; ALTER TABLE workflow_waiting_runs DROP COLUMN phase; ALTER TABLE workflow_waiting_runs DROP COLUMN event_source; DROP TABLE project_variable_values; DROP TABLE project_variables; ALTER TABLE projects DROP COLUMN default_ide; PRAGMA user_version = 17;",
-            )
+            .execute_batch(&format!(
+                "{}DROP TABLE workflow_revisions; DROP TABLE workflow_trigger_events; ALTER TABLE workflow_waiting_runs DROP COLUMN revision; ALTER TABLE workflow_waiting_runs DROP COLUMN phase; ALTER TABLE workflow_waiting_runs DROP COLUMN event_source; DROP TABLE project_variable_values; DROP TABLE project_variables; ALTER TABLE projects DROP COLUMN default_ide; PRAGMA user_version = 17;",
+                crate::work_sessions::UNDO_21
+            ))
             .unwrap();
 
         let mut profile = sample_profile("Work");

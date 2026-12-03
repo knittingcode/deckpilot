@@ -25,7 +25,7 @@ page says what happens then and how it is tested.
 | Release 0.19.0 | 0.19.0 | 26 | 20 |
 | Release 0.19.1 | 0.19.1 | 26 | 20 |
 | Release 0.20.0 | 0.20.0 | 26 | 20 |
-| Current main | see `Cargo.toml` | 26 | 20 |
+| Current main | see `Cargo.toml` | 27 | 21 |
 
 Besides these, 0.10.0 provides plugin API 1.9 (0.9.0 provides 1.4): the
 permissions `tools`, `resources`, `projectContext` and `hostViews`, an
@@ -156,6 +156,68 @@ resource"): the action is reported as invalid and runs nothing; actions
 with a resource are unaffected either way. The editor finds the allowed executables with the
 existing `resolveTerminalProgram` (protocol 23), one request per entry of
 the allow-list, so it needs no new request.
+
+Current main (0.21, the Workday confirmation window,
+[gestures-and-work-session.md §14](gestures-and-work-session.md#14-workday-021-the-confirmation-window))
+moves the configuration database from schema 20 to 21 after its encrypted
+backup (`backups/deckpilot-schema20-*.db`); the plugin store stays at
+schema 7. IPC protocol 27, export payload 9 (only for an export that needs
+it, below), plugin API 1.14 and the bundled plugins unchanged. The
+migration is forward-only: a 0.20.x agent refuses the upgraded database
+with `UnsupportedSchema` and changes nothing, and the way back to 0.20.x is
+restoring that backup, which holds none of the three new settings (the
+sessions themselves are rows 0.20.x reads, and none is rewritten by the
+upgrade).
+
+- **Schema 21** (`work_sessions::SCHEMA_21`): three columns of
+  `work_session_settings` with deterministic defaults for every existing
+  row: `confirm_window_ms` (`CHECK` 2000–60000, default 5000), `count_from`
+  (`press` or `started`, default `press`: the owner's decision, so an
+  upgraded profile counts from the press, reversing D10) and
+  `verify_gesture` (`longPress` or `doubleClick`, default `longPress`).
+  Additive: no session, interval, review or transition is rewritten, and a
+  session active during the upgrade keeps the intervals it has.
+  `approval_ttl_seconds` and its `CHECK (60–86400)` stay so a backup and
+  older apps read and write what they did, but nothing reads the value any
+  more (the confirmation window replaced it); rebuilding the table only to
+  drop the check would rewrite every row for nothing. Tested on a schema
+  20 fixture written by 0.20's code
+  (`crates/deckpilot-storage/tests/upgrade_work_sessions_from_schema_20.rs`):
+  the upgrade, the defaults, the unchanged sessions, the active session
+  finishing inside the new window, and the restore from the backup.
+- **A failed start no longer aborts**: since 0.21 a session whose start
+  fails stays `working` with its notice; `aborted` rows are history of
+  earlier releases and read as before (*Did not start (before 0.21)*).
+- **IPC protocol 27** (capability `workSessionConfirmation`,
+  `crates/deckpilot-ipc/src/work_session.rs`): the settings gain
+  `confirmWindowMs`, `countFrom` and `verifyGesture`, the snapshot
+  `counting`, `confirmation`, `completed` and `waiting`. No request or
+  event is added. A `saveWorkSessionSettings` that sets any of the three
+  needs protocol 27 (`Request::since_protocol`): the client refuses it
+  locally with a protocol 26 agent (the app explains that the agent must be
+  restarted, `workSessionSettingNeedsNewerAgent`) and the agent refuses it
+  from a protocol 26 connection, so a setting is never dropped silently. A
+  save without them (a 0.20 app) keeps the stored values. A client of
+  protocol 26 receives the settings and the snapshot without the new
+  fields (`Response::for_protocol`, `AgentEvent::for_protocol`), so what it
+  reads is exactly what 0.20 sent. The app shows the confirmation window
+  settings only when the agent's settings answer carries them, and the
+  approval lifetime otherwise. What a 0.20 app cannot interpret it shows
+  as before: it derives the running timer from the state, so with
+  `countFrom: press` it shows the time of a session in `starting` as
+  standing still until the start ends, and a session whose start failed
+  appears as `working` with its notice (no longer `aborted`).
+- **Layouts**: a work session key's rules may name the key states
+  `failed`, `expired`, `completed` and the operations `status`, `retry`,
+  `acknowledge`; rules written before keep their meaning (a refined state
+  follows its parent's rules). Layouts are stored in the shared tables
+  (since document version 6), which 0.20.x cannot open at schema 21, so the
+  profile **document version stays 6** and the layout items keep version 1.
+  An **export** whose layouts use one of the new names is **payload
+  version 9** (`payload::uses_workday_rules`); 0.20.x reads at most 8 and
+  refuses it with "the export uses format version 9" instead of failing on
+  the rules. Every other export keeps its version (8 and older still
+  import).
 
 0.17.0 also adds, without a protocol or schema change, the plugin runtime
 feature `bundledCatalog` (like `storefront`, gated by the feature, not by a
@@ -475,9 +537,11 @@ change is `resources` with `open`. No IPC protocol, database, document or
 export change.
 
 IPC protocol 23 (0.17.0): interactive terminal sessions
-(capability `terminal`, [terminal.md](terminal.md); macOS and Linux only
-for now: on Windows the agent refuses every start with
-`terminal.unavailable` and the `terminal` module is unsupported): `startTerminal`,
+(capability `terminal`, [terminal.md](terminal.md); macOS and Linux only:
+on Windows the agent refuses every start with `terminal.unavailable` and
+its `terminal` module is unsupported, until the build switch
+`WINDOWS_SESSIONS_RELEASED` is turned on after the physical Windows 11
+checks of release-validation.md §4f): `startTerminal`,
 `listTerminals`, `attachTerminal`, `detachTerminal`, `terminalInput`,
 `terminalSecureInput`, `resizeTerminal`, `interruptTerminal`,
 `terminateTerminal`, `closeTerminal` and `resolveTerminalProgram`, the
@@ -1080,7 +1144,8 @@ main's next schema change. A schema older than the baseline's fails.
   `restoreBundled` (15), `livePreview` (16), `displayTemplates` and
   `keyLabels` (17), `structuredVariables` (18), `calls` (19),
   `pluginConnections` (20), `deviceStates` (21), `trayStatus` (22),
-  `terminal` (23). Agents
+  `terminal` (23), `interactiveWorkflows` (24), `decisionWorkflows` (26),
+  `workSessionConfirmation` (27). Agents
   from protocol 6
   also list them in `welcome`; the client never credits an agent with more
   than its protocol has.
@@ -1152,6 +1217,7 @@ with schema 7 and have not been recorded again for protocol 9 and schema 9.
 | protocol 16 app or agent with a protocol 17 peer (variables in key titles, key labels) | IPC test `a_protocol_16_agent_is_never_asked_to_resolve_display_templates` (`tests/peers.rs`) | the client does not send `listDisplayVariables` or `resolveDisplayTemplates` below protocol 17 and refuses them locally; the app shows titles resolved by the core alone; labels travel only as optional fields that an older peer ignores; everything else works as before |
 | protocol 22 app or agent with a protocol 23 peer (terminal sessions) | agent test `only_the_configuration_app_of_protocol_23_uses_terminals` (`tests/terminal.rs`); IPC test `terminal_sessions_need_protocol_23` (`protocol.rs`) | the client does not send the terminal requests below protocol 23 and refuses them locally; the agent refuses them from an older connection and from clients that are not the configuration app; no `terminal` message or `terminalsChanged` reaches an older connection; everything else works as before |
 | protocol 23 app or agent with a protocol 24 peer (interactive workflows) | IPC test `interactive_workflows_need_protocol_24` (`protocol.rs`); agent test `answers_are_checked_runs_can_be_cancelled_and_only_the_app_may_answer` (`tests/interactive_workflows.rs`) | the client does not send the interaction requests below protocol 24; the agent refuses them from an older connection and from clients that are not the configuration app; no `pendingInteractionsChanged` reaches an older connection; a paused run reads as `running` |
+| protocol 26 app or agent with a protocol 27 peer (the Workday confirmation window) | IPC test `a_protocol_26_agent_is_never_sent_a_confirmation_window_setting` (`tests/peers.rs`); IPC unit test `work_session_confirmation_is_protocol_27` (`protocol.rs`); agent test `settings_are_checked_saved_and_read_back` (`tests/work_session_ipc.rs`: a save without the new fields keeps them); Tauri test `a_window_setting_an_older_agent_cannot_store_is_explained`; frontend `keeps the approval lifetime with an agent that has no confirmation window` | the client never sends a confirmation window setting to a protocol 26 agent (refused locally, nothing sent) and the agent refuses one from such a connection; an older client receives settings and the snapshot without the new fields, and its saves keep them; the app shows the approval lifetime with an older agent; everything else works as before |
 | agent temporarily unavailable | desktop tests (`stopped` state), connect timeouts (`deckpilot-ipc`) | stopped state; no request hangs |
 | agent restarted during a running workflow | agent test `runs_of_a_stopped_agent_are_recorded_as_interrupted` | run recorded as interrupted; history kept |
 | agent version changed while the app stays open | bridge reconnect (negotiates again); simulated peers per version | covered by the same negotiation; not tested end to end with a running app window |

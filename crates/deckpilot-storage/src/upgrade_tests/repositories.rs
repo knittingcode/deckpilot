@@ -99,6 +99,8 @@ fn released_stores_get_the_repository_of_their_role_and_nothing_else_changes() {
                     assert_eq!(new_rows.len(), rows.len() + 1);
                     assert!(rows.iter().all(|row| new_rows.contains(row)));
                 }
+                // Migration 21 adds three settings columns with defaults.
+                "work_session_settings" => assert_eq!(new_rows.len(), rows.len()),
                 // The machine configuration (bindings, paths), the profile
                 // documents and everything else: unchanged.
                 _ => {

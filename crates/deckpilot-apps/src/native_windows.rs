@@ -10,7 +10,12 @@
 //! - [`session_of`]: the login session of a process;
 //! - [`elevated`]: whether this process runs elevated;
 //! - [`keep_std_handles_from_children`]: this process's standard output
-//!   and error are no longer inherited by every program it starts.
+//!   and error are no longer inherited by every program it starts;
+//! - [`pass_ctrl_c_to_children`]: the programs this process starts act on
+//!   Ctrl+C again, even if it was started to ignore it;
+//! - [`load_dlls_from_app_and_system_only`]: a DLL loaded by name comes
+//!   from the program's folder or System32, never `PATH` or the current
+//!   folder.
 //!
 //! Every handle is closed by [`Handle`]'s `Drop`.
 #![allow(unsafe_code)]
@@ -25,7 +30,9 @@ use windows_sys::Win32::Security::{
     GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
 };
 use windows_sys::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
-use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE};
+use windows_sys::Win32::System::Console::{
+    GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetConsoleCtrlHandler,
+};
 use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32,
@@ -253,6 +260,47 @@ pub fn keep_std_handles_from_children() {
         // SAFETY: the handle is this process's own and open; only its
         // inherit flag changes. A failure leaves it as it was.
         unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) };
+    }
+}
+
+/// Clears this process's "ignore Ctrl+C" attribute
+/// (`SetConsoleCtrlHandler(NULL, FALSE)`), which every program it starts
+/// afterwards inherits. A process started with `CREATE_NEW_PROCESS_GROUP`
+/// has it set, as the agent has when the app or the launcher starts it,
+/// and so may a process whose parent had it (CI: the agent's tests in some
+/// jobs). With it, a terminal session's program ignores the Ctrl+C its
+/// pseudo console sends. Only `CTRL_C_EVENT` is affected (not Ctrl+Break,
+/// close, logoff or shutdown). The agent the app starts has no console of
+/// its own, so it receives no Ctrl+C because of this; one run in a console
+/// (development, tests) ends on Ctrl+C there, as a foreground program
+/// does. Returns whether the call succeeded.
+pub fn pass_ctrl_c_to_children() -> bool {
+    // SAFETY: no handler routine is passed; only this process's attribute
+    // changes.
+    unsafe { SetConsoleCtrlHandler(None, 0) != 0 }
+}
+
+/// Makes every DLL this process loads by name come from the program's own
+/// folder or System32 (`SetDefaultDllDirectories`), never from `PATH`,
+/// the current folder or another user-writable place: `portable-pty`
+/// loads `conpty.dll` by name for the first terminal session, and a
+/// `conpty.dll` planted in a `PATH` folder would otherwise run inside the
+/// agent. Called once, first thing, by the agent. Returns whether the call
+/// succeeded.
+///
+/// It applies to every DLL the agent loads by name, also the dependencies
+/// of one loaded by its full path: a shell icon handler (COM, for app
+/// icons) whose private DLLs sit next to it, not in System32, would not
+/// load, and that program's icon would be missing. Nothing else the agent
+/// loads depends on the search order.
+pub fn load_dlls_from_app_and_system_only() -> bool {
+    use windows_sys::Win32::System::LibraryLoader::{
+        LOAD_LIBRARY_SEARCH_APPLICATION_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,
+    };
+    // SAFETY: plain flags; only this process's DLL search order changes.
+    unsafe {
+        SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32)
+            != 0
     }
 }
 

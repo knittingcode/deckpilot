@@ -532,9 +532,11 @@ impl Agent {
         // made safe for history.
         let ended = run.purpose.map(|purpose| {
             let end = match &outcome {
-                Ok(report) => {
-                    RunEnd::from_report(run.profile.workflow(run.record.summary.workflow), report)
-                }
+                Ok(report) => RunEnd::from_report(
+                    &run.profile,
+                    run.profile.workflow(run.record.summary.workflow),
+                    report,
+                ),
                 Err(error) => RunEnd::failed(error.message.clone()),
             };
             (purpose, end)

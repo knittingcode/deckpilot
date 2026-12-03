@@ -177,6 +177,16 @@ jobs:
       # (#419); the job's own 60-minute limit still catches a real hang.
       - run: cargo test --workspace --locked
         timeout-minutes: 40
+      # Terminal sessions are off on Windows in every shipped build
+      # (`WINDOWS_SESSIONS`, docs/terminal.md): the step above checks that
+      # the agent refuses them (`terminal_windows.rs`). Here the ConPTY
+      # implementation runs the session suite in a debug build with the
+      # test-only switch, so the code stays exercised until the physical
+      # Windows 11 checks (docs/release-validation.md §4f) turn it on.
+      - name: Terminal sessions on Windows (ConPTY, test-only switch)
+        if: runner.os == 'Windows'
+        timeout-minutes: 20
+        run: cargo test -p deckpilot-agent --features windows-terminal-sessions-tests --lib --test terminal --test terminal_windows --locked
       # What real application, browser and icon discovery finds on this
       # runner, printed (the tests above ran it without output).
       - name: Application discovery on this runner

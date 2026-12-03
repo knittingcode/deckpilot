@@ -328,6 +328,9 @@ async fn a_protocol_7_agent_is_never_asked_about_the_work_session() {
                 approval_ttl_seconds: 600,
                 review_gap_seconds: 900,
                 elapsed_format: deckpilot_ipc::work_session::ElapsedFormat::Minutes,
+                confirm_window_ms: None,
+                count_from: None,
+                verify_gesture: None,
                 updated_at_ms: None,
             }),
         },
@@ -988,4 +991,80 @@ async fn a_protocol_21_agent_has_no_tray_status() {
         panic!("status");
     };
     assert_eq!(status.tray, None);
+}
+
+/// A protocol 26 agent (0.20.0, before the Workday confirmation window):
+/// the client speaks 26 with it, knows it has no confirmation window, and
+/// never sends it a setting it would drop silently. A save without them
+/// still goes out, as an older app's did.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_protocol_26_agent_is_never_sent_a_confirmation_window_setting() {
+    use deckpilot_core::work_session::{CountFrom, VerifyGesture};
+    use deckpilot_ipc::work_session::{ElapsedFormat, WorkSessionSettings};
+    let peer = peer(26, "0.20.0");
+    let mut client = AgentClient::connect(&peer.paths, ClientKind::Desktop)
+        .await
+        .unwrap();
+    assert_eq!(*peer.hellos.lock().unwrap(), downgrades(26));
+    assert_eq!(client.protocol(), 26);
+    assert!(client.supports(Capability::DecisionWorkflows));
+    assert!(!client.supports(Capability::WorkSessionConfirmation));
+    let profile = deckpilot_core::ProfileId::new();
+    let settings = WorkSessionSettings {
+        profile,
+        start_workflow: None,
+        verification_workflow: None,
+        approval_ttl_seconds: 600,
+        review_gap_seconds: 900,
+        elapsed_format: ElapsedFormat::Minutes,
+        confirm_window_ms: None,
+        count_from: None,
+        verify_gesture: None,
+        updated_at_ms: None,
+    };
+    for newer in [
+        WorkSessionSettings {
+            confirm_window_ms: Some(5_000),
+            ..settings.clone()
+        },
+        WorkSessionSettings {
+            count_from: Some(CountFrom::Press),
+            ..settings.clone()
+        },
+        WorkSessionSettings {
+            verify_gesture: Some(VerifyGesture::DoubleClick),
+            ..settings.clone()
+        },
+    ] {
+        let refused = client
+            .request(Request::SaveWorkSessionSettings {
+                settings: Box::new(newer),
+            })
+            .await;
+        assert!(
+            matches!(
+                &refused,
+                Err(ClientError::Unsupported {
+                    needs: 27,
+                    protocol: 26,
+                    ..
+                })
+            ),
+            "{refused:?}"
+        );
+    }
+    assert_eq!(peer.received.lock().unwrap().len(), 0);
+    // Without them it is sent (this peer answers every such request with
+    // an error, which is enough to show that it went out).
+    let _ = client
+        .request(Request::SaveWorkSessionSettings {
+            settings: Box::new(settings),
+        })
+        .await;
+    let received = peer.received.lock().unwrap();
+    assert_eq!(received.len(), 1);
+    let sent = &received[0]["request"]["settings"];
+    assert_eq!(sent.get("confirmWindowMs"), None);
+    assert_eq!(sent.get("countFrom"), None);
+    assert_eq!(sent.get("verifyGesture"), None);
 }

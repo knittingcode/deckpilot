@@ -7,7 +7,7 @@
 // it points; the preview shows the URL for sample values.
 
 import { Plus, X } from "lucide-react"
-import { useState } from "react"
+import { useContext, useState } from "react"
 
 import { ReferenceInput } from "@/components/variable-picker/reference-input"
 import { Button } from "@/components/ui/button"
@@ -22,7 +22,7 @@ import {
 import { type TranslationKey, useTranslation } from "@/i18n"
 import type { ErrorPolicy, GraphMapping, GraphNode } from "@/lib/types"
 import { templateReferences } from "@/lib/variables"
-import { currentPlatform } from "@/lib/verification"
+import { AppContext } from "@/lib/app-context"
 
 import {
   DEFAULT_COMMAND_SECONDS,
@@ -38,6 +38,7 @@ import {
 } from "./decision-model"
 import { Field, Section } from "./inspector-fields"
 import { Toggle } from "./inspector-interactive"
+import { terminalUnsupported } from "./run-interaction-model"
 import type { InspectorProps } from "./inspector"
 
 /** A template from text; unchanged text keeps the mapping it was. */
@@ -112,6 +113,7 @@ export function ConfirmFields({
  */
 export function CommandEditor({ node, onChange }: InspectorProps) {
   const { t } = useTranslation()
+  const modules = useContext(AppContext)?.modules ?? []
   if (node.type !== "command" && node.type !== "terminal") return null
   const kind = node.type
   const terminal = kind === "terminal"
@@ -128,12 +130,12 @@ export function CommandEditor({ node, onChange }: InspectorProps) {
     })
   }
   const fromVariable = node.command.type === "variable"
-  const windows = terminal && currentPlatform() === "windows"
+  const unsupported = terminal && terminalUnsupported(modules)
   return (
     <Section title={t(terminal ? "workflows:node.title.terminal" : "workflows:node.title.command")}>
-      {windows && (
+      {unsupported && (
         <p className="text-xs text-amber-700 dark:text-amber-400" role="alert">
-          {t("workflows:decision.terminal.windows")}
+          {t("workflows:decision.terminal.unsupported")}
         </p>
       )}
       <Field label={t("workflows:decision.command.mode")} htmlFor="command-mode">

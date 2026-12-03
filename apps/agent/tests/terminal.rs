@@ -6,9 +6,10 @@
 //! Every wait is for something the program printed or for its exit, never
 //! for a time to pass.
 
-// Not on Windows yet: the agent refuses terminal sessions there
-// (`terminal_windows.rs`, docs/terminal.md).
-#![cfg(not(windows))]
+// On Windows only in a build where sessions run there (the Windows CI's
+// `windows-terminal-sessions-tests` step); otherwise the agent refuses
+// them (`terminal_windows.rs`, docs/terminal.md).
+#![cfg(any(not(windows), feature = "windows-terminal-sessions-tests"))]
 
 mod support;
 // The Projects plugin (the project variables follow it) through the real
@@ -460,7 +461,13 @@ async fn ctrl_c_interrupts_the_program() {
     let (_dir, agent) = agent().await;
     let mut client = agent.client().await;
     let program = if cfg!(windows) {
-        powershell("'ready'; Start-Sleep -Seconds 60; 'not interrupted'")
+        // Windows PowerShell does not act on Ctrl+C while it looks for the
+        // module of the command it runs (seconds in CI): the module is
+        // loaded before "ready", so the interrupt reaches `Start-Sleep`.
+        powershell(
+            "Import-Module Microsoft.PowerShell.Utility; 'ready'; Start-Sleep -Seconds 60; \
+             'not interrupted'",
+        )
     } else {
         shell(
             r"trap 'echo caught; exit 7' INT; echo ready; while :; do sleep 0.1; done",
@@ -631,8 +638,15 @@ async fn sequences_that_reach_outside_the_terminal_are_removed() {
     let (_dir, agent) = agent().await;
     let mut client = agent.client().await;
     let program = if cfg!(windows) {
+        // Strings in single quotes and ST (`ESC \`) as the terminator: no
+        // double quote in the command line, and no BEL, which the console
+        // host turns into a beep of its own (BEL-terminated strings are
+        // covered by the Unix run and the filter's unit tests).
         powershell(
-            "$e = [char]27; $b = [char]7; Write-Host (\"a$e]52;c;aGVsbG8=$b\" + \"b$e]0;evil$b\" + \"c$e]8;;https://example.com$e\\link$e]8;;$e\\\") -NoNewline; Write-Host ''",
+            "$e = [char]27; $st = $e + '\\'; \
+             [Console]::Out.Write('a' + $e + ']52;c;aGVsbG8=' + $st + 'b' + $e + ']0;evil' + $st + \
+             'c' + $e + ']8;;https://example.com' + $st + 'link' + $e + ']8;;' + $st); \
+             [Console]::Out.WriteLine('')",
         )
     } else {
         shell(
@@ -649,6 +663,40 @@ async fn sequences_that_reach_outside_the_terminal_are_removed() {
     let raw = String::from_utf8_lossy(&seen.bytes);
     for forbidden in ["\u{1b}]", "aGVsbG8", "evil", "example.com"] {
         assert!(!raw.contains(forbidden), "{forbidden:?} in {raw:?}");
+    }
+}
+
+/// A program that beeps (BEL) neither freezes its session nor loses the
+/// text around the bell; the bell itself is passed on to the widget.
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bell_neither_freezes_the_session_nor_loses_text() {
+    let (_dir, agent) = agent().await;
+    let mut client = agent.client().await;
+    let cases = [
+        (
+            "PowerShell",
+            powershell("[Console]::Out.Write('x' + [char]7 + 'y'); [Console]::Out.WriteLine('')"),
+        ),
+        ("cmd", shell("", "echo x\u{7}y")),
+    ];
+    for (name, program) in cases {
+        let session = start(&mut client, program).await;
+        attach(&mut client, session.id).await;
+        let mut seen = Seen::default();
+        let exit = until_exit(&mut client, session.id, &mut seen).await;
+        assert_eq!(exit.code, Some(0), "{name}");
+        let without_bell: Vec<u8> = seen.bytes.iter().copied().filter(|&b| b != 7).collect();
+        assert!(
+            plain(&without_bell).contains("xy"),
+            "{name}: {:?}",
+            String::from_utf8_lossy(&seen.bytes)
+        );
+        assert!(
+            seen.bytes.contains(&7),
+            "{name}: the bell was not passed on: {:?}",
+            String::from_utf8_lossy(&seen.bytes)
+        );
     }
 }
 

@@ -2188,6 +2188,12 @@ export type AgentCapability =
    * enable/disable, workflow files and test runs.
    */
   | "decisionWorkflows"
+  /**
+   * The Workday confirmation window (protocol 27): the work session
+   * settings `confirmWindowMs`, `countFrom` and `verifyGesture`, and the
+   * snapshot's `counting`, `confirmation`, `completed` and `waiting`.
+   */
+  | "workSessionConfirmation"
 
 /**
  * Calls as the agent reports it (protocol 19, `deckpilot_ipc::calls`):
@@ -2973,7 +2979,26 @@ export interface VerificationRecord {
   atMs: number
 }
 
-/** Elapsed time at `asOfMs`; while the timer runs, add the time since. */
+/** The open confirmation window (protocol 27): one click before `deadlineMs` finishes. */
+export interface ConfirmationWindow {
+  approval: string
+  openedAtMs: number
+  deadlineMs: number
+  windowMs: number
+}
+
+/** While idle: the session that ended last (protocol 27). */
+export interface CompletedSession {
+  session: string
+  elapsedMs: number
+  stoppedAtMs: number
+}
+
+/**
+ * Elapsed time at `asOfMs`; while `counting`, add the time since. An agent
+ * before protocol 27 sends no `counting`: the timer runs in working,
+ * verifyingEnd and readyToFinish there.
+ */
 export interface WorkSessionSnapshot {
   state: WorkSessionState
   session?: string
@@ -2985,11 +3010,46 @@ export interface WorkSessionSnapshot {
   verification?: VerificationRecord
   approval?: string
   notices?: WorkSessionNotice[]
+  counting?: boolean
+  confirmation?: ConfirmationWindow
+  completed?: CompletedSession
+  /** The start or verification run waits for an answer in the app. */
+  waiting?: boolean
 }
+
+/**
+ * What a work session key shows and which rules it follows: the machine
+ * state, refined. `failed` and `expired` follow `working`'s rules and
+ * `completed` follows `idle`'s unless a rule names them.
+ */
+export type WorkSessionKeyState =
+  | "idle"
+  | "starting"
+  | "working"
+  | "failed"
+  | "verifyingEnd"
+  | "readyToFinish"
+  | "expired"
+  | "stopping"
+  | "completed"
+
+/** Where the counted time of a new session begins. */
+export type CountFrom = "press" | "started"
+
+/** The gesture that starts the end-of-day check on a key with the default rules. */
+export type VerifyGesture = "longPress" | "doubleClick"
 
 /** Operations a work session key can ask for (deckpilot_core::stateful). */
 export type WorkSessionOperation =
-  "start" | "cancelStart" | "verify" | "cancelVerification" | "finish" | "continueWorking"
+  | "start"
+  | "cancelStart"
+  | "verify"
+  | "cancelVerification"
+  | "finish"
+  | "continueWorking"
+  | "status"
+  | "retry"
+  | "acknowledge"
 
 /** In `state`, `gesture` asks for `operation`. */
 export interface StatefulRule<S, O> {
@@ -3000,16 +3060,18 @@ export interface StatefulRule<S, O> {
 
 /**
  * What a stateful key follows. Without `rules`, the machine's default
- * table applies: idle click → start; starting long press → cancelStart;
- * working click and long press → verify (the agent lets through the one
- * that fits the settings); verifyingEnd long press → cancelVerification;
- * readyToFinish click → finish, long press → verify again.
+ * table applies, with the profile's verify gesture (long press unless set
+ * to double click): idle and completed click → start; starting long press
+ * → cancelStart; working click → status, verify gesture → verify; failed
+ * click → acknowledge, verify gesture → retry; verifyingEnd long press →
+ * cancelVerification; readyToFinish click → finish, verify gesture →
+ * verify again; expired click → acknowledge, verify gesture → verify.
  * Only on click, double click or long press bindings; `finish` only on
  * click; every stateful binding of a key has the same machine and rules.
  */
 export type StatefulBinding = {
   machine: "workSession"
-  rules?: StatefulRule<WorkSessionState, WorkSessionOperation>[]
+  rules?: StatefulRule<WorkSessionKeyState, WorkSessionOperation>[]
 }
 
 /** Read-only system variables of the active work session (`missing` without one). */
@@ -3034,13 +3096,19 @@ export interface WorkSessionSettings {
   profile?: string
   /** Runs before the timer starts; `null`: the session starts at once. */
   startWorkflow: string | null
-  /** Must declare the output `canFinish` (boolean); `null`: hold the key to finish (D12). */
+  /** Must declare the output `canFinish` (boolean); `null`: the verify gesture passes at once (D12). */
   verificationWorkflow: string | null
-  /** 60–86400. */
+  /** 60–86400. No longer used: the confirmation window replaced it (kept for older agents). */
   approvalTtlSeconds: number
   /** 60–86400. */
   reviewGapSeconds: number
   elapsedFormat: ElapsedFormat
+  /** 2000–60000 (default 5000). Absent from an agent before protocol 27. */
+  confirmWindowMs?: number
+  /** Default `press`. Absent from an agent before protocol 27. */
+  countFrom?: CountFrom
+  /** Default `longPress`. Absent from an agent before protocol 27. */
+  verifyGesture?: VerifyGesture
   /** When last saved; unset for defaults never saved. Ignored when saving. */
   updatedAtMs?: number
 }

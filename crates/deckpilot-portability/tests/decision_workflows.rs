@@ -11,8 +11,8 @@ use deckpilot_device::ModelCatalog;
 use deckpilot_portability::import::{ConflictResolution, validate};
 use deckpilot_portability::payload::{self, ExportOptions, Payload};
 use deckpilot_portability::{
-    ImportMode, ImportOptions, PAYLOAD_VERSION, PAYLOAD_VERSION_WITH_PROJECT_VARIABLES,
-    PAYLOAD_VERSION_WITHOUT_LIBRARY, plan,
+    ImportMode, ImportOptions, PAYLOAD_VERSION, PAYLOAD_VERSION_WITH_DECISION_WORKFLOWS,
+    PAYLOAD_VERSION_WITH_PROJECT_VARIABLES, PAYLOAD_VERSION_WITHOUT_LIBRARY, plan,
 };
 use deckpilot_storage::{ConfigStore, SqliteStore};
 
@@ -66,8 +66,12 @@ fn payload_8_only_when_needed() {
         PAYLOAD_VERSION_WITH_PROJECT_VARIABLES
     );
     let decision: Workflow = serde_json::from_str(AFTER_MEETING).unwrap();
-    assert_eq!(exported(&store(decision, true).0).version, PAYLOAD_VERSION);
-    assert_eq!(PAYLOAD_VERSION, 8);
+    assert_eq!(
+        exported(&store(decision, true).0).version,
+        PAYLOAD_VERSION_WITH_DECISION_WORKFLOWS
+    );
+    assert_eq!(PAYLOAD_VERSION_WITH_DECISION_WORKFLOWS, 8);
+    assert_eq!(PAYLOAD_VERSION, 9);
     let mut disabled = plain;
     disabled.enabled = false;
     assert_eq!(exported(&store(disabled, false).0).version, 8);
@@ -117,7 +121,7 @@ fn payload_8_carries_no_commands_and_imports_with_triggers_paused() {
     ];
     let (source, profile) = store(decision.clone(), true);
     let payload = exported(&source);
-    assert_eq!(payload.version, PAYLOAD_VERSION);
+    assert_eq!(payload.version, PAYLOAD_VERSION_WITH_DECISION_WORKFLOWS);
     let json = serde_json::to_string(&payload).unwrap();
     assert!(!json.contains("tasks\\nlist"), "{json}");
     let target = SqliteStore::open_in_memory().unwrap();

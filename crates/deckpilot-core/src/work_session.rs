@@ -6,13 +6,15 @@
 //!
 //! Invariants the transition table guarantees (tested below):
 //!
-//! - The timer runs in [`WorkSessionState::Working`],
+//! - The timer may run in [`WorkSessionState::Starting`] (from the press,
+//!   [`CountFrom::Press`]), and runs in [`WorkSessionState::Working`],
 //!   [`WorkSessionState::VerifyingEnd`] and
-//!   [`WorkSessionState::ReadyToFinish`].
+//!   [`WorkSessionState::ReadyToFinish`]. Whether it runs is whether the
+//!   session has an open interval ([`WorkSessionSnapshot::counting`]).
 //! - The only transition that stops a running timer is
-//!   [`WorkSessionEvent::Finish`] from `ReadyToFinish`. A failed or negative
-//!   verification, an expired approval, a disconnect or a restart never
-//!   stops it.
+//!   [`WorkSessionEvent::Finish`] from `ReadyToFinish`. A failed start, a
+//!   failed or negative verification, an expired confirmation window, a
+//!   disconnect or a restart never stops it, and never ends the session.
 //!
 //! Which session and which verification an event belongs to is checked by
 //! the agent before it applies the event (see the document); the table only
@@ -32,12 +34,14 @@ use crate::{ProfileId, ProjectId, VerificationId, WorkSessionId};
 pub enum WorkSessionState {
     /// No session is active.
     Idle,
-    /// The start workflow runs; the session is not committed yet.
+    /// The start workflow runs. The session exists from the press on; with
+    /// [`CountFrom::Press`] its time counts from the press too.
     Starting,
     Working,
     /// The end-verification workflow runs.
     VerifyingEnd,
-    /// The last verification allowed finishing; one click finishes.
+    /// The last verification allowed finishing: the confirmation window is
+    /// open, and one click inside it finishes.
     ReadyToFinish,
     /// Finishing was committed; the stop time is fixed.
     Stopping,
@@ -53,17 +57,20 @@ impl WorkSessionState {
         Self::Stopping,
     ];
 
-    /// Whether time is being counted.
+    /// Whether time may be counted in this state. It is counted once the
+    /// session has an open interval: from the press with
+    /// [`CountFrom::Press`], else from the end of the start workflow
+    /// ([`WorkSessionSnapshot::counting`]).
     pub fn timer_running(self) -> bool {
         matches!(
             self,
-            Self::Working | Self::VerifyingEnd | Self::ReadyToFinish
+            Self::Starting | Self::Working | Self::VerifyingEnd | Self::ReadyToFinish
         )
     }
 
     /// Whether a session exists (persisted as the active one).
     pub fn has_session(self) -> bool {
-        !matches!(self, Self::Idle | Self::Starting)
+        self != Self::Idle
     }
 
     /// The name used in storage, events and `system.work.session.state`.
@@ -87,8 +94,11 @@ pub enum WorkSessionEvent {
     Start,
     /// The start workflow succeeded (or none is configured).
     StartSucceeded,
-    /// The start workflow failed, was cancelled or was interrupted.
+    /// The start workflow failed, was cancelled or was interrupted. The
+    /// session goes on working, with the failure shown.
     StartFailed,
+    /// User: run the start workflow again after it failed (Retry).
+    RetryStart,
     /// User: check whether the session may end.
     Verify,
     /// The verification returned `canFinish = true`.
@@ -115,7 +125,8 @@ pub const TRANSITIONS: &[(WorkSessionState, WorkSessionEvent, WorkSessionState)]
     &[
         (S::Idle, E::Start, S::Starting),
         (S::Starting, E::StartSucceeded, S::Working),
-        (S::Starting, E::StartFailed, S::Idle),
+        (S::Starting, E::StartFailed, S::Working),
+        (S::Working, E::RetryStart, S::Starting),
         (S::Working, E::Verify, S::VerifyingEnd),
         (S::VerifyingEnd, E::VerificationPassed, S::ReadyToFinish),
         (S::VerifyingEnd, E::VerificationRejected, S::Working),
@@ -166,6 +177,196 @@ pub fn elapsed_ms(intervals: &[WorkInterval], now_ms: i64) -> u64 {
             u64::try_from(end.saturating_sub(interval.started_at_ms)).unwrap_or(0)
         })
         .fold(0, u64::saturating_add)
+}
+
+/// Where the counted time of a new session begins (a profile setting).
+///
+/// Decided 2026-12-03, reversing D10 for new and default configurations:
+/// the time counts from the key press. `Started` keeps the earlier
+/// behaviour (from the end of the start workflow). Stored history is never
+/// rewritten either way.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CountFrom {
+    /// From the press that starts the session.
+    #[default]
+    Press,
+    /// From the end of the start workflow (succeeded or not).
+    Started,
+}
+
+impl CountFrom {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Press => "press",
+            Self::Started => "started",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "press" => Some(Self::Press),
+            "started" => Some(Self::Started),
+            _ => None,
+        }
+    }
+}
+
+/// The gesture that starts the end-of-day verification on a key with the
+/// machine's default rules (a profile setting). A click stays the status
+/// and confirm gesture, so it is not offered.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum VerifyGesture {
+    #[default]
+    LongPress,
+    DoubleClick,
+}
+
+impl VerifyGesture {
+    pub fn gesture(self) -> crate::gesture::Gesture {
+        match self {
+            Self::LongPress => crate::gesture::Gesture::LongPress,
+            Self::DoubleClick => crate::gesture::Gesture::DoubleClick,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::LongPress => "longPress",
+            Self::DoubleClick => "doubleClick",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "longPress" => Some(Self::LongPress),
+            "doubleClick" => Some(Self::DoubleClick),
+            _ => None,
+        }
+    }
+}
+
+/// Bounds of the confirmation window, in milliseconds.
+pub const CONFIRM_WINDOW_MS: std::ops::RangeInclusive<u32> = 2_000..=60_000;
+/// The confirmation window of a profile that never set one.
+pub const DEFAULT_CONFIRM_WINDOW_MS: u32 = 5_000;
+
+/// The open confirmation window: after an accepted verification, one click
+/// before `deadline_ms` finishes the session. It exists only in the agent
+/// instance that opened it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfirmationWindow {
+    /// The verification it was opened for.
+    pub approval: VerificationId,
+    /// Wall-clock ms when it opened (the verification's result).
+    pub opened_at_ms: i64,
+    /// Wall-clock ms when it closes.
+    pub deadline_ms: i64,
+    pub window_ms: u32,
+}
+
+/// The session that ended last, shown while idle until the next starts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompletedSession {
+    pub session: WorkSessionId,
+    pub elapsed_ms: u64,
+    pub stopped_at_ms: i64,
+}
+
+/// What a work session key shows and which rules it follows: the machine
+/// state, refined where the face and the gestures differ. `failed`,
+/// `expired` and `completed` follow their parent's rules (`working`,
+/// `working`, `idle`) unless a rule names them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WorkSessionKeyState {
+    Idle,
+    Starting,
+    Working,
+    /// Working, with a failed start or check to acknowledge or retry.
+    Failed,
+    VerifyingEnd,
+    /// The confirmation window is open.
+    ReadyToFinish,
+    /// Working, after the confirmation window closed unused (or the
+    /// computer slept or the agent restarted in it).
+    Expired,
+    Stopping,
+    /// Idle after a finished session; its duration is shown.
+    Completed,
+}
+
+impl WorkSessionKeyState {
+    pub const ALL: [Self; 9] = [
+        Self::Idle,
+        Self::Starting,
+        Self::Working,
+        Self::Failed,
+        Self::VerifyingEnd,
+        Self::ReadyToFinish,
+        Self::Expired,
+        Self::Stopping,
+        Self::Completed,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Idle => "idle",
+            Self::Starting => "starting",
+            Self::Working => "working",
+            Self::Failed => "failed",
+            Self::VerifyingEnd => "verifyingEnd",
+            Self::ReadyToFinish => "readyToFinish",
+            Self::Expired => "expired",
+            Self::Stopping => "stopping",
+            Self::Completed => "completed",
+        }
+    }
+
+    /// The state whose rules apply where none names this one.
+    pub fn parent(self) -> Option<Self> {
+        match self {
+            Self::Failed | Self::Expired => Some(Self::Working),
+            Self::Completed => Some(Self::Idle),
+            _ => None,
+        }
+    }
+
+    /// The machine state this key state refines.
+    pub fn machine_state(self) -> WorkSessionState {
+        match self {
+            Self::Idle | Self::Completed => WorkSessionState::Idle,
+            Self::Starting => WorkSessionState::Starting,
+            Self::Working | Self::Failed | Self::Expired => WorkSessionState::Working,
+            Self::VerifyingEnd => WorkSessionState::VerifyingEnd,
+            Self::ReadyToFinish => WorkSessionState::ReadyToFinish,
+            Self::Stopping => WorkSessionState::Stopping,
+        }
+    }
+
+    /// The key state of `snapshot`.
+    pub fn of(snapshot: &WorkSessionSnapshot) -> Self {
+        match snapshot.state {
+            WorkSessionState::Idle
+                if snapshot.completed.is_some() && snapshot.notices.is_empty() =>
+            {
+                Self::Completed
+            }
+            WorkSessionState::Idle => Self::Idle,
+            WorkSessionState::Starting => Self::Starting,
+            WorkSessionState::Working => match snapshot.attention() {
+                Some(problem) if problem.is_failure() => Self::Failed,
+                Some(problem) if problem.is_expiry() => Self::Expired,
+                _ => Self::Working,
+            },
+            WorkSessionState::VerifyingEnd => Self::VerifyingEnd,
+            WorkSessionState::ReadyToFinish => Self::ReadyToFinish,
+            WorkSessionState::Stopping => Self::Stopping,
+        }
+    }
 }
 
 /// The output a verification workflow must declare, as a boolean.
@@ -341,6 +542,31 @@ pub enum WorkSessionProblem {
     NeedsReview,
 }
 
+impl WorkSessionProblem {
+    /// A start or a check that failed: shown as an error, with Retry and
+    /// Acknowledge.
+    pub fn is_failure(self) -> bool {
+        matches!(
+            self,
+            Self::StartFailed
+                | Self::StartInterrupted
+                | Self::VerificationFailed
+                | Self::VerificationInterrupted
+                | Self::NotReady
+        )
+    }
+
+    /// A failure of the start workflow: Retry runs it again.
+    pub fn is_start_failure(self) -> bool {
+        matches!(self, Self::StartFailed | Self::StartInterrupted)
+    }
+
+    /// The confirmation window closed, or could no longer be trusted.
+    pub fn is_expiry(self) -> bool {
+        matches!(self, Self::ApprovalExpired | Self::ApprovalInvalidated)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkSessionNotice {
@@ -383,9 +609,45 @@ pub struct WorkSessionSnapshot {
     pub approval: Option<VerificationId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notices: Vec<WorkSessionNotice>,
+    /// Whether time is counted now (the session has an open interval).
+    /// Since protocol 27; an older peer derives it from the state.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub counting: bool,
+    /// The open confirmation window. Since protocol 27.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirmation: Option<ConfirmationWindow>,
+    /// While idle: the session that ended last, if it finished. Since
+    /// protocol 27.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completed: Option<CompletedSession>,
+    /// The start or verification run waits for the user (a question or
+    /// consent in the app). Since protocol 27.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waiting: bool,
 }
 
 impl WorkSessionSnapshot {
+    /// The notice that changes what the key shows (a failure or an
+    /// expiry): the newest one other than `needsReview`.
+    pub fn attention(&self) -> Option<WorkSessionProblem> {
+        self.notices
+            .iter()
+            .rev()
+            .map(|notice| notice.problem)
+            .find(|problem| *problem != WorkSessionProblem::NeedsReview)
+    }
+
+    /// The snapshot as a peer before protocol 27 knows it: without the
+    /// fields that protocol added.
+    #[must_use]
+    pub fn without_confirmation_window(mut self) -> Self {
+        self.counting = false;
+        self.confirmation = None;
+        self.completed = None;
+        self.waiting = false;
+        self
+    }
+
     pub fn idle(now_ms: i64) -> Self {
         Self {
             state: WorkSessionState::Idle,
@@ -398,6 +660,10 @@ impl WorkSessionSnapshot {
             verification: None,
             approval: None,
             notices: Vec::new(),
+            counting: false,
+            confirmation: None,
+            completed: None,
+            waiting: false,
         }
     }
 }
@@ -492,9 +758,111 @@ mod tests {
             state = state.next(event).unwrap();
         }
         assert_eq!(state, WorkSessionState::Idle);
+        // A failed start keeps the session (and its time); Retry runs the
+        // start again.
         assert_eq!(
             WorkSessionState::Starting.next(E::StartFailed),
-            Ok(WorkSessionState::Idle)
+            Ok(WorkSessionState::Working)
+        );
+        assert_eq!(
+            WorkSessionState::Working.next(E::RetryStart),
+            Ok(WorkSessionState::Starting)
+        );
+    }
+
+    #[test]
+    fn only_finish_ends_a_session() {
+        for (from, event, to) in TRANSITIONS {
+            if from.has_session() && !to.has_session() {
+                assert_eq!(
+                    *event,
+                    WorkSessionEvent::StopCompleted,
+                    "{from:?} {event:?}"
+                );
+                assert_eq!(*from, WorkSessionState::Stopping);
+            }
+        }
+    }
+
+    fn with_notice(
+        state: WorkSessionState,
+        problem: Option<WorkSessionProblem>,
+    ) -> WorkSessionSnapshot {
+        let mut snapshot = WorkSessionSnapshot::idle(1);
+        snapshot.state = state;
+        if let Some(problem) = problem {
+            snapshot.notices.push(WorkSessionNotice {
+                problem,
+                message: String::new(),
+                at_ms: 1,
+            });
+        }
+        snapshot
+    }
+
+    #[test]
+    fn key_states_refine_the_machine_state() {
+        use WorkSessionKeyState as K;
+        use WorkSessionProblem as P;
+        use WorkSessionState as S;
+        let of = |state, problem| K::of(&with_notice(state, problem));
+        assert_eq!(of(S::Working, None), K::Working);
+        assert_eq!(of(S::Working, Some(P::NeedsReview)), K::Working);
+        for problem in [
+            P::StartFailed,
+            P::StartInterrupted,
+            P::VerificationFailed,
+            P::VerificationInterrupted,
+            P::NotReady,
+        ] {
+            assert_eq!(of(S::Working, Some(problem)), K::Failed, "{problem:?}");
+        }
+        assert_eq!(of(S::Working, Some(P::ApprovalExpired)), K::Expired);
+        assert_eq!(of(S::Working, Some(P::ApprovalInvalidated)), K::Expired);
+        assert_eq!(of(S::Idle, None), K::Idle);
+        let mut done = with_notice(S::Idle, None);
+        done.completed = Some(CompletedSession {
+            session: WorkSessionId::new(),
+            elapsed_ms: 1,
+            stopped_at_ms: 1,
+        });
+        assert_eq!(K::of(&done), K::Completed);
+        for state in WorkSessionState::ALL {
+            assert_eq!(of(state, None).machine_state(), state);
+        }
+        for key in K::ALL {
+            assert_eq!(serde_json::to_value(key).unwrap(), key.name());
+            if let Some(parent) = key.parent() {
+                assert_eq!(parent.machine_state(), key.machine_state());
+                assert_eq!(parent.parent(), None);
+            }
+        }
+        // The machine's own names decode as key states unchanged.
+        for state in WorkSessionState::ALL {
+            let key: K = serde_json::from_value(serde_json::json!(state.name())).unwrap();
+            assert_eq!(key.name(), state.name());
+        }
+    }
+
+    #[test]
+    fn settings_values_have_stable_names() {
+        for count in [CountFrom::Press, CountFrom::Started] {
+            assert_eq!(serde_json::to_value(count).unwrap(), count.as_str());
+            assert_eq!(CountFrom::parse(count.as_str()), Some(count));
+        }
+        for verify in [VerifyGesture::LongPress, VerifyGesture::DoubleClick] {
+            assert_eq!(serde_json::to_value(verify).unwrap(), verify.as_str());
+            assert_eq!(VerifyGesture::parse(verify.as_str()), Some(verify));
+            assert_eq!(
+                serde_json::to_value(verify.gesture()).unwrap(),
+                verify.as_str()
+            );
+        }
+        assert_eq!(CountFrom::default(), CountFrom::Press);
+        assert!(CONFIRM_WINDOW_MS.contains(&DEFAULT_CONFIRM_WINDOW_MS));
+        assert_eq!(
+            (*CONFIRM_WINDOW_MS.start(), *CONFIRM_WINDOW_MS.end()),
+            (2_000, 60_000)
         );
     }
 
@@ -662,7 +1030,9 @@ mod tests {
                     .unwrap()
                     .to_owned()
             }))
-            .chain(WorkSessionVariable::ALL.map(|v| v.path().to_owned()));
+            .chain(WorkSessionVariable::ALL.map(|v| v.path().to_owned()))
+            .chain(WorkSessionKeyState::ALL.map(|k| k.name().to_owned()))
+            .chain(["press", "started", "longPress", "doubleClick"].map(str::to_owned));
         for name in names {
             assert!(
                 FRONTEND_TYPES.contains(&format!("\"{name}\"")),

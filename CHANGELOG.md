@@ -15,6 +15,102 @@ released either. 0.6.0 is the first version intended for publication.
 
 ## [Unreleased]
 
+**Before you upgrade.** The configuration database goes from schema 20 to
+21 after its encrypted backup (`backups/deckpilot-schema20-*.db`): three
+work session settings with defaults (a 5 s confirmation window, time
+counted from the key press, hold the key to check). No session, interval
+or history entry is rewritten, and an active session keeps its own start.
+A 0.20.x agent refuses the upgraded database and changes nothing; the way
+back is restoring that backup. The app and the agent speak IPC protocol 27;
+an export whose Work Session keys use a new rule name is export payload 9.
+
+### Changed
+
+- **Work Session: ending the day.** The end of a session is now a
+  confirmation window: hold the Work Session key to run the end check;
+  when it passes, the key counts down ("Confirm end 5…1") and one click
+  before the end of the countdown finishes the session, at the moment of
+  the press. The window lasts 5 s by default (2–60 s in the Work Session
+  settings), is enforced to the moment on the agent's own timer and again
+  at the press, and closes on a restart, a sleep, a changed clock or
+  setting, or a new check. A late, stale, repeated or simultaneous click
+  never finishes; a window that closed leaves the session running, with
+  *Expired* on the key, and holding the key opens a fresh one.
+- **Time counts from the key press** by default, through the start
+  workflow (this reverses design decision D10). *Count time from* in the
+  Work Session settings keeps the previous behaviour (from the end of the
+  start workflow). Existing profiles count from the press after the
+  upgrade; finished sessions keep the times they were recorded with.
+- A click on the Work Session key while working shows what to do next and
+  never touches the timer. Which gesture runs the end check (hold the key,
+  or double-click it) is a Work Session setting and a rule of the key, no
+  longer fixed by whether a verification workflow is set.
+- A start workflow that fails, is cancelled or is interrupted by a restart
+  no longer ends the session: the session and its time go on, and the key
+  shows what failed (the failed actions in the app). Hold the key to
+  retry, click it to acknowledge. A failed or rejected end check works the
+  same way.
+- A start or end check workflow that stops for a question, an Ask policy
+  or a consent now waits for your answer (the key says *Answer in app*)
+  instead of counting as a failure.
+- The Work Session key shows its state with a colour and an icon (failed,
+  expired, finished with the session's duration), in English or Polish.
+- The guards between key presses are shorter (300 ms after the window
+  opens, 400 ms between operations, 1 s between a finish and the next
+  start), so they do not take the confirmation window.
+- Scripts bridge and terminal sessions: Windows programs that act as
+  another user (`psexec`, `paexec`, `nsudo`) and WSL's launchers (its
+  `System32\bash.exe`, `wslhost`, the distributions' `ubuntu*.exe`,
+  `debian.exe`, …) now never run, like `runas` and `wsl`. A stored plugin
+  grant record that names one of them fails validation and, as any
+  invalid record, grants nothing. Windows programs that run what they are
+  given (`conhost`, `forfiles`, `wmic`, `msiexec`, `regsvr32`, `msbuild`,
+  `schtasks`, `wt`, `bitsadmin`, …) count as such: a grant naming one is
+  as broad as a shell, and values of variables never reach one in a
+  terminal session. The names are compared on every system, as before,
+  wherever these lists apply: workflows' Run Command and
+  `system.run-command` (a value from a variable never reaches such a
+  program), workflow validation and the Scripts grants; on macOS and
+  Linux only a program with exactly such a name (`wt`, `control`, a bare
+  `ubuntu` or `debian`) is affected.
+- Workflows on Windows: Run Command refuses a program whose name ends in
+  a dot or a space (Windows drops them, so `deploy.bat.` would run
+  `deploy.bat`), and tells a batch file by the file the path resolves to,
+  so a batch file never runs through `cmd /c` however it is written.
+- Terminal sessions: the environment a session is started with may no
+  longer set .NET's profiler and runtime settings (`COR_ENABLE_PROFILING`,
+  `COR_PROFILER*`, `CORECLR_*`, `COMPLUS_*`, and `DOTNET_*` except where
+  the `dotnet` tool finds the runtime and its own messages), which load
+  code into a program, as `LD_*` and `DYLD_*` already were not.
+
+### Compatibility
+
+- IPC protocol 27 (capability `workSessionConfirmation`): the Work Session
+  settings gain `confirmWindowMs`, `countFrom` and `verifyGesture`, the
+  session gains `counting`, `confirmation`, `completed` and `waiting`. An
+  app of 0.20 gets the session and settings as it knew them and keeps the
+  new settings when it saves; this app does not send them to an agent of
+  0.20 (it shows the approval lifetime there instead), and says the agent
+  must be restarted to set them.
+- The approval lifetime setting is no longer used; the confirmation window
+  replaces it.
+- Export payload 9 marks an export whose Work Session keys use a rule
+  with a state or operation of 0.21 (`failed`, `expired`, `completed`,
+  `status`, `retry`, `acknowledge`); 0.20 refuses it instead of failing on
+  it. Every other export keeps its version.
+
+### Development status (not usable in this release)
+
+- **Terminal sessions on Windows** (ConPTY) are in the code and tested
+  by the Windows CI, but **off**: on Windows the agent still refuses
+  every session, from Terminals, keys and Interactive Terminal steps, and
+  the Terminal module is shown as unavailable, as in 0.20.0. They are
+  turned on only after the checks on a physical Windows 11 computer
+  (`docs/release-validation.md` §4f). The Windows-only rules that will
+  apply then are in place: cmd.exe and PowerShell never receive values of
+  variables, a batch file is refused however its name is written, and a
+  program starts as the file it was judged to be.
+
 ## [0.20.0] - 2026-12-03
 
 **Before you upgrade.** There is no database migration (schema 20 stays),

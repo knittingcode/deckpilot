@@ -1,14 +1,18 @@
 import { describe, expect, it } from "vitest"
 
-import { HOUR, MINUTE, NOW, settings, snapshot, workflow } from "@/test/work-session"
+import { HOUR, MINUTE, NOW, olderSettings, settings, snapshot, workflow } from "@/test/work-session"
 
 import {
+  counting,
   draftOf,
   formatElapsed,
+  hasConfirmationWindow,
   inputIssue,
+  keyState,
   liveElapsedMs,
   nextTickMs,
   noticeText,
+  secondsLeft,
   timerRunning,
   validateSettings,
   verificationIssue,
@@ -39,6 +43,23 @@ describe("elapsed time", () => {
       ["working", "verifyingEnd", "readyToFinish"].every((s) => timerRunning(s as never)),
     ).toBe(true)
     expect(timerRunning("idle") || timerRunning("starting") || timerRunning("stopping")).toBe(false)
+  })
+
+  it("counts while starting when the agent says so (time from the press)", () => {
+    const starting = snapshot("starting", { elapsedMs: 30_000, asOfMs: NOW, counting: true })
+    expect(counting(starting)).toBe(true)
+    expect(liveElapsedMs(starting, NOW + MINUTE)).toBe(30_000 + MINUTE)
+    // An agent before protocol 27 sends no `counting`: the state decides.
+    expect(counting(snapshot("starting"))).toBe(false)
+    expect(counting(snapshot("working"))).toBe(true)
+  })
+
+  it("counts the confirmation window down in whole seconds", () => {
+    expect(secondsLeft(NOW + 5000, NOW)).toBe(5)
+    expect(secondsLeft(NOW + 5000, NOW + 1)).toBe(5)
+    expect(secondsLeft(NOW + 5000, NOW + 4001)).toBe(1)
+    expect(secondsLeft(NOW + 5000, NOW + 5000)).toBe(0)
+    expect(secondsLeft(NOW + 5000, NOW + 9000)).toBe(0)
   })
 
   it("ticks at the next minute boundary, or second with h:mm:ss", () => {
@@ -98,6 +119,36 @@ describe("verification contract", () => {
   })
 })
 
+describe("key states", () => {
+  const notice = (problem: Parameters<typeof noticeText>[0]["problem"]) => ({
+    problem,
+    message: "",
+    atMs: NOW,
+  })
+
+  it("refine the machine state like the agent's keys", () => {
+    expect(keyState(snapshot("working"))).toBe("working")
+    expect(keyState(snapshot("working", { notices: [notice("needsReview")] }))).toBe("working")
+    for (const problem of [
+      "startFailed",
+      "startInterrupted",
+      "verificationFailed",
+      "verificationInterrupted",
+      "notReady",
+    ] as const) {
+      expect(keyState(snapshot("working", { notices: [notice(problem)] }))).toBe("failed")
+    }
+    expect(keyState(snapshot("working", { notices: [notice("approvalExpired")] }))).toBe("expired")
+    expect(keyState(snapshot("working", { notices: [notice("approvalInvalidated")] }))).toBe(
+      "expired",
+    )
+    const done = { session: "s-0", elapsedMs: HOUR, stoppedAtMs: NOW }
+    expect(keyState(snapshot("idle", { completed: done }))).toBe("completed")
+    expect(keyState(snapshot("idle"))).toBe("idle")
+    expect(keyState(snapshot("readyToFinish"))).toBe("readyToFinish")
+  })
+})
+
 describe("settings validation", () => {
   const check = workflow("check", "Check", { outputs: [{ key: "canFinish", kind: "boolean" }] })
   const plain = workflow("plain", "Plain")
@@ -124,6 +175,33 @@ describe("settings validation", () => {
     expect(issues.verificationWorkflow).toMatch(/canFinish/)
   })
 
+  it("checks the confirmation window, and leaves it out for an older agent", () => {
+    expect(hasConfirmationWindow(settings())).toBe(true)
+    expect(hasConfirmationWindow(olderSettings())).toBe(false)
+    const draft = {
+      ...draftOf(settings()),
+      confirmSeconds: "12",
+      countFrom: "started" as const,
+      verifyGesture: "doubleClick" as const,
+    }
+    expect(validateSettings(draft, [check]).settings).toEqual(
+      settings({ confirmWindowMs: 12_000, countFrom: "started", verifyGesture: "doubleClick" }),
+    )
+    for (const bad of ["1", "61", "2.5", ""]) {
+      const { settings: result, issues } = validateSettings({ ...draft, confirmSeconds: bad }, [
+        check,
+      ])
+      expect(result).toBeNull()
+      expect(issues.confirmSeconds).toBe("Enter whole seconds from 2 to 60.")
+    }
+    // An agent before protocol 27 would drop them: they are not sent.
+    const older = draftOf(olderSettings())
+    expect(older.confirmSeconds).toBe("5")
+    expect(validateSettings({ ...older, confirmSeconds: "x" }, [check], false).settings).toEqual(
+      olderSettings(),
+    )
+  })
+
   it("flags deleted workflows and out-of-range numbers", () => {
     const draft = {
       ...draftOf(settings()),
@@ -144,8 +222,8 @@ it("says what a notice means and what to do", () => {
   expect(
     noticeText({ problem: "startFailed", message: "the step Open IDE failed", atMs: NOW }),
   ).toEqual({
-    title: "The work session did not start",
+    title: "The start workflow failed",
     detail:
-      "The step Open IDE failed. Check the start workflow's run in its history, then click the key to start again.",
+      "The step Open IDE failed. The session and its time go on. Hold the key to retry the start, or click it to acknowledge.",
   })
 })

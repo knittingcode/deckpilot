@@ -63,7 +63,7 @@ const V0_8_1: Fixture = Fixture {
 };
 const FIXTURES: [Fixture; 4] = [V0_5_0, V0_6_0, SCHEMA_8, V0_8_1];
 /// The schema this build upgrades to.
-const CURRENT: u32 = 20;
+const CURRENT: u32 = 21;
 /// The tables schema 10 adds (shared layouts). `device_layouts` starts
 /// empty; the others hold what the profile documents held.
 const SCHEMA_10_TABLES: [&str; 9] = [
@@ -320,6 +320,12 @@ fn every_row_is_kept(fixture: Fixture) {
     for (table, (sql, rows)) in &original.tables {
         let (new_sql, new_rows) = &upgraded.tables[table];
         if table == "projects" {
+            assert_eq!(new_rows.len(), rows.len());
+            continue;
+        }
+        if table == "work_session_settings" {
+            // Migration 21 adds three columns with defaults; no fixture
+            // before schema 9 has the table, and none since has rows.
             assert_eq!(new_rows.len(), rows.len());
             continue;
         }
@@ -820,8 +826,12 @@ fn bindings_of_released_versions_stay_raw_and_unchanged() {
 mod managed_layouts;
 mod repositories;
 
-/// What migration 20 adds, undone: the database as schema 19 left it.
-const UNDO_20: &str = "DROP TABLE workflow_revisions; DROP TABLE workflow_trigger_events; \
+/// What migrations 20 and 21 add, undone: the database as schema 19 left
+/// it.
+const UNDO_20: &str = "ALTER TABLE work_session_settings DROP COLUMN confirm_window_ms; \
+     ALTER TABLE work_session_settings DROP COLUMN count_from; \
+     ALTER TABLE work_session_settings DROP COLUMN verify_gesture; \
+     DROP TABLE workflow_revisions; DROP TABLE workflow_trigger_events; \
      ALTER TABLE workflow_waiting_runs DROP COLUMN revision; \
      ALTER TABLE workflow_waiting_runs DROP COLUMN phase; \
      ALTER TABLE workflow_waiting_runs DROP COLUMN event_source;";
@@ -852,7 +862,7 @@ fn schema_20_seeds_revision_one_per_workflow() {
     store.save_profile(&profile).unwrap();
     let before = store.load_profile(profile.id).unwrap().unwrap();
     store.migrate().unwrap();
-    assert_eq!(store.schema_version().unwrap(), 20);
+    assert_eq!(store.schema_version().unwrap(), CURRENT);
     assert_eq!(store.load_profile(profile.id).unwrap().unwrap(), before);
     for workflow in &profile.workflows {
         let revisions = store.workflow_revisions(profile.id, workflow.id).unwrap();
@@ -922,7 +932,7 @@ fn schema_20_upgrade_from_18_and_19() {
             )
             .unwrap();
         store.migrate().unwrap();
-        assert_eq!(store.schema_version().unwrap(), 20, "from {from}");
+        assert_eq!(store.schema_version().unwrap(), CURRENT, "from {from}");
         let run = store.waiting_run(execution).unwrap().unwrap();
         assert_eq!(
             (run.revision, run.phase, run.event_source),

@@ -103,6 +103,22 @@ texts! {
     NoPreviousLayout => "face.noPreviousLayout", "No previous layout", "Brak poprzedniego układu";
     NoProfile => "face.noProfile", "No profile", "Brak profilu";
     NoLayout => "face.noLayout", "No layout", "Brak układu";
+    // Work session keys (`docs/gestures-and-work-session.md` §8.2).
+    WorkStart => "face.work.start", "Start Work", "Zacznij pracę";
+    WorkStarting => "face.work.starting", "Starting…", "Uruchamianie…";
+    WorkWorking => "face.work.working", "Working", "W pracy";
+    WorkChecking => "face.work.checking", "Checking…", "Sprawdzanie…";
+    WorkConfirmEnd => "face.work.confirmEnd", "Confirm end", "Potwierdź koniec";
+    WorkExpired => "face.work.expired", "Expired", "Wygasło";
+    WorkStopping => "face.work.stopping", "Stopping…", "Kończenie…";
+    WorkDone => "face.work.done", "Done", "Zakończono";
+    WorkStartFailed => "face.work.startFailed", "Start failed", "Start nieudany";
+    WorkCheckFailed => "face.work.checkFailed", "Check failed", "Błąd sprawdzenia";
+    WorkNotReady => "face.work.notReady", "Not ready", "Nie gotowe";
+    WorkInterrupted => "face.work.interrupted", "Interrupted", "Przerwano";
+    WorkCheckAgain => "face.work.checkAgain", "Check again", "Sprawdź ponownie";
+    WorkReview => "face.work.review", "Review", "Do przejrzenia";
+    WorkAnswerInApp => "face.work.answerInApp", "Answer in app", "Odpowiedz w aplikacji";
     // The tray.
     TrayOpen => "tray.open", "Open DeckPilot", "Otwórz DeckPilot";
     TrayOpenToUnlock => "tray.openToUnlock", "Open DeckPilot to Unlock…", "Otwórz DeckPilot, aby odblokować…";
