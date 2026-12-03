@@ -168,7 +168,7 @@ function assignedIn(name: string): HTMLElement {
   return header
 }
 
-/** The Inspector's explanation of an assignment whose plugin is missing. */
+/** The gesture action editor's explanation of an assignment whose plugin is missing. */
 function missingNote(): HTMLElement {
   const note = document.querySelector<HTMLElement>("[data-slot=missing-action-note]")
   if (!note) throw new Error("no missing-plugin note")
@@ -191,9 +191,12 @@ describe("the layout editor with plugins", () => {
     ).toBeNull()
     await user.click(screen.getByRole("button", { name: "Key 1" }))
     // The backend's list has no plugin types yet; the editor knows them
-    // from the plugins the app read, so the manifest's parameters show:
-    // summed up on the card, overridable in the gesture's action editor.
-    expect(await screen.findByText(/Action's parameters/)).toBeInTheDocument()
+    // from the plugins the app read, so the card names its type and the
+    // manifest's parameters are overridable in the gesture's action editor.
+    const single = screen.getByRole("group", { name: "Single press" })
+    await waitFor(() => {
+      expect(single.querySelector("[data-slot=gesture-card-type]")).toHaveTextContent("Greet")
+    })
     expect(screen.queryByText(/^Unavailable:/)).not.toBeInTheDocument()
     await user.click(screen.getByRole("button", { name: "Edit Single press" }))
     const parameters = screen.getByRole("group", { name: "Parameters for this single press only" })
@@ -214,8 +217,11 @@ describe("the layout editor with plugins", () => {
       }),
     ).toBeInTheDocument()
 
-    // The key that uses it keeps it and says why it does not run.
+    // The key that uses it keeps it and says why it does not run: marked
+    // on the card, explained in the gesture's action editor.
     await user.click(screen.getByRole("button", { name: "Key 1" }))
+    expect(screen.getByRole("group", { name: "Single press" })).toHaveTextContent("Plugin missing")
+    await user.click(screen.getByRole("button", { name: "Edit Single press" }))
     // The gesture says why in words (no plugin id, no raw reason) and
     // offers the way back; the assignment stays.
     const note = missingNote()
@@ -230,6 +236,7 @@ describe("the layout editor with plugins", () => {
     // Replacing it is a drop from the library; removing it, its X.
     expect(note).toHaveTextContent("drag it from the Action Library onto this gesture")
     expect(screen.getByRole("button", { name: "Remove Single press" })).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Back to the device preview" }))
 
     // Another key cannot get it: the library does not offer it.
     await user.click(screen.getByRole("button", { name: "Key 2" }))
@@ -246,6 +253,7 @@ describe("the layout editor with plugins", () => {
   it("keeps a key whose plugin was uninstalled and says so", async () => {
     const { user } = renderLayout(await helloModules("uninstalled"))
     await user.click(screen.getByRole("button", { name: "Key 1" }))
+    await user.click(screen.getByRole("button", { name: "Edit Single press" }))
     const note = missingNote()
     expect(note).toHaveAttribute("data-reason", "notInstalled")
     expect(note).toHaveTextContent("Plugin not installed")
