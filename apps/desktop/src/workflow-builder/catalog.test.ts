@@ -194,7 +194,7 @@ describe("Interactive Terminal in the palette", () => {
     })
     expect(entry(false)?.unavailable).toBeUndefined()
     expect(entry(true)?.unavailable).toBe(
-      "Terminal sessions are not supported by the agent on this computer (an agent of 0.19.1 or older on Windows), so this step cannot run here.",
+      "Terminal sessions are not available on this computer (not yet on Windows), so this step cannot run here.",
     )
     // Not offered by an agent that cannot run graph format 2.
     expect(flowEntries(undefined, true, false).some((e) => e.kind.type === "terminal")).toBe(false)

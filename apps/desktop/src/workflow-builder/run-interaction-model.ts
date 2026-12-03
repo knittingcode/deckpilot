@@ -23,7 +23,7 @@ export function useDecisionWorkflows(): boolean {
 
 /**
  * Whether terminal sessions can be opened here: the Terminal module is on
- * and supported (an agent of 0.19.1 or older refuses sessions on Windows).
+ * and supported (it is not on Windows until sessions are turned on there).
  */
 export function useTerminalSessionsAvailable(): boolean {
   const modules = useContext(AppContext)?.modules ?? []
@@ -33,7 +33,7 @@ export function useTerminalSessionsAvailable(): boolean {
 
 /**
  * Whether the agent says its Terminal module is not supported on this
- * computer (an agent of 0.19.1 or older on Windows): Interactive Terminal
+ * computer (Windows, until sessions are turned on there): Interactive Terminal
  * steps cannot run here. Decided by the module, never by the platform.
  */
 export function terminalUnsupported(modules: readonly { id: string; supported: boolean }[]) {

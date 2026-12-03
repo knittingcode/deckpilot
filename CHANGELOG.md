@@ -15,6 +15,36 @@ released either. 0.6.0 is the first version intended for publication.
 
 ## [Unreleased]
 
+### Changed
+
+- Scripts bridge and terminal sessions: Windows programs that act as
+  another user (`psexec`, `paexec`, `nsudo`) and WSL's launchers (its
+  `System32\bash.exe`, `wslhost`, the distributions' `ubuntu*.exe`,
+  `debian.exe`, …) now never run, like `runas` and `wsl`. A stored plugin
+  grant record that names one of them fails validation and, as any
+  invalid record, grants nothing. Windows programs that run what they are
+  given (`conhost`, `forfiles`, `wmic`, `msiexec`, `regsvr32`, `msbuild`,
+  `schtasks`, `wt`, `bitsadmin`, …) count as such: a grant naming one is
+  as broad as a shell, and values of variables never reach one in a
+  terminal session. The names are compared on every system, as before.
+- Terminal sessions: the environment a session is started with may no
+  longer set .NET's profiler and runtime settings (`COR_ENABLE_PROFILING`,
+  `COR_PROFILER*`, `CORECLR_*`, `COMPLUS_*`, and `DOTNET_*` except where
+  the `dotnet` tool finds the runtime and its own messages), which load
+  code into a program, as `LD_*` and `DYLD_*` already were not.
+
+### Development status (not usable in this release)
+
+- **Terminal sessions on Windows** (ConPTY) are in the code and tested
+  by the Windows CI, but **off**: on Windows the agent still refuses
+  every session, from Terminals, keys and Interactive Terminal steps, and
+  the Terminal module is shown as unavailable, as in 0.20.0. They are
+  turned on only after the checks on a physical Windows 11 computer
+  (`docs/release-validation.md` §4f). The Windows-only rules that will
+  apply then are in place: cmd.exe and PowerShell never receive values of
+  variables, a batch file is refused however its name is written, and a
+  program starts as the file it was judged to be.
+
 ## [0.20.0] - 2026-12-03
 
 **Before you upgrade.** There is no database migration (schema 20 stays),
@@ -65,14 +95,6 @@ step of its own; upgrading from an older version is the upgrade of 0.19.0
   a variable such as `{{ projects.current.repositories.www.path }}`, besides
   a project or fixed resource. A folder that does not exist fails the run;
   it is never created or replaced by the home folder.
-- **Terminal sessions on Windows.** Terminals, *Run in terminal* keys and
-  Interactive Terminal nodes now work on Windows (ConPTY), as on macOS and
-  Linux, under the same allowed executables, consent and audit log.
-  Interrupt sends Ctrl+C to the program as a console does (verified with
-  Windows PowerShell). On Windows, cmd.exe and PowerShell never receive
-  values of variables, even when listed in *Shells that may receive values
-  from variables*, and a batch file is refused however its name is
-  written.
 
 ### Changed
 
@@ -144,18 +166,6 @@ These parts are in the code but unavailable or hidden in this release:
   with it too; a command that cannot be put in its job does not run.
   Descendants that leave the process group on macOS and Linux (`setsid`,
   daemons) are still not reached; `docs/terminal.md` describes this.
-
-### Changed
-
-- Scripts bridge and terminal sessions: Windows programs that act as
-  another user (`psexec`, `paexec`, `nsudo`) and WSL's launchers (its
-  `System32\bash.exe`, `wslhost`, the distributions' `ubuntu*.exe`,
-  `debian.exe`, …) now never run, like `runas` and `wsl`. A stored plugin
-  grant record that names one of them fails validation and, as any
-  invalid record, grants nothing. Windows programs that run what they are
-  given (`conhost`, `forfiles`, `wmic`, `msiexec`, `regsvr32`, `msbuild`,
-  `schtasks`, `wt`, `bitsadmin`, …) count as such: a grant naming one is as broad as a shell, and values of
-  variables never reach one in a terminal session.
 
 ## [0.19.1] - 2026-12-02
 

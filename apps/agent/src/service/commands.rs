@@ -52,6 +52,7 @@ pub(crate) mod code {
     pub const START_FAILED: &str = "command-start-failed";
     pub const INVALID_FOLDER: &str = "command-invalid-folder";
     pub const SESSIONS_OFF: &str = "terminal-sessions-off";
+    pub const SESSIONS_UNSUPPORTED: &str = "terminal-unsupported";
     pub const SESSION_START_FAILED: &str = "terminal-start-failed";
 }
 
@@ -252,7 +253,8 @@ impl CommandRunner for WorkflowCommands {
     }
 
     /// An Interactive Terminal: the gates of `terminal.run` (sessions
-    /// allowed on this computer) and the same judge as Run
+    /// allowed on this computer, on Windows only once sessions run there:
+    /// `WINDOWS_SESSIONS`) and the same judge as Run
     /// Command; the session starts and the run waits until it ends.
     fn start_session(
         &self,
@@ -261,6 +263,15 @@ impl CommandRunner for WorkflowCommands {
     ) -> CommandOutcome {
         let run = Run::of(request);
         let cwd = request.working_directory.as_deref();
+        if cfg!(windows) && !deckpilot_modules::terminal::WINDOWS_SESSIONS {
+            return self.refused(
+                &run,
+                &request.program,
+                cwd,
+                code::SESSIONS_UNSUPPORTED,
+                "interactive terminal sessions are not available on Windows yet",
+            );
+        }
         if !self.allow_sessions {
             return self.refused(
                 &run,

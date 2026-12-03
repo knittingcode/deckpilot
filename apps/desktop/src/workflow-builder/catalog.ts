@@ -127,8 +127,8 @@ export function flowEntries(
    */
   decisions = false,
   /**
-   * The agent's Terminal module is not supported here (an agent of 0.19.1
-   * or older on Windows): an Interactive Terminal is listed, with why, but
+   * The agent's Terminal module is not supported here (Windows, until
+   * sessions are turned on there): an Interactive Terminal is listed, with why, but
    * cannot be placed.
    */
   terminalUnsupported = false,

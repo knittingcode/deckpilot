@@ -437,7 +437,7 @@ describe("Run command and Build URL", () => {
     const terminal = (supported: boolean) => ({ id: "terminal", enabled: true, supported }) as never
     inspect(node, { modules: [terminal(false)] })
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "Terminal sessions are not supported by the agent on this computer",
+      "Terminal sessions are not available on this computer",
     )
     cleanup()
     // Windows with an agent that supports sessions: no warning.

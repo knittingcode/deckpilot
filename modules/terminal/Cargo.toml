@@ -14,6 +14,16 @@ deckpilot-core.workspace = true
 # (`deckpilot_module_system::support`), so both actions accept the same.
 deckpilot-module-system.workspace = true
 
+[features]
+# Test only: terminal sessions run on Windows in a debug build, so that the
+# Windows CI runs the ConPTY tests against the implementation while
+# Windows sessions are off (`WINDOWS_SESSIONS`, docs/terminal.md). A
+# release (optimized) build with it does not compile. Never part of a
+# shipped build; enabling Windows sessions is the one-line change of
+# `WINDOWS_SESSIONS_RELEASED`, after the owner's physical Windows 11 pass
+# (docs/release-validation.md §4f).
+windows-terminal-sessions-tests = []
+
 [dev-dependencies]
 tempfile.workspace = true
 

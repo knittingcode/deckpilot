@@ -105,8 +105,8 @@ function useStateText() {
 export function TerminalsPage() {
   const { t } = useTranslation()
   const { modules } = useAppContext()
-  // The module says where sessions work (an agent of 0.19.1 or older: not
-  // on Windows).
+  // The module says where sessions work (not on Windows until sessions
+  // are turned on there).
   const unavailable = modules.find((m) => m.id === TERMINAL_MODULE)?.supported === false
   const [load, setLoad] = useState<Load>({ status: "loading" })
   const [selected, setSelected] = useState<number | null>(null)

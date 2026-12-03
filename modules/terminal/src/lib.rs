@@ -50,12 +50,41 @@ use deckpilot_core::graph::{ActionEffect, NodeSpec, OutputSpec, ValueKind};
 use deckpilot_core::terminal::TerminalRun;
 use deckpilot_core::{
     ActionHandler, ActionParameters, ActionResult, ActionType, ActionTypeId, Capability,
-    ExecutionContext, FeatureModule, ModuleId, ModuleManifest, ModulePage, ParameterKind,
+    ExecutionContext, FeatureModule, ModuleId, ModuleManifest, ModulePage, Os, ParameterKind,
     ParameterSpec, ParameterValue, Portability, ResourceKind, SettingScope,
 };
 use deckpilot_module_system::support;
 
 pub const MODULE_ID: &str = "terminal";
+
+/// **The switch for terminal sessions on Windows: off.** Sessions on
+/// Windows (ConPTY) are verified by the Windows CI only; a stable release
+/// may not enable them on CI evidence alone. Turning them on is this one
+/// line, `false` to `true`, and only after the owner's checks on a
+/// physical Windows 11 computer have passed (docs/release-validation.md
+/// §4f, docs/terminal.md "Windows"). It is a constant on purpose: no
+/// setting, environment variable or command-line option turns sessions on
+/// in a shipped build.
+const WINDOWS_SESSIONS_RELEASED: bool = false;
+
+/// Whether terminal sessions run on Windows: [`WINDOWS_SESSIONS_RELEASED`],
+/// or a debug build with the test-only `windows-terminal-sessions-tests`
+/// feature (the Windows CI's ConPTY tests). While it is `false`, the
+/// module is not supported on Windows and the agent refuses every session
+/// there, from the app, from keys and from workflows, as 0.19.1 did. It
+/// has no effect on macOS and Linux.
+pub const WINDOWS_SESSIONS: bool = WINDOWS_SESSIONS_RELEASED
+    || cfg!(all(
+        feature = "windows-terminal-sessions-tests",
+        debug_assertions
+    ));
+
+// The test feature never reaches an optimized (release) build.
+#[cfg(all(feature = "windows-terminal-sessions-tests", not(debug_assertions)))]
+compile_error!(
+    "`windows-terminal-sessions-tests` is for debug test builds only; Windows terminal \
+     sessions are enabled by `WINDOWS_SESSIONS_RELEASED` after the §4f checks"
+);
 /// Module setting: keys may start terminal sessions on this computer.
 pub const ALLOW_SESSIONS: &str = "allowSessions";
 /// Module setting: the executables terminal sessions may run on this
@@ -130,7 +159,14 @@ impl TerminalModule {
                 description: "Runs programs in interactive terminal sessions that you see \
                               and answer in Terminals."
                     .into(),
-                platforms: Vec::new(),
+                // Not on Windows while sessions are off there
+                // ([`WINDOWS_SESSIONS`]): the module is unsupported, so
+                // the app shows it as unavailable.
+                platforms: if WINDOWS_SESSIONS {
+                    Vec::new()
+                } else {
+                    vec![Os::MacOs, Os::Linux]
+                },
                 pages: vec![ModulePage {
                     id: PAGE_ID.into(),
                     title: "Terminals".into(),

@@ -38,9 +38,10 @@ terminal widget (xterm.js 6, `@xterm/xterm`, MIT, with `@xterm/addon-fit`).
   user's explicit consent adds exactly that file to the allowed executables
   (Settings › Modules › Terminal) and starts it. For a program that never
   runs (`terminal.denied`) it says so and offers nothing.
-- With an agent of 0.19.1 or older on Windows, where terminal sessions
-  were not available, the module is unsupported, so the page is not in the
-  rail; reached anyway, it says so and offers no New session.
+- On Windows, while terminal sessions are off there (below, "Windows:
+  off until the physical Windows 11 checks"), the module is unsupported,
+  so the page is not in the rail; reached anyway, it says so and offers no
+  New session.
 - On Windows the agent refuses hidden input (it cannot tell whether the
   program would show it), and the page says to type into the terminal.
 - A session a key starts (`terminal.run`) is chosen on the page if it is
@@ -58,11 +59,36 @@ reaches the page as `agent-terminals`. A secret arrives in the backend as
 `SecureText` and is wiped once sent; the webview's own copy of what was
 typed is the field's value, cleared on send.
 
-**Windows** (since the release after 0.19.1): sessions run in a ConPTY.
-Agents of 0.19.1 and older refuse every start there
-(`terminal.unavailable`, "terminal sessions are not available on Windows
-yet") and their `terminal` module declares macOS and Linux only, so the
-app shows it as unavailable with such an agent.
+**Windows: off until the physical Windows 11 checks.** The ConPTY
+implementation described in this document is in the code and the
+Windows CI runs its tests, but **terminal sessions are off on Windows in
+every shipped build**. One constant decides it,
+`WINDOWS_SESSIONS_RELEASED` in `modules/terminal/src/lib.rs` (read
+through `deckpilot_modules::terminal::WINDOWS_SESSIONS`), and it is
+`false`. While it is:
+
+- the agent refuses every start on Windows, from the app, from keys
+  (`terminal.run`) and from Interactive Terminal steps, before it opens a
+  pseudo console (`terminal.unavailable`, "terminal sessions are not
+  available on Windows yet"; the step fails with `terminal-unsupported`),
+  exactly as 0.19.1 and 0.20.0 did;
+- the `terminal` module declares macOS and Linux only, so the app shows it
+  as unavailable and offers no Interactive Terminal step;
+- the agent does not restrict its DLL search order nor clear its "ignore
+  Ctrl+C" attribute (below, "Windows: what the agent does at start"):
+  nothing loads `conpty.dll`, and the Windows agent behaves as 0.20.0's.
+
+It is not a setting, an environment variable or a command-line option:
+nothing in a shipped build turns sessions on. The test-only cargo feature
+`windows-terminal-sessions-tests` turns them on in a **debug** build, so
+that the Windows CI runs `apps/agent/tests/terminal.rs` against ConPTY;
+an optimized (release) build with that feature does not compile.
+
+**Enabling them is one reviewed line**, `WINDOWS_SESSIONS_RELEASED`
+from `false` to `true`, and only after the owner has passed every check of
+[release-validation.md §4f](release-validation.md#4f-checks-for-windows-terminal-sessions-not-enabled)
+on a physical Windows 11 computer with the release-candidate packages
+built with it. CI results alone never enable it.
 
 ## Sessions belong to the agent
 
@@ -679,6 +705,9 @@ the agent started it, each argument whole (quoted when it has a space).
   ([#599](https://github.com/knittingcode/deckpilot/issues/599)).
 
 ## Windows: what the agent does at start
+
+Only once terminal sessions are on there (`WINDOWS_SESSIONS`, above);
+while they are off the agent does neither.
 
 - **The DLL search order.** `portable-pty` loads `conpty.dll` by name for
   the first session before it falls back to the system's ConPTY. The

@@ -443,9 +443,12 @@ impl Terminals {
     pub(crate) fn new(events: broadcast::Sender<AgentEvent>, log_dir: Option<PathBuf>) -> Self {
         // A session's program inherits whether Ctrl+C is ignored, and an
         // agent the app started in a new process group ignores it: cleared
-        // once, before any session starts (Windows).
+        // once, before any session starts (Windows, while sessions run
+        // there: `WINDOWS_SESSIONS`).
         #[cfg(windows)]
-        if !deckpilot_apps::native_windows::pass_ctrl_c_to_children() {
+        if deckpilot_modules::terminal::WINDOWS_SESSIONS
+            && !deckpilot_apps::native_windows::pass_ctrl_c_to_children()
+        {
             warn!("Ctrl+C may not reach the programs of terminal sessions");
         }
         Self {
@@ -725,6 +728,16 @@ impl Terminals {
         start: &TerminalStart,
         origin: TerminalOrigin,
     ) -> Result<TerminalSession, IpcError> {
+        // Off on Windows until the owner's checks on a physical Windows 11
+        // computer have passed (`WINDOWS_SESSIONS`, docs/terminal.md): the
+        // ConPTY path stays compiled and tested in CI, and nothing starts.
+        if cfg!(windows) && !deckpilot_modules::terminal::WINDOWS_SESSIONS {
+            return Err(refused(
+                ErrorCode::Unsupported,
+                reason::UNAVAILABLE,
+                "terminal sessions are not available on Windows yet",
+            ));
+        }
         start
             .validate()
             .map_err(|message| IpcError::new(ErrorCode::InvalidRequest, message))?;

@@ -475,10 +475,11 @@ change is `resources` with `open`. No IPC protocol, database, document or
 export change.
 
 IPC protocol 23 (0.17.0): interactive terminal sessions
-(capability `terminal`, [terminal.md](terminal.md); macOS and Linux only
-through 0.19.1: on Windows those agents refuse every start with
-`terminal.unavailable` and their `terminal` module is unsupported; later
-agents run sessions on Windows too): `startTerminal`,
+(capability `terminal`, [terminal.md](terminal.md); macOS and Linux only:
+on Windows the agent refuses every start with `terminal.unavailable` and
+its `terminal` module is unsupported, until the build switch
+`WINDOWS_SESSIONS_RELEASED` is turned on after the physical Windows 11
+checks of release-validation.md §4f): `startTerminal`,
 `listTerminals`, `attachTerminal`, `detachTerminal`, `terminalInput`,
 `terminalSecureInput`, `resizeTerminal`, `interruptTerminal`,
 `terminateTerminal`, `closeTerminal` and `resolveTerminalProgram`, the

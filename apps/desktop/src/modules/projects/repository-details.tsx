@@ -311,8 +311,8 @@ function CommandItem({
   const [blocked, setBlocked] = useState<TerminalProgram | null>(null)
   const problems = commandProblems(command)
   const label = command.name.trim() || t("workspace:projects.commands.unnamed", { number })
-  // Terminal sessions say where they work (an agent of 0.19.1 or older: not
-  // on Windows).
+  // Terminal sessions say where they work (not on Windows until sessions
+  // are turned on there).
   const unsupported = modules.find((m) => m.id === TERMINAL_MODULE)?.supported === false
   const why = unsupported
     ? t("workspace:projects.commands.unavailable")

@@ -6,6 +6,11 @@
 //! Every wait is for something the program printed or for its exit, never
 //! for a time to pass.
 
+// On Windows only in a build where sessions run there (the Windows CI's
+// `windows-terminal-sessions-tests` step); otherwise the agent refuses
+// them (`terminal_windows.rs`, docs/terminal.md).
+#![cfg(any(not(windows), feature = "windows-terminal-sessions-tests"))]
+
 mod support;
 // The Projects plugin (the project variables follow it) through the real
 // agent and host: `project_command` below.
