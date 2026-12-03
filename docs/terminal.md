@@ -217,8 +217,10 @@ for a session the app starts and one a key starts (`terminal.run`)
 
 - **The program** is an absolute path to an existing file, or a name looked
   up on the agent's `PATH` — the rule of `system.run-command`
-  (`deckpilot_module_system::support::program`). A relative path is
-  refused. On Windows a batch file (`.bat`, `.cmd`) is refused, as
+  (`deckpilot_module_system::support::program`). On `PATH` it is the first
+  file that can run, as a shell finds it: on macOS and Linux a file of
+  that name without an execute permission is passed over. A relative path
+  is refused. On Windows a batch file (`.bat`, `.cmd`) is refused, as
   starting one runs `cmd` with the arguments parsed again (and
   `portable-pty` quotes arguments by the C runtime's rules, which `cmd`
   does not follow); choose `cmd.exe` as the program and the file as an
@@ -343,7 +345,11 @@ same policy, in the agent (`apps/agent/src/service/commands.rs`):
    to another file (a link repointed, an update), the run asks again about
    that one.
 5. The folder is an existing absolute folder (as for terminal sessions),
-   or the home folder (`command-invalid-folder`).
+   or the home folder when the node has none (`command-invalid-folder`).
+   A folder from a variable or an earlier node that is empty (or only
+   spaces) when the node runs fails the node before anything starts
+   (`command-invalid-folder`, naming the reference): it never becomes the
+   home folder, as with `terminal.run`.
 6. It runs without a shell, with the minimal environment, its output kept
    up to the node's limit (`truncated`), stopped at its timeout or when the
    run is cancelled.
