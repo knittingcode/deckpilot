@@ -14,11 +14,25 @@
 //! - **Guards.** Each operation checks the state of the press against the
 //!   current state, so a press that began in another state does nothing.
 //!   Start and verify need the session's profile to be active; finishing
-//!   does not (D7). Finishing needs a single click on the key, the
-//!   approval seen at the press, and the arming delay (D9, D11). Without a
-//!   verification workflow, only a long press verifies, and it passes at
-//!   once (D12). In `readyToFinish`, where a click finishes, a long press
-//!   verifies again either way (T8).
+//!   does not (D7). Which gesture verifies is the key's rules' business
+//!   (the default rules: the profile's verify gesture, a long press unless
+//!   set otherwise); without a verification workflow a verification passes
+//!   at once (D12).
+//! - **Time from the press.** A start records the press as the session's
+//!   start, and with `countFrom: press` (the default since 0.21, reversing
+//!   D10) its time counts from there, through the start workflow. A failed,
+//!   cancelled or interrupted start keeps the session and its time, shows
+//!   what failed, and offers Retry and Acknowledge.
+//! - **Confirmation window.** An accepted verification opens a window of
+//!   the profile's length (2–60 s, 5 s by default), bound to that
+//!   verification and to this agent instance, and kept **in memory only**.
+//!   Its deadline is enforced on its own run-loop timer and again at the
+//!   press, on the monotonic clock and on the wall clock: a press that is
+//!   late on either, stale, repeated or concurrent never finishes. The end
+//!   of the session is the press. A restart, a sleep, a changed setting or
+//!   a new verification closes the window; an expired window leaves the
+//!   session working with the timer running, and only a fresh verification
+//!   opens a new one.
 //! - **Persistence first.** Every transition is committed by the store
 //!   before the in-memory state changes; the store's compare-and-set
 //!   answers a repeated request (a duplicated click, a late result) with
@@ -33,13 +47,16 @@
 //!   [`Agent::work_session_changed`].
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use deckpilot_core::gesture::Gesture;
 use deckpilot_core::graph::{GraphReport, RunStatus, WorkflowOutput};
+use deckpilot_core::stateful::WorkSessionRuleOptions;
 use deckpilot_core::work_session::{
-    VerificationOutcome, VerificationRecord, WorkSessionNotice, WorkSessionProblem,
-    WorkSessionSnapshot, WorkSessionState, verification_contract,
+    CompletedSession, ConfirmationWindow, VerificationOutcome, VerificationRecord, VerifyGesture,
+    WorkSessionKeyState, WorkSessionNotice, WorkSessionProblem, WorkSessionSnapshot,
+    WorkSessionState, verification_contract,
 };
 use deckpilot_core::{
     ExecutionId, ExecutionTrigger, ProfileId, VerificationId, WorkSessionId, WorkflowId,
@@ -58,9 +75,11 @@ use super::triggers::Launch;
 
 mod ipc;
 
-/// A finish click whose press comes earlier than this after entering
-/// `readyToFinish` is ignored (D9).
-pub const ARMING_DELAY: Duration = Duration::from_secs(1);
+/// A finish click whose press comes earlier than this after the
+/// confirmation window opened is ignored (D9). Short, so that it takes
+/// little of a 2 s window: it only keeps the gesture that verified (or a
+/// bounce of it) from confirming at once.
+pub const ARMING_DELAY: Duration = Duration::from_millis(300);
 /// How often `last_alive_at` moves while a session is active (§6.2).
 pub const HEARTBEAT: Duration = Duration::from_secs(60);
 /// Wall-clock time that passed this much faster than monotonic time between
@@ -73,20 +92,27 @@ pub const CLOCK_BACK: Duration = Duration::from_secs(2);
 /// Details of a verification that passed because none is configured (D12).
 pub const NO_VERIFICATION: &str = "no verification configured";
 
+/// The monotonic clock of the work session (the confirmation window, sleep
+/// detection, the heartbeat); injectable for tests.
+pub type MonoClock = Arc<dyn Fn() -> Instant + Send + Sync>;
+
 /// The operations of the `workSession` machine that a key binding can ask
 /// for (§4); declared with the machine's rules in the core.
 pub use deckpilot_core::stateful::WorkSessionOperation;
 
 /// The work session as the key saw it when it was pressed. The binding's
-/// rule was picked from `state`; the operation is refused if the session
-/// has moved on since.
+/// rule was picked from `key_state`; the operation is refused if the
+/// session has moved on since.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PressContext {
     pub state: WorkSessionState,
+    pub key_state: WorkSessionKeyState,
     pub session: Option<WorkSessionId>,
-    /// The approval a finish click finishes with.
+    /// The approval (the window's verification) a finish click finishes
+    /// with.
     pub approval: Option<VerificationId>,
-    /// When the key was pressed (stamped where the input was read).
+    /// When the key was pressed (stamped where the input was read, on the
+    /// monotonic clock).
     pub at: Instant,
 }
 
@@ -94,6 +120,7 @@ impl PressContext {
     pub fn of(snapshot: &WorkSessionSnapshot, at: Instant) -> Self {
         Self {
             state: snapshot.state,
+            key_state: WorkSessionKeyState::of(snapshot),
             session: snapshot.session,
             approval: snapshot.approval,
             at,
@@ -123,22 +150,26 @@ pub enum Ignored {
     ProfileNotActive,
     /// A finish that is not a single click (D11).
     NotAClick,
-    /// A finish click too soon after entering `readyToFinish` (D9).
+    /// A finish click too soon after the window opened (D9).
     NotArmed,
-    /// A click in working without a verification workflow (D12).
-    HoldToFinish,
-    /// A long press in working while a verification workflow is set.
-    ClickToCheck,
+    /// A finish press after the window's deadline (on either clock), or
+    /// with a window that is no longer this one: it can never finish.
+    TooLate,
+    /// Retry with nothing to retry, or acknowledge with nothing shown.
+    NothingToDo,
 }
 
 impl Ignored {
     pub fn hint(self) -> &'static str {
         match self {
             Self::Locked => "Unlock DeckPilot",
-            Self::StateChanged | Self::NotNow | Self::NotArmed | Self::NotAClick => "",
+            Self::StateChanged
+            | Self::NotNow
+            | Self::NotArmed
+            | Self::NotAClick
+            | Self::NothingToDo => "",
             Self::ProfileNotActive => "Switch to the session's profile",
-            Self::HoldToFinish => "Hold to finish",
-            Self::ClickToCheck => "Click to check",
+            Self::TooLate => "Too late",
         }
     }
 }
@@ -148,6 +179,8 @@ impl Ignored {
 pub enum WorkSessionOutcome {
     /// Applied, or a workflow was started whose result applies later.
     Applied,
+    /// A status press: nothing changed; the key shows this hint.
+    Status(&'static str),
     /// The same operation was applied before (a duplicated click).
     AlreadyDone,
     Ignored(Ignored),
@@ -180,18 +213,39 @@ pub(crate) struct RunEnd {
 }
 
 impl RunEnd {
+    /// The end of a run of `report`; failed steps are named after their
+    /// action in `profile` (or their node), so the key's notice says which
+    /// actions failed.
     pub(crate) fn from_report(
+        profile: &deckpilot_core::Profile,
         definition: Option<&deckpilot_core::Workflow>,
         report: &GraphReport,
     ) -> Self {
-        let failure = report
+        let failed: Vec<String> = report
             .nodes
             .iter()
-            .find(|n| n.status == deckpilot_core::graph::NodeStatus::Failed)
+            .filter(|n| n.status == deckpilot_core::graph::NodeStatus::Failed)
             .map(|n| {
                 let message = n.error.as_ref().map_or(n.message.as_str(), |e| &e.message);
-                deckpilot_core::history::shorten(message)
-            });
+                let name = n
+                    .action
+                    .and_then(|id| profile.action(id))
+                    .map_or_else(|| n.node.to_string(), |action| action.name.clone());
+                if message.is_empty() {
+                    name
+                } else {
+                    format!("{name}: {message}")
+                }
+            })
+            .collect();
+        let failure = match failed.len() {
+            0 => None,
+            1 => Some(deckpilot_core::history::shorten(&failed[0])),
+            n => Some(deckpilot_core::history::shorten(&format!(
+                "{n} actions failed: {}",
+                failed.join("; ")
+            ))),
+        };
         Self {
             status: Some(report.status),
             message: failure,
@@ -239,6 +293,20 @@ impl RunEnd {
     }
 }
 
+/// The open confirmation window, in memory only: a restart or an unlock
+/// that finds `readyToFinish` without it closes the approval.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ConfirmWindow {
+    pub(crate) session: WorkSessionId,
+    pub(crate) approval: VerificationId,
+    /// On the work session's monotonic clock.
+    pub(crate) opened: Instant,
+    pub(crate) deadline: Instant,
+    /// The wall-clock time it opened: the stored `approved_at`.
+    pub(crate) opened_wall_ms: i64,
+    pub(crate) window_ms: u32,
+}
+
 /// The agent's side of the work session.
 pub(crate) struct WorkSessions {
     /// This agent instance; an approval given to another one never
@@ -248,8 +316,12 @@ pub(crate) struct WorkSessions {
     record: Option<WorkSessionRecord>,
     /// The settings of the active session's profile, as last read.
     settings: Option<WorkSessionSettings>,
-    /// When the session entered `readyToFinish` in this agent instance.
-    ready_since: Option<Instant>,
+    /// The open confirmation window of this agent instance.
+    window: Option<ConfirmWindow>,
+    /// The session's start or verification run that waits for the user.
+    waiting: Option<ExecutionId>,
+    /// The monotonic clock (tests move it).
+    mono: MonoClock,
     /// The session already recovered by this agent instance: a later
     /// unlock is not an agent restart.
     seen: Option<WorkSessionId>,
@@ -272,6 +344,7 @@ impl std::fmt::Debug for WorkSessions {
         f.debug_struct("WorkSessions")
             .field("boot", &self.boot)
             .field("state", &self.state())
+            .field("window", &self.window)
             .finish_non_exhaustive()
     }
 }
@@ -285,7 +358,9 @@ impl WorkSessions {
                 boot: WorkSessionId::new().to_string(),
                 record: None,
                 settings: None,
-                ready_since: None,
+                window: None,
+                waiting: None,
+                mono: Arc::new(Instant::now),
                 seen: None,
                 last_wall: now,
                 last_mono: mono,
@@ -315,6 +390,25 @@ impl WorkSessions {
         self.settings
             .as_ref()
             .map_or(ElapsedFormat::Minutes, |s| s.elapsed_format)
+    }
+
+    /// Now, on the work session's monotonic clock.
+    pub(crate) fn mono_now(&self) -> Instant {
+        (self.mono)()
+    }
+
+    /// Measures the confirmation window, sleep and the heartbeat with
+    /// `clock` (before the agent runs; tests move it).
+    pub(crate) fn set_clock(&mut self, clock: MonoClock) {
+        let now = clock();
+        self.last_mono = now;
+        self.beat_mono = now;
+        self.mono = clock;
+    }
+
+    /// The open confirmation window.
+    pub(crate) fn window(&self) -> Option<ConfirmWindow> {
+        self.window
     }
 }
 
@@ -355,6 +449,49 @@ impl Agent {
         self.work.snapshot()
     }
 
+    /// The wall-clock time (ms) of `at`, an instant of the work session's
+    /// monotonic clock in the past: now, less the time since.
+    pub(crate) fn wall_ms_at(&self, at: Instant) -> i64 {
+        let since = self.work.mono_now().saturating_duration_since(at);
+        self.wall_ms().saturating_sub(millis_of(since))
+    }
+
+    /// What the default rules of work session keys depend on: the verify
+    /// gesture of the session's profile, or of the active profile while
+    /// idle.
+    pub(crate) fn work_session_rule_options(&self) -> WorkSessionRuleOptions {
+        let profile = self
+            .work
+            .record
+            .as_ref()
+            .map(|r| r.profile)
+            .or_else(|| self.active_profile_id());
+        let verify = match (&self.work.settings, profile) {
+            (Some(settings), Some(profile)) if settings.profile == profile => {
+                settings.verify_gesture
+            }
+            (_, Some(profile)) => self
+                .store
+                .as_ref()
+                .and_then(|s| s.work_session_settings(profile).ok())
+                .map_or(VerifyGesture::LongPress, |s| s.verify_gesture),
+            _ => VerifyGesture::LongPress,
+        };
+        WorkSessionRuleOptions { verify }
+    }
+
+    /// What a status press shows: what the key does next.
+    fn status_hint(&self) -> &'static str {
+        let double = self.work_session_rule_options().verify == VerifyGesture::DoubleClick;
+        match self.work.state() {
+            WorkSessionState::Starting => "Starting…",
+            WorkSessionState::VerifyingEnd if self.work.waiting.is_some() => "Answer in the app",
+            WorkSessionState::VerifyingEnd => "Checking…",
+            _ if double => "Double-click to end",
+            _ => "Hold to end",
+        }
+    }
+
     /// The entry point of stateful keys (`service/stateful.rs`) and tests:
     /// applies one operation, guarded by the state at the press.
     pub(crate) fn work_session_operation(
@@ -384,12 +521,16 @@ impl Agent {
             return WorkSessionOutcome::Ignored(Ignored::StateChanged);
         }
         match (request.operation, current) {
-            (Op::Start, S::Idle) => self.start_session(),
+            (Op::Start, S::Idle) => self.start_session(press.at),
             (Op::CancelStart, S::Starting) => self.cancel_run(false),
-            (Op::Verify, S::Working | S::ReadyToFinish) => self.verify(request.gesture),
+            (Op::Verify, S::Working | S::ReadyToFinish) => self.verify(),
             (Op::CancelVerification, S::VerifyingEnd) => self.cancel_run(true),
             (Op::ContinueWorking, S::ReadyToFinish) => self.continue_working(),
             (Op::Finish, _) => self.finish(request),
+            (Op::Status, S::Idle | S::Stopping) => WorkSessionOutcome::Ignored(Ignored::NotNow),
+            (Op::Status, _) => WorkSessionOutcome::Status(self.status_hint()),
+            (Op::Retry, S::Working) => self.retry(),
+            (Op::Acknowledge, S::Working) => self.acknowledge(),
             _ => WorkSessionOutcome::Ignored(Ignored::NotNow),
         }
     }
@@ -416,14 +557,26 @@ impl Agent {
     }
 
     /// Makes `record` the in-memory session (or none, once it is history).
+    /// A confirmation window stays only while the session is ready with
+    /// the window's approval.
     fn adopt(&mut self, record: WorkSessionRecord) {
-        let was_ready = self.work.state() == WorkSessionState::ReadyToFinish;
-        if record.status == SessionStatus::ReadyToFinish {
-            if !was_ready || self.work.ready_since.is_none() {
-                self.work.ready_since = Some(Instant::now());
+        // A repeated answer about an older session (a late result, a
+        // duplicated click) leaves the current one alone.
+        let current = self.work.record.as_ref().is_none_or(|r| r.id == record.id);
+        if current {
+            if self.work.window.is_some_and(|w| {
+                w.session != record.id
+                    || record.status != SessionStatus::ReadyToFinish
+                    || record.approval != Some(w.approval)
+            }) {
+                self.work.window = None;
             }
-        } else {
-            self.work.ready_since = None;
+            if !matches!(
+                record.status,
+                SessionStatus::Starting | SessionStatus::VerifyingEnd
+            ) {
+                self.work.waiting = None;
+            }
         }
         if record.status.is_active() {
             // Created or continued by this agent instance.
@@ -487,12 +640,14 @@ impl Agent {
             .map_err(|error| error.message)
     }
 
-    /// T1, then T2 at once or once the start workflow succeeded.
-    fn start_session(&mut self) -> WorkSessionOutcome {
+    /// T1 at the press, then T2 at once or once the start workflow
+    /// succeeded. The session's start is the press; with `countFrom:
+    /// press` its time counts from there.
+    fn start_session(&mut self, pressed: Instant) -> WorkSessionOutcome {
         let Some(profile) = self.active_profile_id() else {
             return WorkSessionOutcome::Failed("no profile is active".into());
         };
-        let now = self.wall_ms();
+        let at = self.wall_ms_at(pressed);
         let settings = match self.work_store() {
             Ok(store) => store.work_session_settings(profile),
             Err(outcome) => return outcome,
@@ -506,7 +661,8 @@ impl Agent {
             profile,
             project: self.runtime.active_project_id(),
             start_workflow: settings.start_workflow,
-            at_ms: now,
+            at_ms: at,
+            count_from: settings.count_from,
         };
         let begun = self.work_store().map(|s| s.begin_work_session(&new));
         let begun = match begun {
@@ -522,10 +678,19 @@ impl Agent {
             Err(outcome) => return outcome,
         }
         self.work.settings = Some(settings.clone());
-        info!(session = %new.id, "work session requested");
-        let Some(workflow) = settings.start_workflow else {
+        info!(session = %new.id, count_from = ?settings.count_from, "work session requested");
+        self.run_start_workflow(new.id, settings.start_workflow)
+    }
+
+    /// Runs the start workflow of `session` (T2 at once without one).
+    fn run_start_workflow(
+        &mut self,
+        session: WorkSessionId,
+        workflow: Option<WorkflowId>,
+    ) -> WorkSessionOutcome {
+        let Some(workflow) = workflow else {
             return self.start_ended(
-                new.id,
+                session,
                 &RunEnd {
                     status: Some(RunStatus::Succeeded),
                     ..RunEnd::failed("")
@@ -534,21 +699,107 @@ impl Agent {
         };
         match self.start_tagged_run(
             workflow,
-            RunPurpose::Start { session: new.id },
+            RunPurpose::Start { session },
             "work session start",
         ) {
             Ok(execution) => {
                 if let Ok(store) = self.work_store()
-                    && let Err(error) = store.set_work_session_start_execution(new.id, execution)
+                    && let Err(error) = store.set_work_session_start_execution(session, execution)
                 {
                     warn!(%error, "cannot record the start run of the work session");
+                }
+                // The run is found again by it when it pauses and continues.
+                if let Some(record) = self.work.record.as_mut().filter(|r| r.id == session) {
+                    record.start_execution = Some(execution);
                 }
                 WorkSessionOutcome::Applied
             }
             Err(message) => {
-                self.start_ended(new.id, &RunEnd::failed(message.clone()));
+                // The session stays, with the failure shown (T3).
+                self.start_ended(session, &RunEnd::failed(message.clone()));
                 WorkSessionOutcome::Failed(message)
             }
+        }
+    }
+
+    /// Retry after a failure: the start workflow again (the session and
+    /// its time untouched), or a new verification.
+    fn retry(&mut self) -> WorkSessionOutcome {
+        let Some(record) = self.work.record.clone() else {
+            return WorkSessionOutcome::Ignored(Ignored::NotNow);
+        };
+        let Some(problem) = record.problem.as_ref().map(|p| p.problem) else {
+            return WorkSessionOutcome::Ignored(Ignored::NothingToDo);
+        };
+        if !problem.is_start_failure() {
+            return if problem.is_failure() {
+                self.verify()
+            } else {
+                WorkSessionOutcome::Ignored(Ignored::NothingToDo)
+            };
+        }
+        if self.active_profile_id() != Some(record.profile) {
+            return WorkSessionOutcome::Ignored(Ignored::ProfileNotActive);
+        }
+        let settings = match self
+            .work_store()
+            .map(|s| s.work_session_settings(record.profile))
+        {
+            Ok(Ok(settings)) => settings,
+            Ok(Err(error)) => return WorkSessionOutcome::Failed(error.to_string()),
+            Err(outcome) => return outcome,
+        };
+        let now = self.wall_ms();
+        let retried = self
+            .work_store()
+            .map(|s| s.retry_work_session_start(record.id, settings.start_workflow, now));
+        let retried = match retried {
+            Ok(result) => self.take_transition(result),
+            Err(outcome) => return outcome,
+        };
+        match retried {
+            Ok(Transition::Applied(_)) => {}
+            Ok(Transition::Repeated(_)) => return WorkSessionOutcome::AlreadyDone,
+            Ok(Transition::Refused(_)) => {
+                return WorkSessionOutcome::Ignored(Ignored::StateChanged);
+            }
+            Err(outcome) => return outcome,
+        }
+        info!(session = %record.id, "work session start retried");
+        let workflow = settings.start_workflow;
+        self.work.settings = Some(settings);
+        self.run_start_workflow(record.id, workflow)
+    }
+
+    /// Clears the failure or expiry the key shows. Nothing else changes.
+    fn acknowledge(&mut self) -> WorkSessionOutcome {
+        let Some(record) = self.work.record.clone() else {
+            return WorkSessionOutcome::Ignored(Ignored::NotNow);
+        };
+        let shown = record
+            .problem
+            .as_ref()
+            .is_some_and(|p| p.problem.is_failure() || p.problem.is_expiry());
+        if !shown {
+            return WorkSessionOutcome::Ignored(Ignored::NothingToDo);
+        }
+        let cleared = match self
+            .work_store()
+            .map(|s| s.clear_work_session_problem(record.id))
+        {
+            Ok(Ok(cleared)) => cleared,
+            Ok(Err(error)) => return WorkSessionOutcome::Failed(error.to_string()),
+            Err(outcome) => return outcome,
+        };
+        if let Some(store) = self.store.as_ref()
+            && let Ok(Some(fresh)) = store.work_session(record.id)
+        {
+            self.adopt(fresh);
+        }
+        if cleared {
+            WorkSessionOutcome::Applied
+        } else {
+            WorkSessionOutcome::AlreadyDone
         }
     }
 
@@ -562,7 +813,7 @@ impl Agent {
             status => {
                 let reason = end.message.as_deref().unwrap_or("it failed");
                 let message = if status == Some(RunStatus::Cancelled) {
-                    "The start was cancelled".to_owned()
+                    "The start was cancelled; retry or acknowledge".to_owned()
                 } else {
                     format!("The start workflow failed: {reason}")
                 };
@@ -590,8 +841,9 @@ impl Agent {
     }
 
     /// T4 (or T8 from readyToFinish): runs the verification, or passes at
-    /// once by long press when none is configured (D12).
-    fn verify(&mut self, gesture: Gesture) -> WorkSessionOutcome {
+    /// once when none is configured (D12). Which gesture asks for it is the
+    /// key's rules' business, not decided here.
+    fn verify(&mut self) -> WorkSessionOutcome {
         let Some(record) = self.work.record.clone() else {
             return WorkSessionOutcome::Ignored(Ignored::NotNow);
         };
@@ -607,17 +859,8 @@ impl Agent {
             Err(outcome) => return outcome,
         };
         let workflow = settings.verification_workflow;
-        // In readyToFinish a click finishes, so verifying again is a long
-        // press (T8), with or without a verification workflow.
-        let again = record.status == SessionStatus::ReadyToFinish;
-        match (workflow, gesture) {
-            (None, Gesture::LongPress) | (Some(_), Gesture::Click | Gesture::DoubleClick) => {}
-            (Some(_), Gesture::LongPress) if again => {}
-            (None, _) => return WorkSessionOutcome::Ignored(Ignored::HoldToFinish),
-            (Some(_), Gesture::LongPress) => {
-                return WorkSessionOutcome::Ignored(Ignored::ClickToCheck);
-            }
-        }
+        // A new verification closes the window of the old one (T8).
+        self.work.window = None;
         self.work.settings = Some(settings);
         let verification = VerificationId::new();
         let now = self.wall_ms();
@@ -671,6 +914,9 @@ impl Agent {
                 {
                     warn!(%error, "cannot record the verification run of the work session");
                 }
+                if let Some(current) = self.work.record.as_mut().filter(|r| r.id == record.id) {
+                    current.verification_execution = Some(execution);
+                }
                 WorkSessionOutcome::Applied
             }
             Err(message) => {
@@ -704,6 +950,9 @@ impl Agent {
         match recorded {
             Ok(Transition::Applied(record)) => {
                 info!(%session, state = record.status.as_str(), "work session verified");
+                if record.status == SessionStatus::ReadyToFinish {
+                    self.open_window(&record);
+                }
                 WorkSessionOutcome::Applied
             }
             Ok(Transition::Repeated(_)) => WorkSessionOutcome::AlreadyDone,
@@ -732,6 +981,20 @@ impl Agent {
         if self.cancel_tagged_runs(purpose) {
             return WorkSessionOutcome::Applied;
         }
+        // A run that waits for the user is not running: it is cancelled
+        // as paused, and its end applied here.
+        if let Some(execution) = self.work.waiting.take() {
+            match self.cancel_waiting_run(execution) {
+                // Its end was applied with the cancellation.
+                Ok(()) if self.work.state() != record.status.state() => {
+                    return WorkSessionOutcome::Applied;
+                }
+                Ok(()) => {}
+                Err(error) => {
+                    debug!(%execution, ?error, "the paused work session run was gone");
+                }
+            }
+        }
         if verification {
             let Some(v) = record.verification else {
                 return WorkSessionOutcome::Ignored(Ignored::NotNow);
@@ -742,7 +1005,7 @@ impl Agent {
         }
     }
 
-    /// `continueWorking`: T9 without a notice.
+    /// `continueWorking`: T9 without a notice; the window closes.
     fn continue_working(&mut self) -> WorkSessionOutcome {
         self.invalidate_approval(None)
     }
@@ -778,8 +1041,95 @@ impl Agent {
         }
     }
 
-    /// T10 and T11: only a single click, with the approval of the press,
-    /// after the arming delay. Atomic and idempotent in the store.
+    /// Opens the confirmation window of `record`, which just became ready
+    /// in this agent instance.
+    fn open_window(&mut self, record: &WorkSessionRecord) {
+        let Some(approval) = record.approval else {
+            return;
+        };
+        let window_ms = self
+            .work
+            .settings
+            .as_ref()
+            .filter(|s| s.profile == record.profile)
+            .map_or(
+                deckpilot_core::work_session::DEFAULT_CONFIRM_WINDOW_MS,
+                |s| s.confirm_window_ms,
+            );
+        let opened = self.work.mono_now();
+        let window = ConfirmWindow {
+            session: record.id,
+            approval,
+            opened,
+            deadline: opened + Duration::from_millis(u64::from(window_ms)),
+            opened_wall_ms: record.approved_at_ms.unwrap_or_else(|| self.wall_ms()),
+            window_ms,
+        };
+        info!(session = %record.id, %approval, window_ms, "confirmation window open");
+        self.work.window = Some(window);
+    }
+
+    /// The window's deadline passed (its own timer, or found at a press or
+    /// a check): the session goes on working with the expiry shown (T9).
+    pub(crate) fn expire_confirmation(&mut self) {
+        let Some(window) = self.work.window.take() else {
+            return;
+        };
+        info!(session = %window.session, approval = %window.approval, "confirmation window closed");
+        if self.store.is_none() {
+            // Locked: the unlock finds `readyToFinish` without a window and
+            // closes the approval then.
+            return;
+        }
+        self.invalidate_approval(Some((
+            WorkSessionProblem::ApprovalExpired,
+            "The confirmation window closed; check again to end the day",
+        )));
+        self.work_session_changed();
+    }
+
+    /// When the run loop must look at the confirmation window next: its
+    /// deadline, or (while it is shown) the next second of its countdown.
+    /// A deadline already passed is applied first.
+    pub(crate) fn next_confirmation_wake(&mut self) -> Option<Duration> {
+        let now = self.work.mono_now();
+        let window = self.work.window?;
+        if now >= window.deadline {
+            self.expire_confirmation();
+            return None;
+        }
+        let left = window.deadline - now;
+        let tick = if self.session_faces.shows_keys() {
+            // The countdown changes when a whole second is left.
+            let into = left.as_millis() % 1000;
+            Duration::from_millis(
+                u64::try_from(if into == 0 { 1000 } else { into }).unwrap_or(1000),
+            )
+        } else {
+            left
+        };
+        Some(tick.min(left))
+    }
+
+    /// The confirmation window's timer: the deadline passed, or the
+    /// countdown on the keys moves on.
+    pub(crate) fn on_confirmation_wake(&mut self) {
+        let Some(window) = self.work.window else {
+            return;
+        };
+        if self.work.mono_now() >= window.deadline {
+            self.expire_confirmation();
+        } else {
+            self.on_work_session_face_due();
+        }
+    }
+
+    /// T10 and T11: only a single click, inside the confirmation window
+    /// that is open for the press's approval in this agent instance. The
+    /// deadline is checked at the press on the monotonic clock and on the
+    /// wall clock (a sleep stops the one, a changed clock moves the other),
+    /// and again by the store; the stop time is the press. Atomic and
+    /// idempotent in the store.
     fn finish(&mut self, request: &WorkSessionRequest) -> WorkSessionOutcome {
         let press = &request.press;
         if press.state != WorkSessionState::ReadyToFinish {
@@ -791,20 +1141,43 @@ impl Agent {
         let (Some(session), Some(approval)) = (press.session, press.approval) else {
             return WorkSessionOutcome::Ignored(Ignored::StateChanged);
         };
-        let current = self.work.record.as_ref().map(|r| (r.id, r.status));
-        if current == Some((session, SessionStatus::ReadyToFinish))
-            && self
-                .work
-                .ready_since
-                .is_none_or(|since| press.at < since + ARMING_DELAY)
-        {
+        let window = self
+            .work
+            .window
+            .filter(|w| w.session == session && w.approval == approval);
+        let Some(window) = window else {
+            // Not this window: finished already (a repeated click), or
+            // stale. It never finishes.
+            return self.finish_without_window(session, approval);
+        };
+        let now = self.work.mono_now();
+        if now >= window.deadline {
+            // The timer has not run yet: the window is closed all the same.
+            self.expire_confirmation();
+            return WorkSessionOutcome::Ignored(Ignored::TooLate);
+        }
+        if press.at < window.opened + ARMING_DELAY {
             return WorkSessionOutcome::Ignored(Ignored::NotArmed);
         }
-        let now = self.wall_ms();
+        if press.at >= window.deadline {
+            return WorkSessionOutcome::Ignored(Ignored::TooLate);
+        }
+        // The press on the wall clock: inside [opened, opened + window).
+        let pressed_ms = self.wall_ms_at(press.at);
+        let since_open = pressed_ms - window.opened_wall_ms;
+        if !(0..i64::from(window.window_ms)).contains(&since_open) {
+            warn!(%session, since_open, "the wall clock disagrees with the confirmation window");
+            self.work.window = None;
+            self.invalidate_approval(Some((
+                WorkSessionProblem::ApprovalInvalidated,
+                "The clock changed during the confirmation; check again",
+            )));
+            return WorkSessionOutcome::Ignored(Ignored::TooLate);
+        }
         let boot = self.work.boot.clone();
         let finished = self
             .work_store()
-            .map(|s| s.finish_work_session(session, approval, &boot, now));
+            .map(|s| s.finish_work_session(session, approval, &boot, pressed_ms));
         let finished = match finished {
             Ok(result) => self.take_transition(result),
             Err(outcome) => return outcome,
@@ -812,6 +1185,7 @@ impl Agent {
         match finished {
             Ok(Transition::Applied(_)) => {
                 info!(%session, "work session finished");
+                self.work.window = None;
                 self.complete_stop(session);
                 WorkSessionOutcome::Applied
             }
@@ -822,24 +1196,79 @@ impl Agent {
                 WorkSessionOutcome::AlreadyDone
             }
             Ok(Transition::Refused(Refusal::ApprovalExpired)) => {
+                self.work.window = None;
                 self.invalidate_approval(Some((
                     WorkSessionProblem::ApprovalExpired,
-                    "The approval expired; check again",
+                    "The confirmation window closed; check again to end the day",
                 )));
-                WorkSessionOutcome::Failed("the approval expired".into())
+                WorkSessionOutcome::Ignored(Ignored::TooLate)
             }
             Ok(Transition::Refused(Refusal::ApprovalFromAnotherBoot)) => {
+                self.work.window = None;
                 self.invalidate_approval(Some((
                     WorkSessionProblem::ApprovalInvalidated,
                     "DeckPilot restarted after the check; check again",
                 )));
-                WorkSessionOutcome::Failed("the approval is no longer valid".into())
+                WorkSessionOutcome::Ignored(Ignored::TooLate)
             }
             Ok(Transition::Refused(refusal)) => {
                 debug!(%session, ?refusal, "a finish click was refused");
                 WorkSessionOutcome::Ignored(Ignored::StateChanged)
             }
             Err(outcome) => outcome,
+        }
+    }
+
+    /// A finish press whose window is not open (any more): "already
+    /// finished" when the session finished with that approval, else
+    /// refused. Nothing is written but the completion of a stop cut short.
+    fn finish_without_window(
+        &mut self,
+        session: WorkSessionId,
+        approval: VerificationId,
+    ) -> WorkSessionOutcome {
+        let record = match self.work_store().map(|s| s.work_session(session)) {
+            Ok(Ok(record)) => record,
+            Ok(Err(error)) => return WorkSessionOutcome::Failed(error.to_string()),
+            Err(outcome) => return outcome,
+        };
+        match record {
+            Some(record)
+                if record.approval == Some(approval)
+                    && matches!(
+                        record.status,
+                        SessionStatus::Stopping | SessionStatus::Stopped
+                    ) =>
+            {
+                if record.status == SessionStatus::Stopping {
+                    self.complete_stop(session);
+                }
+                WorkSessionOutcome::AlreadyDone
+            }
+            Some(record)
+                if record.status == SessionStatus::ReadyToFinish
+                    && record.approval == Some(approval) =>
+            {
+                // Ready without this instance's window for it: never
+                // finishes; the approval is closed.
+                self.invalidate_approval(Some((
+                    WorkSessionProblem::ApprovalInvalidated,
+                    "The approval is no longer valid; check again",
+                )));
+                WorkSessionOutcome::Ignored(Ignored::TooLate)
+            }
+            // The window of this very verification closed (its timer ran
+            // first): a late press.
+            Some(record)
+                if record.verification == Some(approval)
+                    && record
+                        .problem
+                        .as_ref()
+                        .is_some_and(|p| p.problem.is_expiry()) =>
+            {
+                WorkSessionOutcome::Ignored(Ignored::TooLate)
+            }
+            _ => WorkSessionOutcome::Ignored(Ignored::StateChanged),
         }
     }
 
@@ -855,6 +1284,69 @@ impl Agent {
             // Recovery completes it at the next start or unlock.
             warn!(%session, ?outcome, "cannot complete the stop of the work session");
         }
+    }
+
+    /// The run of `purpose` paused for the user (a question, an Ask
+    /// policy, a consent): that is not a failure. The session waits in its
+    /// state, the key says to answer in the app, and the run's result
+    /// applies when it continues and ends.
+    pub(crate) fn work_session_run_paused(&mut self, purpose: RunPurpose, execution: ExecutionId) {
+        let current = self
+            .work
+            .record
+            .as_ref()
+            .is_some_and(|record| match purpose {
+                RunPurpose::Start { session } => {
+                    record.id == session && record.status == SessionStatus::Starting
+                }
+                RunPurpose::Verify {
+                    session,
+                    verification,
+                } => {
+                    record.id == session
+                        && record.status == SessionStatus::VerifyingEnd
+                        && record.verification == Some(verification)
+                }
+            });
+        if !current {
+            debug!(?purpose, "a stale work session run paused");
+            return;
+        }
+        info!(%execution, ?purpose, "the work session waits for an answer in the app");
+        self.work.waiting = Some(execution);
+        self.work_session_changed();
+    }
+
+    /// What a paused run of `execution` continues for: the session's start
+    /// or current verification, when it is still waiting for it.
+    pub(crate) fn work_session_resumed(&mut self, execution: ExecutionId) -> Option<RunPurpose> {
+        let record = self.work.record.as_ref()?;
+        let purpose = match record.status {
+            SessionStatus::Starting if record.start_execution == Some(execution) => {
+                RunPurpose::Start { session: record.id }
+            }
+            SessionStatus::VerifyingEnd if record.verification_execution == Some(execution) => {
+                RunPurpose::Verify {
+                    session: record.id,
+                    verification: record.verification?,
+                }
+            }
+            _ => return None,
+        };
+        if self.work.waiting == Some(execution) {
+            self.work.waiting = None;
+            self.work_session_changed();
+        }
+        Some(purpose)
+    }
+
+    /// A paused run of the session ended without continuing (cancelled in
+    /// the app, or expired): its end applies as a cancelled run's.
+    pub(crate) fn work_session_paused_run_ended(&mut self, execution: ExecutionId) {
+        let Some(purpose) = self.work_session_resumed(execution) else {
+            return;
+        };
+        self.work_session_run_ended(purpose, &RunEnd::cancelled());
     }
 
     /// A tagged run ended (called by the execution service, with the
@@ -920,7 +1412,8 @@ impl Agent {
         };
         let Some(record) = active else {
             self.work.record = None;
-            self.work.ready_since = None;
+            self.work.window = None;
+            self.work.waiting = None;
             self.work.pending_gaps.clear();
             self.work.pending_invalidation = false;
             self.work_session_changed();
@@ -928,15 +1421,19 @@ impl Agent {
         };
         let restarted = self.work.seen != Some(record.id);
         let settings = store.work_session_settings(record.profile).ok();
-        if self.work.record.as_ref().map(|r| r.id) != Some(record.id) {
-            self.work.ready_since = None;
+        if self
+            .work
+            .window
+            .is_some_and(|w| w.session != record.id || record.approval != Some(w.approval))
+        {
+            self.work.window = None;
         }
         self.work.record = Some(record.clone());
         self.work.seen = Some(record.id);
         info!(session = %record.id, state = record.status.as_str(), restarted, "work session recovered");
 
         // Gaps first: the transition's notice is the newer one.
-        if record.status.state().timer_running() {
+        if record.counting() {
             let mut gaps = std::mem::take(&mut self.work.pending_gaps);
             if restarted {
                 let from = record.last_alive_at_ms;
@@ -952,7 +1449,16 @@ impl Agent {
         } else {
             self.work.pending_gaps.clear();
         }
-        let invalidate = std::mem::take(&mut self.work.pending_invalidation);
+        let invalidate = std::mem::take(&mut self.work.pending_invalidation)
+            || self
+                .work
+                .window
+                .is_none_or(|w| self.work.mono_now() >= w.deadline || restarted);
+        if invalidate {
+            // The window lives in this agent instance's memory only: a
+            // restart, a sleep or a deadline passed while locked closes it.
+            self.work.window = None;
+        }
         let transition = self.recovery_transition(&record, settings.as_ref(), invalidate, now);
         if let Some(result) = transition
             && let Err(outcome) = self.take_transition(result)
@@ -982,11 +1488,13 @@ impl Agent {
         let at = |problem, message: &str| notice(problem, message, now);
         let store = self.store.as_ref()?;
         match record.status {
+            // The session is kept (with its time); Retry runs the start
+            // again.
             SessionStatus::Starting => Some(store.work_session_start_failed(
                 record.id,
                 &at(
                     WorkSessionProblem::StartInterrupted,
-                    "The start was interrupted; start again",
+                    "The start was interrupted; retry or acknowledge",
                 ),
                 now,
             )),
@@ -1055,7 +1563,11 @@ impl Agent {
     fn heartbeat(&mut self, force: bool) {
         let now = (self.options.clock)();
         let due = force
-            || self.work.beat_mono.elapsed() >= HEARTBEAT
+            || self
+                .work
+                .mono_now()
+                .saturating_duration_since(self.work.beat_mono)
+                >= HEARTBEAT
             || now
                 .duration_since(self.work.beat_wall)
                 .or_else(|e| Ok::<_, ()>(e.duration()))
@@ -1069,7 +1581,7 @@ impl Agent {
         match store.touch_work_session(record.id, millis(now)) {
             Ok(_) => {
                 self.work.beat_wall = now;
-                self.work.beat_mono = Instant::now();
+                self.work.beat_mono = self.work.mono_now();
             }
             Err(error) => warn!(%error, "cannot record that the work session is alive"),
         }
@@ -1080,8 +1592,8 @@ impl Agent {
     /// against the monotonic clock (§6.1).
     pub(crate) fn check_work_session(&mut self) {
         let wall = (self.options.clock)();
-        let mono = Instant::now();
-        let mono_delta = mono.duration_since(self.work.last_mono);
+        let mono = self.work.mono_now();
+        let mono_delta = mono.saturating_duration_since(self.work.last_mono);
         let expected = self.work.last_wall + mono_delta;
         let (from, to) = (millis(expected), millis(wall));
         self.work.last_wall = wall;
@@ -1097,7 +1609,7 @@ impl Agent {
             .work
             .record
             .as_ref()
-            .filter(|r| r.status.state().timer_running())
+            .filter(|r| r.counting())
             .map(|r| r.id);
         if let (Some(kind), Some(session)) = (jump, session) {
             info!(
@@ -1106,6 +1618,9 @@ impl Agent {
                 "the wall clock jumped during a work session"
             );
             self.flag_gap(session, kind, from, to);
+            // The monotonic clock may not have counted the sleep: the
+            // window is closed whatever its deadline says.
+            self.work.window = None;
             if self.store.is_none() {
                 self.work.pending_invalidation = true;
             } else if self.work.state() == WorkSessionState::ReadyToFinish {
@@ -1119,19 +1634,25 @@ impl Agent {
         if self.store.is_none() {
             return;
         }
-        // The approval lifetime (T9 approvalExpired).
-        if let (Some(record), Some(settings)) =
-            (self.work.record.as_ref(), self.work.settings.as_ref())
+        // A backstop of the window's own timer: ready without an open
+        // window of this instance, or past its deadline on either clock.
+        if let Some(record) = self.work.record.as_ref()
             && record.status == SessionStatus::ReadyToFinish
-            && !record
-                .approved_at_ms
-                .is_some_and(|approved| settings.approval_holds(approved, to))
         {
-            self.invalidate_approval(Some((
-                WorkSessionProblem::ApprovalExpired,
-                "The approval expired; check again",
-            )));
-            self.work_session_changed();
+            let open = self.work.window.is_some_and(|w| {
+                w.session == record.id
+                    && record.approval == Some(w.approval)
+                    && mono < w.deadline
+                    && (0..i64::from(w.window_ms)).contains(&(to - w.opened_wall_ms))
+            });
+            if !open {
+                self.work.window = None;
+                self.invalidate_approval(Some((
+                    WorkSessionProblem::ApprovalExpired,
+                    "The confirmation window closed; check again to end the day",
+                )));
+                self.work_session_changed();
+            }
         }
         self.heartbeat(false);
     }
@@ -1178,11 +1699,23 @@ impl Agent {
     fn publish_work_session(&mut self, force: bool) {
         let now = self.wall_ms();
         let snapshot = if let Some(store) = self.store.as_ref() {
-            build_snapshot(store, self.work.record.as_ref(), now)
+            let mut snapshot = build_snapshot(store, self.work.record.as_ref(), now);
+            snapshot.confirmation = self.work.window.and_then(|w| {
+                (snapshot.state == WorkSessionState::ReadyToFinish
+                    && snapshot.approval == Some(w.approval))
+                .then(|| ConfirmationWindow {
+                    approval: w.approval,
+                    opened_at_ms: w.opened_wall_ms,
+                    deadline_ms: w.opened_wall_ms + i64::from(w.window_ms),
+                    window_ms: w.window_ms,
+                })
+            });
+            snapshot.waiting = self.work.waiting.is_some();
+            snapshot
         } else {
             // Locked: the last known state, with time moved on.
             let mut last = self.work.snapshot();
-            if last.state.timer_running() {
+            if last.counting {
                 last.elapsed_ms = last
                     .elapsed_ms
                     .saturating_add(u64::try_from(now - last.as_of_ms).unwrap_or(0));
@@ -1197,7 +1730,11 @@ impl Agent {
                 || current.approval != snapshot.approval
                 || current.verification != snapshot.verification
                 || current.notices != snapshot.notices
-                || current.started_at_ms != snapshot.started_at_ms;
+                || current.started_at_ms != snapshot.started_at_ms
+                || current.counting != snapshot.counting
+                || current.confirmation != snapshot.confirmation
+                || current.completed != snapshot.completed
+                || current.waiting != snapshot.waiting;
             let previous = std::mem::replace(current, snapshot);
             if differs {
                 before = Some(previous);
@@ -1232,7 +1769,7 @@ fn refusal_message(refusal: &Refusal) -> String {
         Refusal::UnknownSession => "the work session no longer exists".into(),
         Refusal::WrongState { status } => format!("the work session is {}", status.as_str()),
         Refusal::StaleVerification => "the check is out of date".into(),
-        Refusal::ApprovalExpired => "the approval expired".into(),
+        Refusal::ApprovalExpired => "the confirmation window closed".into(),
         Refusal::ApprovalFromAnotherBoot => "the approval is no longer valid".into(),
     }
 }
@@ -1248,6 +1785,14 @@ fn build_snapshot(
         let mut idle = WorkSessionSnapshot::idle(now);
         if let Ok(Some((_, notice))) = store.idle_work_session_notice() {
             idle.notices.push(notice);
+        }
+        if let Ok(Some((session, elapsed_ms, stopped_at_ms))) = store.last_completed_work_session()
+        {
+            idle.completed = Some(CompletedSession {
+                session,
+                elapsed_ms,
+                stopped_at_ms,
+            });
         }
         return idle;
     };
@@ -1290,5 +1835,9 @@ fn build_snapshot(
             .then_some(record.approval)
             .flatten(),
         notices,
+        counting: record.counting(),
+        confirmation: None,
+        completed: None,
+        waiting: false,
     }
 }

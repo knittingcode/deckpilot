@@ -1735,7 +1735,7 @@ mod tests {
     }
 
     use crate::stateful::{StatefulRule, WorkSessionOperation};
-    use crate::work_session::WorkSessionState;
+    use crate::work_session::WorkSessionKeyState as WorkSessionState;
 
     #[test]
     fn stateful_bindings_serialize_as_documented() {

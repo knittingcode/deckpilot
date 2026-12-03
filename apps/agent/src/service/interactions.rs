@@ -177,11 +177,9 @@ impl Agent {
         self.switch_run_ended(&summary);
         self.publish_execution_context(execution, context.project_id());
         if let Some(purpose) = run.purpose {
-            // A work session needs the workflow's end; a paused one has none.
-            self.work_session_run_ended(
-                purpose,
-                &RunEnd::failed("the workflow waits for an answer"),
-            );
+            // A pause is not a failure: the work session waits for the
+            // answer, and the run's end applies when it continues.
+            self.work_session_run_paused(purpose, execution);
         }
         self.execution_left_folder(execution);
         self.calls_execution_finished(execution, summary.state);
@@ -489,6 +487,8 @@ impl Agent {
         let _ = self.handle.events.send(AgentEvent::ExecutionFinished {
             execution: record.summary,
         });
+        // A work session waiting for it learns that it ended.
+        self.work_session_paused_run_ended(execution);
         self.after_change();
         Ok(())
     }
@@ -576,6 +576,7 @@ impl Agent {
             let _ = self.handle.events.send(AgentEvent::ExecutionFinished {
                 execution: record.summary,
             });
+            self.work_session_paused_run_ended(run.execution);
         }
     }
 
@@ -746,6 +747,9 @@ impl Agent {
         info!(workflow = %record.summary.workflow_name, %execution, "workflow continues");
         self.persist_execution(&record);
         let summary = record.summary.clone();
+        // A work session's run continues for it, if the session still
+        // waits for this run.
+        let purpose = self.work_session_resumed(execution);
         self.executions.running.push((
             execution,
             Running {
@@ -757,7 +761,7 @@ impl Agent {
                 start_project,
                 scope,
                 cancel_requested: None,
-                purpose: None,
+                purpose,
                 origin,
                 captured: Some(captured),
             },

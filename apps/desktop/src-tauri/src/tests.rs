@@ -3657,6 +3657,9 @@ fn the_work_session_is_read_and_configured_through_the_agent() {
             "approvalTtlSeconds": 600,
             "reviewGapSeconds": 900,
             "elapsedFormat": "minutes",
+            "confirmWindowMs": 5000,
+            "countFrom": "press",
+            "verifyGesture": "longPress",
         })
     );
     let settings = json!({
@@ -3665,6 +3668,9 @@ fn the_work_session_is_read_and_configured_through_the_agent() {
         "approvalTtlSeconds": 300,
         "reviewGapSeconds": 600,
         "elapsedFormat": "seconds",
+        "confirmWindowMs": 8000,
+        "countFrom": "started",
+        "verifyGesture": "doubleClick",
     });
     let mut with_timings = settings.clone();
     with_timings["doubleClickMs"] = json!(250);
@@ -3689,7 +3695,22 @@ fn the_work_session_is_read_and_configured_through_the_agent() {
     );
     assert_eq!(saved["startWorkflow"], start["id"]);
     assert_eq!(saved["elapsedFormat"], "seconds");
+    assert_eq!(
+        (
+            &saved["confirmWindowMs"],
+            &saved["countFrom"],
+            &saved["verifyGesture"]
+        ),
+        (&json!(8000), &json!("started"), &json!("doubleClick"))
+    );
     assert!(saved["updatedAtMs"].as_i64().is_some());
+    let mut too_short = settings.clone();
+    too_short["confirmWindowMs"] = json!(1000);
+    let refused = h.error(
+        "save_work_session_settings",
+        json!({ "profileId": profile_id, "settings": too_short }),
+    );
+    assert!(refused.contains("confirmation window"), "{refused}");
     // What the page got back can be sent again as it is.
     h.ok(
         "save_work_session_settings",

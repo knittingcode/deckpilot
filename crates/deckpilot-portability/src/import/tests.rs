@@ -869,7 +869,7 @@ fn gesture_bindings_travel_with_their_profile() {
 fn stateful_keys_travel_with_their_profile() {
     use deckpilot_core::gesture::Gesture;
     use deckpilot_core::stateful::{StatefulBinding, StatefulRule, WorkSessionOperation};
-    use deckpilot_core::work_session::WorkSessionState;
+    use deckpilot_core::work_session::WorkSessionKeyState as WorkSessionState;
     use deckpilot_core::{BindingTarget, ControlBinding, DeviceLayout, Trigger};
     use deckpilot_device::{ControlId, models};
 
@@ -912,6 +912,12 @@ fn stateful_keys_travel_with_their_profile() {
 
     let payload = round_trip(&exported(&source));
     assert_eq!(payload.profiles[0].layouts, work.layouts);
+    // Rules of 0.20 names only: the export keeps its version.
+    assert!(
+        payload.version < crate::PAYLOAD_VERSION,
+        "{}",
+        payload.version
+    );
     let target = SqliteStore::open_in_memory().unwrap();
     apply(
         &target,
@@ -1377,4 +1383,56 @@ fn confirming_an_id_keeps_every_copy_as_it_is() {
     assert_eq!(summary.unbound_close_actions, Vec::<String>::new());
     // The library's copy is the one stored last, unchanged.
     assert_eq!(stored_action(&store, id), library_close(id));
+}
+
+/// A work session key whose rules name a state or an operation of 0.21
+/// makes the export payload 9, which a release before 0.21 refuses rather
+/// than failing on the rules; it imports unchanged here.
+#[test]
+fn rules_of_0_21_make_the_export_payload_9() {
+    use deckpilot_core::gesture::Gesture;
+    use deckpilot_core::stateful::{StatefulBinding, StatefulRule, WorkSessionOperation};
+    use deckpilot_core::work_session::WorkSessionKeyState;
+    use deckpilot_core::{BindingTarget, ControlBinding, DeviceLayout, Trigger};
+    use deckpilot_device::{ControlId, models};
+
+    let (source, profiles) = store_with(&["Work"]);
+    let mut work = profiles[0].clone();
+    let key = ControlId::Key { index: 3 };
+    let session = BindingTarget::Stateful(StatefulBinding::WorkSession {
+        rules: vec![
+            StatefulRule::new(
+                WorkSessionKeyState::Working,
+                Gesture::Click,
+                WorkSessionOperation::Status,
+            ),
+            StatefulRule::new(
+                WorkSessionKeyState::Failed,
+                Gesture::LongPress,
+                WorkSessionOperation::Retry,
+            ),
+        ],
+    });
+    let mut layout = DeviceLayout::new("Main", models::stream_deck_mk2().id);
+    layout.pages[0].bindings = vec![
+        ControlBinding::new(key, Trigger::Click, session.clone()),
+        ControlBinding::new(key, Trigger::LongPress, session),
+    ];
+    work.layouts.push(layout);
+    assert_eq!(work.validate(&catalog()), []);
+    source.save_profile(&work).unwrap();
+
+    let payload = round_trip(&exported(&source));
+    assert_eq!(payload.version, crate::PAYLOAD_VERSION);
+    assert_eq!(crate::PAYLOAD_VERSION, 9);
+    let target = SqliteStore::open_in_memory().unwrap();
+    apply(
+        &target,
+        &payload,
+        &ImportOptions {
+            profiles: vec![work.id],
+            ..ImportOptions::default()
+        },
+    );
+    assert_eq!(target.load_profile(work.id).unwrap().unwrap(), work);
 }

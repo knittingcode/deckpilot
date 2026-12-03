@@ -143,8 +143,13 @@ impl Agent {
             unfilled_inputs(workflow)
                 .map_err(|issue| invalid(format!("the verification workflow {issue}")))?;
         }
+        // A save without the settings of protocol 27 (an older app) keeps
+        // what is stored for them.
+        let stored = store
+            .work_session_settings(settings.profile)
+            .map_err(|e| storage(&e))?;
         let saved = store
-            .save_work_session_settings(&settings_from_wire(settings), self.wall_ms())
+            .save_work_session_settings(&settings_from_wire(settings, &stored), self.wall_ms())
             .map_err(|e| storage(&e))?;
         // A changed setting drops an approval of the session (D9).
         self.work_session_settings_reloaded();
@@ -264,11 +269,19 @@ fn settings_to_wire(settings: &WorkSessionSettings) -> wire::WorkSessionSettings
             ElapsedFormat::Minutes => wire::ElapsedFormat::Minutes,
             ElapsedFormat::Seconds => wire::ElapsedFormat::Seconds,
         },
+        confirm_window_ms: Some(settings.confirm_window_ms),
+        count_from: Some(settings.count_from),
+        verify_gesture: Some(settings.verify_gesture),
         updated_at_ms: settings.updated_at_ms,
     }
 }
 
-fn settings_from_wire(settings: &wire::WorkSessionSettings) -> WorkSessionSettings {
+/// The settings to store: what was sent, and for a setting a client of an
+/// older protocol does not send, what `stored` has.
+fn settings_from_wire(
+    settings: &wire::WorkSessionSettings,
+    stored: &WorkSessionSettings,
+) -> WorkSessionSettings {
     WorkSessionSettings {
         profile: settings.profile,
         start_workflow: settings.start_workflow,
@@ -279,6 +292,11 @@ fn settings_from_wire(settings: &wire::WorkSessionSettings) -> WorkSessionSettin
             wire::ElapsedFormat::Minutes => ElapsedFormat::Minutes,
             wire::ElapsedFormat::Seconds => ElapsedFormat::Seconds,
         },
+        confirm_window_ms: settings
+            .confirm_window_ms
+            .unwrap_or(stored.confirm_window_ms),
+        count_from: settings.count_from.unwrap_or(stored.count_from),
+        verify_gesture: settings.verify_gesture.unwrap_or(stored.verify_gesture),
         updated_at_ms: None,
     }
 }

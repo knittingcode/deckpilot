@@ -17,8 +17,8 @@ use deckpilot_core::graph::{ValueKind, WorkflowOutput};
 use deckpilot_core::stateful::StatefulBinding;
 use deckpilot_core::work_session::{WorkSessionSnapshot, WorkSessionState as S};
 use deckpilot_core::{
-    BindingTarget, Color, ControlBinding, DeviceLayout, FaceStyle, Indicator, KeyAppearance,
-    KeyFace, LayoutPage, Profile, Trigger, Workflow,
+    Accent, BindingTarget, Color, ControlBinding, DeviceLayout, FaceStyle, Glyph, Indicator,
+    KeyAppearance, KeyFace, LayoutPage, Profile, Trigger, Workflow,
 };
 use deckpilot_device::mock::MockBackend;
 use deckpilot_device::{ConnectionState, ControlId, DeviceId, models};
@@ -164,13 +164,19 @@ impl Fixture {
     /// Waits until key 0 shows `face` and `writes` images were written in
     /// all (if given); returns the number of writes.
     fn wait_face(&self, face: &KeyFace, writes: Option<usize>) -> usize {
-        let image = Self::image(face);
+        self.wait_any_face(std::slice::from_ref(face), writes)
+    }
+
+    /// [`Fixture::wait_face`] for any of `faces`.
+    fn wait_any_face(&self, faces: &[KeyFace], writes: Option<usize>) -> usize {
+        let images: Vec<_> = faces.iter().map(Self::image).collect();
         assert!(
             self.mock
                 .wait_for(&self.device, TIMEOUT, |frames, written| {
-                    frames.get(&KEY) == Some(&image) && writes.is_none_or(|w| w == written)
+                    frames.get(&KEY).is_some_and(|frame| images.contains(frame))
+                        && writes.is_none_or(|w| w == written)
                 }),
-            "key 0 does not show {face:?} after {writes:?} writes (now {})",
+            "key 0 does not show {faces:?} after {writes:?} writes (now {})",
             self.writes()
         );
         self.writes()
@@ -216,11 +222,19 @@ async fn wait_state(agent: &TestAgent, state: S) -> WorkSessionSnapshot {
     reached.unwrap_or_else(|_| panic!("{} not reached", state.name()))
 }
 
-/// The work session key's face.
-fn face(title: &str, detail: Option<&str>, indicator: Option<Indicator>) -> KeyFace {
+/// The work session key's face: texts, indicator, colour and icon.
+fn face(
+    title: &str,
+    detail: Option<&str>,
+    indicator: Option<Indicator>,
+    accent: Option<Accent>,
+    glyph: Option<Glyph>,
+) -> KeyFace {
     KeyFace {
         detail: detail.map(str::to_owned),
         indicator,
+        accent,
+        glyph,
         ..KeyFace::new(FaceStyle::Action, title)
             .with_symbol(Some(deckpilot_core::device_runtime::symbols::WORK_SESSION))
             .with_appearance(Some(&appearance()))
@@ -228,7 +242,27 @@ fn face(title: &str, detail: Option<&str>, indicator: Option<Indicator>) -> KeyF
 }
 
 fn working(elapsed: &str) -> KeyFace {
-    face(elapsed, Some("Working"), Some(Indicator::Ok))
+    face(
+        elapsed,
+        Some("Working"),
+        Some(Indicator::Ok),
+        Some(Accent::Green),
+        Some(Glyph::Timer),
+    )
+}
+
+fn idle() -> KeyFace {
+    face("Start Work", None, None, None, Some(Glyph::Play))
+}
+
+fn confirm(left: u64) -> KeyFace {
+    face(
+        "Confirm end",
+        Some(&left.to_string()),
+        Some(Indicator::Warning),
+        Some(Accent::Amber),
+        Some(Glyph::Stop),
+    )
 }
 
 /// Lets the agent run a while; nothing is due in that time.
@@ -249,35 +283,59 @@ async fn each_state_shows_its_face() {
     })
     .await;
 
-    f.wait_face(&face("Start Work", None, None), None);
+    f.wait_face(&idle(), None);
     // Nothing ticks while idle.
     assert_eq!(agent.handle.work_session_face_due().await, None);
 
+    // Starting: the time counts from the press, so it ticks already.
     op(&agent, Op::Start, Gesture::Click).await;
-    f.wait_face(&face("Starting…", None, Some(Indicator::Running)), None);
-    assert_eq!(agent.handle.work_session_face_due().await, None);
+    f.wait_face(
+        &face(
+            "0:00",
+            Some("Starting…"),
+            Some(Indicator::Running),
+            Some(Accent::Blue),
+            Some(Glyph::Timer),
+        ),
+        None,
+    );
+    assert!(agent.handle.work_session_face_due().await.is_some());
 
     wait_state(&agent, S::Working).await;
     f.wait_face(&working("0:00"), None);
     assert!(agent.handle.work_session_face_due().await.is_some());
 
-    op(&agent, Op::Verify, Gesture::Click).await;
+    op(&agent, Op::Verify, Gesture::LongPress).await;
     f.wait_face(
-        &face("Checking…", Some("0:00"), Some(Indicator::Running)),
+        &face(
+            "0:00",
+            Some("Checking…"),
+            Some(Indicator::Running),
+            Some(Accent::Blue),
+            Some(Glyph::Timer),
+        ),
         None,
     );
 
+    // The confirmation window counts down.
     wait_state(&agent, S::ReadyToFinish).await;
-    f.wait_face(
-        &face("Finish Work", Some("0:00"), Some(Indicator::Ok)),
-        None,
-    );
+    f.wait_any_face(&(1..=5).map(confirm).collect::<Vec<_>>(), None);
 
-    // Past the arming delay, a click finishes; stopping completes at once.
-    idle_for(1200).await;
+    // Past the arming delay, a click finishes; stopping completes at once,
+    // and the key shows the session's duration until the next one.
+    idle_for(500).await;
     op(&agent, Op::Finish, Gesture::Click).await;
     wait_state(&agent, S::Idle).await;
-    f.wait_face(&face("Start Work", None, None), None);
+    f.wait_face(
+        &face(
+            "0:00",
+            Some("Done"),
+            Some(Indicator::Ok),
+            Some(Accent::Grey),
+            Some(Glyph::Check),
+        ),
+        None,
+    );
     assert_eq!(agent.handle.work_session_face_due().await, None);
     agent.shutdown().await;
 }

@@ -271,7 +271,19 @@ use crate::{connections, plugins};
 /// interactions it cannot show (`unsupported`, still cancellable), sees
 /// the trigger `test` as `other`, and gets no revision, business state or
 /// test flag in run summaries ([`Response::for_protocol`]).
-pub const PROTOCOL_VERSION: u32 = crate::workflows::WORKFLOW_DECISIONS_PROTOCOL;
+///
+/// Version 27: the Workday confirmation window (capability
+/// `workSessionConfirmation`, [`crate::work_session`]). The work session
+/// settings gain `confirmWindowMs` (2–60 s), `countFrom` and
+/// `verifyGesture`; the snapshot gains `counting`, `confirmation`,
+/// `completed` and `waiting`. Saving any of the new settings needs
+/// protocol 27 ([`Request::since_protocol`]): a client refuses it locally
+/// with an older agent, and the agent refuses it from an older connection,
+/// so a setting is never dropped silently. A save without them (an older
+/// app) keeps what is stored. An older client receives the settings and
+/// the snapshot without the new fields ([`Response::for_protocol`],
+/// [`AgentEvent::for_protocol`]). No request or event is added.
+pub const PROTOCOL_VERSION: u32 = crate::work_session::WORK_SESSION_CONFIRMATION_PROTOCOL;
 
 /// The protocol of Calls ([`Capability::Calls`]).
 pub const CALLS_PROTOCOL: u32 = 19;
@@ -505,10 +517,16 @@ pub enum Capability {
     /// [`crate::interactions::INTERACTIVE_WORKFLOWS_PROTOCOL`].
     InteractiveWorkflows,
     DecisionWorkflows,
+    /// The Workday confirmation window: the settings `confirmWindowMs`,
+    /// `countFrom` and `verifyGesture`, and the snapshot's `counting`,
+    /// `confirmation`, `completed` and `waiting`. Without it the app shows
+    /// those settings as unavailable. Protocol
+    /// [`crate::work_session::WORK_SESSION_CONFIRMATION_PROTOCOL`].
+    WorkSessionConfirmation,
 }
 
 impl Capability {
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 27] = [
         Self::Workflows,
         Self::PrepareForUpdate,
         Self::ModuleNamespaces,
@@ -535,6 +553,7 @@ impl Capability {
         Self::Terminal,
         Self::InteractiveWorkflows,
         Self::DecisionWorkflows,
+        Self::WorkSessionConfirmation,
     ];
 
     /// The protocol that introduced the capability.
@@ -564,6 +583,9 @@ impl Capability {
             Self::Terminal => TERMINAL_PROTOCOL,
             Self::InteractiveWorkflows => crate::interactions::INTERACTIVE_WORKFLOWS_PROTOCOL,
             Self::DecisionWorkflows => crate::workflows::WORKFLOW_DECISIONS_PROTOCOL,
+            Self::WorkSessionConfirmation => {
+                crate::work_session::WORK_SESSION_CONFIRMATION_PROTOCOL
+            }
         }
     }
 
@@ -2105,6 +2127,9 @@ impl Response {
     /// variable registry (before protocol 9).
     #[must_use]
     pub fn for_protocol(mut self, protocol: u32) -> Self {
+        if protocol < crate::work_session::WORK_SESSION_CONFIRMATION_PROTOCOL {
+            self = self.without_confirmation_window();
+        }
         if protocol < crate::workflows::WORKFLOW_DECISIONS_PROTOCOL {
             self = self.without_decisions();
         }
@@ -2172,6 +2197,21 @@ impl Response {
             _ => {}
         }
         self
+    }
+
+    /// The work session answers as a client before protocol 27 knows them:
+    /// without the settings and snapshot fields of the confirmation window.
+    fn without_confirmation_window(self) -> Self {
+        match self {
+            Self::WorkSession { snapshot } => Self::WorkSession {
+                snapshot: Box::new(snapshot.without_confirmation_window()),
+            },
+            Self::WorkSessionSettings { mut settings } => {
+                settings.without_confirmation_settings();
+                Self::WorkSessionSettings { settings }
+            }
+            other => other,
+        }
     }
 
     /// The response as a client before protocol 26 knows it: paused runs
@@ -2487,6 +2527,11 @@ impl Request {
             | Self::RequestWindow { .. }
             | Self::GetLastWorkflowReport => 4,
             Self::ListVariables { .. } | Self::PreviewReferences { .. } => 7,
+            // A setting of protocol 27 is never sent to, or taken from, an
+            // older peer: it would be dropped silently.
+            Self::SaveWorkSessionSettings { settings } if settings.has_confirmation_settings() => {
+                crate::work_session::WORK_SESSION_CONFIRMATION_PROTOCOL
+            }
             Self::GetWorkSession
             | Self::ListWorkSessions { .. }
             | Self::GetWorkSessionSettings { .. }
@@ -2663,6 +2708,13 @@ impl AgentEvent {
     pub fn for_protocol(mut self, protocol: u32) -> Option<Self> {
         if self.since_protocol() > protocol {
             return None;
+        }
+        if protocol < crate::work_session::WORK_SESSION_CONFIRMATION_PROTOCOL
+            && let Self::WorkSessionChanged { snapshot } = self
+        {
+            return Some(Self::WorkSessionChanged {
+                snapshot: Box::new(snapshot.without_confirmation_window()),
+            });
         }
         if protocol < crate::workflows::WORKFLOW_DECISIONS_PROTOCOL
             && let Self::ExecutionStarted { execution } | Self::ExecutionFinished { execution } =
@@ -3246,6 +3298,7 @@ mod tests {
             let json = serde_json::to_value(&event).unwrap();
             assert_eq!(json["type"], name);
             assert_eq!(serde_json::from_value::<AgentEvent>(json).unwrap(), event);
+            work_session_confirmation_is_protocol_27(profile);
         }
         assert!(
             Capability::of_protocol(6)
@@ -3322,10 +3375,35 @@ mod tests {
                     approval_ttl_seconds: 600,
                     review_gap_seconds: 900,
                     elapsed_format: ElapsedFormat::Seconds,
+                    confirm_window_ms: None,
+                    count_from: None,
+                    verify_gesture: None,
                     updated_at_ms: None,
                 })
             }
         );
+        // A save without the settings of protocol 27 (an older app's) is
+        // a protocol 8 request; with any of them it needs 27.
+        assert_eq!(save.since_protocol(), 8);
+        let with = |change: &dyn Fn(&mut WorkSessionSettings)| {
+            let Request::SaveWorkSessionSettings { settings } = save.clone() else {
+                unreachable!()
+            };
+            let mut settings = *settings;
+            change(&mut settings);
+            Request::SaveWorkSessionSettings {
+                settings: Box::new(settings),
+            }
+        };
+        for request in [
+            with(&|s| s.confirm_window_ms = Some(5_000)),
+            with(&|s| s.count_from = Some(deckpilot_core::work_session::CountFrom::Started)),
+            with(&|s| {
+                s.verify_gesture = Some(deckpilot_core::work_session::VerifyGesture::DoubleClick);
+            }),
+        ] {
+            assert_eq!(request.since_protocol(), 27, "{request:?}");
+        }
         // There is no way to operate a session (D11).
         for operation in [
             "startWorkSession",
@@ -3902,7 +3980,7 @@ mod tests {
             serde_json::to_value(Capability::VariableRegistry).unwrap(),
             "variableRegistry"
         );
-        assert_eq!(PROTOCOL_VERSION, 26);
+        assert_eq!(PROTOCOL_VERSION, 27);
         let projects = deckpilot_core::ModuleId::new("projects").unwrap();
         let legacy = CatalogEntry {
             reference: VariableRef::System(SystemVariable::ProjectCurrentKey),
@@ -5350,5 +5428,101 @@ mod tests {
         assert!(current.contains("\"argv\""), "{current}");
         let old = serde_json::to_string(&event.for_protocol(24).unwrap()).unwrap();
         assert!(!old.contains("\"argv\""), "{old}");
+    }
+
+    /// Protocol 27: an older peer gets the settings and the snapshot
+    /// exactly as it knew them, and a newer one everything.
+    fn work_session_confirmation_is_protocol_27(profile: ProfileId) {
+        use crate::work_session::{ElapsedFormat, WorkSessionSettings};
+        use deckpilot_core::work_session::{
+            CompletedSession, ConfirmationWindow, CountFrom, VerifyGesture, WorkSessionSnapshot,
+            WorkSessionState,
+        };
+        assert_eq!(PROTOCOL_VERSION, 27);
+        assert_eq!(Capability::WorkSessionConfirmation.since_protocol(), 27);
+        assert!(!Capability::of_protocol(26).contains(&Capability::WorkSessionConfirmation));
+        assert!(Capability::of_protocol(27).contains(&Capability::WorkSessionConfirmation));
+        let settings = WorkSessionSettings {
+            profile,
+            start_workflow: None,
+            verification_workflow: None,
+            approval_ttl_seconds: 600,
+            review_gap_seconds: 900,
+            elapsed_format: ElapsedFormat::Minutes,
+            confirm_window_ms: Some(7_000),
+            count_from: Some(CountFrom::Press),
+            verify_gesture: Some(VerifyGesture::LongPress),
+            updated_at_ms: Some(5),
+        };
+        let answer = Response::WorkSessionSettings {
+            settings: Box::new(settings.clone()),
+        };
+        let json = |response: &Response| serde_json::to_value(response).unwrap();
+        assert_eq!(
+            json(&answer.clone().for_protocol(27))["settings"]["confirmWindowMs"],
+            7_000
+        );
+        let old = json(&answer.clone().for_protocol(26));
+        assert_eq!(
+            old["settings"],
+            serde_json::json!({
+                "profile": profile, "startWorkflow": null, "verificationWorkflow": null,
+                "approvalTtlSeconds": 600, "reviewGapSeconds": 900,
+                "elapsedFormat": "minutes", "updatedAtMs": 5,
+            })
+        );
+        let mut snapshot = WorkSessionSnapshot::idle(42);
+        snapshot.state = WorkSessionState::ReadyToFinish;
+        snapshot.counting = true;
+        snapshot.waiting = true;
+        snapshot.confirmation = Some(ConfirmationWindow {
+            approval: deckpilot_core::VerificationId::new(),
+            opened_at_ms: 40,
+            deadline_ms: 5_040,
+            window_ms: 5_000,
+        });
+        snapshot.completed = Some(CompletedSession {
+            session: deckpilot_core::WorkSessionId::new(),
+            elapsed_ms: 1,
+            stopped_at_ms: 2,
+        });
+        let answer = Response::WorkSession {
+            snapshot: Box::new(snapshot.clone()),
+        };
+        let new = json(&answer.clone().for_protocol(27));
+        for field in ["counting", "confirmation", "completed", "waiting"] {
+            assert!(new["snapshot"].get(field).is_some(), "{field}");
+        }
+        assert_eq!(
+            json(&answer.for_protocol(26))["snapshot"],
+            serde_json::json!({"state": "readyToFinish", "elapsedMs": 0, "asOfMs": 42})
+        );
+        let event = AgentEvent::WorkSessionChanged {
+            snapshot: Box::new(snapshot),
+        };
+        let Some(AgentEvent::WorkSessionChanged { snapshot: old }) = event.clone().for_protocol(26)
+        else {
+            panic!("an older client still gets the event");
+        };
+        assert_eq!(
+            (old.counting, old.confirmation, old.completed, old.waiting),
+            (false, None, None, false)
+        );
+        let Some(AgentEvent::WorkSessionChanged { snapshot: new }) = event.for_protocol(27) else {
+            panic!("the event");
+        };
+        assert!(new.counting && new.confirmation.is_some());
+        // What a protocol 26 client sends still decodes, without the new
+        // settings (the agent keeps what is stored).
+        let old_save: Request = serde_json::from_value(serde_json::json!({
+            "type": "saveWorkSessionSettings", "settings": {
+                "profile": profile, "approvalTtlSeconds": 600, "reviewGapSeconds": 900,
+            }
+        }))
+        .unwrap();
+        let Request::SaveWorkSessionSettings { settings } = old_save else {
+            panic!("save");
+        };
+        assert!(!settings.has_confirmation_settings());
     }
 }

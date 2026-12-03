@@ -12,7 +12,8 @@ use deckpilot_agent::{WorkSessionOperation as Op, WorkSessionOutcome};
 use deckpilot_core::gesture::Gesture;
 use deckpilot_core::graph::{ValueKind, WorkflowInput, WorkflowOutput};
 use deckpilot_core::work_session::{
-    MAX_DETAILS, WorkSessionProblem, WorkSessionSnapshot, WorkSessionState as S,
+    CountFrom, MAX_DETAILS, VerifyGesture, WorkSessionProblem, WorkSessionSnapshot,
+    WorkSessionState as S,
 };
 use deckpilot_core::{Profile, ProfileId, WorkSessionId, Workflow, WorkflowId};
 use deckpilot_device::mock::MockBackend;
@@ -74,6 +75,9 @@ impl Fixture {
             approval_ttl_seconds: 600,
             review_gap_seconds: 900,
             elapsed_format: ElapsedFormat::Minutes,
+            confirm_window_ms: Some(5_000),
+            count_from: Some(CountFrom::Press),
+            verify_gesture: Some(VerifyGesture::LongPress),
             updated_at_ms: None,
         }
     }
@@ -310,9 +314,19 @@ async fn settings_are_checked_saved_and_read_back() {
             review_gap_seconds: 86_401,
             ..f.settings()
         },
+        WorkSessionSettings {
+            confirm_window_ms: Some(1_999),
+            ..f.settings()
+        },
+        WorkSessionSettings {
+            confirm_window_ms: Some(60_001),
+            ..f.settings()
+        },
     ];
     let codes = [
         ErrorCode::NotFound,
+        ErrorCode::InvalidRequest,
+        ErrorCode::InvalidRequest,
         ErrorCode::InvalidRequest,
         ErrorCode::InvalidRequest,
         ErrorCode::InvalidRequest,
@@ -331,6 +345,9 @@ async fn settings_are_checked_saved_and_read_back() {
         approval_ttl_seconds: 120,
         review_gap_seconds: 300,
         elapsed_format: ElapsedFormat::Seconds,
+        confirm_window_ms: Some(2_000),
+        count_from: Some(CountFrom::Started),
+        verify_gesture: Some(VerifyGesture::DoubleClick),
         ..f.settings()
     };
     let saved = save(&agent, wanted.clone()).await.unwrap();
@@ -345,16 +362,51 @@ async fn settings_are_checked_saved_and_read_back() {
     let stored = agent.store().work_session_settings(f.profile.id).unwrap();
     assert_eq!(stored.verification_workflow, Some(check));
     assert_eq!(stored.approval_ttl_seconds, 120);
+    assert_eq!(
+        (
+            stored.confirm_window_ms,
+            stored.count_from,
+            stored.verify_gesture
+        ),
+        (2_000, CountFrom::Started, VerifyGesture::DoubleClick)
+    );
     let saved = save(
         &agent,
         WorkSessionSettings {
             start_workflow: Some(start),
-            ..wanted
+            ..wanted.clone()
         },
     )
     .await
     .unwrap();
     assert_eq!(saved.start_workflow, Some(start));
+    // An app of protocol 26 sends none of the window's settings: what is
+    // stored for them is kept, never reset to the defaults.
+    let older = save(
+        &agent,
+        WorkSessionSettings {
+            review_gap_seconds: 600,
+            confirm_window_ms: None,
+            count_from: None,
+            verify_gesture: None,
+            ..wanted
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(older.review_gap_seconds, 600);
+    assert_eq!(
+        (
+            older.confirm_window_ms,
+            older.count_from,
+            older.verify_gesture
+        ),
+        (
+            Some(2_000),
+            Some(CountFrom::Started),
+            Some(VerifyGesture::DoubleClick)
+        )
+    );
     agent.shutdown().await;
 }
 
@@ -647,6 +699,7 @@ async fn flagged_gaps_are_excluded_and_counted_again() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::too_many_lines)] // One session followed through, then the idle case.
 async fn notices_are_cleared_for_a_session_or_when_idle() {
     let broken = failing("Broken start");
     let no = verification("Not yet", "false", "2 tests fail", false);
@@ -654,8 +707,8 @@ async fn notices_are_cleared_for_a_session_or_when_idle() {
     let f = Fixture::new(vec![broken, no]);
     let agent = f.agent().await;
 
-    // A failed start leaves idle with its notice; clearing it needs no
-    // session.
+    // A failed start keeps the session, working, with its notice; clearing
+    // it (Acknowledge in the app) leaves the session as it is.
     save(
         &agent,
         WorkSessionSettings {
@@ -666,18 +719,18 @@ async fn notices_are_cleared_for_a_session_or_when_idle() {
     .await
     .unwrap();
     op(&agent, Op::Start, Gesture::Click).await;
-    let idle = wait_for(&agent, "the failed start", |s| {
-        s.state == S::Idle && has_notice(s, WorkSessionProblem::StartFailed)
+    let failed = wait_for(&agent, "the failed start", |s| {
+        s.state == S::Working && has_notice(s, WorkSessionProblem::StartFailed)
     })
     .await;
-    assert_eq!(get(&agent).await.notices, idle.notices);
-    let cleared = clear(&agent, None).await;
-    assert_eq!(cleared.state, S::Idle);
+    let session = failed.session.unwrap();
+    assert_eq!(get(&agent).await.notices, failed.notices);
+    let cleared = clear(&agent, Some(session)).await;
+    assert_eq!(
+        (cleared.state, cleared.session),
+        (S::Working, Some(session))
+    );
     assert!(cleared.notices.is_empty(), "{cleared:#?}");
-    assert_eq!(get(&agent).await.notices, Vec::new());
-    let aborted = history(&agent, 1, None).await.remove(0);
-    assert_eq!(aborted.state, WorkSessionRecordState::Aborted);
-    assert_eq!(aborted.notice, None);
 
     // The active session's notice ("not ready").
     save(
@@ -689,14 +742,12 @@ async fn notices_are_cleared_for_a_session_or_when_idle() {
     )
     .await
     .unwrap();
-    op(&agent, Op::Start, Gesture::Click).await;
-    wait_for(&agent, "working", |s| s.state == S::Working).await;
-    op(&agent, Op::Verify, Gesture::Click).await;
+    op(&agent, Op::Verify, Gesture::LongPress).await;
     let rejected = wait_for(&agent, "the rejection", |s| {
         has_notice(s, WorkSessionProblem::NotReady)
     })
     .await;
-    let session = rejected.session.unwrap();
+    assert_eq!(rejected.session, Some(session));
     assert_eq!(
         code(
             agent
@@ -722,6 +773,48 @@ async fn notices_are_cleared_for_a_session_or_when_idle() {
         Some("2 tests fail")
     );
     assert_eq!(get(&agent).await.notices, Vec::new());
+
+    // Idle: the notice of a start that failed before 0.21 (an aborted
+    // session) is shown and cleared without a session.
+    save(
+        &agent,
+        WorkSessionSettings {
+            verification_workflow: None,
+            ..f.settings()
+        },
+    )
+    .await
+    .unwrap();
+    op(&agent, Op::Verify, Gesture::LongPress).await;
+    wait_for(&agent, "ready", |s| s.state == S::ReadyToFinish).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    op(&agent, Op::Finish, Gesture::Click).await;
+    wait_for(&agent, "idle", |s| s.state == S::Idle).await;
+    let legacy = WorkSessionId::new();
+    agent
+        .store()
+        .connection_for_tests()
+        .execute(
+            "INSERT INTO work_sessions (id, profile_id, state, active, requested_at, last_alive_at,
+                 updated_at, problem, problem_message, problem_at)
+             VALUES (?1, ?2, 'aborted', NULL, ?3, ?3, ?3, 'startFailed', 'The start failed', ?3)",
+            rusqlite::params![
+                legacy.to_string(),
+                f.profile.id.to_string(),
+                f.jump.now_ms() + 1_000
+            ],
+        )
+        .unwrap();
+    assert!(has_notice(
+        &get(&agent).await,
+        WorkSessionProblem::StartFailed
+    ));
+    let cleared = clear(&agent, None).await;
+    assert_eq!(cleared.state, S::Idle);
+    assert!(cleared.notices.is_empty(), "{cleared:#?}");
+    let aborted = history(&agent, 1, None).await.remove(0);
+    assert_eq!(aborted.state, WorkSessionRecordState::Aborted);
+    assert_eq!(aborted.notice, None);
     agent.shutdown().await;
 }
 
@@ -826,5 +919,107 @@ async fn a_locked_agent_tells_nothing() {
     }
     agent.unlock().await;
     assert_eq!(get(&agent).await.state, S::Idle);
+    agent.shutdown().await;
+}
+
+/// A connection of protocol 26 (an app of 0.20): the agent refuses a save
+/// that sets a confirmation window setting, keeps the stored ones on a save
+/// without them, and answers and announces without the fields of 27.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_protocol_26_connection_gets_no_confirmation_window_and_cannot_set_it() {
+    let f = Fixture::new(Vec::new());
+    let agent = f.agent().await;
+    let saved = save(
+        &agent,
+        WorkSessionSettings {
+            confirm_window_ms: Some(9_000),
+            ..f.settings()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(saved.confirm_window_ms, Some(9_000));
+
+    let stream = SharedStream::new(agent.paths.endpoint().connect().await.unwrap());
+    let mut reader = BufReader::new(stream.clone());
+    let mut writer = stream;
+    let token = std::fs::read_to_string(&agent.paths.token_file).unwrap();
+    write_message(
+        &mut writer,
+        &json!({"type": "hello", "protocol": 26, "token": token.trim(), "client": "desktop"}),
+    )
+    .await
+    .unwrap();
+    let welcome: serde_json::Value = read_message(&mut reader).await.unwrap().unwrap();
+    let capabilities = welcome["capabilities"].as_array().unwrap();
+    assert!(capabilities.contains(&json!("workSession")), "{welcome}");
+    assert!(
+        !capabilities.contains(&json!("workSessionConfirmation")),
+        "{welcome}"
+    );
+    let mut ask = async |id: u64, request: serde_json::Value| -> serde_json::Value {
+        write_message(
+            &mut writer,
+            &json!({"type": "request", "id": id, "request": request}),
+        )
+        .await
+        .unwrap();
+        loop {
+            let message: serde_json::Value = read_message(&mut reader).await.unwrap().unwrap();
+            if message["id"] == json!(id) {
+                return message;
+            }
+        }
+    };
+    let profile = f.profile.id.to_string();
+    // A setting of protocol 27 is refused on this connection.
+    let refused = ask(
+        1,
+        json!({"type": "saveWorkSessionSettings", "settings": {
+            "profile": profile, "approvalTtlSeconds": 600, "reviewGapSeconds": 900,
+            "confirmWindowMs": 2000,
+        }}),
+    )
+    .await;
+    assert_eq!(refused["error"]["code"], "unsupported", "{refused}");
+    // The answer has no field of 27 ...
+    let read = ask(
+        2,
+        json!({"type": "getWorkSessionSettings", "profile": profile}),
+    )
+    .await;
+    let settings = &read["response"]["settings"];
+    assert_eq!(settings["reviewGapSeconds"], 900, "{read}");
+    for field in ["confirmWindowMs", "countFrom", "verifyGesture"] {
+        assert!(settings.get(field).is_none(), "{field}: {read}");
+    }
+    // ... and a save as 0.20 sends it keeps what is stored.
+    let kept = ask(
+        3,
+        json!({"type": "saveWorkSessionSettings", "settings": {
+            "profile": profile, "approvalTtlSeconds": 600, "reviewGapSeconds": 1200,
+        }}),
+    )
+    .await;
+    assert_eq!(
+        kept["response"]["settings"]["reviewGapSeconds"], 1200,
+        "{kept}"
+    );
+    let stored = agent.store().work_session_settings(f.profile.id).unwrap();
+    assert_eq!(stored.confirm_window_ms, 9_000);
+    assert_eq!(stored.review_gap_seconds, 1200);
+    // The session as 0.20 knew it.
+    assert_eq!(
+        op(&agent, Op::Start, Gesture::Click).await,
+        WorkSessionOutcome::Applied
+    );
+    wait_for(&agent, "working", |s| s.state == S::Working).await;
+    let session = ask(4, json!({"type": "getWorkSession"})).await;
+    let snapshot = &session["response"]["snapshot"];
+    assert_eq!(snapshot["state"], "working", "{session}");
+    for field in ["counting", "confirmation", "completed", "waiting"] {
+        assert!(snapshot.get(field).is_none(), "{field}: {session}");
+    }
+    drop((reader, writer));
     agent.shutdown().await;
 }

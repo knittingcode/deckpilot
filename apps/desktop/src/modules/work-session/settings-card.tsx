@@ -14,15 +14,23 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import type { AsyncState } from "@/hooks/use-async"
-import { useTranslation } from "@/i18n"
+import { type TranslationKey, useTranslation } from "@/i18n"
 import { api } from "@/lib/api"
 import { useAppContext } from "@/lib/app-context"
 import { failureMessage, toastFailure } from "@/lib/failure"
-import type { ElapsedFormat, Workflow, WorkSessionSettings } from "@/lib/types"
+import type {
+  CountFrom,
+  ElapsedFormat,
+  VerifyGesture,
+  Workflow,
+  WorkSessionSettings,
+} from "@/lib/types"
 
 import {
+  CONFIRM_SECONDS_RANGE,
   MINUTES_RANGE,
   draftOf,
+  hasConfirmationWindow,
   inputIssue,
   validateSettings,
   verificationWorkflowIssue,
@@ -32,7 +40,17 @@ import {
 
 const NONE = "none"
 
-type NumberKey = "approvalMinutes" | "reviewGapMinutes"
+const COUNT_FROM_HINT: Record<CountFrom, TranslationKey> = {
+  press: "workspace:workSession.settings.countFrom.pressHint",
+  started: "workspace:workSession.settings.countFrom.startedHint",
+}
+
+const VERIFY_GESTURE_HINT: Record<VerifyGesture, TranslationKey> = {
+  longPress: "workspace:workSession.settings.verifyGesture.longPressHint",
+  doubleClick: "workspace:workSession.settings.verifyGesture.doubleClickHint",
+}
+
+type NumberKey = "approvalMinutes" | "reviewGapMinutes" | "confirmSeconds"
 
 /** The work session settings of the profile being edited. */
 export function SettingsCard({
@@ -93,7 +111,10 @@ function SettingsForm({
   const [initial, setInitial] = useState(() => draftOf(saved))
   const [draft, setDraft] = useState(initial)
   const [saving, setSaving] = useState(false)
-  const { settings, issues } = validateSettings(draft, workflows)
+  // An agent before protocol 27 has no confirmation window: it keeps the
+  // approval lifetime, and would drop the window's settings.
+  const windowSupported = hasConfirmationWindow(saved)
+  const { settings, issues } = validateSettings(draft, workflows, windowSupported)
   const dirty = JSON.stringify(draft) !== JSON.stringify(initial)
   const set = <K extends keyof SettingsDraft>(key: K, value: SettingsDraft[K]) => {
     setDraft((current) => ({ ...current, [key]: value }))
@@ -166,17 +187,74 @@ function SettingsForm({
           </ul>
         </div>
       )}
+      {windowSupported ? (
+        <section aria-labelledby="work-session-workday" className="grid gap-4">
+          <h3 id="work-session-workday" className="text-sm font-medium">
+            {t("workspace:workSession.settings.workday.title")}
+          </h3>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <NumberField
+              id="work-session-confirm"
+              label={t("workspace:workSession.settings.confirm.label")}
+              hint={t("workspace:workSession.settings.confirm.hint", CONFIRM_SECONDS_RANGE)}
+              field="confirmSeconds"
+              draft={draft}
+              issues={issues}
+              range={CONFIRM_SECONDS_RANGE}
+              onChange={set}
+            />
+            <ChoiceField
+              id="work-session-count-from"
+              label={t("workspace:workSession.settings.countFrom.label")}
+              hint={t(COUNT_FROM_HINT[draft.countFrom])}
+              value={draft.countFrom}
+              options={[
+                { value: "press", label: t("workspace:workSession.settings.countFrom.press") },
+                { value: "started", label: t("workspace:workSession.settings.countFrom.started") },
+              ]}
+              onChange={(value) => {
+                set("countFrom", value as CountFrom)
+              }}
+            />
+          </div>
+          <ChoiceField
+            id="work-session-verify-gesture"
+            label={t("workspace:workSession.settings.verifyGesture.label")}
+            hint={t(VERIFY_GESTURE_HINT[draft.verifyGesture])}
+            value={draft.verifyGesture}
+            options={[
+              {
+                value: "longPress",
+                label: t("workspace:workSession.settings.verifyGesture.longPress"),
+              },
+              {
+                value: "doubleClick",
+                label: t("workspace:workSession.settings.verifyGesture.doubleClick"),
+              },
+            ]}
+            onChange={(value) => {
+              set("verifyGesture", value as VerifyGesture)
+            }}
+          />
+        </section>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          {t("workspace:workSession.settings.workday.unsupported")}
+        </p>
+      )}
       <div className="grid gap-4 sm:grid-cols-2">
-        <NumberField
-          id="work-session-approval"
-          label={t("workspace:workSession.settings.approval.label")}
-          hint={t("workspace:workSession.settings.approval.hint")}
-          field="approvalMinutes"
-          draft={draft}
-          issues={issues}
-          range={MINUTES_RANGE}
-          onChange={set}
-        />
+        {!windowSupported && (
+          <NumberField
+            id="work-session-approval"
+            label={t("workspace:workSession.settings.approval.label")}
+            hint={t("workspace:workSession.settings.approval.hint")}
+            field="approvalMinutes"
+            draft={draft}
+            issues={issues}
+            range={MINUTES_RANGE}
+            onChange={set}
+          />
+        )}
         <NumberField
           id="work-session-review"
           label={t("workspace:workSession.settings.reviewGap.label")}
@@ -311,6 +389,44 @@ function WorkflowField({
         className={issue ? "text-xs text-destructive" : "text-xs text-muted-foreground"}
       >
         {issue ?? hint}
+      </p>
+    </div>
+  )
+}
+
+/** A choice among a few options, with what the chosen one means. */
+function ChoiceField({
+  id,
+  label,
+  hint,
+  value,
+  options,
+  onChange,
+}: {
+  id: string
+  label: string
+  hint: string
+  value: string
+  options: { value: string; label: string }[]
+  onChange: (value: string) => void
+}) {
+  return (
+    <div className="grid gap-2">
+      <Label htmlFor={id}>{label}</Label>
+      <Select value={value} onValueChange={onChange}>
+        <SelectTrigger id={id} className="w-full" aria-describedby={`${id}-hint`}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {options.map((option) => (
+            <SelectItem key={option.value} value={option.value}>
+              {option.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <p id={`${id}-hint`} className="text-xs text-muted-foreground">
+        {hint}
       </p>
     </div>
   )

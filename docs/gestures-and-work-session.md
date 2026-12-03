@@ -13,6 +13,13 @@ code differs, the code and the tests win. The Work Session variables now
 belong to the `work-session` module (`workSession.…`; see
 [variables.md](variables.md)).
 
+**Workday (0.21).** The end of the session became a confirmation window,
+time counts from the key press, a failed start keeps the session, and the
+key shows failures, the expiry and the finished session; see
+[section 14](#14-workday-021-the-confirmation-window). Section 14 replaces
+what it names in sections 4, 5, 8 and 13 (notably D9, D10 and D12); those
+sections keep the original record and point to it.
+
 This document builds on `docs/action-architecture.md`, which covers action
 types and instances, shared variables, the resolution pipeline and protocol 7.
 Where the two touch, that document wins and this one names the change it
@@ -303,7 +310,8 @@ state's owner can make:
   variable with an explicit transition table) fit the same binding shape.
   They are out of scope here.
 
-Work-session default rules:
+Work-session default rules (before 0.21; since 0.21 see
+[§14.3](#143-states-gestures-and-faces)):
 
 | State | Click | Long press | Double click |
 |---|---|---|---|
@@ -340,7 +348,7 @@ else is refused (`InvalidTransition`).
 |---|---|---|---|---|---|
 | T1 | idle | Start | unlocked; no active session; settings valid; session's profile active | insert `work_sessions` row (`starting`, `requested_at`); if a start workflow is set, run it with tag `Start{session}` | starting |
 | T2 | starting | StartSucceeded | run tag matches session; row still `starting` | `started_at = now`; open interval 1; mark the row active; event | working |
-| T3 | starting | StartFailed | failure, cancel (`cancelStart`) or interruption of the tagged run | row → `aborted`, notice `startFailed`/`startInterrupted`; **no interval was ever opened** | idle |
+| T3 | starting | StartFailed | failure, cancel (`cancelStart`) or interruption of the tagged run | before 0.21: row → `aborted`, notice `startFailed`/`startInterrupted`, no interval. **Since 0.21: the session stays, working, with the notice; see §14.2** | idle (since 0.21: working) |
 | T4 | working | Verify | unlocked; session's profile active; verification workflow not already running | new `VerificationId v`; persist `verifying(v)`; run with tag `Verify{session, v}`. None configured (D12): only by long press, and T4 + T5 commit together with `canFinish = true`, details "no verification configured" | verifyingEnd |
 | T5 | verifyingEnd | VerificationPassed | tag `(session, v)` = current; outputs valid, `canFinish = true` | store outcome; `approval = v`, `approved_at`, `approval_boot` | readyToFinish |
 | T6 | verifyingEnd | VerificationRejected | tag matches; `canFinish = false` | store outcome and details; notice `notReady` | working |
@@ -360,7 +368,9 @@ Invariants (tested in the contract):
   verification or a cancelled run is dropped (logged at debug). An old
   session's verification can never reach T5 for a new one, and T10 requires
   `approval` to equal the id that produced T5 for this session.
-- The time before T2 (the start workflow) is not counted (D10).
+- The time before T2 (the start workflow) is not counted (D10). Since 0.21
+  this is the setting `countFrom: started`; the default counts from the
+  press (§14.1).
 
 ### 5.2 Final stop: atomic and idempotent
 
@@ -394,7 +404,8 @@ time is already fixed.
 - **Arming delay**: a finish click whose press comes less than 1 s after
   entering readyToFinish is ignored. Without it, two quick clicks (verify,
   then the instant approval of a fast verification) would finish by
-  accident. The 1 s is a proposal, see D9.
+  accident. The 1 s is a proposal, see D9. Since 0.21 it is 300 ms, so it
+  takes little of a 2 s window (§14.4).
 
 ## 6. Persistence, recovery and time
 
@@ -808,13 +819,184 @@ proposed defaults, accepted by the coordinator.
   flagged for review. The user can exclude it later in the session history.
 - **D9** The approval lasts 10 min and is invalidated by sleep, restart, a
   new verification and settings changes. A finish click whose press comes
-  less than 1 s after entering readyToFinish is ignored.
+  less than 1 s after entering readyToFinish is ignored. *Since 0.21 the
+  approval is the confirmation window (2–60 s, 5 s by default) and the
+  guards are 300 and 400 ms (§14.4).*
 - **D10** Time counts from entering `working`. The start workflow's
-  duration is not counted.
+  duration is not counted. *Reversed in 0.21 for new and default
+  configurations (owner decision, 2026-12-03): time counts from the key
+  press; `countFrom: started` keeps D10 (§14.1).*
 - **D11** Finishing is possible **only** by a single click on the key in
   readyToFinish. The app has no Finish button and no IPC request that
   finishes. The Work Session page shows the state only.
 - **D12** With no verification workflow configured, a **long press** in
   working passes at once to readyToFinish (`canFinish = true`, details "no
   verification configured"). In that configuration a click in working does
-  nothing.
+  nothing. *Since 0.21 the gesture that verifies is the key's rules'
+  business (the default rules: the profile's verify gesture), with or
+  without a verification workflow; a click in working shows the status
+  (§14.3).*
+
+## 14. Workday (0.21): the confirmation window
+
+Decided by the owner on 2026-12-03; implemented in 0.21. Where this
+section and an earlier one differ, this one holds.
+
+### 14.1 Time from the press (D10 reversed)
+
+- A single press in idle records the session **at the press** (`T1`, the
+  press's own instant on the monotonic clock, converted to the wall clock),
+  and runs the start workflow (`starting → working`).
+- `countFrom` is a profile setting: **`press`** (the default) opens the
+  session's first interval at the press, so the start workflow's time
+  counts; `started` opens it when the start workflow ends (D10 as it was).
+  `started_at` is always where counted time begins.
+- **Migration** (schema 21): every existing profile gets `press`, the
+  owner's choice for the default. Stored history is never rewritten: a
+  finished session keeps the intervals it was recorded with, and a session
+  active during the upgrade keeps its own start.
+
+### 14.2 States and transitions
+
+The machine keeps its six states. What changed:
+
+| # | From | Event | Since 0.21 |
+|---|---|---|---|
+| T3 | starting | StartFailed | failure, cancel (`cancelStart`) or interruption: the session **stays**, `working`, with `startFailed`/`startInterrupted` and the failed actions named in the notice; with `countFrom: started` its interval opens now |
+| T3b | working | RetryStart | Retry after a start failure: back to `starting`, the start workflow runs again; the time is untouched |
+| T5 | verifyingEnd | VerificationPassed | opens the **confirmation window** (§14.4) |
+| T9 | readyToFinish | ApprovalInvalidated | the window closed (`approvalExpired`), or a restart, sleep, clock change or settings change withdrew it (`approvalInvalidated`) |
+| T10 | readyToFinish | Finish | a click whose press lies inside the window, on both clocks; the stop is the press |
+
+Only T10 ends a session; a failed start, a failed or rejected check, an
+expiry, a disconnect, a sleep or a restart never does. `aborted` is
+history of releases before 0.21.
+
+### 14.3 States, gestures and faces
+
+A key follows the machine state refined into **key states**
+(`WorkSessionKeyState`): `failed` and `expired` are `working` with a
+failure or an expiry to show, `completed` is `idle` after a finished
+session. A refined state follows its parent's rules unless a rule names it,
+so rules written before 0.21 keep working. Rules are `(key state, gesture)
+→ operation`; the operations gained `status`, `retry` and `acknowledge`.
+The default rules, with the profile's **verify gesture** (long press by
+default, or double click; the key must bind that gesture to the Work
+Session):
+
+| Key state | Click | Verify gesture | Long press | Face: title / detail | Colour, icon, indicator |
+|---|---|---|---|---|---|
+| idle | start | – | – | Start Work / last notice | –, play, warning with a notice |
+| starting | – | – | cancelStart | elapsed (or Starting…) / Starting… or Answer in app | blue, timer, running |
+| working | status | verify | – | elapsed / Working | green, timer, ok (warning with a review) |
+| failed | acknowledge | retry | – | elapsed / Start failed, Check failed, Not ready, Interrupted | red, cross, error |
+| verifyingEnd | – | – | cancelVerification | elapsed / Checking… or Answer in app | blue, timer, running |
+| readyToFinish | finish | verify | – | Confirm end / seconds left (5…1) | amber, stop, warning |
+| expired | acknowledge | verify | – | elapsed / Expired or Check again | amber, bell, warning |
+| stopping | – | – | – | Stopping… | blue, running |
+| completed | start | – | – | final duration / Done | grey, check, ok |
+
+- `status` changes nothing and never touches the timer: the key shows what
+  to do next ("Hold to end").
+- `retry` runs the failed start workflow again (the session and its time
+  untouched), or for a failed or rejected check, a new verification.
+  Retrying a start runs the whole start workflow again: start workflows
+  should be safe to repeat. `acknowledge` clears the failure or expiry the
+  key shows; nothing else changes. Neither ever erases a session.
+- Texts DeckPilot writes on the key are in the catalog
+  (`deckpilot_core::i18n`, `face.work.*`), so they follow the app's
+  language (English, Polish). The binding's own background and icon win
+  over the colour and the icon.
+- **Refresh**: transitions redraw; the elapsed time as before (§8.2); the
+  countdown once a second **only while the window is open and a work
+  session key is shown**, on the window's own timer. Nothing polls.
+- **Generic keys later** (`StatefulBinding::Custom`, deferred): a machine
+  declares its states, its refinements (`parent`), operations, `ALLOWED`
+  and default rules as data (`StateMachine`), and its faces per state; a
+  user-defined machine fits the same shape without a redesign.
+
+### 14.4 The confirmation window
+
+- An accepted verification (T5, with or without a verification workflow)
+  opens a window of the profile's `confirmWindowMs` (**2–60 s, 5 s by
+  default**). It is bound to that verification id and to this agent
+  instance (`approval_boot`), and kept **in memory only**.
+- **Deadline, enforced exactly**: the run loop has a timer for the
+  deadline itself (`next_confirmation_wake`); when it passes, T9 with
+  `approvalExpired` follows at once. At the press, the deadline is checked
+  again on **both clocks**: the press's instant must lie in
+  `[opened + arming delay, deadline)` on the monotonic clock, the window
+  must still be open when the click is handled, and the press's wall-clock
+  time (now, less the monotonic time since the press) must lie in
+  `[opened, opened + window)`. A sleep stops the monotonic clock and a
+  changed clock moves the wall clock; either way a press that is late on
+  one of them never finishes. The store checks the window once more
+  (`approved_at <= stop < approved_at + window`). The periodic check
+  (every few seconds) is a backstop that closes a window it finds late on
+  either clock.
+- **The end is the press**: `stopped_at` is the press's wall-clock time,
+  not the time the click was handled (a click fires on its release when a
+  long press is bound). A click held across the deadline is refused.
+- **Stale, duplicate, concurrent**: a press is bound to the window's
+  verification id; a press that saw an older window, another session or no
+  window is refused (`Too late` on the key when it was this window, which
+  closed). A repeated or concurrent click with the same approval is
+  answered "already finished" by the store's compare-and-set; one finish
+  per session.
+- **Cancel** (`continueWorking`, a new verification, a settings change)
+  closes the window.
+- **Guards** (shortened so they do not eat a 2 s window): arming delay
+  **300 ms** (a finish press earlier after the window opened is ignored);
+  repeat guard **400 ms** (any press after an applied operation of the
+  key); a start within **1 s** of a finish is ignored, so a double click
+  on the confirmation never starts the next session (the existing
+  one-active-session rule applies too).
+- **Expired**: the session stays `working`, the timer runs, the key shows
+  `expired`. The verify gesture runs a fresh verification and opens a fresh
+  window; the old verification id is never reusable.
+
+### 14.5 Verification that waits for the user
+
+A start or verification workflow that pauses (a question, an Ask policy, a
+consent) **waits**; it is not a failure. The session stays in `starting`
+or `verifyingEnd`, the snapshot says `waiting`, the key says "Answer in
+app", and the run's result applies when it continues and ends. Cancelling
+the paused run (from the key with a long press, or in the app) or its
+expiry ends it as cancelled (T3 or T7). Choosing to wait rather than to
+refuse such workflows when they are selected keeps interactive checks (a
+checklist before the end of the day) possible.
+
+### 14.6 Restart, sleep and devices
+
+- An agent or app restart keeps the session in every state (a start
+  interrupted by it is kept with `startInterrupted`, §14.2).
+- A restart, a sleep or a clock change inside the window closes it (the
+  deadline lives in memory only; §14.4).
+- A disconnect never finishes anything: pending gestures of the device are
+  dropped, and on reconnect the key shows the current face (the countdown
+  while the window is still open).
+
+### 14.7 Persistence and compatibility
+
+- **Schema 21** (one additive migration, after the usual encrypted
+  backup): `work_session_settings.confirm_window_ms` (2000–60000, default
+  5000), `count_from` (`press`/`started`, default `press`) and
+  `verify_gesture` (`longPress`/`doubleClick`, default `longPress`), each
+  with a `CHECK`. `approval_ttl_seconds` and its 60 s floor stay for older
+  readers of a backup and older apps, but nothing reads it any more: the
+  window replaced it, so the floor limits nothing. No session row is
+  rewritten.
+- **IPC protocol 27** (capability `workSessionConfirmation`): the settings
+  gain the three fields, the snapshot gains `counting`, `confirmation`,
+  `completed` and `waiting`. Saving any of the new settings needs protocol
+  27: the client refuses it locally with an older agent, and the agent
+  from an older connection, so a setting is never dropped silently; a save
+  without them (an older app) keeps what is stored. An older client
+  receives settings and snapshots without the new fields.
+- **Layouts and exports**: rules may name the new states and operations.
+  Layouts live in the shared tables (since document version 6), which a
+  release before 0.21 cannot open at schema 21 anyway; an export whose
+  layouts use them is **export payload 9**, which an older release refuses
+  instead of dropping rules. Other exports keep their version. The profile
+  document format (document version 6) does not change.
+
