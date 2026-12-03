@@ -3,8 +3,10 @@
 // at once), in gesture mode (click, double click, long press) or empty.
 
 import { i18n, type TranslationKey } from "@/i18n"
+import { contextOf, isDisplayOnly } from "@/lib/action-context"
 import { bindingsFor, controlLabel, isGestureTrigger, sameControl } from "@/lib/layout-model"
 import type {
+  ActionType,
   BindingTarget,
   ControlBinding,
   ControlId,
@@ -13,6 +15,7 @@ import type {
   GestureTimings,
   KeyGestureSettings,
   LayoutPage,
+  Profile,
   Trigger,
 } from "@/lib/types"
 
@@ -295,7 +298,8 @@ export function timingError(field: TimingField, text: string): string | null {
   const { min, max, label } = TIMING_LIMITS[field]
   if (text.trim() === "") return null
   const value = Number(text)
-  if (!Number.isInteger(value)) return i18n.t("editor:gesture.timing.wholeNumber", { label })
+  if (!/^\s*\d+\s*$/.test(text) || !Number.isInteger(value))
+    return i18n.t("editor:gesture.timing.wholeNumber", { label })
   if (value < min || value > max) return i18n.t("editor:gesture.timing.range", { label, min, max })
   return null
 }
@@ -351,4 +355,18 @@ export function readableTriggers(message: string): string {
       return label ? `(${label})` : match
     },
   )
+}
+
+/** A press or click bound to an action that only shows something (its contexts). */
+export function isDisplayOnlyBinding(
+  binding: ControlBinding | undefined,
+  profile: Pick<Profile, "actions">,
+  types: ActionType[],
+): boolean {
+  const target = binding?.target
+  if (!binding || target?.type !== "action") return false
+  if (contextOf({ kind: "binding", trigger: binding.trigger }) !== "key") return false
+  const action = profile.actions.find((a) => a.id === target.action)
+  const type = types.find((ty) => ty.id === action?.actionType)
+  return type !== undefined && isDisplayOnly(type)
 }

@@ -1873,7 +1873,8 @@ async fn interactive_terminal_refused_while_sessions_are_off() {
     let run = agent.start_workflow(workflow.id).await.unwrap().id;
     let record = agent.wait_finished(run).await;
     assert_eq!(record.summary.state, ExecutionState::Failed);
-    let expected = if cfg!(windows) {
+    // On Windows sessions are off whatever the setting (`WINDOWS_SESSIONS`).
+    let expected = if cfg!(windows) && !deckpilot_modules::terminal::WINDOWS_SESSIONS {
         "terminal-unsupported"
     } else {
         "terminal-sessions-off"

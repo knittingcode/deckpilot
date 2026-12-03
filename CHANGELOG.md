@@ -58,6 +58,30 @@ an export whose Work Session keys use a new rule name is export payload 9.
 - The guards between key presses are shorter (300 ms after the window
   opens, 400 ms between operations, 1 s between a finish and the next
   start), so they do not take the confirmation window.
+- Scripts bridge and terminal sessions: Windows programs that act as
+  another user (`psexec`, `paexec`, `nsudo`) and WSL's launchers (its
+  `System32\bash.exe`, `wslhost`, the distributions' `ubuntu*.exe`,
+  `debian.exe`, …) now never run, like `runas` and `wsl`. A stored plugin
+  grant record that names one of them fails validation and, as any
+  invalid record, grants nothing. Windows programs that run what they are
+  given (`conhost`, `forfiles`, `wmic`, `msiexec`, `regsvr32`, `msbuild`,
+  `schtasks`, `wt`, `bitsadmin`, …) count as such: a grant naming one is
+  as broad as a shell, and values of variables never reach one in a
+  terminal session. The names are compared on every system, as before,
+  wherever these lists apply: workflows' Run Command and
+  `system.run-command` (a value from a variable never reaches such a
+  program), workflow validation and the Scripts grants; on macOS and
+  Linux only a program with exactly such a name (`wt`, `control`, a bare
+  `ubuntu` or `debian`) is affected.
+- Workflows on Windows: Run Command refuses a program whose name ends in
+  a dot or a space (Windows drops them, so `deploy.bat.` would run
+  `deploy.bat`), and tells a batch file by the file the path resolves to,
+  so a batch file never runs through `cmd /c` however it is written.
+- Terminal sessions: the environment a session is started with may no
+  longer set .NET's profiler and runtime settings (`COR_ENABLE_PROFILING`,
+  `COR_PROFILER*`, `CORECLR_*`, `COMPLUS_*`, and `DOTNET_*` except where
+  the `dotnet` tool finds the runtime and its own messages), which load
+  code into a program, as `LD_*` and `DYLD_*` already were not.
 
 ### Compatibility
 
@@ -74,6 +98,18 @@ an export whose Work Session keys use a new rule name is export payload 9.
   with a state or operation of 0.21 (`failed`, `expired`, `completed`,
   `status`, `retry`, `acknowledge`); 0.20 refuses it instead of failing on
   it. Every other export keeps its version.
+
+### Development status (not usable in this release)
+
+- **Terminal sessions on Windows** (ConPTY) are in the code and tested
+  by the Windows CI, but **off**: on Windows the agent still refuses
+  every session, from Terminals, keys and Interactive Terminal steps, and
+  the Terminal module is shown as unavailable, as in 0.20.0. They are
+  turned on only after the checks on a physical Windows 11 computer
+  (`docs/release-validation.md` §4f). The Windows-only rules that will
+  apply then are in place: cmd.exe and PowerShell never receive values of
+  variables, a batch file is refused however its name is written, and a
+  program starts as the file it was judged to be.
 
 ## [0.20.0] - 2026-12-03
 
