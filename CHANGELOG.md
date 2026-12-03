@@ -111,9 +111,10 @@ an export whose Work Session keys use a new rule name is export payload 9.
   `COR_PROFILER*`, `CORECLR_*`, `COMPLUS_*`, and `DOTNET_*` except where
   the `dotnet` tool finds the runtime and its own messages), which load
   code into a program, as `LD_*` and `DYLD_*` already were not.
-- The workflow builder runs on React Flow 13. The canvas looks and
-  behaves as before: a selected connection stays under the step cards and
-  fitting the view keeps the same margin.
+- The workflow builder runs on React Flow 13. A selected connection stays
+  under the step cards and fitting the view keeps the same margin, as
+  before. The canvas is now always dark like the rest of the app; before,
+  it turned light when the operating system used a light appearance.
 - A workflow that passes a sensitive output of an earlier step (a
   sensitive question answer or input, or a sensitive action or
   sub-workflow output) into Run in terminal's command, program, arguments,
@@ -149,8 +150,8 @@ an export whose Work Session keys use a new rule name is export payload 9.
   Descendants that leave the process group on macOS and Linux (`setsid`,
   daemons) are still not reached; `docs/terminal.md` describes this.
 - Run Command and the Interactive terminal step: a working folder taken
-  from a variable or an earlier step's output that turns out empty now
-  fails the step (`command-invalid-folder`) instead of running in the home
+  from a variable or an earlier step's output that turns out empty or
+  blank now fails the step (`command-invalid-folder`) instead of running in the home
   folder. A working folder left empty in the step itself still means the
   home folder.
 - macOS and Linux: a program given by name is found on `PATH` as the
