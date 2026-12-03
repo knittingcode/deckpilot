@@ -6,9 +6,11 @@
 
 mod support;
 
-use std::time::Duration;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, UNIX_EPOCH};
 
-use deckpilot_agent::{WorkSessionOperation as Op, WorkSessionOutcome};
+use deckpilot_agent::{PressContext, WorkSessionOperation as Op, WorkSessionOutcome};
 use deckpilot_core::gesture::Gesture;
 use deckpilot_core::graph::{ValueKind, WorkflowInput, WorkflowOutput};
 use deckpilot_core::work_session::{
@@ -30,11 +32,48 @@ use deckpilot_ipc::{
 use deckpilot_storage::DatabaseKey;
 use serde_json::json;
 use support::{
-    Jump, TIMEOUT, TempDir, TestAgent, data_dir, graph, graph_workflow, waiting_workflow,
+    FakeInstant, Jump, TIMEOUT, TempDir, TestAgent, data_dir, graph, graph_workflow,
+    waiting_workflow,
 };
 use tokio::io::BufReader;
 
 const MINUTE: i64 = 60_000;
+
+/// Clocks for the work session that move only when the test moves them:
+/// a monotonic clock that stands still and a wall clock that moves only by
+/// a sleep. What the session counts then does not depend on when the
+/// agent's periodic check runs, and as only the wall clock ever moves, no
+/// order of the check's two clock readings and a move can tell them apart
+/// (a move of both between the two readings would look like a clock set
+/// back).
+#[derive(Clone, Default)]
+struct StillClocks {
+    mono: FakeInstant,
+    slept_ms: Arc<AtomicU64>,
+}
+
+impl StillClocks {
+    fn wall(&self) -> deckpilot_agent::Clock {
+        let slept = Arc::clone(&self.slept_ms);
+        let base = UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        Arc::new(move || base + Duration::from_millis(slept.load(Ordering::SeqCst)))
+    }
+
+    /// A press `ms` before now, on the monotonic clock.
+    fn pressed_before(&self, ms: i64) -> std::time::Instant {
+        let ago = Duration::from_millis(u64::try_from(ms).unwrap());
+        self.mono
+            .now()
+            .checked_sub(ago)
+            .expect("an instant before now")
+    }
+
+    /// The computer sleeps: the wall clock alone moves.
+    fn sleep(&self, ms: i64) {
+        self.slept_ms
+            .fetch_add(u64::try_from(ms).unwrap(), Ordering::SeqCst);
+    }
+}
 
 struct Fixture {
     _dir: TempDir,
@@ -65,6 +104,21 @@ impl Fixture {
 
     async fn agent(&self) -> TestAgent {
         TestAgent::start_unlocked(&self.paths, &self.key, &self.mock, Some(self.jump.clock())).await
+    }
+
+    /// An agent whose work session runs on `clocks`, which move only when
+    /// the test moves them.
+    async fn agent_on(&self, clocks: &StillClocks) -> TestAgent {
+        let agent = TestAgent::start_with_work_session_clock(
+            &self.paths,
+            &self.key,
+            &self.mock,
+            Some(clocks.wall()),
+            &clocks.mono,
+            Duration::from_millis(50),
+        );
+        agent.unlock().await;
+        agent
     }
 
     fn settings(&self) -> WorkSessionSettings {
@@ -628,18 +682,31 @@ async fn protocol_7_clients_see_and_ask_nothing_of_it() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn flagged_gaps_are_excluded_and_counted_again() {
+    // On clocks that stand still unless moved, with the start pressed a
+    // minute ago (the session counts from the press): exactly one minute
+    // is counted before the sleep. On the real clocks the sleep began
+    // wherever the agent's next periodic check fell, up to 50 ms after the
+    // start, and in the same millisecond nothing was counted before it, so
+    // excluding it left no interval that ended at the gap (CI run
+    // 46994735995, macOS).
     let f = Fixture::new(Vec::new());
-    let agent = f.agent().await;
+    let clocks = StillClocks::default();
+    let agent = f.agent_on(&clocks).await;
+    let idle = agent.handle.work_session().borrow().clone();
+    let pressed = PressContext::of(&idle, clocks.pressed_before(MINUTE));
     assert_eq!(
-        op(&agent, Op::Start, Gesture::Click).await,
-        WorkSessionOutcome::Applied
+        agent
+            .handle
+            .work_session_operation(Op::Start, Gesture::Click, Some(pressed))
+            .await,
+        Some(WorkSessionOutcome::Applied)
     );
     let working = wait_for(&agent, "working", |s| s.state == S::Working).await;
     let session = working.session.unwrap();
     let mut events = agent.events().await;
 
     // The computer "sleeps" 20 minutes: counted and flagged.
-    f.jump.by(20 * MINUTE);
+    clocks.sleep(20 * MINUTE);
     let woke = wait_for(&agent, "the review", |s| {
         has_notice(s, WorkSessionProblem::NeedsReview)
     })
@@ -650,6 +717,9 @@ async fn flagged_gaps_are_excluded_and_counted_again() {
     let review = entry.reviews[0].clone();
     assert_eq!(review.kind, WorkSessionReviewKind::Sleep);
     assert_eq!(review.resolution, None);
+    let started = entry.intervals[0].started_at_ms;
+    assert_eq!(review.from_ms, started + MINUTE, "{entry:#?}");
+    assert_eq!(review.to_ms, started + 21 * MINUTE, "{entry:#?}");
 
     // Only reviews of the session named.
     assert_eq!(
@@ -669,11 +739,14 @@ async fn flagged_gaps_are_excluded_and_counted_again() {
     );
     assert!(excluded.reviews[0].resolved_at_ms.is_some());
     assert!(excluded.elapsed_ms < 20 * 60_000, "{excluded:#?}");
+    // Only the minute before the sleep counts.
+    assert_eq!(excluded.elapsed_ms, 60_000, "{excluded:#?}");
     assert!(
         excluded
             .intervals
             .iter()
-            .any(|i| i.end_reason == Some(IntervalEndReason::GapExcluded))
+            .any(|i| i.end_reason == Some(IntervalEndReason::GapExcluded)),
+        "{excluded:#?}"
     );
     let announced = loop {
         let snapshot = next_change(&mut events).await;
