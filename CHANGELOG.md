@@ -66,7 +66,6 @@ step of its own; upgrading from an older version is the upgrade of 0.19.0
   a project or fixed resource. A folder that does not exist fails the run;
   it is never created or replaced by the home folder.
 
-
 ### Changed
 
 - Exporting a workflow to a file leaves out a Run in terminal working
