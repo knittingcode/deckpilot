@@ -17,6 +17,18 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
+/// A cache whose lookups wait for the system's answer: these tests are
+/// about what a target is, not about a slow mount, so a loaded runner must
+/// not turn a folder into "unknown" (CI run 46608785265, Windows: the first
+/// lookup of the budget test passed the 250 ms [`LOOKUP_TIMEOUT`]). The
+/// timeout itself is tested by `a_lookup_that_does_not_answer_in_time_is_unknown`.
+fn patient_cache() -> TargetCache {
+    TargetCache::with_limits(LOOKUP_BUDGET, PATIENCE)
+}
+
+/// Bounds only a lookup that hangs.
+const PATIENCE: Duration = Duration::from_secs(60);
+
 fn key(value: &str) -> ResourceKey {
     ResourceKey::new(value).unwrap()
 }
@@ -50,7 +62,7 @@ fn files_and_folders_are_told_apart_by_their_metadata() {
         ("file.report", ResourceKind::Other, &file),
         ("folder.work", ResourceKind::Directory, &folder),
     ]);
-    let cache = TargetCache::new();
+    let cache = patient_cache();
     let targets = cache.on(&machine, None);
     assert_eq!(
         targets.kind_of(&fixed("file.report"), None),
@@ -95,7 +107,7 @@ fn what_cannot_be_told_safely_is_unknown() {
         ("file.slashes", ResourceKind::Other, "//server/share/a.txt"),
         ("site.docs", ResourceKind::Url, "https://example.com"),
     ]);
-    let cache = TargetCache::new();
+    let cache = patient_cache();
     let targets = cache.on(&machine, None);
     for (reference, relative) in [
         // A missing file or folder.
@@ -150,7 +162,7 @@ fn project_roles_resolve_for_the_project() {
     project
         .resources
         .insert("repository".into(), key("alpha.repository"));
-    let cache = TargetCache::new();
+    let cache = patient_cache();
     let role = ResourceRef::ProjectRole {
         role: "repository".into(),
     };
@@ -172,7 +184,7 @@ fn answers_are_kept_until_cleared_never_polled() {
     std::fs::write(&target, b"file first").unwrap();
     let value = target.to_string_lossy().into_owned();
     let machine = machine(&[("file.target", ResourceKind::Other, &value)]);
-    let cache = TargetCache::new();
+    let cache = patient_cache();
     let targets = cache.on(&machine, None);
     assert_eq!(
         targets.kind_of(&fixed("file.target"), None),
@@ -227,7 +239,7 @@ fn links_are_followed_by_their_metadata_inside_the_resource_only() {
         ("folder.repo", ResourceKind::Directory, &folder),
         ("file.link", ResourceKind::Other, &picked),
     ]);
-    let cache = TargetCache::new();
+    let cache = patient_cache();
     let targets = cache.on(&machine, None);
     assert_eq!(
         targets.kind_of(&fixed("folder.repo"), Some("to-sub")),
@@ -291,7 +303,7 @@ fn every_lookup_counts_against_the_budget() {
     std::fs::create_dir_all(dir.join("b")).unwrap();
     let folder = dir.to_string_lossy().into_owned();
     let machine = machine(&[("folder.work", ResourceKind::Directory, &folder)]);
-    let cache = TargetCache::with_budget(Duration::from_nanos(1));
+    let cache = TargetCache::with_limits(Duration::from_nanos(1), PATIENCE);
     let targets = cache.on(&machine, None);
     assert_eq!(
         targets.kind_of(&fixed("folder.work"), Some("a")),
@@ -353,7 +365,7 @@ fn pipes_and_sockets_are_unknown_and_never_opened() {
         ("file.pipe", ResourceKind::Other, &pipe),
         ("folder.special", ResourceKind::Directory, &folder),
     ]);
-    let cache = TargetCache::new();
+    let cache = patient_cache();
     let targets = cache.on(&machine, None);
     assert_eq!(
         targets.kind_of(&fixed("file.pipe"), None),

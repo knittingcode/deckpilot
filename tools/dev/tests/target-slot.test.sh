@@ -229,35 +229,77 @@ export DECKPILOT_TARGET_POOL="$work/pool"
 # --- two cargo builds ----------------------------------------------------------
 if [ "${TARGET_SLOT_SKIP_CARGO:-0}" != 1 ] && command -v cargo > /dev/null 2>&1; then
   export CARGO_INCREMENTAL=0
+  # Each build script finds out whether the other crate's build script ran
+  # at the same time from marks that both leave in one directory, never
+  # from how long the builds took: a slow runner can take any time
+  # (CI run 45287228175: two overlapping builds took 8 s). A script
+  #   1. answers "after" if the other one has already finished;
+  #   2. otherwise marks itself running and waits, at most $SLOT_PROBE_WAIT
+  #      seconds, for the other's running mark: "together" if it appears,
+  #      "alone" if not;
+  #   3. marks itself finished.
+  # A script marks itself running only after step 1 and finishes only after
+  # step 2, so of two scripts running at the same time neither can see the
+  # other finished: both answer "together". Two that run one after the
+  # other answer "alone" and "after".
   for c in a b; do
+    case "$c" in a) other=b ;; *) other=a ;; esac
     mkdir -p "$work/crate-$c/src"
     printf '[package]\nname = "slot-probe-%s"\nversion = "0.1.0"\nedition = "2021"\n' "$c" > "$work/crate-$c/Cargo.toml"
     echo 'fn main() {}' > "$work/crate-$c/src/main.rs"
-    # A build that takes 4 seconds, long enough to overlap.
-    echo 'fn main() { std::thread::sleep(std::time::Duration::from_secs(4)); }' > "$work/crate-$c/build.rs"
+    cat > "$work/crate-$c/build.rs" << PROBE
+use std::time::{Duration, Instant};
+fn main() {
+    let dir = std::path::PathBuf::from(std::env::var("SLOT_PROBE_DIR").unwrap());
+    let wait: u64 = std::env::var("SLOT_PROBE_WAIT").unwrap().parse().unwrap();
+    let verdict = if dir.join("$other.done").exists() {
+        "after"
+    } else {
+        std::fs::write(dir.join("$c.running"), "").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(wait);
+        loop {
+            if dir.join("$other.running").exists() {
+                break "together";
+            }
+            if Instant::now() >= deadline {
+                break "alone";
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    std::fs::write(dir.join("$c.verdict"), format!("{verdict}\\n")).unwrap();
+    std::fs::write(dir.join("$c.done"), "").unwrap();
+}
+PROBE
   done
-  build_pair() { # <target dir a> <target dir b> <log prefix>; prints seconds
-    local start end
-    start=$(date +%s)
-    (cd "$work/crate-a" && CARGO_TARGET_DIR="$1" cargo build --offline > "$work/$3.a.log" 2>&1) &
-    local pa=$!
-    (cd "$work/crate-b" && CARGO_TARGET_DIR="$2" cargo build --offline > "$work/$3.b.log" 2>&1) &
-    local pb=$!
-    wait "$pa"; wait "$pb"
-    end=$(date +%s)
-    echo $((end - start))
+  build_pair() { # <target dir a> <target dir b> <name> <wait s>; prints both verdicts, sorted
+    local marks="$work/$3.marks" pa pb
+    mkdir -p "$marks"
+    (cd "$work/crate-a" && SLOT_PROBE_DIR="$marks" SLOT_PROBE_WAIT="$4" CARGO_TARGET_DIR="$1" \
+      cargo build --offline > "$work/$3.a.log" 2>&1) &
+    pa=$!
+    (cd "$work/crate-b" && SLOT_PROBE_DIR="$marks" SLOT_PROBE_WAIT="$4" CARGO_TARGET_DIR="$2" \
+      cargo build --offline > "$work/$3.b.log" 2>&1) &
+    pb=$!
+    # A failed build leaves no verdict; the check below shows its log.
+    wait "$pa" || true
+    wait "$pb" || true
+    cat "$marks/a.verdict" "$marks/b.verdict" 2> /dev/null | sort | tr '\n' ' '
   }
-  shared=$(build_pair "$work/shared-target" "$work/shared-target" shared)
-  slotted=$(build_pair "$work/pool/slot-1" "$work/pool/slot-2" slotted)
-  echo "     two builds sharing one target dir: ${shared}s; in two slots: ${slotted}s"
-  # The build script sleeps 4 s: builds that wait for each other take at
-  # least 8 s in total. Cargo's wording of the wait message varies between
-  # versions ("Blocking waiting for file lock on build directory" or "on
-  # artifact directory"), so the timing decides; the logs are shown.
+  # Sharing one target dir, the first build holds the dir's lock while its
+  # script waits 4 s for the other, which cannot start before it is done.
+  # In two slots both scripts see each other as soon as both run; the 300 s
+  # only bound a build that hangs.
+  shared=$(build_pair "$work/shared-target" "$work/shared-target" shared 4)
+  slotted=$(build_pair "$work/pool/slot-1" "$work/pool/slot-2" slotted 300)
+  echo "     two builds sharing one target dir: ${shared:-no verdict}; in two slots: ${slotted:-no verdict}"
+  # Cargo's wording of the wait message varies between versions ("Blocking
+  # waiting for file lock on build directory" or "on artifact directory"),
+  # so the marks decide; the logs are shown.
   lock_msg='file lock on (build|artifact) directory'
   cat "$work"/shared.*.log "$work"/slotted.*.log | sed 's/^/     | /'
-  check "builds sharing a target dir block each other (>= 8 s)" test "$shared" -ge 8
-  check "builds in different slots overlap (< 8 s)" test "$slotted" -lt 8
+  check "builds sharing a target dir block each other (one ran after the other)" test "$shared" = "after alone "
+  check "builds in different slots overlap (each saw the other running)" test "$slotted" = "together together "
   if cat "$work"/slotted.*.log | grep -E "$lock_msg" > /dev/null; then
     fail "builds in different slots waited for a target dir lock"
   else

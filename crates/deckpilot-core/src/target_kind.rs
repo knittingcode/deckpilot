@@ -78,6 +78,10 @@ pub struct TargetCache {
     cached: Mutex<Cached>,
     /// [`LOOKUP_BUDGET`]; smaller in tests.
     budget: Duration,
+    /// [`LOOKUP_TIMEOUT`]; in tests that are not about the timeout, long
+    /// enough for any runner (a first lookup on a loaded Windows runner
+    /// took longer than 250 ms).
+    lookup_timeout: Duration,
     /// Lookups whose thread has not answered yet, kept across clears: a
     /// path that hangs is not looked up again (no second thread) until
     /// its first lookup returns.
@@ -86,7 +90,7 @@ pub struct TargetCache {
 
 impl Default for TargetCache {
     fn default() -> Self {
-        Self::with_budget(LOOKUP_BUDGET)
+        Self::with_limits(LOOKUP_BUDGET, LOOKUP_TIMEOUT)
     }
 }
 
@@ -95,10 +99,11 @@ impl TargetCache {
         Self::default()
     }
 
-    fn with_budget(budget: Duration) -> Self {
+    fn with_limits(budget: Duration, lookup_timeout: Duration) -> Self {
         Self {
             cached: Mutex::default(),
             budget,
+            lookup_timeout,
             pending: Arc::default(),
         }
     }
@@ -140,9 +145,9 @@ impl TargetCache {
         }
         // Not under the lock: another caller may ask meanwhile.
         let started = std::time::Instant::now();
-        let (kind, _) = lookup_within(&key, &self.pending, LOOKUP_TIMEOUT);
+        let (kind, _) = lookup_within(&key, &self.pending, self.lookup_timeout);
         let mut cached = self.lock();
-        cached.waited += started.elapsed().min(LOOKUP_TIMEOUT);
+        cached.waited += started.elapsed().min(self.lookup_timeout);
         cached.kinds.insert(key, kind);
         kind
     }
