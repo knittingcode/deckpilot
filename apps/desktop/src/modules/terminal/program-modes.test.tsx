@@ -7,13 +7,18 @@
 import "@testing-library/jest-dom/vitest"
 
 import { cleanup, screen, waitFor, within } from "@testing-library/react"
+import { useState } from "react"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { ActionEditor } from "@/components/action-editor"
 import { DialogProvider } from "@/components/dialogs"
+import type { ActionEdit, ActionEditValues } from "@/components/gesture-editor/action-edit"
+import { GestureActionEditor } from "@/components/gesture-editor/gesture-action-editor"
 import type {
   ActionInstance,
   ActionType,
+  ControlBinding,
+  DeviceLayout,
   MachineResourceBinding,
   ModuleInfo,
   Project,
@@ -665,5 +670,128 @@ describe("Run in terminal: the Program in the action editor", () => {
       ),
     ).toBeInTheDocument()
     expect(document.body).not.toHaveTextContent(SECRET)
+  })
+})
+
+/**
+ * A gesture's action editor for a key whose single press runs `action`,
+ * keeping what is typed as the Device Editor does.
+ */
+function GestureEditorHarness({
+  action,
+  onValues,
+}: {
+  action: ActionInstance
+  onValues: (values: ActionEditValues) => void
+}) {
+  const binding: ControlBinding = {
+    control: { kind: "key", index: 0 },
+    trigger: { type: "press" },
+    target: { type: "action", action: action.id },
+    label: null,
+  }
+  const draft: DeviceLayout = {
+    id: "layout",
+    name: "Main",
+    model: "elgato.streamdeck.mk2",
+    homePage: "home",
+    pages: [{ id: "home", name: "Home", bindings: [binding] }],
+  }
+  const [edit, setEdit] = useState<ActionEdit>({
+    context: {
+      profileId: "profile-1",
+      modelId: "elgato.streamdeck.mk2",
+      layoutId: "layout",
+      pageId: "home",
+      control: binding.control,
+      gesture: "click",
+    },
+    target: binding.target,
+    initial: { label: null, overrides: {} },
+    values: { label: null, overrides: {} },
+  })
+  return (
+    <GestureActionEditor
+      edit={edit}
+      binding={binding}
+      stale={null}
+      dirty
+      saving={false}
+      error={null}
+      draft={draft}
+      profile={{ actions: [action], workflows: [], projects: [plg, frg] }}
+      types={[terminalRun]}
+      titleInHeader={false}
+      onChange={(values) => {
+        setEdit({ ...edit, values })
+        onValues(values)
+      }}
+      onSave={vi.fn()}
+      onCancel={vi.fn()}
+      onBack={vi.fn()}
+    />
+  )
+}
+
+describe("Run in terminal: overridden on a gesture", () => {
+  beforeEach(() => {
+    resetApi()
+    api.getMachineConfig.mockResolvedValue({
+      os: "linux",
+      bindings: [{ key: "tools.zsh", kind: "other", value: "/bin/zsh" }],
+    })
+    api.terminalResolveProgram.mockImplementation((program: string) =>
+      programs[program]
+        ? Promise.resolve(programs[program])
+        : Promise.reject(new Error("not found")),
+    )
+  })
+  afterEach(cleanup)
+
+  it("overrides every parameter in the gesture's editor, the Program in all its modes", async () => {
+    const modules = [terminalModule(["/usr/bin/bash", "/bin/zsh"])]
+    api.listModules.mockResolvedValue(modules)
+    api.getProfile.mockResolvedValue(profileView({ projects: [plg, frg] }))
+    const onValues = vi.fn()
+    const { user } = renderWithApp(
+      <DialogProvider>
+        <GestureEditorHarness
+          action={saved({
+            program: { type: "resource", value: { type: "fixed", key: "tools.zsh" } },
+          })}
+          onValues={onValues}
+        />
+      </DialogProvider>,
+      { modules },
+    )
+    // Command, Program, Arguments, Working folder and Session title, each overridable.
+    for (const label of ["Command", "Program", "Arguments", "Working folder", "Session title"]) {
+      expect(screen.getByRole("checkbox", { name: `Override “${label}”` })).not.toBeChecked()
+    }
+    // The Program starts from the action's: its Fixed resource.
+    await user.click(screen.getByRole("checkbox", { name: "Override “Program”" }))
+    const mode = screen.getByRole("combobox", { name: "Program mode" })
+    expect(mode).toHaveTextContent("Fixed resource")
+    expect(screen.getByRole("combobox", { name: "Resource" })).toHaveValue("tools.zsh")
+    await user.click(mode)
+    await user.click(screen.getByRole("option", { name: "Active project resource" }))
+    await user.click(mode)
+    await user.click(screen.getByRole("option", { name: "System program" }))
+    await user.type(screen.getByLabelText("Program"), "/usr/bin/bash")
+
+    await user.click(screen.getByRole("checkbox", { name: "Override “Arguments”" }))
+    await user.click(screen.getByRole("button", { name: "Add argument" }))
+    await user.type(screen.getByLabelText("Argument 1"), "--login")
+    await user.click(screen.getByRole("checkbox", { name: "Override “Session title”" }))
+    await user.type(screen.getByLabelText(/^Session title/), "Shop")
+
+    expect(onValues).toHaveBeenLastCalledWith({
+      label: null,
+      overrides: {
+        program: { type: "text", value: "/usr/bin/bash" },
+        arguments: { type: "text", value: "--login" },
+        title: { type: "text", value: "Shop" },
+      },
+    })
   })
 })
