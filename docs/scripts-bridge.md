@@ -98,17 +98,21 @@ sessions is a separate seam and is not part of this list.
    reviewed bytes of the C code: the `rquickjs*` crate checksums and
    `libc.a`'s sha256. The `scripts` permission is high tier, so the
    entry needs the independent security review's sign-off.
-4. **The contract and the bundle (P8).** Done first:
-   `deckpilot.scripts` is in `BUNDLED_PLUGIN_IDS` at `PLUGIN_API` 1.14,
-   and the files the policy reviewed for 0.1.0 stay in
-   `crates/deckpilot-plugin-registry/publisher/reviewed/deckpilot.scripts-0.1.0/`
-   (with `vendored-c.json`), which the plugin repository compares its
-   release with. After the plugin's release, as #580 and #587 did for
-   Projects: its `artifacts.json` entry, the `bundled.json` entry, the
-   contract `plugins/first-party/contracts/deckpilot.scripts/` (the
-   reviewed files move there, `vendored-c.json` with them) and, at the
-   app's release, its released pins. The shared request fixture is kept
-   byte-identical:
+4. **Done: the contract and the bundle (P8).** First
+   `deckpilot.scripts` joined `BUNDLED_PLUGIN_IDS` at `PLUGIN_API` 1.14
+   (#597), with the files the policy reviewed for 0.1.0 in
+   `crates/deckpilot-plugin-registry/publisher/reviewed/deckpilot.scripts-0.1.0/`,
+   which the plugin repository released 0.1.0 against
+   (deckpilot-plugins `d472d05`, tag `deckpilot.scripts--v0.1.0`). Then,
+   as #580 and #587 did for Projects: its `artifacts.json` entry (package
+   sha256 `472fe354c1bbcc3933a93a012ab27fbc91c9cc857c442863d3b9568055b7cbdc`,
+   480,093 bytes, both pinned keys), the `bundled.json` entry (class
+   `default`: seeded disabled, its high-tier `scripts` permission waiting
+   for the user's consent), and the contract
+   `plugins/first-party/contracts/deckpilot.scripts/` (the reviewed files
+   moved there unchanged, `vendored-c.json` with them; the release's files
+   equal them). Its released pins are recorded at the app's release. The
+   shared request fixture is kept byte-identical:
    `plugins/runtime/crates/abi/tests/fixtures/script-requests.json`
    equals the plugin's copy.
 5. **Done: compatibility tests**, as #557 has them for 1.12

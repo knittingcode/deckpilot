@@ -10,6 +10,9 @@ apps/agent/tests/fixtures/
 # Reviewed files of privileged plugin versions, byte for byte the plugin
 # repository's (the policy's review covers exactly those bytes).
 crates/deckpilot-plugin-registry/publisher/reviewed/
+# The bundled releases' files but the module, byte for byte as released
+# (apps/agent/tests/support/official.rs compares them).
+plugins/first-party/contracts/
 # Stores of released versions (database and vault), kept as they wrote them.
 crates/deckpilot-storage/tests/fixtures/
 # Expected outputs of tools/distribution/test.sh, compared byte for byte.
