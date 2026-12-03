@@ -219,7 +219,7 @@ for a session the app starts and one a key starts (`terminal.run`)
   up on the agent's `PATH` — the rule of `system.run-command`
   (`deckpilot_module_system::support::program`). On `PATH` it is the first
   file that can run, as a shell finds it: on macOS and Linux a file of
-  that name without an execute permission is passed over. A relative path
+  that name without any execute permission bit is passed over. A relative path
   is refused. On Windows a batch file (`.bat`, `.cmd`) is refused, as
   starting one runs `cmd` with the arguments parsed again (and
   `portable-pty` quotes arguments by the C runtime's rules, which `cmd`

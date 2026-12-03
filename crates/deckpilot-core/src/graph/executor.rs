@@ -3239,14 +3239,14 @@ impl Executor<'_> {
     }
 }
 
-/// The items of a command written one per line: line breaks split, a
-/// trailing `\r` is dropped, blank lines are left out.
 /// Whether `mapping` takes its value from a reference (a variable or an
 /// earlier node's output) rather than from text written as it is.
 fn reads_a_value(mapping: &Mapping) -> bool {
     !matches!(mapping, Mapping::Template { template } if !template.contains("{{"))
 }
 
+/// The items of a command written one per line: line breaks split, a
+/// trailing `\r` is dropped, blank lines are left out.
 fn lines(text: &str) -> Vec<String> {
     text.lines()
         .map(|line| line.strip_suffix('\r').unwrap_or(line))

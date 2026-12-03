@@ -417,7 +417,7 @@ variable with a line break in an item (`command-line-break`, the M1 and
 OD-6 rules), a secret or any sensitive value — a sensitive variable or
 node output, in the command or its working folder (`command-secret`:
 other programs on this computer can read a command line) — a working
-folder from a variable or a node output that is empty there
+folder from a variable or a node output that is empty (or only spaces) there
 (`command-invalid-folder`: it would run in the home folder) — more than 64
 items or items
 longer than 4096 characters (`invalid-arguments`); validation also refuses
