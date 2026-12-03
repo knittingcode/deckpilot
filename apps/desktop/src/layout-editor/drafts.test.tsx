@@ -241,6 +241,13 @@ function drop(id: string, over: string) {
 }
 
 const key = (n: number) => screen.getByRole("button", { name: `Key ${n}` })
+/** The gesture action editor, open in place of the device preview, if it is. */
+const actionEditor = () => document.querySelector<HTMLElement>("[data-slot=gesture-action-editor]")
+/** Back from the gesture action editor to the device preview. */
+async function backToPreview(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole("button", { name: "Back to the device preview" }))
+  expect(actionEditor()).toBeNull()
+}
 const keyMark = (n: number) => within(key(n)).queryByRole("img", { name: /needs configuration/ })
 
 beforeEach(() => {
@@ -280,7 +287,7 @@ describe("dropping a type whose required settings are not filled in", { timeout:
   ])(
     "puts %s on the key as a draft, focusing what it needs",
     async (dropped, missingKey, label) => {
-      const { reload } = renderEditor()
+      const { user, reload } = renderEditor()
       drop(catalogDragId(dropped.id), "key:0")
       await waitFor(() => {
         expect(createAction).toHaveBeenCalledTimes(1)
@@ -290,17 +297,16 @@ describe("dropping a type whose required settings are not filled in", { timeout:
       expect(input.actionType).toBe(dropped.id)
       expect(input.parameters).not.toHaveProperty(missingKey)
       expect(Object.values(input.parameters).every((v) => v.value !== "")).toBe(true)
-      // No error: it is placed, the key is selected.
+      // No error: it is placed, and the key's single press opens in the
+      // gesture action editor, in place of the device preview.
       expect(toast.error).not.toHaveBeenCalled()
       await waitFor(() => {
-        expect(key(1)).toHaveAttribute("aria-pressed", "true")
+        expect(actionEditor()).toHaveAttribute("data-control", "key:0")
       })
+      expect(actionEditor()).toHaveAttribute("data-gesture", "click")
       reload()
-      // Marked on the key and in the Inspector, its first missing field
-      // focused, marked required and invalid, the error next to it.
-      await waitFor(() => {
-        expect(keyMark(1)).toBeInTheDocument()
-      })
+      // Marked in the editor, its first missing field focused, marked
+      // required and invalid, the error next to it.
       const setup = await screen.findByRole("group", {
         name: `${shownName[dropped.id] ?? dropped.name} needs configuration`,
       })
@@ -321,6 +327,10 @@ describe("dropping a type whose required settings are not filled in", { timeout:
       expect(
         within(setup).getByText(label, { exact: false, selector: "label" }),
       ).toBeInTheDocument()
+      // Back on the device: the key is selected and marked.
+      await backToPreview(user)
+      expect(key(1)).toHaveAttribute("aria-pressed", "true")
+      expect(keyMark(1)).toBeInTheDocument()
     },
   )
 
@@ -382,13 +392,14 @@ describe("dropping a type whose required settings are not filled in", { timeout:
     expect(saved.parameters).toEqual({ url: { type: "text", value: "https://example.com" } })
     expect(refresh).toHaveBeenCalled()
     reload()
-    // Complete: no mark on the key, none in the Inspector; the field stays
-    // (under the cursor) without its error.
+    // Complete: no mark in the editor; the field stays (under the cursor)
+    // without its error, and the key has no mark either.
     await waitFor(() => {
-      expect(keyMark(1)).toBeNull()
+      expect(screen.queryByText("Needs configuration")).not.toBeInTheDocument()
     })
-    expect(screen.queryByText("Needs configuration")).not.toBeInTheDocument()
     expect(document.getElementById("setup-new-1-url")).not.toHaveAttribute("aria-invalid")
+    await backToPreview(user)
+    expect(keyMark(1)).toBeNull()
   })
 
   it("shows a draft that was saved earlier as such, and leaves complete keys alone", async () => {
@@ -480,6 +491,9 @@ describe("a draft on a gesture", { timeout: 20_000 }, () => {
     for (const call of createAction.mock.calls) {
       expect((call[1] as ActionInput).parameters).not.toHaveProperty("application")
     }
+    // The editor opened for each draft in turn: the last one's is open.
+    expect(actionEditor()).toHaveAttribute("data-gesture", "longPress")
+    await backToPreview(user)
     expect(keyMark(1)).toBeInTheDocument()
   })
 })

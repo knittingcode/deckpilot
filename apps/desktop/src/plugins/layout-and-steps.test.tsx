@@ -191,13 +191,15 @@ describe("the layout editor with plugins", () => {
     ).toBeNull()
     await user.click(screen.getByRole("button", { name: "Key 1" }))
     // The backend's list has no plugin types yet; the editor knows them
-    // from the plugins the app read, so the manifest's parameters show.
-    expect(
-      await screen.findByRole("button", {
-        name: "Override parameters for this key/gesture only",
-      }),
-    ).toBeInTheDocument()
+    // from the plugins the app read, so the manifest's parameters show:
+    // summed up on the card, overridable in the gesture's action editor.
+    expect(await screen.findByText(/Action's parameters/)).toBeInTheDocument()
     expect(screen.queryByText(/^Unavailable:/)).not.toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Edit Single press" }))
+    const parameters = screen.getByRole("group", { name: "Parameters for this single press only" })
+    expect(
+      within(parameters).getAllByRole("checkbox", { name: /^Override “/ }).length,
+    ).toBeGreaterThan(0)
   })
 
   it("does not let a disabled plugin's action be placed, and keeps the keys that use it", async () => {
@@ -265,9 +267,7 @@ describe("the layout editor without the flag", () => {
     ).toBeInTheDocument()
     await user.click(screen.getByRole("button", { name: "Key 1" }))
     expect(screen.queryByText(/^Unavailable:/)).not.toBeInTheDocument()
-    expect(
-      screen.queryByRole("button", { name: "Override parameters for this key/gesture only" }),
-    ).toBeNull()
+    expect(screen.queryByText(/Action's parameters/)).toBeNull()
   })
 })
 

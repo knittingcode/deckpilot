@@ -13,6 +13,8 @@ import type { ActionType, BindingTarget, ControlId, DeviceLayout } from "@/lib/t
 import { installDomStubs } from "@/test/dom"
 
 import { DRAG_EDGE_DELAY_MS, carouselGeometry } from "./carousel-geometry"
+import type { ActionEdit } from "./action-edit"
+import { GestureActionEditor } from "./gesture-action-editor"
 import { GestureEditor, type GestureTargetGroup } from "./gesture-editor"
 import { gestureSlotId } from "./model"
 
@@ -160,12 +162,16 @@ function Harness({
   issues = [],
   incompatible,
   groups: offered = groups,
+  onEdit,
+  editing,
 }: {
   initial: DeviceLayout
   resolveDrop?: (dragged: unknown) => BindingTarget | null
   issues?: string[]
   incompatible?: (target: BindingTarget) => string | null
   groups?: GestureTargetGroup[]
+  onEdit?: (gesture: "click" | "doubleClick" | "longPress") => void
+  editing?: "click" | "doubleClick" | "longPress" | null
 }): ReactNode {
   const [draft, setDraft] = useState(initial)
   return (
@@ -183,6 +189,8 @@ function Harness({
         issues={issues}
         resolveDrop={resolveDrop}
         incompatible={incompatible}
+        onEdit={onEdit}
+        editing={editing}
         onChange={(next) => {
           latest = next
           setDraft(next)
@@ -503,19 +511,107 @@ describe("gesture cards", () => {
     dnd.dragging = null
   })
 
-  it("draws a plugin action's parameters with the shared parameter fields", async () => {
-    const user = renderCards(gestureKey)
-    const click = screen.getByRole("group", { name: "Single press" })
-    await user.click(
-      within(click).getByRole("button", { name: "Override parameters for this key/gesture only" }),
+  it("sums an assignment up and edits it elsewhere: no form in the card", async () => {
+    const onEdit = vi.fn()
+    const user = renderCards(
+      layoutWith([
+        {
+          control: KEY,
+          trigger: { type: "click" },
+          target: {
+            type: "action",
+            action: "shop",
+            overrides: { level: { type: "choice", value: "warn" } },
+          },
+          label: "Ship",
+        },
+        {
+          control: KEY,
+          trigger: { type: "doubleClick" },
+          target: { type: "workflow", workflow: "deploy" },
+        },
+      ]),
+      { onEdit },
     )
-    await user.click(within(click).getByRole("checkbox", { name: "Override “Level”" }))
-    await user.click(within(click).getByRole("combobox", { name: "Level" }))
-    await user.click(await screen.findByRole("option", { name: "warn" }))
-    expect(bindingsOf(latest)[0]).toEqual([
-      "click",
-      { type: "action", action: "shop", overrides: { level: { type: "choice", value: "warn" } } },
-    ])
+    const click = screen.getByRole("group", { name: "Single press" })
+    // Its name, what it runs and how it is set up, in a line each.
+    expect(within(click).getByText("Shop")).toBeInTheDocument()
+    expect(within(click).getByText("Label “Ship” · 1 parameter overridden")).toBeInTheDocument()
+    // No label field, override toggle or parameter field in a card.
+    for (const card of cards()) {
+      expect(within(card).queryByRole("checkbox")).toBeNull()
+      expect(within(card).queryByRole("combobox")).toBeNull()
+      expect(within(card).queryByRole("textbox")).toBeNull()
+    }
+    // A workflow has no parameters to sum up.
+    expect(
+      within(screen.getByRole("group", { name: "Double click" })).queryByText(/parameter/),
+    ).toBeNull()
+    // Edit opens that gesture's editor; an empty gesture has nothing to edit.
+    await user.click(within(click).getByRole("button", { name: "Edit Single press" }))
+    expect(onEdit).toHaveBeenCalledWith("click")
+    expect(screen.queryByRole("button", { name: "Edit Long press" })).toBeNull()
+  })
+
+  it("marks the gesture open in the editor, and only that one", () => {
+    renderCards(gestureKey, { onEdit: vi.fn(), editing: "doubleClick" })
+    const double = screen.getByRole("group", { name: "Double click" })
+    expect(double).toHaveAttribute("aria-current", "true")
+    expect(double).toHaveClass("border-workspace-selection")
+    expect(within(double).getByRole("button", { name: "Edit Double click" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    )
+    const click = screen.getByRole("group", { name: "Single press" })
+    expect(click).not.toHaveAttribute("aria-current")
+    expect(within(click).getByRole("button", { name: "Edit Single press" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    )
+  })
+
+  it("draws a plugin action's parameters with the shared parameter fields in its editor", async () => {
+    const user = userEvent.setup()
+    const binding = gestureKey.pages[0]?.bindings[0]
+    if (!binding) throw new Error("no binding")
+    const edit: ActionEdit = {
+      context: {
+        profileId: "p",
+        modelId: "elgato.streamdeck.mk2",
+        layoutId: "layout",
+        pageId: "home",
+        control: KEY,
+        gesture: "click",
+      },
+      target: binding.target,
+      initial: { label: null, overrides: {} },
+      values: { label: null, overrides: {} },
+    }
+    const onChange = vi.fn()
+    render(
+      <GestureActionEditor
+        edit={edit}
+        binding={binding}
+        stale={null}
+        dirty={false}
+        saving={false}
+        error={null}
+        draft={gestureKey}
+        profile={profile}
+        types={[pluginType]}
+        titleInHeader={false}
+        onChange={onChange}
+        onSave={vi.fn()}
+        onCancel={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    )
+    await user.click(screen.getByRole("checkbox", { name: "Override “Level”" }))
+    // Overriding starts from the action's own value (the type's first option here).
+    expect(onChange).toHaveBeenLastCalledWith({
+      label: null,
+      overrides: { level: { type: "choice", value: "info" } },
+    })
   })
 
   it("explains invalid timings and the backend's messages", async () => {
@@ -606,10 +702,11 @@ describe("gesture carousel", () => {
     )
     for (const rail of rails) expect(rail).toHaveClass("self-stretch", "w-9", "h-auto")
     // Form state of a card out of view survives moving the cards.
-    await user.type(screen.getByRole("textbox", { name: "Label for Double click" }), "Ship")
+    const window = () => screen.getByLabelText("Double-click window (ms)")
+    await user.type(window(), "45")
     await user.click(rails[1] as HTMLElement)
     await user.click(rails[0] as HTMLElement)
-    expect(screen.getByRole("textbox", { name: "Label for Double click" })).toHaveValue("Ship")
+    expect(window()).toHaveValue(45)
   })
 
   it("brings a card into view when focus enters it", () => {

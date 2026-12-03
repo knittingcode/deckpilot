@@ -35,7 +35,7 @@ import {
 } from "@/lib/layout-model"
 import { useTranslation } from "@/i18n"
 import { useActionModules } from "@/lib/app-context"
-import { SWITCH_LAYOUT, layoutSwitchOf } from "@/lib/layout-navigation"
+import { switchLayoutTitle } from "@/lib/layout-navigation"
 import type {
   ActionType,
   BindingTarget,
@@ -43,6 +43,7 @@ import type {
   ControlId,
   DeviceLayout,
   DeviceModel,
+  Gesture,
   GestureTimings,
   Profile,
   Trigger,
@@ -98,8 +99,12 @@ interface InspectorProps {
    * assign; see `GestureEditorProps.resolveDrop`.
    */
   resolveDrop?: GestureEditorProps["resolveDrop"]
-  /** Opens the steps of a Multi Action a gesture runs. */
-  onEditWorkflow?: (workflow: string) => void
+  /** The gesture of the focused control open in the action editor, if any. */
+  editingGesture?: Gesture | null
+  /** Opens the action editor of a gesture of the focused control. */
+  onEditGesture?: (gesture: Gesture) => void
+  /** Asked before the open gesture's assignment is removed or replaced. */
+  confirmGestureChange?: (gesture: Gesture) => Promise<boolean>
   /**
    * Why `target` cannot run from `control` for `trigger`, in words; `null`
    * when it can. Such targets are offered disabled with the reason.
@@ -244,7 +249,9 @@ function ControlInspector({
   gestureDefaults = DEFAULT_TIMINGS,
   issues = [],
   resolveDrop,
-  onEditWorkflow,
+  editingGesture,
+  onEditGesture,
+  confirmGestureChange,
   incompatible,
   notRun = [],
   layoutNavigation,
@@ -320,16 +327,8 @@ function ControlInspector({
   const header = useKeyLook() !== null && stylable(control)
   const shown = header ? shownBinding(draft, pageId, control) : undefined
   const titleInHeader = (binding: ControlBinding) => binding === shown
-  // A Switch layout key without a label shows its layout's name.
-  const labelPlaceholder = (binding: ControlBinding) => {
-    if (binding.target.type !== "action" || !layoutNavigation) return undefined
-    const id = binding.target.action
-    const action = profile?.actions.find((a) => a.id === id)
-    if (action?.actionType !== SWITCH_LAYOUT) return undefined
-    const layout = layoutSwitchOf(action, binding.target.overrides).layout
-    const name = layoutNavigation.layouts.find((l) => l.id === layout)?.name
-    return name
-  }
+  const labelPlaceholder = (binding: ControlBinding) =>
+    switchLayoutTitle(binding, profile?.actions ?? [], layoutNavigation?.layouts)
   return (
     <InspectorSection
       label={t("editor:inspector.region", { control: controlLabel(control) })}
@@ -360,12 +359,11 @@ function ControlInspector({
             onChange={onChange}
             onUpdate={onUpdate}
             resolveDrop={resolveDrop}
-            onEditWorkflow={onEditWorkflow}
             incompatible={why}
             notRun={notRun}
-            labelPlaceholder={labelPlaceholder}
-            titleInHeader={titleInHeader}
-            actionSettings={actionSettings}
+            editing={editingGesture}
+            onEdit={onEditGesture}
+            confirmChange={confirmGestureChange}
           />
         )}
         {!gestures && controlMessages.length > 0 && (

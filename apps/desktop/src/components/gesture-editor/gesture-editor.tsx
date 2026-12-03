@@ -1,5 +1,5 @@
 import { useDndMonitor } from "@dnd-kit/core"
-import { type ReactNode, useState } from "react"
+import { useState } from "react"
 import { toast } from "sonner"
 
 import { ConfirmDialog } from "@/components/dialogs"
@@ -90,11 +90,6 @@ export interface GestureEditorProps {
     gesture: Gesture | "release",
   ) => Promise<BindingTarget | null> | BindingTarget | null
   /**
-   * Opens the steps of a step workflow (a Multi Action) a gesture runs;
-   * without it, no "Edit steps" is offered.
-   */
-  onEditWorkflow?: (workflow: string) => void
-  /**
    * Why `target` cannot run from this control for `trigger`, in words;
    * `null` when it can. Such targets are offered disabled with the reason
    * (docs/device-controls.md).
@@ -102,15 +97,18 @@ export interface GestureEditorProps {
   incompatible?: (target: BindingTarget, trigger: Trigger) => string | null
   /** Bindings of the control kept although they cannot run, with the reason. */
   notRun?: { trigger: Trigger; reason: string; migrate?: MigrationOffer | undefined }[]
-  /** The placeholder of a binding's label, e.g. the title it shows without one. */
-  labelPlaceholder?: (binding: ControlBinding) => string | undefined
   /**
-   * Whether the binding's label is the key's visible title, edited in the
-   * Inspector's key header (not again in its card).
+   * Opens the action editor of an assigned gesture in place of the device
+   * preview; without it the cards offer no Edit.
    */
-  titleInHeader?: (binding: ControlBinding) => boolean
-  /** The saved action `id` a gesture runs: shared with whom, and its definition. */
-  actionSettings?: (id: string) => ReactNode
+  onEdit?: (gesture: Gesture) => void
+  /** The gesture whose assignment is open in the action editor, if one of this control's. */
+  editing?: Gesture | null
+  /**
+   * Asked before the open gesture's assignment is removed or replaced:
+   * `true` when it may be (nothing typed in its editor, or discarded).
+   */
+  confirmChange?: (gesture: Gesture) => Promise<boolean>
 }
 
 /** The reason a binding of `trigger` is kept but not run, if it is. */
@@ -140,10 +138,16 @@ function notRunMigrate(
 function SlotDrops({
   control,
   resolve,
+  confirm,
   onDrop,
 }: {
   control: ControlId
   resolve: NonNullable<GestureEditorProps["resolveDrop"]>
+  /**
+   * Asked first, before what was dropped is resolved (which may create an
+   * action or a Multi Action): `false` leaves everything as it was.
+   */
+  confirm: (gesture: Gesture | "release") => Promise<boolean>
   onDrop: (gesture: Gesture | "release", target: BindingTarget) => void
 }) {
   useDndMonitor({
@@ -151,8 +155,12 @@ function SlotDrops({
       const gesture =
         event.over?.id === releaseSlotId(control) ? "release" : slotGesture(control, event.over?.id)
       if (!gesture) return
-      void Promise.resolve(resolve(event.active.data.current, gesture)).then((target) => {
-        if (target) onDrop(gesture, target)
+      const dragged = event.active.data.current
+      void confirm(gesture).then((ok) => {
+        if (!ok) return
+        void Promise.resolve(resolve(dragged, gesture)).then((target) => {
+          if (target) onDrop(gesture, target)
+        })
       })
     },
   })
@@ -197,7 +205,22 @@ export function GestureEditor(props: GestureEditorProps) {
   const doubleClickMs = own?.doubleClickMs ?? defaults.doubleClickMs
   const base = `gesture-${controlKey(control)}`
 
+  /**
+   * Assigns `target` to `gesture` (`null` removes it). The gesture open in
+   * the action editor with unsaved values asks first, so they are never
+   * dropped, nor saved to what the gesture runs instead.
+   */
   const assign = (gesture: Gesture, target: BindingTarget | null) => {
+    if (props.editing === gesture && props.confirmChange) {
+      void props.confirmChange(gesture).then((ok) => {
+        if (ok) assignNow(gesture, target)
+      })
+      return
+    }
+    assignNow(gesture, target)
+  }
+
+  const assignNow = (gesture: Gesture, target: BindingTarget | null) => {
     // A drop of an action that cannot run from this gesture, or whose
     // plugin cannot run it now, is refused (the library offers neither).
     const refused = target
@@ -332,18 +355,13 @@ export function GestureEditor(props: GestureEditorProps) {
       onAssign: (target) => {
         assign(gesture, target)
       },
-      details: {
-        draft,
-        pageId,
-        profile: props.profile,
-        types: props.types,
-        inSentence: GESTURE_LABELS[gesture].toLowerCase(),
-        onChange,
-        onEditWorkflow: props.onEditWorkflow,
-        labelPlaceholder: props.labelPlaceholder,
-        titleInHeader: props.titleInHeader,
-        actionSettings: props.actionSettings,
-      },
+      details: { draft, profile: props.profile, types: props.types },
+      onEdit: props.onEdit
+        ? () => {
+            props.onEdit?.(gesture)
+          }
+        : undefined,
+      editing: props.editing === gesture,
     }
   })
   if (mode !== "gesture") {
@@ -384,9 +402,15 @@ export function GestureEditor(props: GestureEditorProps) {
         <SlotDrops
           control={control}
           resolve={props.resolveDrop}
+          confirm={(gesture) =>
+            gesture !== "release" && props.editing === gesture && props.confirmChange
+              ? props.confirmChange(gesture)
+              : Promise.resolve(true)
+          }
           onDrop={(gesture, target) => {
+            // Asked already, before the drop was resolved.
             if (gesture === "release") assignRelease(target)
-            else assign(gesture, target)
+            else assignNow(gesture, target)
           }}
         />
       )}
