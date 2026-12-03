@@ -420,6 +420,24 @@ impl PluginService {
         }
     }
 
+    /// Why the DeckPilot plugin `id` a plugin needs is not there: removed
+    /// (restore it), or official but not in this application bundle
+    /// (an official id whose signed release this bundle does not pin, as
+    /// `deckpilot.scripts` was before its 0.1.0 was bundled), which no
+    /// restore can bring.
+    fn not_installed(&self, id: &PluginId) -> String {
+        if self.bundle.pins.get(id).is_some() {
+            format!(
+                "{id} is part of DeckPilot and is not installed (it was removed); {RESTORE_HINT}"
+            )
+        } else {
+            format!(
+                "{id} is a DeckPilot plugin that this version of DeckPilot does not include yet; \
+                 a later version brings it"
+            )
+        }
+    }
+
     fn resolve_error(&self, e: &ResolveError) -> IpcError {
         if let ResolveError::Missing {
             id: DependencyTarget::Plugin(id),
@@ -427,10 +445,7 @@ impl PluginService {
         } = e
             && deckpilot_plugin_bundled::is_bundled_id(id, &self.bundle.pins)
         {
-            return dependency_error(format!(
-                "{e}: {id} is part of DeckPilot and is not installed (it was removed); \
-                 {RESTORE_HINT}"
-            ));
+            return dependency_error(format!("{e}: {}", self.not_installed(id)));
         }
         let code = match e {
             ResolveError::Incompatible { .. } => reason::INCOMPATIBLE,
@@ -844,9 +859,7 @@ impl PluginService {
                     }
                 }
                 StepAction::InstallBundled { .. } => {
-                    return Err(dependency_error(format!(
-                        "{id} is part of DeckPilot and is not installed; {RESTORE_HINT}"
-                    )));
+                    return Err(dependency_error(self.not_installed(id)));
                 }
                 StepAction::Keep { .. } | StepAction::Builtin { .. } => {}
             }

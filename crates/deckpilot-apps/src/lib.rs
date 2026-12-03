@@ -24,7 +24,8 @@
 //!
 //! The platform code is small: `AppKit`'s `NSRunningApplication` on macOS
 //! (safe bindings), signals through `rustix` on Unix, and the Win32 calls
-//! in [`native_windows`], the one module that allows `unsafe`.
+//! in [`native_windows`] and [`native_windows_job`], the modules that allow
+//! `unsafe` (with the icon modules and the test helper).
 
 pub mod browsers;
 pub mod bundle;

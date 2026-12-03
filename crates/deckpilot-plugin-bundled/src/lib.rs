@@ -130,6 +130,7 @@ pub const BUNDLED_PLUGIN_IDS: &[&str] = &[
     "deckpilot.jira",
     "deckpilot.notifications",
     "deckpilot.projects",
+    "deckpilot.scripts",
     "deckpilot.workflows",
     "deckpilot.workspace",
 ];

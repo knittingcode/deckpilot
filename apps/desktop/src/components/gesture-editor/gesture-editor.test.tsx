@@ -5,7 +5,9 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
+import { DialogProvider } from "@/components/dialogs/dialog-service"
 import { LayoutEditor } from "@/layout-editor/editor"
+import { NEW_MULTI_ACTION_DRAG_ID } from "@/layout-editor/library-panel"
 import type { ActionType, DeviceLayout, DeviceModel, ProfileView } from "@/lib/types"
 import { api, resetApi } from "@/test/api-mock"
 import { drop, dnd, resetDnd } from "@/test/dnd"
@@ -83,6 +85,12 @@ const logType: ActionType = {
       key: "level",
       label: "Level",
       kind: { type: "choice", options: ["info", "warn"] },
+      required: false,
+    },
+    {
+      key: "args",
+      label: "Arguments",
+      kind: { type: "lines", itemLabel: "Argument" },
       required: false,
     },
   ],
@@ -185,17 +193,26 @@ const view = {
   },
 } as unknown as ProfileView
 
-function renderEditor(saved: DeviceLayout = layout) {
+function renderEditor(
+  saved: DeviceLayout = layout,
+  { onDirtyChange = vi.fn() }: { onDirtyChange?: (dirty: boolean) => void } = {},
+) {
   const user = userEvent.setup()
   render(
-    <LayoutEditor
-      profileId="p"
-      view={view}
-      model={mk2}
-      saved={saved}
-      onDirtyChange={vi.fn()}
-      onSaved={vi.fn()}
-    />,
+    // The app's dialogs, for the questions about unsaved changes.
+    <DialogProvider>
+      <LayoutEditor
+        profileId="p"
+        view={view}
+        model={mk2}
+        saved={saved}
+        onDirtyChange={onDirtyChange}
+        // As the layout designer does: a save clears the shell's flag.
+        onSaved={() => {
+          onDirtyChange(false)
+        }}
+      />
+    </DialogProvider>,
   )
   return user
 }
@@ -249,10 +266,38 @@ async function choose(user: ReturnType<typeof userEvent.setup>, gesture: string,
   })
 }
 
+/** The editing bar's Save. */
+const barSave = () =>
+  within(screen.getByRole("toolbar", { name: "Layout editing" })).getByRole("button", {
+    name: /Save/,
+  })
+
 async function save(user: ReturnType<typeof userEvent.setup>): Promise<DeviceLayout> {
-  await user.click(screen.getByRole("button", { name: /Save/ }))
+  await user.click(barSave())
   await waitFor(() => {
     expect(api.saveLayout).toHaveBeenCalled()
+  })
+  return api.saveLayout.mock.calls.at(-1)?.[1] as DeviceLayout
+}
+
+/** The gesture action editor, open in place of the device preview. */
+function actionEditor(): HTMLElement {
+  const found = document.querySelector<HTMLElement>("[data-slot=gesture-action-editor]")
+  if (!found) throw new Error("the gesture action editor is not open")
+  return found
+}
+const editorOpen = () => document.querySelector("[data-slot=gesture-action-editor]") !== null
+const previewShown = () => document.querySelector("[data-slot=device-workspace]") !== null
+
+/** Save in the gesture action editor: what is saved, once it is. */
+async function editorSave(user: ReturnType<typeof userEvent.setup>): Promise<DeviceLayout> {
+  const calls = api.saveLayout.mock.calls.length
+  await user.click(within(actionEditor()).getByRole("button", { name: /Save/ }))
+  await waitFor(() => {
+    expect(api.saveLayout.mock.calls.length).toBeGreaterThan(calls)
+  })
+  await waitFor(() => {
+    expect(editorOpen()).toBe(false)
   })
   return api.saveLayout.mock.calls.at(-1)?.[1] as DeviceLayout
 }
@@ -643,13 +688,14 @@ describe("gesture editor", () => {
   it("overrides parameters per gesture and saves a variable reference as a reference", async () => {
     const user = renderEditor()
     await user.click(key("Key 2"))
-    // Overrides are this key's or gesture's only, apart from the action's definition.
-    const toggle = screen.getByRole("button", {
-      name: /Parameters for this key\/gesture only \(1 overridden\)/,
-    })
-    expect(toggle).toHaveAttribute("aria-expanded", "false")
-    await user.click(toggle)
-    expect(toggle).toHaveAttribute("aria-expanded", "true")
+    // Overrides are this gesture's only, apart from the action's definition:
+    // summed up on its card, edited in its action editor.
+    expect(
+      within(screen.getByRole("group", { name: "Single press" })).getByText(
+        "1 parameter overridden",
+      ),
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Edit Single press" }))
     expect(screen.getByRole("checkbox", { name: "Override “Message”" })).toBeChecked()
 
     // A second override next to the reference, from the shared editors.
@@ -657,7 +703,7 @@ describe("gesture editor", () => {
     await user.click(screen.getByRole("combobox", { name: "Level" }))
     await user.click(await screen.findByRole("option", { name: "warn" }))
 
-    const saved = await save(user)
+    const saved = await editorSave(user)
     const click = saved.pages[0]?.bindings.find(
       (b) => b.control.index === 1 && b.trigger.type === "click",
     )
@@ -671,9 +717,10 @@ describe("gesture editor", () => {
     expect(api.createAction).not.toHaveBeenCalled()
 
     // Removing every override leaves no empty `overrides`.
+    await user.click(screen.getByRole("button", { name: "Edit Single press" }))
     await user.click(screen.getByRole("checkbox", { name: "Override “Message”" }))
     await user.click(screen.getByRole("checkbox", { name: "Override “Level”" }))
-    const cleared = await save(user)
+    const cleared = await editorSave(user)
     expect(
       cleared.pages[0]?.bindings.find((b) => b.control.index === 1 && b.trigger.type === "click")
         ?.target,
@@ -711,8 +758,9 @@ describe("gesture editor", () => {
   it("saves every gesture, override, timing and page it did not edit", async () => {
     const user = renderEditor()
     await user.click(key("Key 2"))
+    await user.click(screen.getByRole("button", { name: "Edit Double click" }))
     await user.type(screen.getByRole("textbox", { name: "Label for Double click" }), "Ship")
-    const saved = await save(user)
+    const saved = await editorSave(user)
     const expected = structuredClone(layout)
     const double = expected.pages[0]?.bindings[2]
     if (double) double.label = "Ship"
@@ -727,8 +775,9 @@ describe("gesture editor", () => {
     )
     const user = renderEditor()
     await user.click(key("Key 2"))
+    await user.click(screen.getByRole("button", { name: "Edit Long press" }))
     await user.type(screen.getByRole("textbox", { name: "Label for Long press" }), "x")
-    await user.click(screen.getByRole("button", { name: /Save/ }))
+    await user.click(within(actionEditor()).getByRole("button", { name: /Save/ }))
     // Inline at the control, named as in the editor (the backend counts from 0).
     const inline = await screen.findByText(
       "Key 2: the long-press time must be between 300 and 5000 ms, not 9000 ms",
@@ -737,5 +786,405 @@ describe("gesture editor", () => {
     const list = inline.closest("ul")
     expect(list).toHaveAttribute("role", "alert")
     expect(list).not.toHaveTextContent("icon")
+    // The editor stays open with what was typed and says why.
+    expect(within(actionEditor()).getByRole("alert")).toHaveTextContent(/^Not saved: /)
+    expect(screen.getByRole("textbox", { name: "Label for Long press" })).toHaveValue("x")
+  })
+})
+
+describe("gesture action editor", () => {
+  /** Opens the action editor of `gesture` of `control` from its card. */
+  async function openEditor(
+    user: ReturnType<typeof userEvent.setup>,
+    control: string,
+    gesture: string,
+  ) {
+    await user.click(key(control))
+    await user.click(screen.getByRole("button", { name: `Edit ${gesture}` }))
+  }
+  const card = (name: string) => screen.getByRole("group", { name })
+  const discardDialog = () => screen.findByRole("alertdialog")
+
+  it("opens from the gesture's own card in place of the device preview, the cards still shown", async () => {
+    const user = renderEditor()
+    expect(previewShown()).toBe(true)
+    await openEditor(user, "Key 2", "Double click")
+    const editor = actionEditor()
+    // That key's double click, named in its header with what it runs.
+    expect(editor).toHaveAttribute("data-control", "key:1")
+    expect(editor).toHaveAttribute("data-gesture", "doubleClick")
+    expect(within(editor).getByRole("heading", { level: 2 })).toHaveTextContent("Deploy")
+    expect(editor).toHaveTextContent("Key 2 · Double click")
+    expect(within(editor).getByRole("button", { name: "Edit steps (0)" })).toBeInTheDocument()
+    // The preview is replaced, not covered; nothing opens as a dialog.
+    expect(previewShown()).toBe(false)
+    expect(screen.queryByRole("dialog")).toBeNull()
+    // The cards stay, in their order, the open one marked.
+    expect(screen.getByRole("group", { name: "Gestures" })).toBeInTheDocument()
+    expect(
+      [...document.querySelectorAll("[data-slot=gesture-card]")].map((c) =>
+        c.getAttribute("aria-labelledby"),
+      ),
+    ).toEqual([
+      "gesture-key:1-click-label",
+      "gesture-key:1-doubleClick-label",
+      "gesture-key:1-longPress-label",
+    ])
+    expect(card("Double click")).toHaveAttribute("aria-current", "true")
+    expect(card("Single press")).not.toHaveAttribute("aria-current")
+    // Nothing typed yet: Save is off.
+    expect(within(editor).getByRole("button", { name: /Save/ })).toBeDisabled()
+  })
+
+  it("loads the gesture's label and overrides, the action's value for a new override", async () => {
+    const user = renderEditor()
+    await openEditor(user, "Key 2", "Single press")
+    // Its label is the key's title, edited in the key header: not again here.
+    expect(screen.queryByRole("textbox", { name: "Label for Single press" })).toBeNull()
+    // The shared-variable override is loaded as a reference.
+    expect(screen.getByRole("checkbox", { name: "Override “Message”" })).toBeChecked()
+    expect(actionEditor()).toHaveTextContent("shared.team.name")
+    expect(screen.getByRole("checkbox", { name: "Override “Level”" })).not.toBeChecked()
+    expect(screen.queryByRole("combobox", { name: "Level" })).toBeNull()
+    // Overriding starts from the action's own value; unchecked, it inherits again.
+    await user.click(screen.getByRole("checkbox", { name: "Override “Message”" }))
+    await user.click(screen.getByRole("checkbox", { name: "Override “Message”" }))
+    expect(screen.getByRole("textbox", { name: /^Message/ })).toHaveValue("shop")
+  })
+
+  it("saves its values on its gesture only and goes back to the preview", async () => {
+    const user = renderEditor()
+    await openEditor(user, "Key 2", "Long press")
+    await user.type(screen.getByRole("textbox", { name: "Label for Long press" }), "Tools")
+    // Unsaved: the editing bar says so too.
+    expect(screen.getByRole("toolbar", { name: "Layout editing" })).toHaveTextContent("Unsaved")
+    const saved = await editorSave(user)
+    const expected = structuredClone(layout)
+    const long = expected.pages[0]?.bindings[3]
+    if (long) long.label = "Tools"
+    expect(saved).toEqual(expected)
+    expect(previewShown()).toBe(true)
+    expect(api.updateAction).not.toHaveBeenCalled()
+  })
+
+  it("keeps the gesture's other overrides when one is added", async () => {
+    const user = renderEditor()
+    await openEditor(user, "Key 2", "Single press")
+    await user.click(screen.getByRole("checkbox", { name: "Override “Level”" }))
+    const saved = await editorSave(user)
+    const click = saved.pages[0]?.bindings.find(
+      (b) => b.control.index === 1 && b.trigger.type === "click",
+    )
+    expect(click?.target).toEqual({
+      type: "action",
+      action: "shop",
+      overrides: { message: teamName, level: { type: "choice", value: "info" } },
+    })
+    // The other page's overrides are untouched.
+    expect(saved.pages[1]).toEqual(layout.pages[1])
+  })
+
+  it("edits a list parameter: adds, reorders and removes items", async () => {
+    const user = renderEditor()
+    await openEditor(user, "Key 2", "Single press")
+    await user.click(screen.getByRole("checkbox", { name: "Override “Arguments”" }))
+    for (const text of ["one", "two", "three"]) {
+      await user.click(screen.getByRole("button", { name: "Add argument" }))
+      const items = screen.getAllByRole("textbox", { name: /^Argument \d$/ })
+      await user.type(items.at(-1) as HTMLElement, text)
+    }
+    await user.click(screen.getByRole("button", { name: "Move argument 3 up" }))
+    await user.click(screen.getByRole("button", { name: "Remove argument 1" }))
+    const saved = await editorSave(user)
+    const click = saved.pages[0]?.bindings.find(
+      (b) => b.control.index === 1 && b.trigger.type === "click",
+    )
+    expect(click?.target).toEqual({
+      type: "action",
+      action: "shop",
+      overrides: { message: teamName, args: { type: "text", value: "three\ntwo" } },
+    })
+  })
+
+  it("cancels: drops what was typed without asking and saves nothing", async () => {
+    const onDirtyChange = vi.fn()
+    const user = renderEditor(layout, { onDirtyChange })
+    await openEditor(user, "Key 2", "Double click")
+    await user.type(screen.getByRole("textbox", { name: "Label for Double click" }), "Ship")
+    // The shell counts it as unsaved (switching profile, device or layout asks).
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true)
+    await user.click(within(actionEditor()).getByRole("button", { name: "Cancel" }))
+    expect(screen.queryByRole("alertdialog")).toBeNull()
+    expect(editorOpen()).toBe(false)
+    expect(previewShown()).toBe(true)
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+    expect(barSave()).toBeDisabled()
+    expect(api.saveLayout).not.toHaveBeenCalled()
+    await user.click(screen.getByRole("button", { name: "Edit Double click" }))
+    expect(screen.getByRole("textbox", { name: "Label for Double click" })).toHaveValue("")
+  })
+
+  it("goes back to the preview at once when nothing is typed, else asks first", async () => {
+    const user = renderEditor()
+    await openEditor(user, "Key 2", "Double click")
+    await user.click(screen.getByRole("button", { name: "Back to the device preview" }))
+    expect(screen.queryByRole("alertdialog")).toBeNull()
+    expect(previewShown()).toBe(true)
+
+    await user.click(screen.getByRole("button", { name: "Edit Double click" }))
+    await user.type(screen.getByRole("textbox", { name: "Label for Double click" }), "Ship")
+    await user.click(screen.getByRole("button", { name: "Back to the device preview" }))
+    let dialog = await discardDialog()
+    expect(dialog).toHaveTextContent("Discard changes to the double click?")
+    // Kept: still open with what was typed.
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }))
+    expect(screen.getByRole("textbox", { name: "Label for Double click" })).toHaveValue("Ship")
+    // Escape asks the same (once the field has let go of it).
+    await user.click(screen.getByRole("textbox", { name: "Label for Double click" }))
+    await user.keyboard("{Escape}")
+    expect(screen.queryByRole("alertdialog")).toBeNull()
+    await user.keyboard("{Escape}")
+    dialog = await discardDialog()
+    await user.click(within(dialog).getByRole("button", { name: "Discard changes" }))
+    await waitFor(() => {
+      expect(previewShown()).toBe(true)
+    })
+    // The key stays selected.
+    expect(key("Key 2")).toHaveAttribute("aria-pressed", "true")
+    expect(api.saveLayout).not.toHaveBeenCalled()
+  })
+
+  it("switches gestures with the editor open, never saving one gesture's values to another", async () => {
+    const user = renderEditor()
+    await openEditor(user, "Key 2", "Single press")
+    // Nothing typed: the other gesture opens at once.
+    await user.click(screen.getByRole("button", { name: "Edit Long press" }))
+    expect(actionEditor()).toHaveAttribute("data-gesture", "longPress")
+    expect(within(actionEditor()).getByRole("heading", { level: 2 })).toHaveTextContent("Tools")
+    expect(card("Long press")).toHaveAttribute("aria-current", "true")
+
+    await user.type(screen.getByRole("textbox", { name: "Label for Long press" }), "Mine")
+    await user.click(screen.getByRole("button", { name: "Edit Double click" }))
+    let dialog = await discardDialog()
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }))
+    expect(actionEditor()).toHaveAttribute("data-gesture", "longPress")
+    expect(screen.getByRole("textbox", { name: "Label for Long press" })).toHaveValue("Mine")
+
+    await user.click(screen.getByRole("button", { name: "Edit Double click" }))
+    dialog = await discardDialog()
+    await user.click(within(dialog).getByRole("button", { name: "Discard changes" }))
+    await waitFor(() => {
+      expect(actionEditor()).toHaveAttribute("data-gesture", "doubleClick")
+    })
+    expect(screen.getByRole("textbox", { name: "Label for Double click" })).toHaveValue("")
+    await user.type(screen.getByRole("textbox", { name: "Label for Double click" }), "Ship")
+    const saved = await editorSave(user)
+    const of = (type: string) =>
+      saved.pages[0]?.bindings.find((b) => b.control.index === 1 && b.trigger.type === type)
+    expect(of("doubleClick")?.label).toBe("Ship")
+    expect(of("longPress")?.label).toBeUndefined()
+    expect(of("click")?.label).toBeNull()
+  })
+
+  it("asks before the open gesture's action is removed or replaced", async () => {
+    const user = renderEditor()
+    await openEditor(user, "Key 2", "Double click")
+    await user.type(screen.getByRole("textbox", { name: "Label for Double click" }), "Ship")
+    await user.click(screen.getByRole("button", { name: "Remove Double click" }))
+    let dialog = await discardDialog()
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }))
+    // Still assigned, still open with what was typed.
+    expect(row("Double click")).toHaveTextContent("Deploy")
+    expect(screen.getByRole("textbox", { name: "Label for Double click" })).toHaveValue("Ship")
+
+    // A drop of another action on it asks the same.
+    await choose(user, "Double click", "Mail")
+    dialog = await discardDialog()
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }))
+    expect(row("Double click")).toHaveTextContent("Deploy")
+
+    await user.click(screen.getByRole("button", { name: "Remove Double click" }))
+    dialog = await discardDialog()
+    await user.click(within(dialog).getByRole("button", { name: "Discard changes" }))
+    await waitFor(() => {
+      expect(editorOpen()).toBe(false)
+    })
+    expect(row("Double click")).toHaveTextContent("Drag an action here")
+    expect(previewShown()).toBe(true)
+  })
+
+  it("follows the draft while nothing is typed: another action, an undo, a removal", async () => {
+    const user = renderEditor()
+    await openEditor(user, "Key 2", "Double click")
+    // Another action dropped on the open gesture: its editor shows that one.
+    await choose(user, "Double click", "Mail")
+    expect(screen.queryByRole("alertdialog")).toBeNull()
+    expect(within(actionEditor()).getByRole("heading", { level: 2 })).toHaveTextContent("Mail")
+    expect(screen.getByRole("checkbox", { name: "Override “Message”" })).not.toBeChecked()
+    // Undone: back to the workflow.
+    await user.click(screen.getByRole("button", { name: "Undo" }))
+    expect(within(actionEditor()).getByRole("heading", { level: 2 })).toHaveTextContent("Deploy")
+    // Removed: nothing to edit, the preview is back.
+    await user.click(screen.getByRole("button", { name: "Remove Double click" }))
+    expect(screen.queryByRole("alertdialog")).toBeNull()
+    expect(editorOpen()).toBe(false)
+    expect(previewShown()).toBe(true)
+  })
+
+  it("belongs to its layout, profile and key: another editor starts without it", async () => {
+    const user = userEvent.setup()
+    const editorFor = (profileId: string, saved: DeviceLayout) => (
+      <DialogProvider>
+        <LayoutEditor
+          // As the layout designer keys it (pages/layout-designer.tsx).
+          key={`${profileId}:${saved.id}`}
+          profileId={profileId}
+          view={view}
+          model={mk2}
+          saved={saved}
+          onDirtyChange={vi.fn()}
+          onSaved={vi.fn()}
+        />
+      </DialogProvider>
+    )
+    const { rerender } = render(editorFor("p", layout))
+    await openEditor(user, "Key 2", "Double click")
+    expect(editorOpen()).toBe(true)
+    // Another profile (the shell asked over unsaved changes first).
+    rerender(editorFor("other", layout))
+    expect(editorOpen()).toBe(false)
+    expect(previewShown()).toBe(true)
+    // Another layout of the device.
+    await openEditor(user, "Key 2", "Double click")
+    rerender(editorFor("other", { ...layout, id: "second" }))
+    expect(editorOpen()).toBe(false)
+    // Another key: none can be chosen while the editor has the preview's place.
+    await openEditor(user, "Key 2", "Single press")
+    expect(screen.queryByRole("button", { name: "Key 1" })).toBeNull()
+    // Once back, another key shows its own cards, none of them open.
+    await user.click(screen.getByRole("button", { name: "Back to the device preview" }))
+    await user.click(key("Key 1"))
+    expect(editorOpen()).toBe(false)
+    expect(card("Single press")).not.toHaveAttribute("aria-current")
+    expect(row("Single press")).toHaveTextContent("Shop")
+  })
+
+  it("keeps what was typed when saving fails, and saves it on the next try", async () => {
+    api.saveLayout.mockRejectedValueOnce(new Error("the agent is not reachable"))
+    const user = renderEditor()
+    await openEditor(user, "Key 2", "Double click")
+    await user.type(screen.getByRole("textbox", { name: "Label for Double click" }), "Ship")
+    await user.click(within(actionEditor()).getByRole("button", { name: /Save/ }))
+    expect(await within(actionEditor()).findByRole("alert")).toHaveTextContent(
+      "Not saved: the agent is not reachable",
+    )
+    // Still open, nothing lost.
+    expect(screen.getByRole("textbox", { name: "Label for Double click" })).toHaveValue("Ship")
+    const saved = await editorSave(user)
+    expect(saved.pages[0]?.bindings[2]?.label).toBe("Ship")
+  })
+
+  it("is saved by the editing bar's Save as well", async () => {
+    const user = renderEditor()
+    await openEditor(user, "Key 2", "Double click")
+    await user.type(screen.getByRole("textbox", { name: "Label for Double click" }), "Ship")
+    expect(barSave()).toBeEnabled()
+    const saved = await save(user)
+    expect(saved.pages[0]?.bindings[2]?.label).toBe("Ship")
+    await waitFor(() => {
+      expect(editorOpen()).toBe(false)
+    })
+  })
+
+  it("refuses to save to a gesture that runs something else now", async () => {
+    const onDirtyChange = vi.fn()
+    const user = renderEditor(layout, { onDirtyChange })
+    await user.click(key("Key 2"))
+    await choose(user, "Double click", "Mail")
+    await user.click(screen.getByRole("button", { name: "Edit Double click" }))
+    await user.type(screen.getByRole("textbox", { name: "Label for Double click" }), "Ship")
+    // An undo puts the workflow back: the values typed for Mail stay, but
+    // cannot go to the workflow.
+    await user.click(screen.getByRole("button", { name: "Undo" }))
+    expect(row("Double click")).toHaveTextContent("Deploy")
+    const editor = actionEditor()
+    expect(within(editor).getByRole("alert")).toHaveTextContent(
+      "This gesture runs another action now",
+    )
+    expect(screen.getByRole("textbox", { name: "Label for Double click" })).toHaveValue("Ship")
+    expect(within(editor).getByRole("button", { name: /Save/ })).toBeDisabled()
+    // The form shows what was typed, read-only.
+    expect(screen.getByRole("textbox", { name: "Label for Double click" })).toBeDisabled()
+    // The editing bar's Save saves the layout without them; they stay here.
+    const saved = await save(user)
+    expect(saved.pages[0]?.bindings[2]).toEqual(layout.pages[0]?.bindings[2])
+    expect(editorOpen()).toBe(true)
+    // Still unsaved for the shell: switching away asks.
+    await waitFor(() => {
+      expect(onDirtyChange).toHaveBeenLastCalledWith(true)
+    })
+    await user.click(within(editor).getByRole("button", { name: "Cancel" }))
+    expect(editorOpen()).toBe(false)
+  })
+
+  it("saves only what it changed: a title edited in the key header meanwhile stays", async () => {
+    const user = renderEditor()
+    await openEditor(user, "Key 2", "Single press")
+    await user.click(screen.getByRole("checkbox", { name: "Override “Level”" }))
+    // The key's title is the single press's label, edited in the key header.
+    await user.type(screen.getByRole("textbox", { name: "Key title" }), "Hi")
+    const saved = await editorSave(user)
+    const click = saved.pages[0]?.bindings.find(
+      (b) => b.control.index === 1 && b.trigger.type === "click",
+    )
+    expect(click?.label).toBe("Hi")
+    expect(click?.target).toEqual({
+      type: "action",
+      action: "shop",
+      overrides: { message: teamName, level: { type: "choice", value: "info" } },
+    })
+  })
+
+  it("asks before a drop on the open gesture creates anything", async () => {
+    const user = renderEditor()
+    await openEditor(user, "Key 2", "Double click")
+    await user.type(screen.getByRole("textbox", { name: "Label for Double click" }), "Ship")
+    const slot = [...dnd.droppables].find((id) => id.endsWith(":doubleClick")) ?? "none"
+    drop(NEW_MULTI_ACTION_DRAG_ID, slot)
+    const dialog = await discardDialog()
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }))
+    // No Multi Action saved, none opened; the gesture and the values as they were.
+    expect(api.saveWorkflow).not.toHaveBeenCalled()
+    expect(screen.queryByRole("dialog", { name: "Multi Action" })).toBeNull()
+    expect(row("Double click")).toHaveTextContent("Deploy")
+    expect(screen.getByRole("textbox", { name: "Label for Double click" })).toHaveValue("Ship")
+  })
+
+  it("takes no typing while it saves", async () => {
+    let finish: (() => void) | undefined
+    api.saveLayout.mockImplementationOnce(
+      (_, saved) =>
+        new Promise((resolve) => {
+          finish = () => {
+            resolve(savedByAgent(saved))
+          }
+        }),
+    )
+    const user = renderEditor()
+    await openEditor(user, "Key 2", "Double click")
+    await user.type(screen.getByRole("textbox", { name: "Label for Double click" }), "Ship")
+    await user.click(within(actionEditor()).getByRole("button", { name: /Save/ }))
+    expect(screen.getByRole("textbox", { name: "Label for Double click" })).toBeDisabled()
+    expect(within(actionEditor()).getByRole("button", { name: "Cancel" })).toBeDisabled()
+    await act(async () => {
+      finish?.()
+      await Promise.resolve()
+    })
+    await waitFor(() => {
+      expect(editorOpen()).toBe(false)
+    })
+    expect(
+      (api.saveLayout.mock.calls.at(-1)?.[1] as DeviceLayout).pages[0]?.bindings[2]?.label,
+    ).toBe("Ship")
   })
 })

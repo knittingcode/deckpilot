@@ -6,40 +6,35 @@ import {
   HandGrab,
   ListOrdered,
   MousePointerClick,
+  Pencil,
   Timer,
   X,
 } from "lucide-react"
-import { type ReactNode, useState } from "react"
+import { useState } from "react"
 
 import { ActionIcon } from "@/components/action-icon"
 import { IncompatibleNote } from "@/components/incompatible-note"
 import { MissingActionNote } from "@/components/missing-action-note"
 import { missingForUse } from "@/lib/draft-actions"
 import { NeedsConfiguration } from "@/components/needs-configuration"
-import { ParameterField } from "@/components/parameter-field"
 import { Button } from "@/components/ui/button"
-import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { useTranslation } from "@/i18n"
 import type { MissingAction } from "@/lib/action-availability"
 import { targetLabel } from "@/lib/layout-model"
-import { initialValue } from "@/lib/parameters"
 import type {
-  ActionParameters,
   ActionType,
   BindingTarget,
   ControlBinding,
   DeviceLayout,
   Profile,
-  ParameterValue,
   Trigger,
 } from "@/lib/types"
 import { cn } from "@/lib/utils"
-import { setOverride } from "@/lib/workflow-model"
 
-import { TIMING_LIMITS, timingError, updateBinding, type TimingField } from "./model"
+import { TIMING_LIMITS, timingError, type TimingField } from "./model"
 import { ContextMigrations, type MigrationOffer } from "@/components/context-migrations"
 
 /** One option of the target selects; the layout editor's `TargetGroup`. */
@@ -141,30 +136,30 @@ export interface GestureCardProps {
   /** The key's timing this gesture uses, edited here. */
   timing?: CardTiming
   /**
-   * Edits of the assignment itself (its label, parameter overrides, the
-   * steps of its Multi Action); without it the card only chooses.
+   * What the summary of the assignment reads: the names of targets and
+   * whether its required settings are filled in.
    */
   details?: {
     draft: DeviceLayout
-    pageId: string
     profile: Pick<Profile, "actions" | "workflows" | "projects">
     types: ActionType[]
-    /** The gesture's name inside a sentence, e.g. "double click". */
-    inSentence: string
-    onChange: (layout: DeviceLayout, group?: string) => void
-    onEditWorkflow?: (workflow: string) => void
-    labelPlaceholder?: (binding: ControlBinding) => string | undefined
-    /** The label is the key's title, edited in the key header instead. */
-    titleInHeader?: (binding: ControlBinding) => boolean
-    /** The settings of saved action `id` itself (shared with what else uses it). */
-    actionSettings?: (id: string) => ReactNode
   }
+  /**
+   * Opens the assignment's editor (its label, parameter overrides, steps),
+   * in place of the device preview; without it the card only chooses.
+   */
+  onEdit?: () => void
+  /** The assignment is the one open in the editor now. */
+  editing?: boolean
 }
 
 /**
  * One gesture of a key as a card: its name, what it does (or a compact
- * "Add action" when nothing), and the assignment's details. The same card
- * for every gesture, and for the raw release.
+ * "Add action" when nothing) with a summary of how it is set up, and the
+ * buttons that edit and remove the assignment. Its settings are edited in
+ * the gesture's action editor, never in the card, so cards stay compact
+ * whatever the action. The same card for every gesture, and for the raw
+ * release.
  */
 export function GestureCard(props: GestureCardProps) {
   const { t } = useTranslation()
@@ -198,10 +193,13 @@ export function GestureCard(props: GestureCardProps) {
       data-slot="gesture-card"
       data-gesture-slot={slot === undefined ? undefined : binding ? "filled" : "empty"}
       data-drop={drop}
+      data-editing={props.editing ? "" : undefined}
+      aria-current={props.editing ? "true" : undefined}
       className={cn(
         // The state is the border's colour and style, never its width.
         "flex min-w-0 flex-1 flex-col gap-2 rounded-lg border bg-card p-3 text-card-foreground transition-[border-color,background-color,box-shadow]",
         !binding && "border-dashed",
+        props.editing && drop === undefined && "border-workspace-selection",
         drop === "available" && "border-workspace-selection/50",
         drop === "accepted" && "border-workspace-selection bg-workspace-selection/5",
         drop === "rejected" && "border-destructive",
@@ -218,6 +216,18 @@ export function GestureCard(props: GestureCardProps) {
           </Label>
           {props.help && <HelpTip title={title} text={props.help} />}
         </div>
+        {binding && props.onEdit && (
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label={t("editor:gesture.edit", { gesture: title })}
+            title={t("editor:gesture.editTitle", { gesture: title.toLowerCase() })}
+            aria-pressed={props.editing === true}
+            onClick={props.onEdit}
+          >
+            <Pencil />
+          </Button>
+        )}
         {binding && (
           <Button
             variant="ghost"
@@ -269,9 +279,7 @@ export function GestureCard(props: GestureCardProps) {
           {t("editor:context.displayOnly")}
         </p>
       )}
-      {binding && props.details && (
-        <AssignmentDetails id={id} title={title} binding={binding} details={props.details} />
-      )}
+      {binding && props.details && <AssignmentSummary binding={binding} details={props.details} />}
       {props.timing && <TimingInput key={props.timing.id} {...props.timing} />}
     </div>
   )
@@ -342,7 +350,7 @@ function optionOf(groups: GestureTargetGroup[], value: string) {
 }
 
 /** The icon of an assigned target: the action's own, else its kind's. */
-function TargetIcon({
+export function TargetIcon({
   target,
   icon,
   className,
@@ -446,138 +454,43 @@ function EmptySlot({ id, title, droppable }: { id: string; title: string; droppa
   )
 }
 
-/** The label, steps and parameter overrides of an assigned gesture. */
-function AssignmentDetails({
-  id,
-  title,
+/**
+ * How an assigned gesture is set up, in a line: its own label and how many
+ * of its action's parameters it overrides. Edited in the action editor.
+ */
+function AssignmentSummary({
   binding,
   details,
 }: {
-  id: string
-  title: string
   binding: ControlBinding
   details: NonNullable<GestureCardProps["details"]>
 }) {
   const { t } = useTranslation()
-  const [overridesOpen, setOverridesOpen] = useState(false)
-  const { draft, pageId, profile, onChange } = details
   const target = binding.target
   const action =
-    target.type === "action" ? profile.actions.find((a) => a.id === target.action) : undefined
-  const type = action ? details.types.find((c) => c.id === action.actionType) : undefined
-  const overrides = target.type === "action" ? (target.overrides ?? {}) : {}
-  const overrideCount = Object.keys(overrides).length
-  // A step workflow is edited from the key; a graph in the workflow builder.
-  const steps =
-    target.type === "workflow"
-      ? profile.workflows.find((w) => w.id === target.workflow && !w.graph)
+    target.type === "action"
+      ? details.profile.actions.find((a) => a.id === target.action)
       : undefined
-
-  const setOverrides = (next: ActionParameters) => {
-    if (binding.target.type !== "action") return
-    const updated: BindingTarget = {
-      type: "action",
-      action: binding.target.action,
-      ...(Object.keys(next).length > 0 ? { overrides: next } : {}),
-    }
-    onChange(updateBinding(draft, pageId, { ...binding, target: updated }), `${id}-overrides`)
+  const type = action ? details.types.find((c) => c.id === action.actionType) : undefined
+  const count = target.type === "action" ? Object.keys(target.overrides ?? {}).length : 0
+  const parts: string[] = []
+  if (binding.label) parts.push(t("editor:gesture.summary.label", { label: binding.label }))
+  if (type && type.parameters.length > 0) {
+    parts.push(
+      count > 0
+        ? t("editor:gesture.summary.overrides", { count })
+        : t("editor:gesture.summary.inherits"),
+    )
   }
-
+  if (parts.length === 0) return null
   return (
-    <>
-      {!details.titleInHeader?.(binding) && (
-        <Input
-          aria-label={t("editor:gesture.labelFor", { gesture: title })}
-          placeholder={details.labelPlaceholder?.(binding) ?? t("editor:gesture.labelPlaceholder")}
-          maxLength={32}
-          value={binding.label ?? ""}
-          onChange={(e) => {
-            onChange(
-              updateBinding(draft, pageId, { ...binding, label: e.target.value || null }),
-              `${id}-label`,
-            )
-          }}
-        />
-      )}
-      {steps && details.onEditWorkflow && (
-        <Button
-          variant="outline"
-          size="sm"
-          className="w-fit max-w-full"
-          onClick={() => {
-            details.onEditWorkflow?.(steps.id)
-          }}
-        >
-          <ListOrdered /> {t("editor:gesture.editSteps", { count: steps.steps.length })}
-        </Button>
-      )}
-      {action && details.actionSettings?.(action.id)}
-      {action && type && type.parameters.length > 0 && (
-        <>
-          <Button
-            variant="link"
-            size="sm"
-            className="h-auto w-fit max-w-full p-0 text-left whitespace-normal"
-            aria-expanded={overridesOpen}
-            aria-controls={`${id}-overrides`}
-            onClick={() => {
-              setOverridesOpen(!overridesOpen)
-            }}
-          >
-            {overridesOpen
-              ? t("editor:gesture.overrides.hide")
-              : overrideCount > 0
-                ? t("editor:gesture.overrides.some", { count: overrideCount })
-                : t("editor:gesture.overrides.none")}
-          </Button>
-          {overridesOpen && (
-            <div id={`${id}-overrides`} className="grid min-w-0 gap-2">
-              <p className="text-xs text-muted-foreground">
-                {t("editor:gesture.overrides.hint", {
-                  gesture: details.inSentence,
-                  action: action.name,
-                })}
-              </p>
-              {type.parameters.map((spec) => {
-                const value: ParameterValue | undefined = overrides[spec.key]
-                return (
-                  <div key={spec.key} className="grid min-w-0 gap-2 rounded-md bg-muted/40 p-2">
-                    <label className="flex items-center gap-2 text-sm">
-                      <Checkbox
-                        checked={value !== undefined}
-                        onCheckedChange={(checked) => {
-                          setOverrides(
-                            setOverride(
-                              overrides,
-                              spec.key,
-                              checked === true
-                                ? (action.parameters[spec.key] ?? initialValue(spec))
-                                : undefined,
-                            ),
-                          )
-                        }}
-                      />
-                      {t("editor:gesture.overrides.override", { label: spec.label })}
-                    </label>
-                    {value !== undefined && (
-                      <ParameterField
-                        spec={spec}
-                        value={value}
-                        projects={profile.projects}
-                        actionType={action.actionType}
-                        onChange={(next) => {
-                          setOverrides(setOverride(overrides, spec.key, next))
-                        }}
-                      />
-                    )}
-                  </div>
-                )
-              })}
-            </div>
-          )}
-        </>
-      )}
-    </>
+    <p
+      data-slot="gesture-card-summary"
+      className="min-w-0 truncate text-xs text-muted-foreground"
+      title={parts.join(" · ")}
+    >
+      {parts.join(" · ")}
+    </p>
   )
 }
 

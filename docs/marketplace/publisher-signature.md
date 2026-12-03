@@ -182,7 +182,8 @@ that the plugin repository can release it while DeckPilot still bundles
 0.2.0's variables is refused; and Scripts 0.1.0, plugin API 1.14, the
 `scripts` permission and `hostViews` with the `script` parameter, the
 `scripts` view and `runtime.limits`/`runtime.hostCalls`, whose reviewed
-files also hold `vendored-c.json`, the hashes of the C code its module
+files (its contract `plugins/first-party/contracts/deckpilot.scripts/`
+since 0.1.0 is bundled) also hold `vendored-c.json`, the hashes of the C code its module
 links (the `rquickjs` crates, the QuickJS-NG commit and wasi-libc's
 `libc.a`, verified in deckpilot-plugins
 `docs/scripts-supply-chain-review.md`); the files but the module of a version
@@ -295,9 +296,10 @@ bundled copies: they are seeded offline from the application bundle and
 trusted by the compiled pins exactly as before.
 
 **Which ids.** Exactly the **official** ids (`Official::is_official`): the
-nine plugins DeckPilot ships (`deckpilot_plugin_bundled::BUNDLED_PLUGIN_IDS`:
+plugins DeckPilot ships (`deckpilot_plugin_bundled::BUNDLED_PLUGIN_IDS`:
 Docker, Git, GitHub, GitLab, Jira, Notifications, Projects, Workflows,
-Workspace), every plugin of the compiled artifact lock and every plugin the
+Workspace, and since plugin API 1.14 Scripts, official before its signed
+release is bundled), every plugin of the compiled artifact lock and every plugin the
 running bundle pins. Never derived from the `deckpilot.` prefix. Every other
 `deckpilot.*` id is a **first-party community plugin** (Memory, Pomodoro,
 Markets, Break Reminder, Air Quality, …), released without publisher

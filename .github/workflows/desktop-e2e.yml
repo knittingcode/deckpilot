@@ -63,8 +63,14 @@ on:
 permissions:
   contents: read
 
+# Pull requests: a new push cancels the obsolete run of the same pull
+# request. Every other event (main, merge groups, schedules, manual runs)
+# gets a group per event, ref and commit, never cancelled: GitHub keeps only
+# one pending run per group, so a shared group would let a newer run
+# silently replace an older pending one and leave a main commit without a
+# run (docs/development.md, "Runs and caches").
 concurrency:
-  group: desktop-e2e-${{ github.ref }}
+  group: desktop-e2e-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}-{2}', github.event_name, github.ref, github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -174,12 +180,18 @@ jobs:
       - name: Only the pinned Rust toolchain
         shell: bash
         run: tools/ci/rust-pinned-toolchain.sh
+      # Restores the CI Rust job's workspace cache for this OS (same
+      # toolchain and CARGO_* variables, so the same key) and saves none.
+      # Its own cache (key e2e, shared with plugins-agent.yml through
+      # the job id) took about 1.1-1.8 GB per OS and pushed the repository
+      # over its 10 GB cache limit, which evicted the required jobs' caches.
+      # Only the root workspace: the cache's paths are part of its version,
+      # so adding plugins/runtime would miss ci-workspace entirely. The
+      # plugin host and the guest plugins build cold.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: |
-            . -> target
-            plugins/runtime -> target
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: ci-workspace
+          save-if: false
       # The vendored OpenSSL (SQLCipher) is configured with Perl; Git's
       # minimal Perl lacks modules it needs.
       - name: Use Strawberry Perl for OpenSSL (Windows)

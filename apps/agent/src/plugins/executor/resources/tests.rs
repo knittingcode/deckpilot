@@ -31,9 +31,14 @@ struct Tree(PathBuf);
 
 impl Tree {
     fn new() -> Self {
+        // The clock alone is not unique: on Windows it counts 100 ns ticks,
+        // and two tests starting together shared one tree, the first to
+        // finish removing the other's files (#596).
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let dir = std::env::temp_dir().join(format!(
-            "deckpilot-handles-{}-{}",
+            "deckpilot-handles-{}-{}-{}",
             std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
@@ -56,6 +61,19 @@ impl Drop for Tree {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+/// The handle `params` holds for `key`; without one, the panic says what
+/// the file system answers for `path`, the bound path.
+fn issued_handle<'a>(params: &'a BTreeMap<String, String>, key: &str, path: &str) -> &'a str {
+    let Some(handle) = params.get(key) else {
+        panic!(
+            "no handle for `{key}` (issued: {:?}); {path}: {:?}",
+            params.keys().collect::<Vec<_>>(),
+            std::fs::metadata(path)
+        )
+    };
+    handle
 }
 
 fn binding(key: &str, kind: Core, value: &str) -> MachineResourceBinding {
@@ -226,12 +244,12 @@ fn parameters_become_opaque_handles_with_labels_only() {
     let tree = Tree::new();
     let fixture = Fixture::granted();
     let (mut executor, params) = fixture.invocation(PLUGIN, resolved(&tree));
-    let issued = &params["repository"];
+    let issued = issued_handle(&params, "repository", &tree.path("repo"));
     assert_eq!(issued.len(), 32);
     assert!(issued.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')));
     let answer = fixture.call(&mut executor, PLUGIN, &param("repository", &["directory"]));
     let repo = handle(&answer);
-    assert_eq!(&repo.handle, issued);
+    assert_eq!(repo.handle, issued);
     assert_eq!(repo.kind, ResourceKind::Directory);
     assert_eq!(repo.label, "shop.repository");
     assert_eq!(repo.display_path, None);
@@ -263,14 +281,18 @@ fn handles_are_not_replayable() {
     let tree = Tree::new();
     let fixture = Fixture::granted();
     let (first, params) = fixture.invocation(PLUGIN, resolved(&tree));
-    let issued = params["repository"].clone();
+    let issued = issued_handle(&params, "repository", &tree.path("repo")).to_owned();
     let git = PluginId::new(PLUGIN).unwrap();
     let docker = PluginId::new("deckpilot.docker").unwrap();
     assert!(first.bound(&git, &issued).is_ok());
     assert!(first.bound_inside(&git, &issued, None, true).is_ok());
 
     let (second, again) = fixture.invocation(PLUGIN, resolved(&tree));
-    assert_ne!(again["repository"], issued, "fresh per invocation");
+    assert_ne!(
+        issued_handle(&again, "repository", &tree.path("repo")),
+        issued,
+        "fresh per invocation"
+    );
     let not_permitted = |result: Result<Issued, CallResult>| match result {
         Err(refusal) => refused(&refusal),
         Ok(issued) => panic!("used: {issued:?}"),
@@ -316,7 +338,7 @@ fn paths_stay_inside_their_handle() {
     let fixture = Fixture::granted();
     let (executor, params) = fixture.invocation(PLUGIN, resolved(&tree));
     let git = PluginId::new(PLUGIN).unwrap();
-    let repo = &params["repository"];
+    let repo = issued_handle(&params, "repository", &tree.path("repo"));
     assert_eq!(
         executor
             .bound_inside(&git, repo, Some("sub/inside.txt"), false)
@@ -395,7 +417,12 @@ fn paths_stay_inside_their_handle() {
     );
     let (executor, params) = fixture.invocation(PLUGIN, resolved);
     let refusal = executor
-        .bound_inside(&git, &params["compose"], Some("x"), false)
+        .bound_inside(
+            &git,
+            issued_handle(&params, "compose", &tree.path("compose.yaml")),
+            Some("x"),
+            false,
+        )
         .unwrap_err();
     assert_eq!(refused(&refusal).1, "resource-kind-mismatch");
 }

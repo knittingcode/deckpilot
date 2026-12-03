@@ -2,14 +2,20 @@
 //!
 //! [`run`] is what an action uses to run a program as part of a workflow:
 //!
-//! - The program runs in **its own process group** (Unix), so stopping it
-//!   reaches everything it started and nothing else.
+//! - The program runs in **its own process tree** ([`ProcessTree`]): on
+//!   Unix its own process group, so stopping it reaches everything it
+//!   started and nothing else; on Windows, by default, its process tree as
+//!   `taskkill /T /F` finds it, or a job object when the caller gives one
+//!   ([`run_in`]).
 //! - When the action's token is cancelled — the run was cancelled or the
 //!   attempt's timeout passed — the group gets `SIGTERM`, and after a grace
-//!   period `SIGKILL`. On Windows the process tree is ended with
-//!   `taskkill /T /F`.
+//!   period `SIGKILL`. On Windows the process tree is ended at once.
 //! - When the program exits on its own, processes it left behind in its
-//!   group are ended too: an action never leaves orphans.
+//!   tree are ended too: an action never leaves orphans.
+//! - The program is reaped only after its tree was ended for the last
+//!   time, and a tree ignores every request after that ([`ProcessTree::release`]):
+//!   while it is not reaped, its id (and so its group's) cannot belong to
+//!   another process, so a stop never reaches a process outside the tree.
 //! - Output is captured up to a limit; the rest is read and discarded so the
 //!   program never blocks on a full pipe.
 //!
@@ -17,13 +23,19 @@
 //! which checks the module's capability and bounds the run's time.
 
 use std::io::{self, Read};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::{CancelReason, CancellationToken};
 
 /// How often the process is checked for exit and cancellation.
 const POLL: Duration = Duration::from_millis(10);
+/// How often a forced end signals the group, and how far apart (Unix).
+#[cfg(unix)]
+const FORCE_KILLS: usize = 3;
+#[cfg(unix)]
+const FORCE_KILL_INTERVAL: Duration = Duration::from_millis(10);
 
 #[derive(Debug, Clone, Copy)]
 pub struct ProcessLimits {
@@ -155,10 +167,203 @@ pub fn run(
 /// thread of its own so a program that does not read never blocks the
 /// run; `None` closes stdin at once.
 pub fn run_with_input(
+    command: Command,
+    token: Option<&CancellationToken>,
+    limits: ProcessLimits,
+    input: Option<Vec<u8>>,
+) -> Result<ProcessOutput, ProcessError> {
+    run_in(command, token, limits, input, &DefaultTree::default())
+}
+
+/// Where a program and everything it starts run, so that all of it can be
+/// ended — by the run, and from outside it while it runs (an agent that
+/// stops ends what outlived its wait). An implementation never reaches a
+/// process outside the tree:
+///
+/// - Before [`adopt`](Self::adopt) and after [`release`](Self::release),
+///   [`end`](Self::end) does nothing.
+/// - A tree forcibly ended before it adopted a program refuses it: a
+///   program that was to start in it does not start, or, when the end
+///   came between [`prepare`](Self::prepare) and [`adopt`](Self::adopt), is
+///   ended at once (on Windows before it ran: it starts suspended).
+pub trait ProcessTree: Send + Sync {
+    /// Prepares `command` before it starts (for example to start it
+    /// suspended until it is in the tree). It may replace settings the
+    /// caller made (on Windows a job tree sets the creation flags), so a
+    /// caller of [`run_in`] leaves those to the tree.
+    ///
+    /// # Errors
+    ///
+    /// The tree was ended: the program must not start.
+    fn prepare(&self, command: &mut Command) -> io::Result<()>;
+    /// Takes in the program just started, before it runs anything it did
+    /// not start with. An error ends the program at once: it never runs
+    /// outside the tree.
+    ///
+    /// # Errors
+    ///
+    /// The program could not be put in the tree, or the tree was ended.
+    fn adopt(&self, child: &Child) -> io::Result<()>;
+    /// Asks every process in the tree to stop (`SIGTERM`), or, when
+    /// `force`, ends them (`SIGKILL`; on Windows always at once).
+    fn end(&self, force: bool);
+    /// The program is about to be reaped: from now on the tree reaches
+    /// nothing.
+    fn release(&self);
+}
+
+/// The tree [`run`] uses: on Unix the program's own process group (its id
+/// is the program's); on Windows `taskkill /T /F` on the program's id,
+/// which does not find a process whose parent already exited (a job object
+/// does: give [`run_in`] one).
+#[derive(Debug, Default)]
+pub struct DefaultTree(Mutex<TreeState<u32>>);
+
+/// What a tree holds: nothing yet, the program's id, or nothing any more
+/// (released, or ended before it held a program).
+#[derive(Debug, Default)]
+pub enum TreeState<T> {
+    #[default]
+    Empty,
+    Holding(T),
+    Closed,
+}
+
+impl<T> TreeState<T> {
+    /// An error when the tree was closed (ended or released).
+    ///
+    /// # Errors
+    ///
+    /// The tree was closed.
+    pub fn open(&self) -> io::Result<()> {
+        match self {
+            Self::Closed => Err(io::Error::other("the program's tree was ended")),
+            _ => Ok(()),
+        }
+    }
+
+    /// Takes `value` in; an error when the tree was closed.
+    ///
+    /// # Errors
+    ///
+    /// The tree was ended or released before it held a program.
+    pub fn adopt(&mut self, value: T) -> io::Result<()> {
+        match self {
+            Self::Empty => {
+                *self = Self::Holding(value);
+                Ok(())
+            }
+            Self::Holding(_) => Err(io::Error::other("the tree already holds a program")),
+            Self::Closed => Err(io::Error::other("the program's tree was ended")),
+        }
+    }
+
+    /// What the tree holds now; a forced end of an empty tree closes it.
+    pub fn held(&mut self, force: bool) -> Option<&T> {
+        if force && matches!(self, Self::Empty) {
+            *self = Self::Closed;
+        }
+        match self {
+            Self::Holding(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    /// Closes the tree; what it held.
+    pub fn release(&mut self) -> Option<T> {
+        match std::mem::replace(self, Self::Closed) {
+            Self::Holding(value) => Some(value),
+            _ => None,
+        }
+    }
+}
+
+impl DefaultTree {
+    fn state(&self) -> std::sync::MutexGuard<'_, TreeState<u32>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl ProcessTree for DefaultTree {
+    fn prepare(&self, command: &mut Command) -> io::Result<()> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            command.process_group(0);
+        }
+        #[cfg(not(unix))]
+        let _ = command;
+        self.state().open()
+    }
+
+    fn adopt(&self, child: &Child) -> io::Result<()> {
+        self.state().adopt(child.id())
+    }
+
+    /// Signals the program's process group: `SIGTERM`, or `SIGKILL` when
+    /// `force`. Only the group the program was started in is signalled,
+    /// and only while the program is not reaped (the lock is held while
+    /// signalling, and [`release`](ProcessTree::release) takes it before the
+    /// program is reaped).
+    #[cfg(unix)]
+    fn end(&self, force: bool) {
+        use rustix::process::{Pid, Signal, kill_process_group};
+        let mut state = self.state();
+        let Some(group) = state
+            .held(force)
+            .and_then(|id| i32::try_from(*id).ok())
+            .and_then(Pid::from_raw)
+        else {
+            return;
+        };
+        if force {
+            // Repeated: on macOS a single group kill can miss a child a
+            // member forks while the group is walked. Safe, since the
+            // program is not reaped while the lock is held.
+            for attempt in 0..FORCE_KILLS {
+                if attempt > 0 {
+                    std::thread::sleep(FORCE_KILL_INTERVAL);
+                }
+                // Fails harmlessly when the group no longer exists.
+                if kill_process_group(group, Signal::KILL).is_err() {
+                    break;
+                }
+            }
+        } else {
+            let _ = kill_process_group(group, Signal::TERM);
+        }
+    }
+
+    /// Ends the program's process tree. Windows has no polite stop for
+    /// console programs; the tree is ended at once.
+    #[cfg(windows)]
+    fn end(&self, force: bool) {
+        let mut state = self.state();
+        let Some(id) = state.held(force) else {
+            return;
+        };
+        let _ = Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &id.to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+
+    fn release(&self) {
+        self.state().release();
+    }
+}
+
+/// [`run_with_input`] with the program in `tree`. The program never runs
+/// outside it: when the tree does not take it in, it is ended at once
+/// ([`ProcessError::Spawn`]).
+pub fn run_in(
     mut command: Command,
     token: Option<&CancellationToken>,
     limits: ProcessLimits,
     input: Option<Vec<u8>>,
+    tree: &dyn ProcessTree,
 ) -> Result<ProcessOutput, ProcessError> {
     command
         .stdin(if input.is_some() {
@@ -168,12 +373,24 @@ pub fn run_with_input(
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
-    }
+    tree.prepare(&mut command).map_err(ProcessError::Spawn)?;
     let mut child = spawn(&mut command).map_err(ProcessError::Spawn)?;
+    if let Err(error) = tree.adopt(&child) {
+        // Not reaped yet: its id, and its group's when it leads one, are
+        // still its own.
+        #[cfg(unix)]
+        {
+            use rustix::process::{Pid, Signal, getpgid, kill_process_group};
+            let pid = Pid::from_child(&child);
+            if getpgid(Some(pid)).is_ok_and(|group| group == pid) {
+                let _ = kill_process_group(pid, Signal::KILL);
+            }
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        tree.release();
+        return Err(ProcessError::Spawn(error));
+    }
     if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
         std::thread::spawn(move || {
             use std::io::Write as _;
@@ -183,10 +400,17 @@ pub fn run_with_input(
     }
     let stdout = child.stdout.take().map(|s| reader(s, limits.max_output));
     let stderr = child.stderr.take().map(|s| reader(s, limits.max_output));
-    let outcome = supervise(&mut child, token, limits.grace);
-    // The program is gone; end whatever it left in its group, so the pipes
-    // close and nothing is orphaned.
-    end_group(&child, true);
+    let outcome = supervise(&mut child, tree, token, limits.grace);
+    // The program is gone but not reaped; end whatever it left in its
+    // tree, so the pipes close and nothing is orphaned. Then the tree lets
+    // go of it, and only then is it reaped. When its exit could not be
+    // read (it may have been reaped elsewhere, its id free for another
+    // process), the tree is let go without a signal.
+    if !matches!(outcome, Err(ProcessError::Wait(_))) {
+        tree.end(true);
+    }
+    tree.release();
+    let status = child.wait().map_err(ProcessError::Wait);
     // A process that left the group (`setsid`) may still hold the pipes
     // open: the output is waited for at most `grace` more, then taken as it
     // is and marked truncated. The readers end when the pipes close.
@@ -194,7 +418,8 @@ pub fn run_with_input(
     let collect = |stream: Option<Captured>| stream.map(|s| s.take(until)).unwrap_or_default();
     let ((stdout, stdout_truncated), (stderr, stderr_truncated)) =
         (collect(stdout), collect(stderr));
-    let status = outcome?;
+    outcome?;
+    let status = status?;
     Ok(ProcessOutput {
         code: status.code(),
         stdout,
@@ -204,7 +429,6 @@ pub fn run_with_input(
     })
 }
 
-/// Waits for exit, stopping the program when the token is cancelled.
 /// Starts `command`, retrying briefly while its program is still open for
 /// writing elsewhere. On Linux a program that was just written (an
 /// installer's or a test's script) cannot start while another thread's
@@ -222,17 +446,20 @@ pub fn spawn(command: &mut Command) -> io::Result<Child> {
     }
 }
 
+/// Waits until the program exited (it is not reaped), stopping it when the
+/// token is cancelled.
 fn supervise(
     child: &mut Child,
+    tree: &dyn ProcessTree,
     token: Option<&CancellationToken>,
     grace: Duration,
-) -> Result<ExitStatus, ProcessError> {
+) -> Result<(), ProcessError> {
     loop {
-        if let Some(status) = child.try_wait().map_err(ProcessError::Wait)? {
-            return Ok(status);
+        if exited(child, false).map_err(ProcessError::Wait)? {
+            return Ok(());
         }
         if let Some(reason) = token.and_then(CancellationToken::reason) {
-            stop(child, grace);
+            stop(child, tree, grace).map_err(ProcessError::Wait)?;
             return Err(match reason {
                 CancelReason::Cancelled => ProcessError::Cancelled,
                 CancelReason::DeadlineExceeded => ProcessError::TimedOut,
@@ -242,42 +469,52 @@ fn supervise(
     }
 }
 
-/// Asks the program to stop, then forces it after `grace`.
-fn stop(child: &mut Child, grace: Duration) {
-    end_group(child, false);
+/// Asks the program to stop, then forces it after `grace`; returns once
+/// it exited (not reaped). An error when its exit could not be read: no
+/// further signal is sent then.
+fn stop(child: &mut Child, tree: &dyn ProcessTree, grace: Duration) -> io::Result<()> {
+    tree.end(false);
     let until = Instant::now() + grace;
     while Instant::now() < until {
-        if matches!(child.try_wait(), Ok(Some(_))) {
-            return;
+        if exited(child, false)? {
+            return Ok(());
         }
         std::thread::sleep(POLL);
     }
-    end_group(child, true);
+    tree.end(true);
+    // The program itself, also when it left its group; it is not reaped,
+    // so its id is still its own.
     let _ = child.kill();
-    let _ = child.wait();
+    exited(child, true).map(|_| ())
 }
 
-/// Signals the program's process group: `SIGTERM`, or `SIGKILL` when
-/// `force`. Only the group the program was started in is signalled.
+/// Whether the program exited, without reaping it: until it is reaped its
+/// id (and its process group's) stays its own. `block` waits for the exit.
 #[cfg(unix)]
-fn end_group(child: &Child, force: bool) {
-    use rustix::process::{Pid, Signal, kill_process_group};
-    let group = Pid::from_child(child);
-    let signal = if force { Signal::KILL } else { Signal::TERM };
-    // Fails harmlessly when the group no longer exists.
-    let _ = kill_process_group(group, signal);
+fn exited(child: &Child, block: bool) -> io::Result<bool> {
+    use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+    let mut options = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
+    if !block {
+        options |= WaitIdOptions::NOHANG;
+    }
+    loop {
+        match waitid(WaitId::Pid(Pid::from_child(child)), options) {
+            Ok(status) => return Ok(block || status.is_some()),
+            Err(rustix::io::Errno::INTR) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
 }
 
-/// Ends the program's process tree. Windows has no polite stop for console
-/// programs; the tree is ended at once.
+/// Whether the program exited. The `Child` holds the process's handle,
+/// so its id is not reused until it is dropped.
 #[cfg(windows)]
-fn end_group(child: &Child, _force: bool) {
-    let _ = Command::new("taskkill")
-        .args(["/T", "/F", "/PID", &child.id().to_string()])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+fn exited(child: &mut Child, block: bool) -> io::Result<bool> {
+    if block {
+        child.wait().map(|_| true)
+    } else {
+        child.try_wait().map(|status| status.is_some())
+    }
 }
 
 /// What a reader kept so far: the bytes, whether more was discarded, and
@@ -351,9 +588,39 @@ fn reader<R: Read + Send + 'static>(mut stream: R, limit: usize) -> Captured {
     Captured(shared)
 }
 
+#[cfg(test)]
+mod tree_tests {
+    use super::TreeState;
+
+    #[test]
+    fn a_tree_reaches_its_program_only_between_adopt_and_release() {
+        let mut tree = TreeState::default();
+        assert!(tree.open().is_ok());
+        assert_eq!(tree.held(false), None);
+        tree.adopt(7).unwrap();
+        assert!(tree.adopt(8).is_err(), "one program per tree");
+        assert_eq!(tree.held(true), Some(&7));
+        assert_eq!(tree.release(), Some(7));
+        assert_eq!(tree.held(true), None);
+        assert!(tree.open().is_err() && tree.adopt(9).is_err());
+    }
+
+    #[test]
+    fn a_tree_ended_while_empty_takes_no_program() {
+        let mut tree = TreeState::<u32>::default();
+        // A polite stop of an empty tree leaves it open...
+        assert_eq!(tree.held(false), None);
+        assert!(tree.open().is_ok());
+        // ...a forced one closes it.
+        assert_eq!(tree.held(true), None);
+        assert!(tree.open().is_err() && tree.adopt(1).is_err());
+    }
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     fn sh(script: &str) -> Command {
         let mut command = Command::new("sh");
@@ -518,6 +785,151 @@ mod tests {
         {
             let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
         }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Whether `pid` is gone: not there, or a zombie waiting to be reaped
+    /// by its new parent (it runs nothing any more).
+    fn gone(pid: i32) -> bool {
+        if !alive(pid) {
+            return true;
+        }
+        let state = Command::new("ps")
+            .args(["-o", "stat=", "-p", &pid.to_string()])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+            .unwrap_or_default();
+        state.is_empty() || state.starts_with('Z')
+    }
+
+    /// A program that ignores `SIGTERM` and starts descendants that do
+    /// too: a child, and a grandchild whose parent already exited. Their
+    /// pids go to `pids`, one per line (3 in all).
+    fn stubborn(pids: &Path) -> Command {
+        sh(&format!(
+            "trap '' TERM; sleep 300 & echo $! >> '{pids}'; \
+             sh -c 'sleep 300 & echo $! >> \"$1\"' sh '{pids}'; \
+             echo $$ >> '{pids}'; wait",
+            pids = pids.display()
+        ))
+    }
+
+    fn read_pids(file: &Path, count: usize) -> Vec<i32> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let pids: Vec<i32> = std::fs::read_to_string(file)
+                .unwrap_or_default()
+                .lines()
+                .filter_map(|l| l.trim().parse().ok())
+                .collect();
+            if pids.len() >= count {
+                return pids;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the program did not start: {pids:?}"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn assert_all_gone(pids: &[i32]) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while pids.iter().any(|&p| !gone(p)) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let left: Vec<i32> = pids.iter().copied().filter(|&p| !gone(p)).collect();
+        for &pid in &left {
+            if let Some(pid) = rustix::process::Pid::from_raw(pid) {
+                let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+            }
+        }
+        assert!(left.is_empty(), "processes {left:?} outlived the program");
+    }
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("deckpilot-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_cancelled_program_ends_with_descendants_that_ignore_sigterm() {
+        let dir = scratch("stubborn-cancel");
+        let pids = dir.join("pids");
+        let token = CancellationToken::new();
+        let canceller = {
+            let token = token.clone();
+            let pids = pids.clone();
+            std::thread::spawn(move || {
+                let all = read_pids(&pids, 3);
+                token.cancel();
+                all
+            })
+        };
+        let limits = ProcessLimits {
+            grace: Duration::from_millis(300),
+            ..ProcessLimits::default()
+        };
+        let result = run(stubborn(&pids), Some(&token), limits);
+        let all = canceller.join().unwrap();
+        assert!(matches!(result, Err(ProcessError::Cancelled)), "{result:?}");
+        assert_all_gone(&all);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// What an agent does when a program outlived its stop wait: the tree,
+    /// ended from outside the run, takes the program and every descendant
+    /// with it, also those that ignore `SIGTERM`.
+    #[test]
+    fn a_tree_ended_from_outside_ends_the_program_and_its_descendants() {
+        let dir = scratch("stubborn-tree");
+        let pids = dir.join("pids");
+        let tree = std::sync::Arc::new(DefaultTree::default());
+        let ender = {
+            let tree = tree.clone();
+            let pids = pids.clone();
+            std::thread::spawn(move || {
+                let all = read_pids(&pids, 3);
+                tree.end(true);
+                all
+            })
+        };
+        let begun = Instant::now();
+        let output = run_in(
+            stubborn(&pids),
+            None,
+            ProcessLimits::default(),
+            None,
+            &*tree,
+        )
+        .unwrap();
+        let all = ender.join().unwrap();
+        assert_eq!(output.code, None, "ended by a signal: {output:?}");
+        assert!(begun.elapsed() < Duration::from_secs(10));
+        assert_all_gone(&all);
+        // Released with the run: the tree reaches nothing any more.
+        assert!(matches!(*tree.state(), TreeState::Closed));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_tree_ended_before_the_program_started_never_starts_it() {
+        let dir = scratch("tree-closed");
+        let marker = dir.join("ran");
+        let tree = DefaultTree::default();
+        tree.end(true);
+        let result = run_in(
+            sh(&format!("touch '{}'", marker.display())),
+            None,
+            ProcessLimits::default(),
+            None,
+            &tree,
+        );
+        assert!(matches!(result, Err(ProcessError::Spawn(_))), "{result:?}");
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!marker.exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

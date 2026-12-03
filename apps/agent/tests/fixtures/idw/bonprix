@@ -12,6 +12,17 @@ case "$1" in
     sleep "${2:-2}"
     echo "slept"
     ;;
+  stubborn)
+    # Ignores SIGTERM and leaves descendants that do too: a child, and a
+    # grandchild whose parent already exited. Their pids and its own go
+    # to descendants.pid.
+    trap '' TERM
+    sleep "${2:-30}" &
+    echo $! >> "$dir/descendants.pid"
+    sh -c 'sleep "$1" & echo $! >> "$2"' sh "${2:-30}" "$dir/descendants.pid"
+    echo $$ >> "$dir/descendants.pid"
+    wait
+    ;;
   flood)
     i=0
     while [ "$i" -lt 4000 ]; do

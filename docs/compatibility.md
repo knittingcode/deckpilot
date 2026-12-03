@@ -24,6 +24,7 @@ page says what happens then and how it is tested.
 | Release 0.18.0 | 0.18.0 | 24 | 18 |
 | Release 0.19.0 | 0.19.0 | 26 | 20 |
 | Release 0.19.1 | 0.19.1 | 26 | 20 |
+| Release 0.20.0 | 0.20.0 | 26 | 20 |
 | Current main | see `Cargo.toml` | 26 | 20 |
 
 Besides these, 0.10.0 provides plugin API 1.9 (0.9.0 provides 1.4): the
@@ -129,10 +130,18 @@ back to 0.19.0 a shell may have to be added again. Actions saved by 0.19.0 with 
 not rewritten: 0.19.1 refuses them (`terminal-literal-reference`) until
 the user chooses *Use as variables*.
 
-The next minor release after 0.19.1 (unreleased on main) changes no
-protocol, schema or format: IPC protocol 26, configuration database
-schema 20, plugin store schema 7, export payload 8, the workflow file of
-format 1 and plugin API 1.13 stay. `terminal.run` gets three Program
+0.20.0 changes no protocol, schema or format: IPC protocol 26,
+configuration database schema 20, plugin store schema 7, export payload 8
+and the workflow file of format 1 stay, so it needs no migration and no
+backup, and 0.19.1 opens the database 0.20.0 used. Plugin API goes from
+1.13 to 1.14 (below, "Plugin API 1.14 is provided since 0.20.0"). The
+bundled plugins are the nine of 0.19.1, same versions and bytes, plus
+`deckpilot.scripts` 0.1.0 of class `default`, which a fresh install and an
+upgrade seed **disabled** until the user consents to its high-tier
+`scripts` permission; an agent of 1.13 (0.19.x) does not run it. A
+workflow file leaves out a Run in terminal working folder typed as a path
+of this computer, as it leaves out the program and its arguments; the
+format stays 1. `terminal.run` gets three Program
 modes (`docs/terminal.md`, "Program modes"). The parameter kind
 `resource` gains an optional field, `local_path` (absent, so false, in
 everything written before and in every plugin's parameters; a plugin
@@ -427,7 +436,7 @@ and the IDE's kind only. The agent's `PLUGIN_API` is 1.13, so a `^1.13`
 plugin installs; an agent of 1.12 reports it `incompatible`. The plugin
 API levels are raised one at a time: the Scripts plugin's constructs,
 defined at 1.13 until then, move unchanged to 1.14 next to connections,
-and 1.14 is not provided. DeckPilot bundles Projects 0.3.0, its signed
+and 1.14 is provided by 0.20.0 (below). DeckPilot bundles Projects 0.3.0, its signed
 release from `knittingcode/deckpilot-plugins`
 (`plugins/first-party/artifacts.json`; the contract
 `plugins/first-party/contracts/deckpilot.projects/` is its files), still
@@ -768,7 +777,7 @@ and the nearest older reasons
 (`Response::for_protocol`); no request changes, so an app of 18 works with
 an agent of 17 as before (without repository variables).
 
-Plugin API 1.14 (unreleased; no release provides it, [scripts-bridge.md](scripts-bridge.md);
+Plugin API 1.14 (provided since 0.20.0, below; [scripts-bridge.md](scripts-bridge.md);
 defined at 1.13 until 1.13 became `repository.open`, below), the
 Scripts host bridge, part 1 of 4: the ABI and the host engine. The
 operations `script.*`, `project.repositories`, `fs.*`, `process.run`,
@@ -819,8 +828,66 @@ one (`ParameterKind::Script`, a script id stored as text,
 [scripts-bridge.md](scripts-bridge.md)), so the Scripts plugin's `run`
 action now converts to an action type (`javascript` code is the core's
 text `code` kind). No IPC protocol, database, document or
-export change. What raising `PLUGIN_API` to 1.14 still needs is listed in
+export change. What raising `PLUGIN_API` to 1.14 still needed is listed in
 [scripts-bridge.md](scripts-bridge.md#raising-the-host-to-plugin-api-114-what-remains).
+
+Plugin API 1.14 is provided since 0.20.0: the agent's `PLUGIN_API` is
+1.14, raised from 1.13 alone once the host side, the reviewed privileged
+policy entry of `deckpilot.scripts`
+0.1.0 (#576) and its compatibility tests were complete. A `^1.14`
+manifest installs. Its privileged constructs are only for a first-party
+plugin shipped inside the app, and a release of one is admitted only as
+the reviewed privileged policy lists them: the `scripts` permission, the
+`script` parameter kind, the `scripts` view and
+`runtime.limits`/`runtime.hostCalls` for `deckpilot.scripts` 0.1.0 alone,
+and the connection constructs for no plugin yet (the policy has no entry
+with them). `internal` actions, `records` outputs, `recordSchemas` and
+parameter `options` are first-party only but not privileged usages, so
+the policy does not list them: any plugin shipped inside the app may use
+them at `^1.14` (none does yet). To a community plugin 1.14 adds only the
+`javascript` language of a `code` parameter. An agent of 1.13 (0.18.0 to
+0.19.1) reports a `^1.14` version `incompatible` and never seeds or
+installs it. `deckpilot.scripts` is an official plugin from this release
+on (`BUNDLED_PLUGIN_IDS`): a registry never serves it and its privileged
+kinds come only with a bundled copy. DeckPilot bundles Scripts 0.1.0,
+its signed release from `knittingcode/deckpilot-plugins` (tag
+`deckpilot.scripts--v0.1.0`, package sha256 `472fe354…7cbdc`, 480,093
+bytes, both pinned publisher keys; `plugins/first-party/artifacts.json`),
+as Projects 0.2.0 and 0.3.0 were bundled. Its contract
+`plugins/first-party/contracts/deckpilot.scripts/` is the release's files
+but the module, byte for byte the files the privileged policy reviewed
+(they moved there from `publisher/reviewed/`), plus `vendored-c.json`, the
+review record of the C code the module links (QuickJS-NG through
+`rquickjs`), which the plugin repository's `check-official.py` compares
+its `Cargo.lock` with and which no release contains. It is class
+`default`: a fresh install and an upgrade seed it **disabled**, with only
+its low-tier `hostViews` derived; its high-tier `scripts` permission (files,
+programs, shells) waits for the user's consent in the normal dialog, so
+nothing of it runs until the user enables it. A user who removes or
+turns it off keeps it so (its tombstone). The privileged policy is
+unchanged. One host gap the tests found is fixed: the supervisor relayed
+at most 256 calls per action even for the one guest with a call budget,
+so a Scripts run past 256 calls stopped its host; it now relays up to the
+guest's budget (`runtime.hostCalls` plus the poll budget, as the host
+clamps them), and the host still answers every call past the budget
+itself. `apps/agent/tests/plugins_scripts.rs` runs Scripts 0.1.0 as the
+policy reviewed it (the reviewed manifest, LICENSE, locales and icon over
+the test fixture `plugins/first-party/test-fixtures/scripts-bridge`, which
+sends a script's bridge requests verbatim) through the real agent and
+host: enabled with consent at 1.14; reads inside the grant and refusals
+outside it; the granted program runs and another program or a shell does
+not; an untrusted or missing script is refused at `script.load`; the call
+budget and the time limit; a deletion confirmed in the app's dialog with a
+single-use token; Stop; and an agent of 1.13 (the test-only
+`DECKPILOT_TEST_PLUGIN_API`) refusing it.
+`apps/agent/tests/plugins_scripts_released.rs` runs the released 0.1.0 as
+the release bundles it, with its own module: a fresh install seeds it
+disabled with `scripts` not granted, runs nothing before consent (from
+"Try it" or a stored action, also after a restart), refuses enabling it
+without consent, and after consent runs a JavaScript script that reads
+and writes inside its folder grant and is refused outside it. No IPC
+protocol, database, document or export change; the bundled plugins are
+those of 0.19.1 and Scripts 0.1.0.
 
 The plugin store goes from schema 5 to 6 with the extraction's cut-over
 (`docs/marketplace/module-migration.md` §7 X13): an additive

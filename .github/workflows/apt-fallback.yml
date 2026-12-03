@@ -1,0 +1,42 @@
+# The mirror fallback of tools/ci/install-linux-deps.sh, against a local
+# fallback mirror that lags behind Canonical (indexes but no packages):
+# every package must still install, fetched from Canonical's servers behind
+# it, with apt's signature checks as they are. Runs when the script or its
+# test changes, and on demand. Not a required check. No secrets, read-only
+# token.
+name: Linux package fallback
+
+on:
+  pull_request:
+    paths:
+      - tools/ci/install-linux-deps.sh
+      - tools/ci/test-install-linux-deps.sh
+      - .github/workflows/apt-fallback.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Pull requests: a new push cancels the obsolete run of the same pull
+# request. Every other event (main, merge groups, schedules, manual runs)
+# gets a group per event, ref and commit, never cancelled: GitHub keeps only
+# one pending run per group, so a shared group would let a newer run
+# silently replace an older pending one and leave a main commit without a
+# run (docs/development.md, "Runs and caches").
+concurrency:
+  group: apt-fallback-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}-{2}', github.event_name, github.ref, github.sha) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lagging-mirror:
+    name: Lagging fallback mirror
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Scripts pass shellcheck
+        run: shellcheck tools/ci/install-linux-deps.sh tools/ci/test-install-linux-deps.sh
+      - name: Install through a lagging mirror
+        run: tools/ci/test-install-linux-deps.sh xvfb xauth dbus

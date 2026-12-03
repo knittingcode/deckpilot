@@ -52,12 +52,21 @@ on:
 permissions:
   contents: read
 
-# Pull requests: a new push cancels the obsolete run. main and manual runs:
-# every commit has a group of its own, so a quick second merge never
-# cancels the check of the first.
+# Pull requests: a new push cancels the obsolete run. main, merge groups and
+# manual runs: every event and commit has a group of its own, so a quick
+# second merge never cancels the check of the first, and a manual run never
+# replaces a pending push run of the same commit.
 concurrency:
-  group: compatibility-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.ref, github.sha) }}
+  group: compatibility-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}-{2}', github.event_name, github.ref, github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# The CARGO* variables of ci.yml: Swatinem/rust-cache hashes every CARGO*
+# variable into its key, and with these the matrix job's key is the one of
+# main's Linux workspace cache (shared-key ci-workspace below).
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
 
 jobs:
   # Merge queue groups only (skipped for every other event): whether the
@@ -105,16 +114,15 @@ jobs:
       - name: Only the pinned Rust toolchain
         shell: bash
         run: tools/ci/rust-pinned-toolchain.sh
+      # Restores the CI Rust job's Linux workspace cache (same runner image,
+      # toolchain and CARGO_* variables, so the same key: env above) for
+      # this commit's build, and saves none. The baseline release's tree
+      # builds cold. Its own cache (about 1.2 GB) pushed the repository over
+      # its 10 GB cache limit, which evicted the required jobs' caches.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          # Per baseline: the old tree of another tag is of no use.
-          key: compatibility-${{ hashFiles('tools/release-pipeline/compat-baseline') }}
-          workspaces: |
-            . -> target
-            ${{ runner.temp }}/compat/old-tree -> target
-          # Saved by main only (about 1 GB): per-pull-request copies filled
-          # the repository's 10 GB cache storage and evicted main's caches.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: ci-workspace
+          save-if: false
       - name: The baseline release
         run: echo "baseline $(cat tools/release-pipeline/compat-baseline)"
       - run: tools/compat/matrix.sh "$(cat tools/release-pipeline/compat-baseline)" "$RUNNER_TEMP/compat"

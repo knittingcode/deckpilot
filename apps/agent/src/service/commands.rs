@@ -326,13 +326,13 @@ fn run_program(
     // for the program, or the program never starts (a run cancelled — the
     // agent stopping — before its command started never starts it).
     let guard = terminals.command_started();
-    if guard.is_none() || cancel.is_cancelled() {
+    let Some(guard) = guard.filter(|_| !cancel.is_cancelled()) else {
         terminals.audit_command(&run.audit(CommandEvent::Cancelled, &executable, cwd));
         return CommandOutcome::Failed {
             code: code::CANCELLED.into(),
             message: "the run was stopped before the command started".into(),
         };
-    }
+    };
     let mut command = std::process::Command::new(path);
     command.args(&request.args).current_dir(folder);
     minimal_environment(&mut command, &[]);
@@ -346,7 +346,11 @@ fn run_program(
         max_output: request.max_output_bytes.max(1),
         ..ProcessLimits::default()
     };
-    let outcome = deckpilot_core::process::run(command, Some(&token), limits);
+    // The program runs in its own tree (process group, job object), which
+    // a stopping agent ends when the program outlived its wait.
+    let outcome =
+        deckpilot_core::process::run_in(command, Some(&token), limits, None, guard.tree());
+    drop(guard);
     let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     match outcome {
         Ok(output) => {
@@ -578,5 +582,174 @@ mod tests {
         assert_eq!(code(&outcome), "finished");
         assert_eq!(runner.terminals.allowed(), [cat]);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The pids `file` lists, once there are `count`.
+    fn pids(file: &Path, count: usize) -> Vec<u32> {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let pids: Vec<u32> = std::fs::read_to_string(file)
+                .unwrap_or_default()
+                .lines()
+                .filter_map(|l| l.trim().parse().ok())
+                .collect();
+            if pids.len() >= count {
+                return pids;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the program did not start: {pids:?}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Whether process `pid` still runs (a zombie waiting to be reaped by
+    /// its new parent runs nothing).
+    fn running(pid: u32) -> bool {
+        #[cfg(unix)]
+        {
+            let out = std::process::Command::new("ps")
+                .args(["-o", "stat=", "-p", &pid.to_string()])
+                .output()
+                .unwrap();
+            let state = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+            !state.is_empty() && !state.starts_with('Z')
+        }
+        #[cfg(windows)]
+        {
+            let out = std::process::Command::new("tasklist")
+                .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\""))
+        }
+    }
+
+    /// The program and its arguments of a command that keeps running and
+    /// leaves descendants: on Unix they ignore `SIGTERM`; on both one is a
+    /// grandchild whose parent already exited (`taskkill /T` misses it on
+    /// Windows). Its pids go to `pids` (3 in all).
+    #[cfg(unix)]
+    fn stubborn(_dir: &Path, pids: &Path) -> (PathBuf, Vec<String>) {
+        let script = format!(
+            "trap '' TERM; sleep 300 & echo $! >> '{pids}'; \
+             sh -c 'sleep 300 & echo $! >> \"$1\"' sh '{pids}'; \
+             echo $$ >> '{pids}'; wait",
+            pids = pids.display()
+        );
+        (
+            std::fs::canonicalize("/bin/sh").unwrap(),
+            vec!["-c".into(), script],
+        )
+    }
+
+    #[cfg(windows)]
+    fn stubborn(dir: &Path, pids: &Path) -> (PathBuf, Vec<String>) {
+        let powershell = PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+            .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+        let start = |script: &str| {
+            format!(
+                "$ps = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName\r\n\
+                 $si = [System.Diagnostics.ProcessStartInfo]::new($ps, '{script}')\r\n\
+                 $si.UseShellExecute = $false\r\n\
+                 $p = [System.Diagnostics.Process]::Start($si)\r\n\
+                 [System.IO.File]::AppendAllText('{pids}', \"$($p.Id)`r`n\")\r\n",
+                pids = pids.display()
+            )
+        };
+        let flags = "-NoProfile -NonInteractive -ExecutionPolicy Bypass";
+        let inner = dir.join("inner.ps1");
+        // The inner script starts the grandchild and exits at once.
+        std::fs::write(
+            &inner,
+            start(&format!(
+                "{flags} -Command [System.Threading.Thread]::Sleep(300000)"
+            )),
+        )
+        .unwrap();
+        let outer = dir.join("outer.ps1");
+        std::fs::write(
+            &outer,
+            format!(
+                "{}[System.IO.File]::AppendAllText('{pids}', \"$PID`r`n\")\r\n\
+                 [System.Threading.Thread]::Sleep(300000)\r\n",
+                start(&format!("{flags} -File \"{}\"", inner.display())),
+                pids = pids.display()
+            ),
+        )
+        .unwrap();
+        let mut args: Vec<String> = flags.split(' ').map(str::to_owned).collect();
+        args.extend(["-File".into(), outer.to_string_lossy().into_owned()]);
+        (powershell, args)
+    }
+
+    /// #591: a command that outlived the agent's stop wait (its run did not
+    /// stop it) is ended with everything it started — on Unix its process
+    /// group, also what ignores `SIGTERM`; on Windows its job, also a
+    /// process whose parent already exited.
+    #[test]
+    fn what_outlives_the_stop_wait_is_ended_with_its_descendants() {
+        let dir = std::env::temp_dir().join(format!("deckpilot-survivors-{}", ExecutionId::new()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("pids");
+        let (program, args) = stubborn(&dir, &file);
+        let runner = runner(true, vec![std::fs::canonicalize(&program).unwrap()]);
+        let mut request = request(ExecutionId::new(), &program.to_string_lossy(), false, false);
+        request.args = args;
+        request.timeout_seconds = 300;
+        let (outcome, all) = std::thread::scope(|scope| {
+            // Never cancelled: the run does not stop the program by itself.
+            let run = scope.spawn(|| run(&runner, &request));
+            let all = pids(&file, 3);
+            assert!(
+                !runner
+                    .terminals
+                    .wait_for_commands(Duration::from_millis(200))
+            );
+            assert_eq!(runner.terminals.end_commands(), 1);
+            (run.join().unwrap(), all)
+        });
+        assert!(
+            matches!(
+                outcome,
+                CommandOutcome::Finished {
+                    timed_out: false,
+                    ..
+                }
+            ),
+            "{outcome:?}"
+        );
+        assert!(runner.terminals.wait_for_commands(Duration::from_secs(5)));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while all.iter().any(|&p| running(p)) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let left: Vec<u32> = all.iter().copied().filter(|&p| running(p)).collect();
+        assert!(left.is_empty(), "processes {left:?} outlived the command");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A command that has not started its program when the stopping agent
+    /// ends what is left never starts it.
+    #[test]
+    fn a_command_ended_before_its_program_started_never_starts_it() {
+        let terminals = Terminals::new(tokio::sync::broadcast::channel(4).0, None);
+        let guard = terminals.command_started().unwrap();
+        assert_eq!(terminals.end_commands(), 1);
+        #[cfg(unix)]
+        let command = std::process::Command::new("/bin/sh");
+        #[cfg(windows)]
+        let command = std::process::Command::new("cmd.exe");
+        let result = deckpilot_core::process::run_in(
+            command,
+            None,
+            ProcessLimits::default(),
+            None,
+            guard.tree(),
+        );
+        assert!(matches!(result, Err(ProcessError::Spawn(_))), "{result:?}");
+        drop(guard);
+        assert!(terminals.wait_for_commands(Duration::ZERO));
     }
 }

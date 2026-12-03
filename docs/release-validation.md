@@ -37,8 +37,10 @@ For a pre-release that is meant to be published:
    The MSI gets a numeric version computed by the tag gate (`0.6.0.N`). RPM
    does not accept `-` in versions, so pre-releases build `.deb` and the
    AppImage on Linux; final versions build all packages.
-2. Tag that commit and push:
-   `git tag -s v0.6.0-alpha.N <sha> -m "DeckPilot 0.6.0-alpha.N" && git push origin v0.6.0-alpha.N`.
+2. Tag that commit and push it with the pre-tag check, which refuses until
+   the release gate would accept the tag
+   ([releasing.md](releasing.md#the-pre-tag-check)):
+   `tools/release-pipeline/pre-tag.sh 0.6.0-alpha.N <sha> --wait 60 --push`.
 3. The workflow refuses to continue if the tag, its commit, versions, the
    required checks, release notes (a pre-release uses the notes of
    `0.6.0`), updater or Apple signing are not in order; the release then
@@ -417,6 +419,42 @@ CREATE_NEW_PROCESS_GROUP`).
 | 5 | Windows 11 | A workflow with Interactive terminal running `cmd.exe /k echo hi` | Open the workflow editor; add an Interactive terminal from the palette; run it | The node can be placed and shows no warning; the run waits for the session and continues with its exit code |
 | 6 | Windows 11 | A file `conpty.dll` (any DLL, renamed) in a folder on the user's `PATH` | Start a session | The session works; Process Explorer shows no `conpty.dll` from that folder loaded in `deckpilot-agent.exe` |
 | 7 | Windows 11 | — | Look at Terminals, the Interactive terminal inspector and Settings › Modules › Terminal in English and Polish | Text fits; no "not supported on Windows" message remains |
+
+## 4g. Checks for 0.20.0 (Run in terminal Program modes, Scripts 0.1.0)
+
+0.20.0's three Program modes of Run in terminal (System program, Active
+project resource, Fixed resource; the Working folder's modes; the *Runs
+with* preview) are verified by automated tests and in CI only, with
+fixture data: a real agent with a mock Stream Deck MK.2 and a stand-in
+`bonprix` script. Scripts 0.1.0 (plugin API 1.14) is verified by automated
+tests that run its released module in the real agent, not in an installed
+build. **None of the checks below has been performed yet**; in particular
+the owner's acceptance on real hardware (check 1) is **not yet done**.
+Section 4f is kept for the Windows terminal session checks of #577, which
+are not part of 0.20.0. Use the packages of the release-candidate commit
+(the *Packaging* workflow's artifacts of that commit on `main`; unsigned
+on Windows and Linux, like the release's) and a fresh test user or a
+backup of the data folder. Allow only programs you would run yourself;
+nothing here needs administrator rights.
+
+| # | Platform | Setup | Steps | Expected |
+| - | -------- | ----- | ----- | -------- |
+| 1 | The owner's computer and environment, physical Stream Deck, the real `bonprix` (**owner's acceptance, not yet done**) | 0.20.0; *Allow keys to start terminal sessions* on; `bash` **not** in the allowed executables; a key *Run in terminal* with Program mode **System program**, Program `/usr/bin/bash` (`/bin/bash` on macOS) and Arguments `-lc` and `bonprix start fr --allow-local-cert` | Press the key; in the action editor choose *Allow…* and confirm; press the key again; type into the session | Before `bash` is allowed nothing starts and the editor says it is not allowed yet; *Allow…* asks first and adds exactly that file; then the key starts `bonprix start fr --allow-local-cert` through `bash -lc`, its output shows and it takes input; the Terminals page shows `-lc "bonprix start fr --allow-local-cert"` as two whole arguments; the audit names only the program |
+| 2 | Any | Check 1's action | Pick `/usr/bin/bash` (or `/bin/bash`) from the searchable list of allowed executables, then by typing a path with a space and with *Browse…*; switch between the three Program modes and back | The list shows each allowed executable with its file, missing, denied and duplicate entries; the verdict under the field follows the program; switching modes never converts a value and switching back restores it |
+| 3 | Any | Projects on; a project whose `www` repository folder has a space; check 1's action with Working folder `{{ projects.current.repositories.www.path }}`, then a folder path typed by hand, then a folder that does not exist | Press the key for each | The session starts in the repository's folder, then in the typed folder; the missing folder fails the run and is not created, and the home folder is not used |
+| 4 | Any | Projects on; projects PLG, FRG and Shared with a `start_command` variable; `bash` allowed in Settings › Modules › Terminal (as after check 1); System program `bash` with Arguments `-lc` and `{{ projects.current.start_command }}`; *Shells that may receive values from variables* empty | Press the key; add `bash` to that setting (confirm the warning); with PLG, FRG and Shared active in turn, press the key | Without the opt-in the run is refused before anything starts and the message names the setting; with it each project runs its own start command as one argument |
+| 5 | Any | A Run in terminal action with a sensitive variable and an unresolved variable in its Arguments | Open the action and look at *Runs with* | The program, each argument whole, the working folder and the permission are shown; the sensitive value is hidden; the unresolved variable is shown as an error, never as an argument |
+| 6 | Any, upgrade | 0.19.1 with Run in terminal actions using **Fixed resource** and **Active project resource** | Install 0.20.0; open each action; press each key | The actions open in their mode with their values unchanged and run as before |
+| 7 | Any, fresh install | New test user | Open Marketplace › Installed › Scripts; try to run anything of it; turn it on and review the permissions; give consent; on the Scripts page write a script that reads and writes a file in a folder granted on its Permissions tab and trust it; run it from a key with *Run script*; change it to write outside that folder, trust it again and run it | Scripts 0.1.0 is installed and **off**; nothing of it runs before consent; turning it on asks for its `scripts` permission (files, programs, shells) in the normal dialog; after consent the Scripts page appears; the script works inside its grant and is refused outside it |
+| 8 | Any, upgrade | 0.19.1, configured with projects, variables, workflows and plugins | Install 0.20.0; open Marketplace › Installed; turn Scripts on and give consent, then turn it off; restart DeckPilot and the agent | No migration and no new backup; the same configuration; the nine bundled plugins at the versions of 0.19.1; Scripts 0.1.0 installed and off until consent; once turned off it stays off after the restart; app and agent at 0.20.0 |
+| 9 | Windows 11 | 0.20.0; a key *Run in terminal* with System program `C:\Windows\System32\cmd.exe` | Press the key; open Settings › Modules › Terminal | Refused: terminal sessions are not available on Windows yet; the Terminal module is shown as unavailable; nothing starts |
+| 10 | Any | A workflow with a Run in terminal step whose Working folder is a path typed by hand | Export the workflow to a file; import it on another test user | The file has no working folder path, program or arguments; the import lists the commands to set |
+| 11 | macOS, signed in-app update | 0.19.1 from its release, configured | After 0.20.0 is published: Check for updates, install | No keychain prompt; same configuration; app and agent at 0.20.0; Scripts installed and off |
+| 12 | Any | — | Look at the Program and Working folder modes, the list of allowed executables, the *Allow…* confirmation, *Runs with*, the Scripts consent dialog and the Scripts page in English and Polish | Text fits, no clipped buttons |
+
+Record the OS version, package and result of each check in the release's
+validation notes. Check 11 can only run after publication; every other
+check can run on the release-candidate packages before the tag.
 
 ## Results for 0.5.0
 

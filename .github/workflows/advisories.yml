@@ -37,8 +37,14 @@ on:
 permissions:
   contents: read
 
+# Pull requests: a new push cancels the obsolete run of the same pull
+# request. Every other event (main, merge groups, schedules, manual runs)
+# gets a group per event, ref and commit, never cancelled: GitHub keeps only
+# one pending run per group, so a shared group would let a newer run
+# silently replace an older pending one and leave a main commit without a
+# run (docs/development.md, "Runs and caches").
 concurrency:
-  group: advisories-${{ github.ref }}
+  group: advisories-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}-{2}', github.event_name, github.ref, github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:

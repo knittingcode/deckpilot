@@ -19,7 +19,7 @@ import { SharedAction } from "./shared-action"
  * it now that the library lists types alone (no "My actions", no Action
  * Library page): its definition, in the Action Library's editor, which
  * says it changes every place that uses it, and where it is used. A
- * binding's own overrides stay in its card ("this key/gesture only").
+ * gesture's own overrides are in its action editor ("this gesture only").
  * Saved actions used only by workflows are edited in the workflow editor.
  */
 
@@ -145,5 +145,7 @@ export function useSavedActionTools({ profileId, view }: { profileId: string; vi
     dialogs,
     /** After a drop of a draft: its first missing field takes focus when shown. */
     focusSetupOf: setFocusSetup,
+    /** The draft whose first missing field takes focus once shown, if any. */
+    pendingSetup: focusSetup,
   }
 }

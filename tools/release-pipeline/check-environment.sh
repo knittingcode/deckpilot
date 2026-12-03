@@ -2,7 +2,8 @@
 # The protected environment that holds the signing secrets and gates
 # publication is set up as required, or nothing that needs it may run.
 #
-#   tools/release-pipeline/check-environment.sh [<environment>]   (default: production-release)
+#   tools/release-pipeline/check-environment.sh [--maintainer] [<environment>]
+#                                                  (default: production-release)
 #
 # Requires, reading only:
 #   - the environment exists and administrators cannot bypass it;
@@ -25,11 +26,22 @@
 # environment that is missing or unprotected stops the release before a
 # secret is read.
 #
+# --maintainer: run by the maintainer before tagging (pre-tag.sh), with a
+# token of the release identity, which may bypass the tag ruleset by
+# design. Only the condition that the *running* token cannot bypass the
+# ruleset is left out; the release workflow checks it for its own token on
+# every run. Everything else is the same.
+#
 # Environment: REPOSITORY, GH (see common.sh). Prints no secret or token.
 set -euo pipefail
 # shellcheck source=tools/release-pipeline/common.sh
 source "$(dirname "$0")/common.sh"
 
+maintainer=false
+if [ "${1-}" = --maintainer ]; then
+  maintainer=true
+  shift
+fi
 name="${1:-production-release}"
 [ -n "$repository" ] || fail "REPOSITORY (owner/name) is not set"
 how="set it up as in docs/releasing.md (\"Publication gate and signing environment\"): required reviewers and the deployment tag rule v* only"
@@ -65,7 +77,7 @@ for id in $ids; do
       and ((.conditions.ref_name.include // []) | any(. == "refs/tags/v*" or . == "~ALL"))
       and ((.conditions.ref_name.exclude // []) | length == 0)
       and ([.rules[]?.type] | contains(["creation", "update", "deletion"]))
-      and .current_user_can_bypass == "never"' <<< "$ruleset" > /dev/null; then
+      and ($maintainer or .current_user_can_bypass == "never")' --argjson maintainer "$maintainer" <<< "$ruleset" > /dev/null; then
     echo "environment '$name' deploys tags v* only, without a reviewer: creating a v* tag is the authorization (tag ruleset $(jq -r .name <<< "$ruleset"))"
     exit 0
   fi
