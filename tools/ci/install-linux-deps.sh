@@ -106,7 +106,9 @@ ubuntu_sources_only() {
 install() {
   local update_log status
   update_log=$(mktemp)
-  timeout 600 sudo apt-get update -o APT::Update::Error-Mode=any 2>&1 | tee "$update_log"
+  # In the C locale and at quiet level 1, so that the Hit:/Get:/Ign: lines
+  # are untranslated and each starts a line.
+  timeout 600 sudo env LC_ALL=C apt-get update -o quiet=1 -o APT::Update::Error-Mode=any 2>&1 | tee "$update_log"
   status=${PIPESTATUS[0]}
   if [ "$status" -ne 0 ]; then
     rm -f "$update_log"
