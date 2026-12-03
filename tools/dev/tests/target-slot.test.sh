@@ -281,10 +281,11 @@ PROBE
     (cd "$work/crate-b" && SLOT_PROBE_DIR="$marks" SLOT_PROBE_WAIT="$4" CARGO_TARGET_DIR="$2" \
       cargo build --offline > "$work/$3.b.log" 2>&1) &
     pb=$!
-    # A failed build leaves no verdict; the check below shows its log.
+    # A failed build leaves no verdict: the checks below fail and the logs
+    # are shown, rather than set -e ending the script here.
     wait "$pa" || true
     wait "$pb" || true
-    cat "$marks/a.verdict" "$marks/b.verdict" 2> /dev/null | sort | tr '\n' ' '
+    { cat "$marks/a.verdict" "$marks/b.verdict" 2> /dev/null || true; } | sort | tr '\n' ' '
   }
   # Sharing one target dir, the first build holds the dir's lock while its
   # script waits 4 s for the other, which cannot start before it is done.

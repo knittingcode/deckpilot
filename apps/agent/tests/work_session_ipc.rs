@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
 
-use deckpilot_agent::{WorkSessionOperation as Op, WorkSessionOutcome};
+use deckpilot_agent::{PressContext, WorkSessionOperation as Op, WorkSessionOutcome};
 use deckpilot_core::gesture::Gesture;
 use deckpilot_core::graph::{ValueKind, WorkflowInput, WorkflowOutput};
 use deckpilot_core::work_session::{
@@ -39,10 +39,13 @@ use tokio::io::BufReader;
 
 const MINUTE: i64 = 60_000;
 
-/// The work session's monotonic clock and a wall clock that moves with it,
-/// plus what the test moves the wall clock alone (a sleep): neither moves
-/// by itself, so what the session counts does not depend on when the
-/// agent's periodic check runs.
+/// Clocks for the work session that move only when the test moves them:
+/// a monotonic clock that stands still and a wall clock that moves only by
+/// a sleep. What the session counts then does not depend on when the
+/// agent's periodic check runs, and as only the wall clock ever moves, no
+/// order of the check's two clock readings and a move can tell them apart
+/// (a move of both between the two readings would look like a clock set
+/// back).
 #[derive(Clone, Default)]
 struct StillClocks {
     mono: FakeInstant,
@@ -51,19 +54,18 @@ struct StillClocks {
 
 impl StillClocks {
     fn wall(&self) -> deckpilot_agent::Clock {
-        let clocks = self.clone();
-        let mono_base = clocks.mono.now();
+        let slept = Arc::clone(&self.slept_ms);
         let base = UNIX_EPOCH + Duration::from_secs(1_800_000_000);
-        Arc::new(move || {
-            base + (clocks.mono.now() - mono_base)
-                + Duration::from_millis(clocks.slept_ms.load(Ordering::SeqCst))
-        })
+        Arc::new(move || base + Duration::from_millis(slept.load(Ordering::SeqCst)))
     }
 
-    /// Time passes on both clocks, as for a computer that is awake.
-    fn pass(&self, ms: i64) {
+    /// A press `ms` before now, on the monotonic clock.
+    fn pressed_before(&self, ms: i64) -> std::time::Instant {
+        let ago = Duration::from_millis(u64::try_from(ms).unwrap());
         self.mono
-            .advance(Duration::from_millis(u64::try_from(ms).unwrap()));
+            .now()
+            .checked_sub(ago)
+            .expect("an instant before now")
     }
 
     /// The computer sleeps: the wall clock alone moves.
@@ -680,25 +682,30 @@ async fn protocol_7_clients_see_and_ask_nothing_of_it() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn flagged_gaps_are_excluded_and_counted_again() {
-    // On clocks that stand still unless moved: the sleep begins exactly one
-    // minute after the start. On the real clocks it began wherever the
-    // agent's next periodic check fell, up to 50 ms after the start, and
-    // in the same millisecond nothing was counted before it, so excluding
-    // it left no interval that ended at the gap (CI run 46994735995, macOS).
+    // On clocks that stand still unless moved, with the start pressed a
+    // minute ago (the session counts from the press): exactly one minute
+    // is counted before the sleep. On the real clocks the sleep began
+    // wherever the agent's next periodic check fell, up to 50 ms after the
+    // start, and in the same millisecond nothing was counted before it, so
+    // excluding it left no interval that ended at the gap (CI run
+    // 46994735995, macOS).
     let f = Fixture::new(Vec::new());
     let clocks = StillClocks::default();
     let agent = f.agent_on(&clocks).await;
+    let idle = agent.handle.work_session().borrow().clone();
+    let pressed = PressContext::of(&idle, clocks.pressed_before(MINUTE));
     assert_eq!(
-        op(&agent, Op::Start, Gesture::Click).await,
-        WorkSessionOutcome::Applied
+        agent
+            .handle
+            .work_session_operation(Op::Start, Gesture::Click, Some(pressed))
+            .await,
+        Some(WorkSessionOutcome::Applied)
     );
     let working = wait_for(&agent, "working", |s| s.state == S::Working).await;
     let session = working.session.unwrap();
     let mut events = agent.events().await;
 
-    // A minute of work, then the computer "sleeps" 20 minutes: counted
-    // and flagged.
-    clocks.pass(MINUTE);
+    // The computer "sleeps" 20 minutes: counted and flagged.
     clocks.sleep(20 * MINUTE);
     let woke = wait_for(&agent, "the review", |s| {
         has_notice(s, WorkSessionProblem::NeedsReview)

@@ -78,9 +78,7 @@ pub struct TargetCache {
     cached: Mutex<Cached>,
     /// [`LOOKUP_BUDGET`]; smaller in tests.
     budget: Duration,
-    /// [`LOOKUP_TIMEOUT`]; in tests that are not about the timeout, long
-    /// enough for any runner (a first lookup on a loaded Windows runner
-    /// took longer than 250 ms).
+    /// [`LOOKUP_TIMEOUT`]; longer in tests.
     lookup_timeout: Duration,
     /// Lookups whose thread has not answered yet, kept across clears: a
     /// path that hangs is not looked up again (no second thread) until

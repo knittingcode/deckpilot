@@ -17,16 +17,18 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// A cache whose lookups wait for the system's answer: these tests are
-/// about what a target is, not about a slow mount, so a loaded runner must
-/// not turn a folder into "unknown" (CI run 46608785265, Windows: the first
-/// lookup of the budget test passed the 250 ms [`LOOKUP_TIMEOUT`]). The
-/// timeout itself is tested by `a_lookup_that_does_not_answer_in_time_is_unknown`.
+/// A cache whose lookups wait for the system's answer, with no budget to
+/// run out: these tests are about what a target is, not about a slow
+/// mount, so a loaded runner must not turn a folder into "unknown" (CI run
+/// 46608785265, Windows: the first lookup of the budget test passed the
+/// 250 ms [`LOOKUP_TIMEOUT`]). The timeout and the budget have tests of
+/// their own (`a_lookup_that_does_not_answer_in_time_is_unknown`,
+/// `every_lookup_counts_against_the_budget`).
 fn patient_cache() -> TargetCache {
-    TargetCache::with_limits(LOOKUP_BUDGET, PATIENCE)
+    TargetCache::with_limits(PATIENCE, PATIENCE)
 }
 
-/// Bounds only a lookup that hangs.
+/// Bounds only lookups that hang.
 const PATIENCE: Duration = Duration::from_secs(60);
 
 fn key(value: &str) -> ResourceKey {
