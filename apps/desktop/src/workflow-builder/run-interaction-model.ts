@@ -35,7 +35,8 @@ export function useTerminalSessionsAvailable(): boolean {
 /**
  * Whether the agent says its Terminal module is not supported on this
  * computer (Windows, until sessions are turned on there): Interactive Terminal
- * steps cannot run here. Decided by the module, never by the platform.
+ * steps cannot run here. Decided by the module; by the platform only when
+ * the module is not listed.
  */
 export function terminalUnsupported(modules: readonly { id: string; supported: boolean }[]) {
   const terminal = modules.find((m) => m.id === TERMINAL_MODULE)
