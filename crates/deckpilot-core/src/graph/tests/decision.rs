@@ -1955,3 +1955,113 @@ fn an_acting_node_never_starts_without_its_checkpoint() {
     assert_eq!(waiting(&paused(&report)), ["done"]);
     assert_eq!(runner.calls().len(), 1);
 }
+
+/// A working folder from a variable or an earlier node that is empty
+/// (or only spaces) here never reaches the runner, which would take it
+/// for an unset folder and run the command in the home folder: the node
+/// fails before anything starts, for Run Command and Interactive Terminal
+/// alike. A folder left empty as written, and one with a value, reach the
+/// runner as before.
+#[test]
+fn a_working_folder_that_resolves_to_nothing_never_becomes_the_home_folder() {
+    let with_folder = |kind: NodeKind, folder: Mapping| match kind {
+        NodeKind::Command(mut c) => {
+            c.working_directory = Some(folder);
+            c
+        }
+        _ => unreachable!(),
+    };
+    for terminal in [false, true] {
+        for (value, folder) in [
+            ("", template("{{ shared.deploy.dir }}")),
+            ("   ", template(" {{ shared.deploy.dir }} ")),
+            (
+                "",
+                Mapping::Variable {
+                    reference: crate::variables::VariableRef::parse("shared.deploy.dir").unwrap(),
+                    default: None,
+                },
+            ),
+        ] {
+            let runner = Arc::new(ScriptedRunner::new(vec![finished_with("ok", 0)]));
+            let mut f = decision_fixture(&runner);
+            shared_variable(&mut f, "deploy.dir", value, false);
+            let run = with_folder(command("bonprix\nclean"), folder.clone());
+            let run = if terminal {
+                NodeKind::Terminal(run)
+            } else {
+                NodeKind::Command(run)
+            };
+            let workflow = f.workflow(graph(
+                vec![node("start", NodeKind::Trigger), node("run", run)],
+                vec![edge("start", Port::Out, "run")],
+            ));
+            let report = step(&f, workflow, None, &[], &Invocation::default());
+            assert_eq!(report.status, RunStatus::Failed, "{terminal} {folder:?}");
+            let error = report.node(&n("run")).unwrap().error.clone().unwrap();
+            assert_eq!(
+                error.code, "command-invalid-folder",
+                "{terminal} {folder:?}"
+            );
+            assert!(
+                error.message.contains("shared.deploy.dir"),
+                "{}",
+                error.message
+            );
+            assert!(
+                runner.calls().is_empty(),
+                "{terminal} {folder:?}: nothing ran"
+            );
+        }
+    }
+
+    // A variable without a value, through an empty default.
+    let runner = Arc::new(ScriptedRunner::new(vec![finished_with("ok", 0)]));
+    let mut f = decision_fixture(&runner);
+    let run = with_folder(
+        command("bonprix\nclean"),
+        Mapping::Variable {
+            reference: crate::variables::VariableRef::parse("shared.deploy.unset").unwrap(),
+            default: Some(VariableValue::String(String::new())),
+        },
+    );
+    let workflow = f.workflow(graph(
+        vec![
+            node("start", NodeKind::Trigger),
+            node("run", NodeKind::Command(run)),
+        ],
+        vec![edge("start", Port::Out, "run")],
+    ));
+    let report = step(&f, workflow, None, &[], &Invocation::default());
+    let error = report.node(&n("run")).unwrap().error.clone().unwrap();
+    assert_eq!(error.code, "command-invalid-folder", "{}", error.message);
+    assert!(runner.calls().is_empty(), "nothing ran");
+
+    // Written empty: unchanged, the runner's home folder. With a value:
+    // that folder.
+    for (value, folder, expected) in [
+        ("", template(""), ""),
+        (
+            "/srv/shop",
+            template("{{ shared.deploy.dir }}"),
+            "/srv/shop",
+        ),
+    ] {
+        let runner = Arc::new(ScriptedRunner::new(vec![finished_with("ok", 0)]));
+        let mut f = decision_fixture(&runner);
+        shared_variable(&mut f, "deploy.dir", value, false);
+        let run = with_folder(command("bonprix\nclean"), folder);
+        let workflow = f.workflow(graph(
+            vec![
+                node("start", NodeKind::Trigger),
+                node("run", NodeKind::Command(run)),
+            ],
+            vec![edge("start", Port::Out, "run")],
+        ));
+        let report = step(&f, workflow, None, &[], &Invocation::default());
+        assert_eq!(report.status, RunStatus::Succeeded, "{expected}");
+        let calls = runner.calls();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].working_directory.as_deref(), Some(expected));
+    }
+}
