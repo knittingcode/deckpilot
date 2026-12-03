@@ -61,14 +61,24 @@ fn an_unreadable_process_makes_it_unknown_unless_another_records() {
 
 /// A source whose reader answers in use, free, in use, … and reports
 /// each read before answering it.
+///
+/// Its clock stands still, so no sample ever ages: what it answers does
+/// not depend on how long the test or the reader thread were descheduled
+/// (ageing is tested on explicit instants in `an_old_sample_is_no_sample`).
 fn alternating() -> (LiveSource, mpsc::Receiver<u32>) {
     let (read, reads) = mpsc::channel();
     let mut count = 0_u32;
-    let source = LiveSource::spawn(Platform::MacOs, Duration::from_millis(10), move || {
-        count += 1;
-        let _ = read.send(count);
-        Ok(microphone(Tri::Known(count % 2 == 1)))
-    })
+    let still = std::time::Instant::now();
+    let source = LiveSource::spawn_timed(
+        Platform::MacOs,
+        Duration::from_millis(10),
+        std::sync::Arc::new(move || still),
+        move || {
+            count += 1;
+            let _ = read.send(count);
+            Ok(microphone(Tri::Known(count % 2 == 1)))
+        },
+    )
     .unwrap();
     (source, reads)
 }
