@@ -70,6 +70,10 @@ pub fn microphone_source() -> Option<LiveSource> {
     }
 }
 
+/// The monotonic clock a [`LiveSource`] stamps its samples with and
+/// judges their age by: the system's, or one a test holds still.
+type Clock = Arc<dyn Fn() -> std::time::Instant + Send + Sync>;
+
 /// The latest sample and when it was taken.
 struct Latest {
     at: std::time::Instant,
@@ -83,6 +87,7 @@ pub struct LiveSource {
     platform: Platform,
     latest: Arc<Mutex<Latest>>,
     max_age: Duration,
+    clock: Clock,
     /// Dropping it ends the thread at its next wait.
     _stop: mpsc::Sender<()>,
 }
@@ -101,14 +106,25 @@ impl LiveSource {
     pub fn spawn(
         platform: Platform,
         every: Duration,
+        read: impl FnMut() -> Result<Signals, SourceError> + Send + 'static,
+    ) -> std::io::Result<Self> {
+        Self::spawn_timed(platform, every, Arc::new(std::time::Instant::now), read)
+    }
+
+    /// [`LiveSource::spawn`] with samples stamped and aged on `clock`.
+    fn spawn_timed(
+        platform: Platform,
+        every: Duration,
+        clock: Clock,
         mut read: impl FnMut() -> Result<Signals, SourceError> + Send + 'static,
     ) -> std::io::Result<Self> {
         let latest = Arc::new(Mutex::new(Latest {
-            at: std::time::Instant::now(),
+            at: clock(),
             result: read(),
         }));
         let (stop, stopped) = mpsc::channel::<()>();
         let shared = Arc::clone(&latest);
+        let stamp = Arc::clone(&clock);
         std::thread::Builder::new()
             .name("calls-microphone".into())
             .spawn(move || {
@@ -116,7 +132,7 @@ impl LiveSource {
                 while let Err(RecvTimeoutError::Timeout) = stopped.recv_timeout(every) {
                     let result = read();
                     *shared.lock().unwrap_or_else(PoisonError::into_inner) = Latest {
-                        at: std::time::Instant::now(),
+                        at: stamp(),
                         result,
                     };
                 }
@@ -125,11 +141,12 @@ impl LiveSource {
             platform,
             latest,
             max_age: every * STALE_PERIODS,
+            clock,
             _stop: stop,
         })
     }
 
-    /// The latest sample as it stands at `now` (wall clock).
+    /// The latest sample as it stands at `now` (on the source's clock).
     fn sample_at(&self, now: std::time::Instant) -> Result<Signals, SourceError> {
         let latest = self.latest.lock().unwrap_or_else(PoisonError::into_inner);
         if now.saturating_duration_since(latest.at) > self.max_age {
@@ -145,7 +162,7 @@ impl SignalSource for LiveSource {
     }
 
     fn sample(&mut self, _now: Instant) -> Result<Signals, SourceError> {
-        self.sample_at(std::time::Instant::now())
+        self.sample_at((self.clock)())
     }
 }
 
