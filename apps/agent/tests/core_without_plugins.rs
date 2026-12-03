@@ -83,7 +83,7 @@ const REMOVED: [&str; 7] = [
 ];
 
 /// Every first-party plugin the release bundles (id `deckpilot.<name>`).
-const FIRST_PARTY: [&str; 9] = [
+const FIRST_PARTY: [&str; 10] = [
     "docker",
     "git",
     "github",
@@ -91,6 +91,7 @@ const FIRST_PARTY: [&str; 9] = [
     "jira",
     "notifications",
     "projects",
+    "scripts",
     "workflows",
     "workspace",
 ];

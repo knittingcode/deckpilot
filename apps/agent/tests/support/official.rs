@@ -148,10 +148,21 @@ fn stage() -> PathBuf {
     out.join("bundled")
 }
 
+/// The file of a contract that is a review record, not a release file:
+/// the third-party C code a privileged plugin links, as reviewed (the
+/// plugin repository's `check-official.py` compares its `Cargo.lock` with
+/// it), at the top of the contract of the plugins in [`VENDORED_C_IDS`].
+pub const VENDORED_C: &str = "vendored-c.json";
+
+/// The plugins whose contract holds [`VENDORED_C`] (the plugin
+/// repository's `VENDORED_C_IDS`).
+pub const VENDORED_C_IDS: &[&str] = &["deckpilot.scripts"];
+
 /// `bundled/<id>/`: the verified files of the release `artifacts.json`
 /// locks for `id`. They must be exactly its contract,
 /// `plugins/first-party/contracts/<id>/` (every file but the module, which
-/// the compile-time contract and policy tests read), besides `plugin.wasm`.
+/// the compile-time contract and policy tests read, and the contract's
+/// [`VENDORED_C`] record), besides `plugin.wasm`.
 pub fn dir(id: &str) -> PathBuf {
     let dir = bundle().join(id);
     let manifest = json(&dir.join("manifest.json"));
@@ -166,7 +177,23 @@ pub fn dir(id: &str) -> PathBuf {
     let mut released = files(&dir);
     released.retain(|(name, _)| name != "plugin.wasm");
     assert!(
-        released == files(&contract),
+        released.iter().all(|(name, _)| name != VENDORED_C),
+        "{} ships {VENDORED_C}, a review record of the contract",
+        dir.display()
+    );
+    let mut committed = files(&contract);
+    if VENDORED_C_IDS.contains(&id) {
+        let before = committed.len();
+        committed.retain(|(name, _)| name != VENDORED_C);
+        assert_eq!(
+            committed.len() + 1,
+            before,
+            "{} keeps no {VENDORED_C}",
+            contract.display()
+        );
+    }
+    assert!(
+        released == committed,
         "{} differs from the release {} unpacked: update the contract with the release",
         contract.display(),
         dir.display()

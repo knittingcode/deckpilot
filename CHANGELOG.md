@@ -24,8 +24,11 @@ released either. 0.6.0 is the first version intended for publication.
   the `javascript` language of a code parameter. An older DeckPilot reports a plugin that
   needs 1.14 as incompatible and never installs it.
 - The Scripts plugin (`deckpilot.scripts`) is an official DeckPilot plugin:
-  it is never taken from a plugin registry. It is not bundled yet; it
-  will be once its signed release exists.
+  it is never taken from a plugin registry.
+- DeckPilot bundles Scripts 0.1.0 (plugin API 1.14), its signed release.
+  It arrives disabled: it can read and write files, run programs and
+  shells for the scripts you allow, so it asks for your consent before it
+  is turned on, and nothing of it runs until you give it.
 - Run in terminal: the Program has three modes. **System program** picks
   an executable on this computer (for example `/usr/bin/bash`) from a
   searchable list of the allowed executables, by path, by name on `PATH`

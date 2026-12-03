@@ -422,7 +422,8 @@ impl PluginService {
 
     /// Why the DeckPilot plugin `id` a plugin needs is not there: removed
     /// (restore it), or official but not in this application bundle
-    /// (`deckpilot.scripts` before its signed release is bundled), which no
+    /// (an official id whose signed release this bundle does not pin, as
+    /// `deckpilot.scripts` was before its 0.1.0 was bundled), which no
     /// restore can bring.
     fn not_installed(&self, id: &PluginId) -> String {
         if self.bundle.pins.get(id).is_some() {

@@ -2229,8 +2229,7 @@ fn only_the_official_ids_need_the_publisher_signatures() {
             "{listed}"
         );
     }
-    // The nine bundled plugins and Scripts, official before its first
-    // release is bundled (plugin API 1.14).
+    // The ten bundled plugins (Scripts since its 0.1.0 release).
     assert_eq!(deckpilot_plugin_bundled::BUNDLED_PLUGIN_IDS.len(), 10);
     // Every plugin of this build's artifact lock is official.
     for artifact in Compiled::this_build().unwrap().locked.keys() {
