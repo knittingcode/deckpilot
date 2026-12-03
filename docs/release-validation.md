@@ -480,8 +480,10 @@ is verified by automated tests only: the agent's Workday scenarios run on
 an injected clock with a simulated Stream Deck MK.2, and the upgrade from
 schema 20 on a fixture written by 0.20's code. The compact gesture cards
 and their action editor, and the workflow canvas on React Flow 13, are
-verified by the app's automated tests only. **None of the checks below has
-been performed yet**; checks 1 to 4 need a **physical Stream Deck**.
+verified by the app's automated tests only, as are the fixes for sensitive
+workflow values reaching Run in terminal (check 14). **None of the checks
+below has been performed yet**; checks 1 to 4 and 9 need a **physical
+Stream Deck**.
 Section 4f (Windows terminal sessions) still does not apply: sessions stay
 off on Windows in 0.21.0. Use the packages of the release-candidate commit
 (the *Packaging* workflow's artifacts of that commit on `main`; unsigned on
@@ -505,6 +507,7 @@ a question are enough.
 | 11 | Windows 11 | 0.21.0; a key *Run in terminal* with System program `C:\Windows\System32\cmd.exe` | Press the key; open Settings › Modules › Terminal | Refused as in 0.20.0 (4g check 9): terminal sessions are not available on Windows yet; the Terminal module is shown as unavailable; nothing starts |
 | 12 | macOS, signed in-app update | 0.20.0 from its release, configured with a Work Session profile | After 0.21.0 is published: Check for updates, install | No keychain prompt; the backup `deckpilot-schema20-*.db` is made; same configuration; app and agent at 0.21.0; the ten bundled plugins at the versions of 0.20.0, Scripts still as it was (off unless consented) |
 | 13 | Any | — | Look at the Work Session key faces (*Confirm end*, *Expired*, *Needs attention*, the finished duration), the Work Session settings and status, the gesture cards' marks and tooltips and the gesture editor in English and Polish | Text fits on the key and in the app, no clipped buttons |
+| 14 | macOS or Linux | Terminal sessions allowed; `bash` allowed; a workflow with a question whose answer is marked **sensitive**, followed by a Run in terminal step with System program `bash`, Arguments `-lc` and the answer mapped into a second argument; a second workflow with the answer in the step's own Arguments (`{{ steps.… }}`) and a third with it in the Title | Run each workflow and type an answer | Each Run in terminal step fails with `terminal-sensitive-value` before anything starts; no terminal session appears; the answer appears neither in the run's report nor on the Terminals page nor in the agent's log (also at debug level) |
 
 Record the OS version, package and result of each check in the release's
 validation notes. Check 12 can only run after publication; every other
