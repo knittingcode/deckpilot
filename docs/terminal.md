@@ -590,11 +590,18 @@ the agent started it, each argument whole (quoted when it has a space).
 
 ## Plugins and Scripts (design)
 
-Not available: no plugin API level offers terminal sessions, and plugin
-API 1.13 (Scripts) does not include them. This is the design the next
-level would implement, and the host side that already exists for it.
+**Status: proposed, not implemented.** No plugin can start, see or stop a
+terminal session: no plugin API level offers terminal sessions, the
+manifest has no `terminal` permission, the broker no such request, and
+the Scripts bridge of plugin API 1.14 (Scripts 0.1.0) runs programs only
+with `process.run` and `shell.run`, never in a session. This section is
+the design a plugin API level of its own after 1.14 would implement, and
+the host-side pieces already written for it, which nothing calls. Raising
+that level, its manifest, ABI and consent text need their own review;
+nothing here is a commitment to a version.
 
-**In place (host side, not reachable by any plugin):**
+**Written (host side, not reachable by any plugin, unused outside its
+tests):**
 
 - `apps/agent/src/terminal/plugin.rs`: the one rule a plugin's start would
   pass. A program runs for a plugin only when the plugin is first-party,
@@ -633,10 +640,11 @@ level would implement, and the host side that already exists for it.
   event cannot open a session nobody is there to answer
   (`notUserInitiated`).
 
-**Scripts** (seams for the Scripts lane, nothing here changes 1.13):
+**Scripts** (seams for the Scripts lane; nothing here changes plugin API
+1.14 or Scripts 0.1.0):
 
 1. Core: `ProcessGrant` gains `interactive: bool` (serde default `false`,
-   so stored grants of schema 16 keep their meaning): the script may run
+   so stored grants keep their meaning): the script may run
    this granted command in a terminal session. Grants of shells stay
    separate and are not interactive.
 2. Manifest: the `scripts` permission gains an optional `terminal: true`,
@@ -665,7 +673,8 @@ level would implement, and the host side that already exists for it.
   executable allow-list in the manifest on top of the user's, consent on
   first use and the same audit log, and Scripts that need interactive
   input would run in a session. It needs a plugin API level of its own and
-  is not part of the Scripts bridge (plugin API 1.14).
+  is not part of the Scripts bridge (plugin API 1.14); "Plugins and
+  Scripts (design)" above is the proposal.
 - An update waits for running workflows but not yet for running terminal
   sessions: an update or a restart of the agent ends them.
 - On Windows `portable-pty` first loads a side-loaded `conpty.dll` by
