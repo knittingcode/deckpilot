@@ -316,7 +316,17 @@ Runs and caches:
 
 - A new push to a pull request cancels its obsolete run. Runs for commits on
   `main` (after a merge) are never cancelled; each commit has its own
-  concurrency group, so they queue for runners.
+  concurrency group, so they queue for runners. GitHub keeps only one
+  pending run per group, so a group shared by several commits would let a
+  newer run replace an older pending one without a trace: every workflow
+  that runs for `main`, merge groups, schedules or manual runs groups them
+  by event, ref and commit (`ci.yml` and `compatibility.yml` by ref and
+  commit, `packaging.yml` by run). The exceptions are deliberate:
+  `website.yml` deploys from one shared group (only the newest pending
+  deployment matters), `release.yml` groups by its tag (never cancelled),
+  `update-continuity.yml` by its tag (a new run of the same tag cancels
+  the old one), and `release-smoke.yml` manual runs by the tag they test
+  (never cancelled).
 - Only runs on `main` save Rust build caches; pull requests restore the cache
   of `main`. Per-branch caches of about 0.8–1.2 GB each pushed the cache of
   `main` out of the repository's 10 GB cache storage.

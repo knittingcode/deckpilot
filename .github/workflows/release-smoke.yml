@@ -59,9 +59,14 @@ on:
 
 permissions: {}
 
+# Pull requests: a new push cancels the obsolete run of the same pull
+# request. Manual runs: one group per tested tag (the input), never
+# cancelled. A manual run's ref is the branch it was started from, not the
+# tag, so grouping by the ref let smoke tests of different releases cancel
+# each other.
 concurrency:
-  group: release-smoke-${{ github.ref }}
-  cancel-in-progress: true
+  group: release-smoke-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('tag-{0}', inputs.tag) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # Pinned; installed with `cargo install --locked`.
