@@ -11,7 +11,7 @@ import {
   openEdit,
   sameValues,
   staleness,
-  valuesOf,
+  valuesAt,
 } from "@/components/gesture-editor/action-edit"
 import { GESTURE_LABELS } from "@/components/gesture-editor/model"
 import { i18n } from "@/i18n"
@@ -66,8 +66,11 @@ export function useActionEdit({
     if (elsewhere || !binding) {
       setEdit(null)
       setError(null)
-    } else if (staleness(draft, edit) !== null || !sameValues(valuesOf(binding), edit.initial)) {
-      setEdit(openEdit(draft, edit.context))
+    } else {
+      const now = valuesAt(draft, edit.context)
+      if (staleness(draft, edit) !== null || !now || !sameValues(now, edit.initial)) {
+        setEdit(openEdit(draft, edit.context))
+      }
     }
   }
 

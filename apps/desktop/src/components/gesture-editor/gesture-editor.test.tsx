@@ -387,7 +387,9 @@ describe("gesture editor", () => {
     await choose(user, "Single press", "Back")
     expect(describes("Key 3")).toBe("Key 3: Double click: Deploy · Long press: Mail · Click: Back")
     expect(screen.getByRole("note")).toHaveTextContent("after the double-click window (350 ms)")
-    expect(screen.getByLabelText("Double-click window (ms)")).toHaveAttribute(
+    // The key's double-click window is edited in the double click's editor.
+    await user.click(screen.getByRole("button", { name: "Edit Double click" }))
+    expect(within(actionEditor()).getByLabelText("Double-click window (ms)")).toHaveAttribute(
       "placeholder",
       "Default (350)",
     )
@@ -727,32 +729,54 @@ describe("gesture editor", () => {
     ).toEqual({ type: "action", action: "shop" })
   })
 
-  it("validates per-key timings and stores only overrides", async () => {
+  it("edits per-key timings in the gestures' editors, validates them and stores only overrides", async () => {
     const user = renderEditor()
     await user.click(key("Key 2"))
-    const long = screen.getByLabelText("Long-press time (ms)")
-    expect(long).toHaveValue(1500)
-    const double = screen.getByLabelText("Double-click window (ms)")
+    // The cards only mark the key's own long-press time; no field in a card.
+    const long = screen.getByRole("group", { name: "Long press" })
+    expect(within(long).queryByRole("spinbutton")).toBeNull()
+    expect(long.querySelector("[data-status=timing]")).toHaveTextContent("1500 ms")
+    expect(
+      screen.getByRole("group", { name: "Double click" }).querySelector("[data-status=timing]"),
+    ).toBeNull()
+
+    await user.click(screen.getByRole("button", { name: "Edit Double click" }))
+    const double = within(actionEditor()).getByLabelText("Double-click window (ms)")
     expect(double).toHaveValue(null)
     expect(double).toHaveAttribute("placeholder", "Default (350)")
-
     await user.type(double, "90")
     expect(double).toHaveAttribute("aria-invalid", "true")
-    expect(screen.getByRole("alert")).toHaveTextContent(
+    expect(within(actionEditor()).getByRole("alert")).toHaveTextContent(
       "Double-click window must be between 150 and 1000 ms.",
     )
     expect(double).toHaveAccessibleDescription(/between 150 and 1000 ms/)
+    expect(within(actionEditor()).getByRole("button", { name: /Save/ })).toBeDisabled()
     await user.clear(double)
     await user.type(double, "450")
     expect(double).not.toHaveAttribute("aria-invalid")
+    // Unsaved until saved, as every value of the editor.
+    expect(screen.getByRole("toolbar", { name: "Layout editing" })).toHaveTextContent("Unsaved")
+    const first = await editorSave(user)
+    expect(first.pages[0]?.gestures).toEqual([
+      { control: { kind: "key", index: 1 }, doubleClickMs: 450, longPressMs: 1500 },
+    ])
+    expect(
+      screen.getByRole("group", { name: "Double click" }).querySelector("[data-status=timing]"),
+    ).toHaveTextContent("450 ms")
 
+    // The long press's editor: its time loaded as saved, back to the default.
+    await user.click(screen.getByRole("button", { name: "Edit Long press" }))
+    const press = within(actionEditor()).getByLabelText("Long-press time (ms)")
+    expect(press).toHaveValue(1500)
     await user.click(screen.getByRole("button", { name: "Use the default long-press time" }))
-    expect(long).toHaveValue(null)
-
-    const saved = await save(user)
+    expect(press).toHaveValue(null)
+    const saved = await editorSave(user)
     expect(saved.pages[0]?.gestures).toEqual([
       { control: { kind: "key", index: 1 }, doubleClickMs: 450 },
     ])
+    // The other page's timings are as they were.
+    expect(saved.pages[1]?.gestures).toEqual(layout.pages[1]?.gestures)
+    expect(long.querySelector("[data-status=timing]")).toBeNull()
   })
 
   it("saves every gesture, override, timing and page it did not edit", async () => {
@@ -1186,5 +1210,128 @@ describe("gesture action editor", () => {
     expect(
       (api.saveLayout.mock.calls.at(-1)?.[1] as DeviceLayout).pages[0]?.bindings[2]?.label,
     ).toBe("Ship")
+  })
+})
+
+describe("gesture cards open the action editor", () => {
+  const card = (name: string) => screen.getByRole("group", { name })
+  const ran = () =>
+    api.runAction.mock.calls.length +
+    api.runWorkflow.mock.calls.length +
+    api.simulatePress.mock.calls.length
+
+  it("opens the double-clicked card's editor, never running anything", async () => {
+    const user = renderEditor()
+    await user.click(key("Key 2"))
+    // A click only selects the card: no editor, nothing run.
+    await user.click(within(card("Double click")).getByText("Deploy"))
+    expect(card("Double click")).toHaveFocus()
+    expect(editorOpen()).toBe(false)
+    expect(previewShown()).toBe(true)
+    // A double-click opens that gesture's editor, in the preview's place.
+    await user.dblClick(row("Long press"))
+    expect(actionEditor()).toHaveAttribute("data-gesture", "longPress")
+    expect(actionEditor()).toHaveTextContent("Key 2 · Long press")
+    expect(card("Long press")).toHaveAttribute("aria-current", "true")
+    // Another card's double-click switches (nothing typed: without asking).
+    await user.dblClick(within(card("Double click")).getByText("Deploy"))
+    expect(actionEditor()).toHaveAttribute("data-gesture", "doubleClick")
+    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(ran()).toBe(0)
+    expect(api.saveLayout).not.toHaveBeenCalled()
+  })
+
+  it("opens from the keyboard with Enter or Space on a focused card", async () => {
+    const user = renderEditor()
+    await user.click(key("Key 2"))
+    act(() => {
+      card("Single press").focus()
+    })
+    await user.keyboard("{Enter}")
+    expect(actionEditor()).toHaveAttribute("data-gesture", "click")
+    await user.click(
+      within(actionEditor()).getByRole("button", { name: "Back to the device preview" }),
+    )
+    expect(editorOpen()).toBe(false)
+    act(() => {
+      card("Long press").focus()
+    })
+    await user.keyboard(" ")
+    expect(actionEditor()).toHaveAttribute("data-gesture", "longPress")
+    expect(ran()).toBe(0)
+  })
+
+  it("edits and saves parameters through the editor a double-click opened", async () => {
+    const user = renderEditor()
+    await user.click(key("Key 2"))
+    await user.dblClick(within(card("Single press")).getByText("Shop"))
+    await user.click(screen.getByRole("checkbox", { name: "Override “Level”" }))
+    await user.click(screen.getByRole("combobox", { name: "Level" }))
+    await user.click(await screen.findByRole("option", { name: "warn" }))
+    const saved = await editorSave(user)
+    expect(
+      saved.pages[0]?.bindings.find((b) => b.control.index === 1 && b.trigger.type === "click")
+        ?.target,
+    ).toEqual({
+      type: "action",
+      action: "shop",
+      overrides: { message: teamName, level: { type: "choice", value: "warn" } },
+    })
+    // The card marks the two overrides.
+    expect(within(card("Single press")).getByText("2 parameters overridden")).toBeInTheDocument()
+    expect(ran()).toBe(0)
+  })
+
+  it("asks before a double-click on another card drops a typed timing", async () => {
+    const user = renderEditor()
+    await user.click(key("Key 2"))
+    await user.dblClick(row("Long press"))
+    const press = within(actionEditor()).getByLabelText("Long-press time (ms)")
+    await user.clear(press)
+    await user.type(press, "900")
+    await user.dblClick(within(card("Single press")).getByText("Shop"))
+    const dialog = await screen.findByRole("alertdialog")
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }))
+    // Kept, the long press still open.
+    expect(actionEditor()).toHaveAttribute("data-gesture", "longPress")
+    expect(press).toHaveValue(900)
+    // Saved by the editing bar's Save too, where it always was.
+    const saved = await save(user)
+    expect(saved.pages[0]?.gestures).toEqual([
+      { control: { kind: "key", index: 1 }, longPressMs: 900 },
+    ])
+  })
+
+  it("lets an empty gesture take a dropped action, then opens it on a double-click", async () => {
+    const user = renderEditor()
+    await user.click(key("Key 3"))
+    expect(
+      within(card("Long press")).getByRole("button", { name: "Add an action to Long press" }),
+    ).toBeInTheDocument()
+    await choose(user, "Long press", "Mail")
+    expect(row("Long press")).toHaveTextContent("Mail")
+    expect(within(card("Long press")).getByText("Log message")).toBeInTheDocument()
+    await user.dblClick(within(card("Long press")).getByText("Mail"))
+    expect(actionEditor()).toHaveAttribute("data-gesture", "longPress")
+    expect(ran()).toBe(0)
+  })
+
+  it("loads a layout saved before the timing moved and saves it back unchanged", async () => {
+    const user = renderEditor()
+    await user.click(key("Key 2"))
+    await user.dblClick(row("Long press"))
+    expect(within(actionEditor()).getByLabelText("Long-press time (ms)")).toHaveValue(1500)
+    await user.click(
+      within(actionEditor()).getByRole("button", { name: "Back to the device preview" }),
+    )
+    // Nothing edited: the layout as it was saved, every timing and override kept.
+    await user.click(key("Key 1"))
+    await choose(user, "Release", "Mail")
+    const saved = await save(user)
+    expect(saved.pages[0]?.gestures).toEqual(layout.pages[0]?.gestures)
+    expect(saved.pages[1]).toEqual(layout.pages[1])
+    const keyTwo = (page: DeviceLayout["pages"][number] | undefined) =>
+      page?.bindings.filter((b) => b.control.index === 1)
+    expect(keyTwo(saved.pages[0])).toEqual(keyTwo(layout.pages[0]))
   })
 })

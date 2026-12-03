@@ -276,7 +276,7 @@ describe("gesture cards", () => {
     const release = screen.getByRole("group", { name: "Release" })
     // Empty: dashed, the same drop presentation as the gestures.
     expect(release).toHaveClass("border-dashed")
-    expect(release).toHaveTextContent(/^ReleaseDrag an action here$/)
+    expect(release).toHaveTextContent(/^ReleaseDrag an action here Add action$/)
     expect(release).toHaveAttribute("data-gesture-slot", "empty")
     const explanation = /Runs without delay when the key is released/
     expect(within(release).queryByText(explanation)).toBeNull()
@@ -315,27 +315,44 @@ describe("gesture cards", () => {
     })
   })
 
-  it("shows an empty gesture as a dashed drop card without an add button", async () => {
-    const user = renderCards(gestureKey, { resolveDrop: () => null })
-    const long = screen.getByRole("group", { name: "Long press" })
-    // Its name, an icon and one line, nothing else; no visible button.
-    expect(long).toHaveTextContent(/^Long pressDrag an action here$/)
-    expect(long).toHaveClass("border", "border-dashed")
-    expect(within(long).queryByText(/Add action/)).toBeNull()
-    expect(within(long).queryByRole("button")).toBeNull()
-    const body = long.querySelector<HTMLElement>("[data-slot=gesture-card-empty]")
-    expect(body).toHaveAccessibleName("Nothing assigned to Long press")
-    expect(body).toHaveClass("flex-1", "justify-center")
-    expect(body).toHaveAttribute("aria-description", expect.stringMatching(/Action Library/))
-    expect(body?.querySelector("svg")).toHaveClass("size-5")
-    // Nothing to open: not focusable, no chooser.
-    expect(body).not.toHaveAttribute("tabindex")
-    expect(within(long).queryByRole("combobox")).toBeNull()
-    await user.click(body as HTMLElement)
-    expect(screen.queryByRole("listbox")).toBeNull()
-    expect(latest).toBeNull()
-    // An assigned card has a solid border.
-    expect(screen.getByRole("group", { name: "Single press" })).not.toHaveClass("border-dashed")
+  it("shows an empty gesture as a dashed drop card with a way to add an action", async () => {
+    // The Action Library beside the cards, as in the layout editor.
+    const dock = document.createElement("aside")
+    dock.dataset.slot = "library-dock"
+    const search = document.createElement("input")
+    search.type = "search"
+    dock.append(search)
+    document.body.append(dock)
+    try {
+      const onEdit = vi.fn()
+      const user = renderCards(gestureKey, { resolveDrop: () => null, onEdit })
+      const long = screen.getByRole("group", { name: "Long press" })
+      // Its name, an icon, one line and "Add action", nothing else.
+      expect(long).toHaveTextContent(/^Long pressDrag an action here Add action$/)
+      expect(long).toHaveClass("border", "border-dashed")
+      const body = long.querySelector<HTMLElement>("[data-slot=gesture-card-empty]")
+      expect(body).toHaveAccessibleName("Nothing assigned to Long press")
+      expect(body).toHaveClass("flex-1", "justify-center")
+      expect(body).toHaveAttribute("aria-description", expect.stringMatching(/Action Library/))
+      expect(body?.querySelector("svg")).toHaveClass("size-5")
+      // Still the drop target.
+      expect(dnd.droppables.has(gestureSlotId(KEY, "longPress"))).toBe(true)
+      // Nothing to edit: no pencil, not focusable, a double-click opens nothing.
+      expect(within(long).queryByRole("button", { name: "Edit Long press" })).toBeNull()
+      expect(long).not.toHaveAttribute("tabindex")
+      expect(within(long).queryByRole("combobox")).toBeNull()
+      await user.dblClick(body as HTMLElement)
+      expect(onEdit).not.toHaveBeenCalled()
+      expect(screen.queryByRole("listbox")).toBeNull()
+      // "Add action" takes the focus to the library's search, to pick one to drag here.
+      await user.click(within(long).getByRole("button", { name: "Add an action to Long press" }))
+      expect(search).toHaveFocus()
+      expect(latest).toBeNull()
+      // An assigned card has a solid border.
+      expect(screen.getByRole("group", { name: "Single press" })).not.toHaveClass("border-dashed")
+    } finally {
+      dock.remove()
+    }
   })
 
   it("removes one gesture's assignment and leaves the others", async () => {
@@ -511,10 +528,9 @@ describe("gesture cards", () => {
     dnd.dragging = null
   })
 
-  it("sums an assignment up and edits it elsewhere: no form in the card", async () => {
-    const onEdit = vi.fn()
-    const user = renderCards(
-      layoutWith([
+  it("shows only the gesture, the action, its type and compact status marks", () => {
+    const timed: DeviceLayout = {
+      ...layoutWith([
         {
           control: KEY,
           trigger: { type: "click" },
@@ -530,27 +546,151 @@ describe("gesture cards", () => {
           trigger: { type: "doubleClick" },
           target: { type: "workflow", workflow: "deploy" },
         },
+        {
+          control: KEY,
+          trigger: { type: "longPress" },
+          target: { type: "action", action: "mail" },
+        },
       ]),
-      { onEdit },
-    )
+    }
+    const page = timed.pages[0]
+    if (page) page.gestures = [{ control: KEY, longPressMs: 1200 }]
+    renderCards(timed, { onEdit: vi.fn() })
     const click = screen.getByRole("group", { name: "Single press" })
-    // Its name, what it runs and how it is set up, in a line each.
+    // Its name, what it runs and its type, in a line each.
     expect(within(click).getByText("Shop")).toBeInTheDocument()
-    expect(within(click).getByText("Label “Ship” · 1 parameter overridden")).toBeInTheDocument()
-    // No label field, override toggle or parameter field in a card.
+    expect(click.querySelector("[data-slot=gesture-card-type]")).toHaveTextContent("Notify")
+    // How it is set up, as small marks that say it in full.
+    const marks = (card: HTMLElement) =>
+      [...card.querySelectorAll<HTMLElement>("[data-status]")].map((m) => m.dataset.status)
+    expect(marks(click)).toEqual(["overrides", "label"])
+    expect(within(click).getByText("1 parameter overridden")).toBeInTheDocument()
+    expect(within(click).getByText("Label “Ship”")).toBeInTheDocument()
+    expect(click.querySelector("[data-status=overrides]")).toHaveAttribute(
+      "title",
+      "1 parameter overridden",
+    )
+    // A Multi Action and a workflow say what they are; nothing to mark.
+    const double = screen.getByRole("group", { name: "Double click" })
+    expect(double.querySelector("[data-slot=gesture-card-type]")).toHaveTextContent("Multi Action")
+    expect(marks(double)).toEqual([])
+    expect(within(double).queryByText(/parameter/)).toBeNull()
+    // The key's own long-press time is marked on the long press.
+    const long = screen.getByRole("group", { name: "Long press" })
+    expect(marks(long)).toEqual(["timing"])
+    expect(
+      within(long).getByText("Long-press time: 1200 ms (this computer's default: 700 ms)"),
+    ).toBeInTheDocument()
+    // No label field, override toggle, parameter or timing field, no helper
+    // text, no nested scrolling: the status row is one line of one height.
     for (const card of cards()) {
       expect(within(card).queryByRole("checkbox")).toBeNull()
       expect(within(card).queryByRole("combobox")).toBeNull()
       expect(within(card).queryByRole("textbox")).toBeNull()
+      expect(within(card).queryByRole("spinbutton")).toBeNull()
+      expect(within(card).queryByText(/\{|\}/)).toBeNull()
+      expect(card.querySelector("[data-slot=gesture-card-status]")).toHaveClass(
+        "h-5",
+        "overflow-hidden",
+      )
+      for (const element of card.querySelectorAll("*")) {
+        expect(element.getAttribute("class") ?? "").not.toMatch(
+          /overflow-(y-)?auto|overflow-scroll/,
+        )
+      }
     }
-    // A workflow has no parameters to sum up.
+  })
+
+  it("keeps the card's size whatever the number of parameters it overrides", () => {
+    const many = {
+      level: { type: "choice", value: "warn" },
+      a: { type: "text", value: "1" },
+      b: { type: "text", value: "2" },
+      c: { type: "text", value: "3" },
+      d: { type: "text", value: "4" },
+    } as const
+    renderCards(
+      layoutWith([
+        {
+          control: KEY,
+          trigger: { type: "click" },
+          target: { type: "action", action: "shop", overrides: many },
+        },
+        {
+          control: KEY,
+          trigger: { type: "doubleClick" },
+          target: { type: "action", action: "shop" },
+        },
+      ]),
+      { onEdit: vi.fn() },
+    )
+    const structure = (name: string) =>
+      [...screen.getByRole("group", { name }).children].map((child) => child.className)
+    // The same parts with the same classes: five overrides are one mark.
+    expect(structure("Single press")).toEqual(structure("Double click"))
     expect(
-      within(screen.getByRole("group", { name: "Double click" })).queryByText(/parameter/),
-    ).toBeNull()
-    // Edit opens that gesture's editor; an empty gesture has nothing to edit.
+      within(screen.getByRole("group", { name: "Single press" })).getByText(
+        "5 parameters overridden",
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it("opens the editor by a double-click, Enter, Space or the pencil, never by a click", async () => {
+    const onEdit = vi.fn()
+    const user = renderCards(gestureKey, { onEdit, resolveDrop: () => null })
+    const click = screen.getByRole("group", { name: "Single press" })
+    const double = screen.getByRole("group", { name: "Double click" })
+    // A click only focuses (selects) the card: nothing opens, nothing changes.
+    await user.click(within(click).getByText("Shop"))
+    expect(click).toHaveFocus()
+    expect(onEdit).not.toHaveBeenCalled()
+    expect(latest).toBeNull()
+    // A double-click opens that gesture's editor, and only that one.
+    await user.dblClick(within(double).getByText("Deploy"))
+    expect(onEdit.mock.calls).toEqual([["doubleClick"]])
+    // A double-click on the card's own buttons does only what they do.
+    onEdit.mockClear()
+    await user.dblClick(within(click).getByRole("button", { name: "Edit Single press" }))
+    expect(onEdit.mock.calls.every(([gesture]) => gesture === "click")).toBe(true)
+    onEdit.mockClear()
+    // Keyboard: focus the card, Enter or Space opens it.
+    expect(click).toHaveAttribute("tabindex", "0")
+    expect(click).toHaveAccessibleDescription(/Double-click, or press Enter or Space/)
+    act(() => {
+      click.focus()
+    })
+    await user.keyboard("{Enter}")
+    expect(onEdit.mock.calls).toEqual([["click"]])
+    act(() => {
+      double.focus()
+    })
+    await user.keyboard(" ")
+    expect(onEdit.mock.calls).toEqual([["click"], ["doubleClick"]])
+    // Enter on a button inside does what the button does, no second opening.
+    onEdit.mockClear()
+    act(() => {
+      within(double).getByRole("button", { name: "Remove Double click" }).focus()
+    })
+    await user.keyboard("{Enter}")
+    expect(onEdit).not.toHaveBeenCalled()
+    // Touch: a visible pencil, no double tap needed.
     await user.click(within(click).getByRole("button", { name: "Edit Single press" }))
-    expect(onEdit).toHaveBeenCalledWith("click")
-    expect(screen.queryByRole("button", { name: "Edit Long press" })).toBeNull()
+    expect(onEdit).toHaveBeenLastCalledWith("click")
+  })
+
+  it("never opens the editor while something is dragged", async () => {
+    const onEdit = vi.fn()
+    dnd.dragging = { type: "target", target: { type: "action", action: "mail" } }
+    const user = userEvent.setup()
+    render(<Harness initial={gestureKey} resolveDrop={() => null} onEdit={onEdit} />)
+    const click = screen.getByRole("group", { name: "Single press" })
+    await user.dblClick(within(click).getByText("Shop"))
+    act(() => {
+      click.focus()
+    })
+    await user.keyboard("{Enter}")
+    expect(onEdit).not.toHaveBeenCalled()
+    dnd.dragging = null
   })
 
   it("marks the gesture open in the editor, and only that one", () => {
@@ -614,17 +754,133 @@ describe("gesture cards", () => {
     })
   })
 
-  it("explains invalid timings and the backend's messages", async () => {
-    const user = renderCards(gestureKey, { issues: ["Key 2: something is wrong"] })
-    const double = within(screen.getByRole("group", { name: "Double click" })).getByLabelText(
-      "Double-click window (ms)",
-    )
-    await user.type(double, "90")
-    expect(double).toHaveAttribute("aria-invalid", "true")
+  it("shows the backend's messages below the cards", () => {
+    renderCards(gestureKey, { issues: ["Key 2: something is wrong"] })
     expect(screen.getAllByRole("alert").map((a) => a.textContent)).toEqual([
-      "Double-click window must be between 150 and 1000 ms.",
       "Key 2: something is wrong",
     ])
+  })
+
+  it("edits the key's long-press time in the long press's editor and explains invalid ones", async () => {
+    const user = userEvent.setup()
+    const timed: DeviceLayout = {
+      ...gestureKey,
+      pages: gestureKey.pages.map((page) => ({
+        ...page,
+        bindings: [
+          ...page.bindings,
+          {
+            control: KEY,
+            trigger: { type: "longPress" },
+            target: { type: "action", action: "mail" },
+          },
+        ],
+        gestures: [{ control: KEY, longPressMs: 1200 }],
+      })),
+    }
+    const binding = timed.pages[0]?.bindings[2]
+    if (!binding) throw new Error("no binding")
+    const edit: ActionEdit = {
+      context: {
+        profileId: "p",
+        modelId: "elgato.streamdeck.mk2",
+        layoutId: "layout",
+        pageId: "home",
+        control: KEY,
+        gesture: "longPress",
+      },
+      target: binding.target,
+      initial: { label: null, overrides: {}, timing: 1200 },
+      values: { label: null, overrides: {}, timing: 1200 },
+    }
+    const onChange = vi.fn()
+    const props = {
+      binding,
+      stale: null,
+      saving: false,
+      error: null,
+      draft: timed,
+      profile,
+      types: [pluginType],
+      titleInHeader: false,
+      timingDefaults: { doubleClickMs: 300, longPressMs: 700 },
+      onChange,
+      onSave: vi.fn(),
+      onCancel: vi.fn(),
+      onBack: vi.fn(),
+    }
+    const view = render(<GestureActionEditor edit={edit} dirty={false} {...props} />)
+    const long = screen.getByLabelText("Long-press time (ms)")
+    expect(long).toHaveValue(1200)
+    expect(long).toHaveAttribute("placeholder", "Default (700)")
+    expect(long).toHaveAccessibleDescription(/300–5000 ms/)
+
+    await user.clear(long)
+    await user.type(long, "90")
+    expect(long).toHaveAttribute("aria-invalid", "true")
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Long-press time must be between 300 and 5000 ms.",
+    )
+    // Only valid values reach the edit: empty (the default) on the way, not 9 or 90.
+    expect(onChange.mock.calls.map(([values]) => (values as { timing: unknown }).timing)).toEqual([
+      null,
+    ])
+    // Save stays off while the value is not valid, even with other changes.
+    view.rerender(
+      <GestureActionEditor
+        edit={{ ...edit, values: { ...edit.values, label: "x" } }}
+        dirty
+        {...props}
+      />,
+    )
+    expect(screen.getByRole("button", { name: /Save/ })).toBeDisabled()
+    await user.clear(long)
+    await user.type(long, "900")
+    expect(long).not.toHaveAttribute("aria-invalid")
+    expect(onChange).toHaveBeenLastCalledWith({ label: "x", overrides: {}, timing: 900 })
+    expect(screen.getByRole("button", { name: /Save/ })).toBeEnabled()
+
+    // "Use default" clears it.
+    await user.click(screen.getByRole("button", { name: "Use the default long-press time" }))
+    expect(onChange).toHaveBeenLastCalledWith({ label: "x", overrides: {}, timing: null })
+    expect(long).toHaveValue(null)
+  })
+
+  it("offers no timing in a single press's editor", () => {
+    const binding = gestureKey.pages[0]?.bindings[0]
+    if (!binding) throw new Error("no binding")
+    const edit: ActionEdit = {
+      context: {
+        profileId: "p",
+        modelId: "elgato.streamdeck.mk2",
+        layoutId: "layout",
+        pageId: "home",
+        control: KEY,
+        gesture: "click",
+      },
+      target: binding.target,
+      initial: { label: null, overrides: {}, timing: null },
+      values: { label: null, overrides: {}, timing: null },
+    }
+    render(
+      <GestureActionEditor
+        edit={edit}
+        binding={binding}
+        stale={null}
+        dirty={false}
+        saving={false}
+        error={null}
+        draft={gestureKey}
+        profile={profile}
+        types={[pluginType]}
+        titleInHeader={false}
+        onChange={vi.fn()}
+        onSave={vi.fn()}
+        onCancel={vi.fn()}
+        onBack={vi.fn()}
+      />,
+    )
+    expect(screen.queryByRole("spinbutton")).toBeNull()
   })
 })
 
@@ -701,12 +957,11 @@ describe("gesture carousel", () => {
       screen.getByRole("button", { name }),
     )
     for (const rail of rails) expect(rail).toHaveClass("self-stretch", "w-9", "h-auto")
-    // Form state of a card out of view survives moving the cards.
-    const window = () => screen.getByLabelText("Double-click window (ms)")
-    await user.type(window(), "45")
+    // A card out of view stays the same element while the cards move.
+    const double = screen.getByRole("group", { name: "Double click" })
     await user.click(rails[1] as HTMLElement)
     await user.click(rails[0] as HTMLElement)
-    expect(window()).toHaveValue(45)
+    expect(screen.getByRole("group", { name: "Double click" })).toBe(double)
   })
 
   it("brings a card into view when focus enters it", () => {

@@ -135,6 +135,24 @@ function renderEditor(model: DeviceModel, saved: DeviceLayout = layoutFor(model)
 }
 
 const control = (name: string) => screen.getByRole("button", { name })
+/** The editing bar's Save (the action editor has one of its own). */
+const barSave = () =>
+  within(screen.getByRole("toolbar", { name: "Layout editing" })).getByRole("button", {
+    name: /Save/,
+  })
+/** The gesture action editor, open in place of the device preview. */
+function actionEditor(): HTMLElement {
+  const found = document.querySelector<HTMLElement>("[data-slot=gesture-action-editor]")
+  if (!found) throw new Error("the gesture action editor is not open")
+  return found
+}
+/**
+ * Opens the single press's action editor, where why it does not run is
+ * explained in full (its card only marks it).
+ */
+async function openNotes(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole("button", { name: "Edit Single press" }))
+}
 
 beforeEach(() => {
   localStorage.clear()
@@ -191,7 +209,12 @@ describe("saved bindings whose action does not work there", { timeout: 20_000 },
   it("are kept and marked with the reason in words, offering what they can become", async () => {
     const user = renderEditor(mk2, stored())
     await user.click(control("Key 1"))
-    const note = await screen.findByText(
+    await openNotes(user)
+    // The card marks it; its action editor explains it.
+    expect(
+      screen.getByRole("group", { name: "Single press" }).querySelector("[data-status=notRun]"),
+    ).toHaveTextContent("Not run")
+    const note = await within(actionEditor()).findByText(
       /This action does not work here: Key\. It works as: Multi Action step, Workflow node\./,
     )
     expect(note).toHaveTextContent("Kept from the saved configuration; it will not run here.")
@@ -203,12 +226,13 @@ describe("saved bindings whose action does not work there", { timeout: 20_000 },
     await user.click(offer.getByRole("button", { name: "Keep" }))
     expect(screen.queryByRole("group", { name: "Not available here" })).not.toBeInTheDocument()
     expect(api.saveWorkflow).not.toHaveBeenCalled()
-    expect(screen.getByRole("button", { name: /Save/ })).toBeDisabled()
+    expect(barSave()).toBeDisabled()
   })
 
   it("wrap in a Multi Action only after confirmation, through the workflow save", async () => {
     const user = renderEditor(mk2, stored())
     await user.click(control("Key 1"))
+    await openNotes(user)
     const offer = within(await screen.findByRole("group", { name: "Not available here" }))
     await user.click(offer.getByRole("button", { name: "Wrap in a Multi Action" }))
     const confirm = await screen.findByRole("alertdialog", {
@@ -229,7 +253,7 @@ describe("saved bindings whose action does not work there", { timeout: 20_000 },
     expect(workflow.graph).toBeUndefined()
     expect(toast.success).toHaveBeenCalledWith("Write log now runs in a Multi Action")
     // The binding now runs the Multi Action; the layout is saved with Save.
-    expect(screen.getByRole("button", { name: /Save/ })).toBeEnabled()
+    expect(barSave()).toBeEnabled()
     expect(screen.queryByText(/This action does not work here/)).not.toBeInTheDocument()
   })
 
@@ -249,6 +273,7 @@ describe("saved bindings whose action does not work there", { timeout: 20_000 },
   it("wraps with the binding's own settings as the step's", async () => {
     const user = renderEditor(mk2, withOverrides())
     await user.click(control("Key 1"))
+    await openNotes(user)
     const offer = within(await screen.findByRole("group", { name: "Not available here" }))
     await user.click(offer.getByRole("button", { name: "Wrap in a Multi Action" }))
     const confirm = await screen.findByRole("alertdialog", {
@@ -270,6 +295,7 @@ describe("saved bindings whose action does not work there", { timeout: 20_000 },
   it("moves with the binding's own settings as the node's", async () => {
     const user = renderEditor(mk2, withOverrides())
     await user.click(control("Key 1"))
+    await openNotes(user)
     const offer = within(await screen.findByRole("group", { name: "Not available here" }))
     await user.click(offer.getByRole("button", { name: "Move to a workflow" }))
     const confirm = await screen.findByRole("alertdialog", {
@@ -298,6 +324,7 @@ describe("saved bindings whose action does not work there", { timeout: 20_000 },
     )
     const user = renderEditor(mk2, stored())
     await user.click(control("Key 1"))
+    await openNotes(user)
     const offer = within(await screen.findByRole("group", { name: "Not available here" }))
     await user.click(offer.getByRole("button", { name: "Wrap in a Multi Action" }))
     const confirm = await screen.findByRole("alertdialog", {
@@ -315,7 +342,7 @@ describe("saved bindings whose action does not work there", { timeout: 20_000 },
     await waitFor(() => {
       expect(toast.success).toHaveBeenCalledWith("Write log now runs in a Multi Action")
     })
-    await user.click(screen.getByRole("button", { name: /Save/ }))
+    await user.click(barSave())
     await waitFor(() => {
       expect(api.saveLayout).toHaveBeenCalledTimes(1)
     })
@@ -396,8 +423,9 @@ describe(
         ]),
       )
       await user.click(control("Key 1"))
+      await openNotes(user)
       expect(
-        await screen.findByText(
+        await within(actionEditor()).findByText(
           /This action does not work here: Key\. It works as: Multi Action step, Workflow node\./,
         ),
       ).toBeInTheDocument()
@@ -405,7 +433,7 @@ describe(
       expect(offer.getByRole("button", { name: "Wrap in a Multi Action" })).toBeInTheDocument()
       expect(api.saveLayout).not.toHaveBeenCalled()
       expect(api.saveWorkflow).not.toHaveBeenCalled()
-      expect(screen.getByRole("button", { name: /Save/ })).toBeDisabled()
+      expect(barSave()).toBeDisabled()
     })
   },
 )

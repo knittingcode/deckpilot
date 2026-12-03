@@ -69,10 +69,12 @@ import {
   DEFAULT_TIMINGS,
   GESTURES,
   gestureBinding,
+  isDisplayOnlyBinding,
   readableTriggers,
 } from "@/components/gesture-editor/model"
 import { applyEdit, bindingOf } from "@/components/gesture-editor/action-edit"
 import { GestureActionEditor } from "@/components/gesture-editor/gesture-action-editor"
+import { GestureNotes } from "@/components/gesture-editor/gesture-card"
 import { isStepWorkflow, newMultiAction } from "@/lib/multi-action"
 import {
   SWITCH_LAYOUT,
@@ -88,6 +90,7 @@ import type {
   ActionInstance,
   ActionType,
   BindingTarget,
+  ControlBinding,
   ControlId,
   Gesture,
   GestureAssignment,
@@ -165,7 +168,13 @@ import { DragPreview } from "./drag-preview"
 import { PageNavigationDock } from "./page-nav"
 import { PageNavigator } from "./page-navigator"
 import { newPageName } from "./page-navigation"
-import { WORK_SESSION_MODULE, gestureOnlyGroups, markIncompatible, targetGroups } from "./targets"
+import {
+  WORK_SESSION_MODULE,
+  encodeTarget,
+  gestureOnlyGroups,
+  markIncompatible,
+  targetGroups,
+} from "./targets"
 import { keyLibrary } from "./library-context"
 import { bindingMigrations, movedToWorkflow, wrappedInMultiAction } from "@/lib/context-migration"
 import { bindingAccepts } from "@/lib/action-context"
@@ -1591,6 +1600,22 @@ export function LayoutEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [systemBack?.kind, systemBack?.index, t],
   )
+  /** The bindings of `control` kept but not run, with why and what they can become. */
+  const notRunOf = (control: ControlId) => [
+    // What the agent reports it does not run.
+    ...(incompatible.get(controlKey(control)) ?? []).map((found) => ({
+      trigger: found.trigger,
+      reason: describeIncompatibility(found.reason, model, controlCapabilities(model, control)),
+      migrate: undefined,
+    })),
+    // Saved uses whose action does not work there (its contexts).
+    ...contextNotRun(control),
+  ]
+  /** Why the gesture open in the action editor is kept but not run, if it is. */
+  const editedNotRun = (control: ControlId, binding: ControlBinding) => {
+    const found = notRunOf(control).find((n) => n.trigger.type === binding.trigger.type)
+    return { notRun: found?.reason, migrate: found?.migrate }
+  }
   const isFolderPage = pageId !== draft.homePage
   const hasControls = controls.length > 0
   const editedBinding = actionEdit.edit ? bindingOf(draft, actionEdit.edit.context) : undefined
@@ -1752,6 +1777,19 @@ export function LayoutEditor({
                 editedBinding?.target.type === "action"
                   ? savedActionTools.settingsFor(editedBinding.target.action)
                   : undefined
+              }
+              timingDefaults={gestureContext.defaults}
+              notes={
+                editedBinding ? (
+                  <GestureNotes
+                    binding={editedBinding}
+                    groups={[...groups, ...gestureOnlyGroups()]}
+                    encode={encodeTarget}
+                    {...editedNotRun(actionEdit.edit.context.control, editedBinding)}
+                    displayOnly={isDisplayOnlyBinding(editedBinding, profile, gestureContext.types)}
+                    details={{ draft, profile, types: gestureContext.types }}
+                  />
+                ) : undefined
               }
               onEditWorkflow={setStepsOf}
               onChange={actionEdit.setValues}
@@ -2028,27 +2066,7 @@ export function LayoutEditor({
                           refresh()
                         },
                       }}
-                      notRun={
-                        selection.focus
-                          ? [
-                              // What the agent reports it does not run.
-                              ...(incompatible.get(controlKey(selection.focus)) ?? []).map(
-                                (found) => ({
-                                  trigger: found.trigger,
-                                  reason: describeIncompatibility(
-                                    found.reason,
-                                    model,
-                                    selection.focus
-                                      ? controlCapabilities(model, selection.focus)
-                                      : null,
-                                  ),
-                                }),
-                              ),
-                              // Saved uses whose action does not work there (its contexts).
-                              ...contextNotRun(selection.focus),
-                            ]
-                          : []
-                      }
+                      notRun={selection.focus ? notRunOf(selection.focus) : []}
                     />
                   </KeyLookContext.Provider>
                 </div>

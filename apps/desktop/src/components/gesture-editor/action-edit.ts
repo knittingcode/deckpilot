@@ -13,7 +13,14 @@ import type {
   Gesture,
 } from "@/lib/types"
 
-import { gestureBinding, sameTarget, updateBinding } from "./model"
+import {
+  type TimingField,
+  gestureBinding,
+  keyTimings,
+  sameTarget,
+  setKeyTiming,
+  updateBinding,
+} from "./model"
 
 /**
  * Whose assignment is edited: the profile, the device model and layout,
@@ -30,11 +37,41 @@ export interface ActionEditContext {
   gesture: Gesture
 }
 
-/** What the editor changes of an assignment: its label and parameter overrides. */
+/**
+ * What the editor changes of an assignment: its label, its parameter
+ * overrides and the key's timing the gesture uses.
+ */
 export interface ActionEditValues {
   label: string | null
   /** Only for an action; empty means none. */
   overrides: ActionParameters
+  /**
+   * The key's own timing of the gesture in milliseconds (the double-click
+   * window of a double click, the long-press time of a long press);
+   * `null`: this computer's default. Always `null` for a single press.
+   * Stored where it always was, with the key (`LayoutPage.gestures`).
+   * Left out: `null`.
+   */
+  timing?: number | null
+}
+
+/** The key's timing a gesture uses, if it has one of its own. */
+export function timingField(gesture: Gesture): TimingField | null {
+  return gesture === "doubleClick"
+    ? "doubleClickMs"
+    : gesture === "longPress"
+      ? "longPressMs"
+      : null
+}
+
+/** The key's own value of the timing `gesture` uses; `null`: the default. */
+function timingOf(
+  layout: DeviceLayout,
+  context: Pick<ActionEditContext, "pageId" | "control" | "gesture">,
+): number | null {
+  const field = timingField(context.gesture)
+  if (!field) return null
+  return keyTimings(layout, context.pageId, context.control)?.[field] ?? null
 }
 
 export interface ActionEdit {
@@ -47,19 +84,29 @@ export interface ActionEdit {
   values: ActionEditValues
 }
 
-/** The values of a binding, as the editor shows them. */
-export function valuesOf(binding: ControlBinding): ActionEditValues {
+/** The values of a binding (and the key's timing for it), as the editor shows them. */
+export function valuesOf(binding: ControlBinding, timing: number | null = null): ActionEditValues {
   return {
     label: binding.label ?? null,
     overrides: binding.target.type === "action" ? { ...(binding.target.overrides ?? {}) } : {},
+    timing,
   }
+}
+
+/** The values of the gesture `context` names in `layout`; `null` if it has no binding. */
+export function valuesAt(
+  layout: DeviceLayout,
+  context: Pick<ActionEditContext, "pageId" | "control" | "gesture">,
+): ActionEditValues | null {
+  const binding = bindingOf(layout, context)
+  return binding ? valuesOf(binding, timingOf(layout, context)) : null
 }
 
 /** The edit of the gesture `context` names, from its binding now; `null` if it has none. */
 export function openEdit(layout: DeviceLayout, context: ActionEditContext): ActionEdit | null {
   const binding = bindingOf(layout, context)
   if (!binding) return null
-  const values = valuesOf(binding)
+  const values = valuesOf(binding, timingOf(layout, context))
   return { context, target: binding.target, initial: values, values }
 }
 
@@ -79,7 +126,11 @@ function sameParameters(a: ActionParameters, b: ActionParameters): boolean {
 
 /** Whether two sets of values are the same (an empty label is none). */
 export function sameValues(a: ActionEditValues, b: ActionEditValues): boolean {
-  return (a.label || null) === (b.label || null) && sameParameters(a.overrides, b.overrides)
+  return (
+    (a.label || null) === (b.label || null) &&
+    sameParameters(a.overrides, b.overrides) &&
+    (a.timing ?? null) === (b.timing ?? null)
+  )
 }
 
 /** Whether the edit has values that are not saved. */
@@ -101,9 +152,9 @@ export function staleness(layout: DeviceLayout, edit: ActionEdit): "missing" | "
 /**
  * `layout` with what the edit changed on its gesture, and only there: the
  * binding the gesture has now keeps its trigger, look and target; the
- * label and each override are replaced only where the editor changed them,
- * so a change made meanwhile elsewhere (the key's title in its header, an
- * undo) stays. Refused, with why, when the gesture no longer runs what was
+ * label, each override and the key's timing are replaced only where the
+ * editor changed them, so a change made meanwhile elsewhere (the key's
+ * title in its header, an undo) stays. Refused, with why, when the gesture no longer runs what was
  * edited.
  */
 export function applyEdit(
@@ -137,7 +188,16 @@ export function applyEdit(
     (values.label || null) === (initial.label || null)
       ? (binding.label ?? null)
       : values.label || null
-  return {
-    layout: updateBinding(layout, edit.context.pageId, { ...binding, label, target }),
+  let next = updateBinding(layout, edit.context.pageId, { ...binding, label, target })
+  const field = timingField(edit.context.gesture)
+  if (field && (values.timing ?? null) !== (initial.timing ?? null)) {
+    next = setKeyTiming(
+      next,
+      edit.context.pageId,
+      edit.context.control,
+      field,
+      values.timing ?? undefined,
+    )
   }
+  return { layout: next }
 }
