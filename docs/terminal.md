@@ -588,14 +588,101 @@ with *Use as variables*, which converts it in one click. Text with braces
 that are no reference stays text. The Terminals page shows what runs as
 the agent started it, each argument whole (quoted when it has a space).
 
+## Plugins and Scripts (design)
+
+**Status: proposed, not implemented.** No plugin can start, see or stop a
+terminal session: no plugin API level offers terminal sessions, the
+manifest has no `terminal` permission, the broker no such request, and
+the Scripts bridge of plugin API 1.14 (Scripts 0.1.0) runs programs only
+with `process.run` and `shell.run`, never in a session. This section is
+the design a plugin API level of its own after 1.14 would implement, and
+the host-side pieces already written for it, which nothing calls. Raising
+that level, its manifest, ABI and consent text need their own review;
+nothing here is a commitment to a version. Where the agent runs no
+terminal sessions (Windows, for now) a plugin's start would be refused
+like any other.
+
+**Written (host side, not reachable by any plugin, unused outside its
+tests):**
+
+- `apps/agent/src/terminal/plugin.rs`: the one rule a plugin's start would
+  pass. A program runs for a plugin only when the plugin is first-party,
+  the user's rules allow it (never escalation or container tools, only an
+  executable on the user's allow-list), the plugin's manifest lists it, and
+  the run's own grant names it; every list is compared as the files its
+  entries are. Refusals: `terminal.notFirstParty`, `terminal.denied`,
+  `terminal.notAllowed`, `terminal.notInManifest`, `terminal.notGranted`.
+  Unit tests cover each, links included.
+- `Terminals::wait_exit`: waits for a session's exit with a time limit,
+  for a caller that runs a program to its end in a session (a script).
+
+**The plugin permission** (a new level after 1.14, raised on its own):
+
+- Manifest: `{"kind": "terminal", "executables": [...], "justification"}`,
+  privileged (a per-version entry in the privileged policy, so only
+  DeckPilot's own reviewed plugins), high tier. The validator refuses an
+  executable that `command_class` calls escalation or a container
+  runtime, so such a manifest never installs. Whether the privileged
+  policy's process allow-list (`PROCESS_ALLOW_LIST`) also bounds these
+  executables is open.
+- Consent: the install or enable dialog names the executables. Consent is
+  necessary but not enough: each executable must also be on the user's own
+  allow-list (`executableAllowList`), which only the user edits (Settings,
+  or *Allow and start* naming the file). A start of an executable that is
+  not there fails with `terminal.notAllowed`, and the app says which
+  plugin asked for which file.
+- Host calls: `terminal.start {program, args, cwd, title}` answers the
+  session id; `terminal.wait {session, timeoutMs}` its exit or that it
+  still runs; `terminal.stop {session}`. A plugin never reads a session's
+  output and never types into it: the user answers in Terminals. That
+  keeps secrets the user types (and what a program echoes) away from the
+  plugin, and keeps a plugin from answering a prompt on the user's behalf.
+- The session is listed with origin `plugin` and the plugin's id (an
+  optional field, and an origin older apps read as `other`); the audit log
+  records the plugin (and the script) with every start, refusal and exit.
+- Starts only in a run the user started (a key, the app); a schedule or an
+  event cannot open a session nobody is there to answer
+  (`notUserInitiated`).
+
+**Scripts** (seams for the Scripts lane; nothing here changes plugin API
+1.14 or Scripts 0.1.0):
+
+1. Core: `ProcessGrant` gains `interactive: bool` (serde default `false`,
+   so stored grants keep their meaning): the script may run
+   this granted command in a terminal session. Grants of shells stay
+   separate and are not interactive.
+2. Manifest: the `scripts` permission gains an optional `terminal: true`,
+   valid only at the new level; the plugin's executables are then the
+   commands its scripts are granted, so `executables` is not repeated
+   (for Scripts the gate's manifest list and grant list are then the same
+   set, and the grant check is the one that narrows).
+3. ABI: ops `terminal.start`, `terminal.wait` and `terminal.stop` (as
+   above; not `terminal.run`, which is the action type's id) in
+   `plugins/runtime/crates/abi`'s capability requests, with the shared
+   request fixture, as for `process.run`.
+4. Agent: the executor checks the script's grant (the command,
+   `interactive`, the cwd rule and env as for `process.run`, in a run the
+   user started), then `terminal::plugin::judge` with the user's
+   allow-list, starts the session with origin `plugin`, and answers the
+   id; `terminal.wait` uses `Terminals::wait_exit` within the run's time
+   left. When the run ends, its sessions keep running (the user may still
+   be answering); Stop of the run does not stop them, the session's
+   Terminate on the Terminals page does.
+5. Tests at that level: an interactive grant runs in a session the app
+   attaches to and answers; a non-interactive grant, an ungranted command,
+   a third-party plugin, a command missing from the user's list, and a run
+   nobody started are each refused with their reason; the audit names the
+   plugin and the script.
+
 ## Not yet
 
 - **Plugins** cannot start sessions. Plugin access is planned as a
   high-tier `terminal` permission for first-party plugins only, with an
-  executable allow-list in the manifest on top of the user's, consent on
-  first use and the same audit log, and Scripts that need interactive
+  executable allow-list in the manifest on top of the user's, consent
+  when it is installed or turned on, and the same audit log, and Scripts that need interactive
   input would run in a session. It needs a plugin API level of its own and
-  is not part of the Scripts bridge (plugin API 1.14).
+  is not part of the Scripts bridge (plugin API 1.14); "Plugins and
+  Scripts (design)" above is the proposal.
 - An update waits for running workflows but not yet for running terminal
   sessions: an update or a restart of the agent ends them.
 - On Windows `portable-pty` first loads a side-loaded `conpty.dll` by
