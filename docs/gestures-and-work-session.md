@@ -683,11 +683,16 @@ As built (W3):
 ## 10. UI
 
 - **Gesture editor** (`apps/desktop/src/components/gesture-editor/**`, G3),
-  shown in the layout designer's key inspector. It has one row each for
-  single click, double click and long press, and each row has the existing
-  target selector (action, workflow, page, back, stateful) plus parameter
-  overrides through the schema-driven `ParameterField` with F's picker. The
-  timings show "default" or a value, with the limits enforced. A note says
+  shown in the layout designer's key inspector. It has one card each for
+  single click, double click and long press: what the gesture runs, a
+  one-line summary (its label, how many parameters it overrides) and Edit
+  and Remove. Edit opens the gesture's action editor in place of the device
+  preview (`gesture-action-editor.tsx`, state in
+  `layout-editor/use-action-edit.ts`): the label, the steps or saved action,
+  and the parameter overrides through the schema-driven `ParameterField`
+  with F's picker, with Cancel and Save; unsaved values are never dropped
+  without asking. The timings show "default" or a value, with the limits
+  enforced. A note says
   whether single click is immediate, on release, or after the
   double-click window. The raw-to-gesture conversion of section 3.3 is
   confirmed in a dialog. A "Changes with state" mode edits stateful rules

@@ -1,0 +1,271 @@
+import { ArrowLeft, ListOrdered, Save } from "lucide-react"
+import type { ReactNode } from "react"
+
+import { ParameterField } from "@/components/parameter-field"
+import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { useTranslation } from "@/i18n"
+import { controlKey, controlLabel, targetLabel } from "@/lib/layout-model"
+import { initialValue } from "@/lib/parameters"
+import type {
+  ActionType,
+  ControlBinding,
+  DeviceLayout,
+  ParameterSpec,
+  ParameterValue,
+  Profile,
+} from "@/lib/types"
+import { cn } from "@/lib/utils"
+import { setOverride } from "@/lib/workflow-model"
+
+import type { ActionEdit, ActionEditValues } from "./action-edit"
+import { TargetIcon } from "./gesture-card"
+import { GESTURE_LABELS } from "./model"
+
+export interface GestureActionEditorProps {
+  edit: ActionEdit
+  /** The gesture's binding in the draft now (`undefined`: nothing is assigned any more). */
+  binding: ControlBinding | undefined
+  /** Why the values can no longer be saved to the gesture, if they cannot. */
+  stale: "missing" | "changed" | null
+  dirty: boolean
+  saving: boolean
+  /** Why the last save failed, line by line. */
+  error: string[] | null
+  draft: DeviceLayout
+  profile: Pick<Profile, "actions" | "workflows" | "projects">
+  types: ActionType[]
+  /** The label is the key's visible title, edited in the key header instead. */
+  titleInHeader: boolean
+  labelPlaceholder?: string
+  /** The saved action's own settings (shared with what else uses it). */
+  actionSettings?: ReactNode
+  onEditWorkflow?: (workflow: string) => void
+  onChange: (values: ActionEditValues) => void
+  onSave: () => void
+  onCancel: () => void
+  /** Back to the device preview, asking first over unsaved changes. */
+  onBack: () => void
+}
+
+/** Kinds whose field is one line; others take the form's whole width. */
+function compact(spec: ParameterSpec): boolean {
+  switch (spec.kind.type) {
+    case "text":
+      return !spec.kind.multiline
+    case "integer":
+    case "boolean":
+    case "choice":
+    case "project":
+    case "credential":
+      return true
+    default:
+      return false
+  }
+}
+
+/**
+ * The editor of one gesture's assignment, in the area the device preview
+ * takes otherwise: what is edited (the key, the gesture, the action) with
+ * the way back to the preview, the assignment's label, its steps or saved
+ * action, and the parameters it overrides for this gesture only; Cancel and
+ * Save stay below the form, which scrolls on its own.
+ */
+export function GestureActionEditor(props: GestureActionEditorProps) {
+  const { t } = useTranslation()
+  const { edit, draft, profile } = props
+  const values = edit.values
+  const { control, gesture } = edit.context
+  const gestureName = GESTURE_LABELS[gesture]
+  // What was edited, also once the gesture runs something else (then the
+  // form only shows what was typed for it, read-only).
+  const target = edit.target
+  const locked = props.saving || props.stale !== null
+  const action =
+    target.type === "action" ? profile.actions.find((a) => a.id === target.action) : undefined
+  const type = action ? props.types.find((c) => c.id === action.actionType) : undefined
+  const name = targetLabel(target, profile.actions, profile.workflows, draft)
+  const steps =
+    target.type === "workflow"
+      ? profile.workflows.find((w) => w.id === target.workflow && !w.graph)
+      : undefined
+  const base = `gesture-action-${controlKey(control)}-${gesture}`
+  const overrides = values.overrides
+
+  const setOverrides = (next: ActionEditValues["overrides"]) => {
+    props.onChange({ ...values, overrides: next })
+  }
+
+  return (
+    <section
+      data-slot="gesture-action-editor"
+      data-control={controlKey(control)}
+      data-gesture={gesture}
+      aria-labelledby={`${base}--heading`}
+      aria-describedby={`${base}--context`}
+      // The device preview's place and size: the cards below stay where they were.
+      className="relative flex h-[clamp(220px,45%,520px)] min-h-[220px] w-full flex-none flex-col overflow-hidden border-b"
+    >
+      <header className="flex min-w-0 flex-none items-center gap-2 border-b px-3 py-2">
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={t("editor:gesture.actionEditor.back")}
+          title={t("editor:gesture.actionEditor.back")}
+          onClick={props.onBack}
+        >
+          <ArrowLeft />
+        </Button>
+        <TargetIcon
+          target={target}
+          icon={action?.icon}
+          className="size-4 shrink-0 text-muted-foreground"
+        />
+        <div className="grid min-w-0 flex-1">
+          <h2 id={`${base}--heading`} className="truncate text-sm font-medium" title={name}>
+            {name}
+          </h2>
+          <p id={`${base}--context`} className="truncate text-xs text-muted-foreground">
+            {t("editor:gesture.actionEditor.context", {
+              control: controlLabel(control),
+              gesture: gestureName,
+            })}
+          </p>
+        </div>
+      </header>
+
+      <div
+        data-slot="gesture-action-form"
+        className="@container relative min-h-0 flex-1 [scrollbar-gutter:stable] overflow-x-hidden overflow-y-auto overscroll-contain px-4 py-3"
+      >
+        <fieldset disabled={locked} className="mx-auto grid w-full max-w-3xl min-w-0 gap-4">
+          {props.stale && (
+            <p className="text-xs text-destructive" role="alert">
+              {props.stale === "missing"
+                ? t("editor:gesture.actionEditor.missing")
+                : t("editor:gesture.actionEditor.changed")}
+            </p>
+          )}
+          {!props.titleInHeader && (
+            <div className="grid gap-1.5 @2xl:max-w-sm">
+              <Label htmlFor={`${base}--label`}>
+                {t("editor:gesture.labelFor", { gesture: gestureName })}
+              </Label>
+              <Input
+                id={`${base}--label`}
+                placeholder={props.labelPlaceholder ?? t("editor:gesture.labelPlaceholder")}
+                maxLength={32}
+                value={values.label ?? ""}
+                onChange={(e) => {
+                  props.onChange({ ...values, label: e.target.value || null })
+                }}
+              />
+            </div>
+          )}
+          {steps && props.onEditWorkflow && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="w-fit max-w-full"
+              onClick={() => {
+                props.onEditWorkflow?.(steps.id)
+              }}
+            >
+              <ListOrdered /> {t("editor:gesture.editSteps", { count: steps.steps.length })}
+            </Button>
+          )}
+          {props.actionSettings}
+          {action && type && type.parameters.length > 0 && (
+            <div
+              role="group"
+              aria-labelledby={`${base}--overrides`}
+              data-slot="gesture-action-overrides"
+              className="grid min-w-0 gap-2"
+            >
+              <h3 id={`${base}--overrides`} className="text-sm font-medium">
+                {t("editor:gesture.actionEditor.parameters", {
+                  gesture: gestureName.toLowerCase(),
+                })}
+              </h3>
+              <p className="text-xs text-muted-foreground">
+                {t("editor:gesture.overrides.hint", {
+                  gesture: gestureName.toLowerCase(),
+                  action: action.name,
+                })}
+              </p>
+              <div className="grid min-w-0 grid-cols-1 gap-2 @2xl:grid-cols-2">
+                {type.parameters.map((spec) => {
+                  const value: ParameterValue | undefined = overrides[spec.key]
+                  return (
+                    <div
+                      key={spec.key}
+                      data-slot="gesture-action-parameter"
+                      className={cn(
+                        "grid min-w-0 content-start gap-2 rounded-md bg-muted/40 p-2",
+                        !compact(spec) && "@2xl:col-span-2",
+                      )}
+                    >
+                      <label className="flex items-center gap-2 text-sm">
+                        <Checkbox
+                          checked={value !== undefined}
+                          onCheckedChange={(checked) => {
+                            setOverrides(
+                              setOverride(
+                                overrides,
+                                spec.key,
+                                checked === true
+                                  ? (action.parameters[spec.key] ?? initialValue(spec))
+                                  : undefined,
+                              ),
+                            )
+                          }}
+                        />
+                        {t("editor:gesture.overrides.override", { label: spec.label })}
+                      </label>
+                      {value !== undefined && (
+                        <ParameterField
+                          spec={spec}
+                          value={value}
+                          projects={profile.projects}
+                          actionType={action.actionType}
+                          targets={{ actions: profile.actions, workflows: profile.workflows }}
+                          idPrefix={`${base}-parameter`}
+                          onChange={(next) => {
+                            setOverrides(setOverride(overrides, spec.key, next))
+                          }}
+                        />
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+        </fieldset>
+      </div>
+
+      <footer
+        data-slot="gesture-action-footer"
+        className="flex min-w-0 flex-none flex-wrap items-center justify-end gap-2 border-t px-4 py-2"
+      >
+        {props.error && props.error.length > 0 && (
+          <p className="min-w-0 flex-1 text-xs break-words text-destructive" role="alert">
+            {t("editor:gesture.actionEditor.saveFailed", { reason: props.error.join(" ") })}
+          </p>
+        )}
+        <Button variant="outline" size="sm" disabled={props.saving} onClick={props.onCancel}>
+          {t("common:actions.cancel")}
+        </Button>
+        <Button
+          size="sm"
+          disabled={!props.dirty || props.saving || props.stale !== null}
+          onClick={props.onSave}
+        >
+          <Save /> {props.saving ? t("editor:gesture.actionEditor.saving") : t("editor:bar.save")}
+        </Button>
+      </footer>
+    </section>
+  )
+}

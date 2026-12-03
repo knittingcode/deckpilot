@@ -308,6 +308,8 @@ describe("Multi Action in the layout editor", { timeout: 20_000 }, () => {
     ])
     const user = renderEditor([stored], layout)
     await user.click(screen.getByRole("button", { name: /^Key 3/ }))
+    // From the single press's action editor, in place of the device preview.
+    await user.click(screen.getByRole("button", { name: "Edit Single press" }))
     await user.click(screen.getByRole("button", { name: "Edit steps (1)" }))
     const dialog = await screen.findByRole("dialog", { name: "Multi Action" })
     // Its own Run button; nothing of the Workflows page's.
