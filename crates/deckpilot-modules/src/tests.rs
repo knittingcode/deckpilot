@@ -282,6 +282,15 @@ fn builtin_variables_have_explicit_owners() {
             core("workflow.id"),
             core("workflow.revision"),
             core("workflow.state"),
+            core("workflow.trigger.device.id"),
+            core("workflow.trigger.device.model"),
+            core("workflow.trigger.gesture"),
+            core("workflow.trigger.key.id"),
+            core("workflow.trigger.key.index"),
+            core("workflow.trigger.layout.id"),
+            core("workflow.trigger.page.id"),
+            core("workflow.trigger.profile.id"),
+            core("workflow.trigger.type"),
         ]
     );
     for alias in ALIASES {
