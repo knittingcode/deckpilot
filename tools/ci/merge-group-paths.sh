@@ -29,8 +29,12 @@
 # character classes, braces), a pull request checkout that is not a merge
 # commit, a push without a previous head (a new branch) or a diff that
 # cannot be computed gives run=true. A moved file counts at its old and its
-# new path (--no-renames).
+# new path (--no-renames). File names are read NUL-separated (-z), never
+# quoted; a newline inside a name becomes \001, so each name stays one line.
 set -euo pipefail
+# Bytes, not characters: a file name that is not valid in the runner's
+# locale still matches `.`.
+export LC_ALL=C
 
 out="${GITHUB_OUTPUT:-/dev/stdout}"
 run() {
@@ -41,6 +45,11 @@ run() {
 
 workflow="${1:-}"
 [ -n "$workflow" ] && [ -r "$workflow" ] || run "workflow file '${workflow}' not readable"
+
+# The changed files between two commits, one per line, unquoted.
+changed_files() {
+  git diff -z --no-renames --name-only "$1" "$2" 2> /dev/null | tr '\n\0' '\001\n'
+}
 
 # Whether BASE_SHA is a commit here, fetching it (depth 1) when it is not.
 have_base() {
@@ -54,14 +63,14 @@ if [ "$#" -gt 1 ]; then
 else
   case "${EVENT_NAME:-}" in
     merge_group | push)
-      if ! have_base || ! changed=$(git diff --no-renames --name-only "$BASE_SHA" HEAD 2> /dev/null); then
+      if ! have_base || ! changed=$(changed_files "$BASE_SHA" HEAD); then
         run "the changed files of the ${EVENT_NAME} cannot be determined"
       fi
       ;;
     pull_request)
       # The merge commit GitHub made for the pull request: two parents.
       if ! git rev-parse --verify --quiet HEAD^2 > /dev/null \
-        || ! changed=$(git diff --no-renames --name-only HEAD^1 HEAD 2> /dev/null); then
+        || ! changed=$(changed_files HEAD^1 HEAD); then
         run "the changed files of the pull request cannot be determined"
       fi
       ;;

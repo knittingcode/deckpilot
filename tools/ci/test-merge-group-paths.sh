@@ -137,6 +137,35 @@ event false pull_request
 g checkout -q --detach "$base"
 g merge -q --no-ff -m merge "$code"
 event true pull_request
+# File names git would quote (non-ASCII, a space, a quote, a backslash, a
+# newline) match as they are, in every event.
+g checkout -q --detach "$docs"
+mkdir -p "$repo/src/dir with space"
+echo x > "$repo/src/é.rs"
+g add -A; g commit -q -m "non-ASCII"
+nonascii=$(g rev-parse HEAD)
+g checkout -q --detach "$docs"
+echo x > "$repo/src/dir with space/a \"quoted\" \\ name.rs"
+g add -A; g commit -q -m "space, quote, backslash"
+quoted=$(g rev-parse HEAD)
+g checkout -q --detach "$docs"
+echo x > "$repo/src/new
+line.rs"
+g add -A; g commit -q -m "newline"
+newline=$(g rev-parse HEAD)
+for head in "$nonascii" "$quoted" "$newline"; do
+  g checkout -q --detach "$head"
+  event true push "$docs"
+  event true merge_group "$docs"
+  g checkout -q --detach "$base"
+  g merge -q --no-ff -m merge "$head"
+  event true pull_request
+done
+# Such a name outside the paths still skips.
+g checkout -q --detach "$docs"
+echo x > "$repo/docs/é \"x\".md"
+g add -A; g commit -q -m "docs with a quoted name"
+event false push "$docs"
 # Any other event runs, whatever changed.
 g checkout -q --detach "$docs"
 event true workflow_dispatch "$base"
@@ -162,7 +191,13 @@ release-tests.yml .github/workflows/ci.yml
 advisories.yml plugins/runtime/Cargo.lock
 website.yml website/src/index.astro
 CASES
-expect false "$workflows/plugins-agent.yml" crates/deckpilot-core/src/lib.rs
+# Any crate or module can reach the agent's plugin build.
+expect true "$workflows/plugins-agent.yml" crates/deckpilot-core/src/lib.rs
+expect true "$workflows/plugins-agent.yml" modules/terminal/src/lib.rs
+expect true "$workflows/plugins-agent.yml" tools/ci/install-linux-deps.sh
+expect true "$workflows/plugins-agent.yml" tools/ci/merge-group-paths.sh
+expect true "$workflows/plugins-agent.yml" tools/release-pipeline/common.sh
+expect false "$workflows/plugins-agent.yml" apps/desktop/src/App.tsx tools/dev/src/main.rs
 # Required checks (plugins-agent.yml): the workflow must start for every
 # pull request, merge group and push to main, and its legs report under
 # their names, so no paths filter on any trigger and no job-level `if` or

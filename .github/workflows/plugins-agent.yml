@@ -87,18 +87,24 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event_name == 'push' && github.event.before || '' }}
+          # Everything the agent's plugin build and these tests can depend
+          # on: the agent, every crate and module (the agent's dependencies,
+          # transitively), the plugins, the workspace and toolchain files,
+          # the scripts the steps run, and this workflow.
           PATHS: |
             apps/agent/**
-            crates/deckpilot-ipc/**
-            crates/deckpilot-net/**
-            crates/deckpilot-plugin-*/**
+            crates/**
+            modules/**
             plugins/**
             Cargo.toml
             Cargo.lock
             rust-toolchain.toml
             tools/ci/rust-pinned-toolchain.sh
+            tools/ci/install-linux-deps.sh
+            tools/ci/merge-group-paths.sh
             tools/release-pipeline/check-bundled-plugins.sh
             tools/release-pipeline/check-released-pins.sh
+            tools/release-pipeline/common.sh
             .github/workflows/plugins-agent.yml
         run: |
           tools/ci/merge-group-paths.sh .github/workflows/plugins-agent.yml

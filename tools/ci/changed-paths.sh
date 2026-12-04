@@ -14,6 +14,15 @@
 # main), or a diff that cannot be computed, turns every group on: when in
 # doubt, run.
 set -euo pipefail
+# Bytes, not characters: a file name that is not valid in the runner's
+# locale still matches.
+export LC_ALL=C
+# The changed files between two commits, one per line: read NUL-separated
+# (-z), never quoted (a name with a space, a quote or non-ASCII characters
+# matches as it is); a newline inside a name becomes \001.
+changed_files() {
+  git diff -z --no-renames --name-only "$1" "$2" 2> /dev/null | tr '\n\0' '\001\n'
+}
 
 groups="packaging keystore release_manifest dev_tools upgrade"
 # The paths of a group: an extended regular expression on whole paths.
@@ -58,12 +67,12 @@ if [ "$#" -gt 0 ]; then
 elif [ "${EVENT_NAME:-pull_request}" = merge_group ]; then
   base="${BASE_SHA:-}"
   if [ -z "$base" ] || ! git fetch --quiet --no-tags --depth=1 origin "$base" 2> /dev/null \
-    || ! changed=$(git diff --no-renames --name-only "$base" HEAD 2> /dev/null); then
+    || ! changed=$(changed_files "$base" HEAD); then
     all "the changed files of the merge group cannot be determined"
   fi
 elif [ "${EVENT_NAME:-pull_request}" != pull_request ]; then
   all "event ${EVENT_NAME}"
-elif ! changed=$(git diff --no-renames --name-only HEAD^1 HEAD 2>/dev/null); then
+elif ! changed=$(changed_files HEAD^1 HEAD); then
   all "the changed files cannot be determined"
 fi
 

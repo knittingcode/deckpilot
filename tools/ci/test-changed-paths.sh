@@ -131,5 +131,33 @@ merge_group "$base" "dev_tools=false keystore=true packaging=false release_manif
 merge_group "" "dev_tools=true keystore=true packaging=true release_manifest=true upgrade=true"
 merge_group 0000000000000000000000000000000000000000 "dev_tools=true keystore=true packaging=true release_manifest=true upgrade=true"
 
+# From git, file names git would quote (non-ASCII, a space, a quote): each
+# matches as it is, for a pull request's merge commit (HEAD^1 the base) and
+# a merge group (BASE_SHA).
+repo="$work/quoted-names"
+git init -q "$repo"
+g() { git -C "$repo" -c user.name=test -c user.email=test@example.invalid -c commit.gpgsign=false "$@"; }
+echo a > "$repo/README.md"
+g add -A; g commit -q -m base
+qbase=$(g rev-parse HEAD)
+mkdir -p "$repo/crates/deckpilot-keystore/src/dir with space" "$repo/tools/dev"
+echo x > "$repo/crates/deckpilot-keystore/src/dir with space/é \"q\".rs"
+echo x > "$repo/tools/dev/ünïcode name.sh"
+g add -A; g commit -q -m names
+qhead=$(g rev-parse HEAD)
+g checkout -q --detach "$qbase"
+g merge -q --no-ff -m merge "$qhead"
+g remote add origin "$repo"
+want="dev_tools=true keystore=true packaging=false release_manifest=false upgrade=false"
+for event in pull_request merge_group; do
+  : > "$work/out"
+  (cd "$repo" && EVENT_NAME="$event" BASE_SHA="$qbase" GITHUB_OUTPUT="$work/out" "$script" 2> /dev/null) || true
+  actual=$(sort "$work/out" | tr '\n' ' ')
+  if [ "$actual" = "$want " ]; then echo "ok   $event: quoted file names"; else
+    echo "FAIL $event: quoted file names: got '$actual', expected '$want'"
+    failures=$((failures + 1))
+  fi
+done
+
 [ "$failures" -eq 0 ] || { echo "$failures case(s) failed"; exit 1; }
 echo "changed paths: all cases passed"
