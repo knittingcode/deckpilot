@@ -233,9 +233,10 @@ without the parameter, as every action before, loads and runs unchanged
 (launch). **0.21.0 and older refuse an action that has the parameter**:
 parameter validation refuses an unknown parameter, so after a downgrade,
 or in an export imported into an older version, such an action is reported
-as invalid and runs nothing. The editor writes the parameter whenever an
-action is saved in the new version (`launch` when nothing else is
-chosen), so this applies to every `terminal.run` action saved there.
+as invalid and runs nothing. The editor writes the parameter only when
+`wait` is chosen (`launch` means the same as no parameter and is never
+written), so an action saved in the new version without wait stays
+readable by older versions.
 Paused runs: the agent now answers a waiting terminal session with
 `sessionFinished`; a stored paused run carries no answer, so the run
 snapshot (version 3) is unchanged, and `sessionEnded` from an older agent

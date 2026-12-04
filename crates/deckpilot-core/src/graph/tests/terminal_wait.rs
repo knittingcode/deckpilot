@@ -361,6 +361,12 @@ fn only_its_own_session_ends_the_wait() {
     assert_eq!(status_of(&report, "after"), Some(NodeStatus::Succeeded));
     assert_eq!(output(&report, "run", "status"), Some("started"));
     assert_eq!(output(&report, "run", "exitCode"), None);
+    assert_eq!(
+        output(&report, "run", "ended"),
+        None,
+        "only Interactive Terminal's"
+    );
+    assert_eq!(report.node(&n("run")).unwrap().action, Some(action));
 }
 
 /// Two waited sessions of one run (after a Parallel node) wait and end

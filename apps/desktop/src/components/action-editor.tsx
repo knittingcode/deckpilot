@@ -153,7 +153,9 @@ export function ActionEditor({
   // Required settings not filled in: the action is saved as a draft that
   // needs configuration (`lib/action-completeness.ts`) and does not run
   // until they are; the same rule as the agent's.
-  const missing = type ? missingParameters(type, buildParameters(type.parameters, values)) : []
+  const missing = type
+    ? missingParameters(type, buildParameters(type.parameters, values, type.id))
+    : []
   const nameMissing = !name.trim()
 
   const save = async (event: React.SyntheticEvent<HTMLFormElement>) => {
@@ -178,7 +180,7 @@ export function ActionEditor({
       description,
       icon,
       label: label.trim() ? label : null,
-      parameters: buildParameters(type.parameters, values),
+      parameters: buildParameters(type.parameters, values, type.id),
     }
     try {
       const saved = action

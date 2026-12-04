@@ -3050,6 +3050,34 @@ mod waited {
         agent.shutdown().await;
     }
 
+    /// A key never waits: the action run directly (as a key runs it) only
+    /// starts the session, `completion: wait` or not, and nothing pauses.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_key_never_waits() {
+        let dir = TempDir::new("deckpilot-terminal-key-wait");
+        let mut profile = Profile::new("Work");
+        let action = sh(&mut profile, "read line", Some(terminal::COMPLETION_WAIT));
+        let agent = start_agent(&dir, &profile).await;
+        let Response::ActionResult { result } =
+            agent.request(Request::RunAction { action }).await.unwrap()
+        else {
+            panic!()
+        };
+        assert!(result.is_success(), "{result:?}");
+        assert_eq!(result.data["status"], "started");
+        let Response::PendingInteractions { runs } = agent
+            .client()
+            .await
+            .request(Request::ListPendingInteractions)
+            .await
+            .unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(runs, Vec::new());
+        agent.shutdown().await;
+    }
+
     /// Without `completion` (every action saved before it existed) or with
     /// `launch`, the node only starts the session and goes on (`started`):
     /// the run never waits.

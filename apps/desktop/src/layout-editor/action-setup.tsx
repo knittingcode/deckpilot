@@ -46,7 +46,7 @@ export function ActionSetup({
   const [values, setValues] = useState<Record<string, ParameterValue>>(() => ({
     ...action.parameters,
   }))
-  const missing = missingParameters(type, buildParameters(type.parameters, values))
+  const missing = missingParameters(type, buildParameters(type.parameters, values, type.id))
   const [shown] = useState(() => missingParameters(type, action.parameters).length > 0)
   const [error, setError] = useState<string | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -93,7 +93,7 @@ export function ActionSetup({
       const value = latest.current[key]
       if (value !== undefined) merged[key] = value
     }
-    const parameters = buildParameters(type.parameters, merged)
+    const parameters = buildParameters(type.parameters, merged, type.id)
     const sent = new Set(dirty.current)
     if (JSON.stringify(parameters) === JSON.stringify(base.parameters)) {
       dirty.current.clear()

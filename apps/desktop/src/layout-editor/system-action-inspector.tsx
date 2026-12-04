@@ -150,7 +150,7 @@ function SystemActionPanel({
   const [values, setValues] = useState<Record<string, ParameterValue>>(initial)
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<ActionResult | null>(null)
-  const parameters = buildParameters(type.parameters, values)
+  const parameters = buildParameters(type.parameters, values, type.id)
   const dirty = JSON.stringify(parameters) !== JSON.stringify(action.parameters)
   const missing = missingRequired(type.parameters, values)
   const url = values.url
@@ -165,7 +165,7 @@ function SystemActionPanel({
     try {
       const updated = await api.updateAction(context.profileId, {
         ...action,
-        parameters: buildParameters(type.parameters, next),
+        parameters: buildParameters(type.parameters, next, type.id),
       })
       context.onActionSaved(updated)
       toast.success(t("actions:system.panel.saved"))

@@ -2209,6 +2209,14 @@ impl Executor<'_> {
             retry_safe,
             self.cancel.is_cancelled(),
         );
+        // A session that started for an attempt that does not count (the
+        // run was cancelled, or it came too late): nobody will wait for it.
+        if attempt.0 != NodeStatus::Succeeded
+            && let Some(crate::terminal::TerminalHandoff::Await { session, .. }) = &handoff
+            && let Some(runner) = self.services.commands
+        {
+            runner.stop_session(*session);
+        }
         // A terminal session that never started: no exit code, its launch
         // error.
         if attempt.0 == NodeStatus::Failed
@@ -2869,6 +2877,7 @@ impl Executor<'_> {
 
     /// A paused node the user answered: run it (and how), or what it does
     /// at once. `None` when the answer does not fit (it keeps waiting).
+    #[allow(clippy::too_many_lines)] // One arm per kind of pause and answer.
     fn continue_paused(&self, id: &NodeId, state: &mut RunState) -> Option<Continued> {
         let answer = self.answer(id)?;
         let interaction = state.waiting.get(id)?;
@@ -2963,6 +2972,12 @@ impl Executor<'_> {
             (InteractionKind::TerminalSession { .. }, _) => {
                 let mut report = done(id, started_ms, "continued while the session ran");
                 report.output = accepted.outputs;
+                // `terminal.run` in wait mode: its own outputs, its action.
+                if let Some(NodeKind::Action { action, .. }) = self.graph.node(id).map(|n| &n.kind)
+                {
+                    report.output.remove("ended");
+                    report.action = Some(*action);
+                }
                 Continued::Done(Box::new(finished(report, vec![Port::Out])))
             }
             (InteractionKind::Interrupted { .. }, _) => {

@@ -635,11 +635,22 @@ impl Agent {
             return;
         }
         let sessions = self.handle.terminals.list();
-        for run in runs {
+        for mut run in runs {
             if run.phase != RunPhase::Paused || self.executions.get(run.execution).is_some() {
                 continue;
             }
-            let answers = session_answers(&run, &sessions);
+            let mut answers = session_answers(&run, &sessions);
+            // An Interactive Terminal's session the user stopped or closed:
+            // the run asks at once (retry or mark as done, D-L2), without
+            // running on; only `terminal.run` takes these as results.
+            if ask_for_stopped_sessions(&mut run, &mut answers) {
+                if let Some(store) = self.store.as_ref()
+                    && let Err(error) = store.save_waiting_run(&run)
+                {
+                    warn!(%error, "cannot keep a run whose terminal session was stopped");
+                }
+                self.announce_pending(Some(run.execution));
+            }
             if answers.is_empty() {
                 continue;
             }
@@ -783,6 +794,34 @@ fn session_answers(
             Some((i.node.clone(), Answer::SessionFinished { result }))
         })
         .collect()
+}
+
+/// Turns `run`'s waits at Interactive Terminal steps whose session the
+/// user stopped or closed (`cancelled`, `lost`) into questions to the user
+/// and takes their answers out; whether any did.
+fn ask_for_stopped_sessions(run: &mut WaitingRun, answers: &mut BTreeMap<NodeId, Answer>) -> bool {
+    use deckpilot_core::terminal::TerminalStatus;
+    let graph = run.definition.graph.clone();
+    let mut asked = false;
+    answers.retain(|node, answer| {
+        let stopped = matches!(answer, Answer::SessionFinished { result }
+            if matches!(result.status, TerminalStatus::Cancelled | TerminalStatus::Lost));
+        let terminal_step = graph
+            .as_ref()
+            .and_then(|g| g.node(node))
+            .is_some_and(|n| matches!(n.kind, deckpilot_core::graph::NodeKind::Terminal(_)));
+        if !(stopped && terminal_step) {
+            return true;
+        }
+        if let Some(interaction) = run.snapshot.waiting.get_mut(node) {
+            interaction.kind = InteractionKind::Interrupted {
+                effect: deckpilot_core::graph::ActionEffect::Modifies,
+            };
+            asked = true;
+        }
+        false
+    });
+    asked
 }
 
 /// After a restart: turns the waits of `run` for sessions that no longer
