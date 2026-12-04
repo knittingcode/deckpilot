@@ -4,10 +4,12 @@
 //! running without the configuration app, which talks to it over local IPC.
 //! See `docs/background-agent.md` for the architecture.
 
+pub mod animation;
 pub mod autostart;
 pub mod crash;
 mod devices;
 pub mod diagnose;
+pub mod effects;
 pub mod instance;
 pub mod launcher;
 pub mod marquee;

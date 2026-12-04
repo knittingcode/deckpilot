@@ -332,6 +332,9 @@ pub(crate) enum Command {
     CallsView {
         reply: oneshot::Sender<calls::CallsView>,
     },
+    /// Key effects of these devices were set, cleared or ended
+    /// (`effects.rs`): their keys are drawn again.
+    KeyEffectsChanged(deckpilot_core::key_effects::Changed),
     #[cfg(feature = "test-hooks")]
     WorkSessionFaceDue {
         reply: oneshot::Sender<Option<i64>>,
@@ -370,9 +373,17 @@ pub struct AgentHandle {
     work_session: watch::Receiver<deckpilot_core::work_session::WorkSessionSnapshot>,
     /// How many redraws variable changes caused (`display_redraws.rs`).
     variable_redraws: Arc<AtomicUsize>,
+    /// Every key effect (`effects.rs`).
+    key_effects: crate::effects::SharedEffects,
 }
 
 impl AgentHandle {
+    /// Starts and stops key effects (`docs/key-effects.md`); bind it to a
+    /// run's trigger key with [`crate::effects::KeyEffectsHandle::with_trigger`].
+    pub fn key_effects(&self) -> crate::effects::KeyEffectsHandle {
+        crate::effects::KeyEffectsHandle::new(self.key_effects.clone(), self.commands.clone())
+    }
+
     pub async fn request(&self, request: Request) -> Result<Response, IpcError> {
         let (reply, response) = oneshot::channel();
         self.commands
@@ -833,12 +844,12 @@ struct DeviceSession {
     id: u64,
     io: DeviceIo,
     rendered: BTreeMap<ControlId, KeyFace>,
-    /// Draws the keys whose title scrolls (`marquee.rs`); dropped, and so
-    /// stopped, with the session.
-    animator: Option<crate::marquee::Animator>,
+    /// Draws the keys whose title scrolls or that show a key effect
+    /// (`animation.rs`); dropped, and so stopped, with the session.
+    animator: Option<crate::animation::Animator>,
     /// The keys it animates, and the icons they were drawn with (see
     /// `Agent::icons_version`).
-    scrolling: Vec<crate::marquee::ScrollingKey>,
+    animated: Vec<crate::animation::AnimatedKey>,
     scrolling_icons: u64,
     /// The model has adjustable brightness ([`Capability::Brightness`]);
     /// brightness is only sent to such devices.
@@ -964,8 +975,11 @@ pub struct Agent {
     /// Counts icon reloads, so scrolling keys are drawn again with new
     /// icons.
     icons_version: u64,
-    /// The clock scrolling keys are timed by.
+    /// The clock animated keys (scrolling titles, key effects) are timed
+    /// by.
     marquee_clock: crate::marquee::MarqueeClock,
+    /// Every key effect, on that clock (`effects.rs`).
+    key_effects: crate::effects::SharedEffects,
     /// Shared variables, read by runs and previews.
     variables: Arc<variables::VariableStore>,
     /// The active project of each profile, for actions that ask.
@@ -1064,10 +1078,13 @@ impl Agent {
             events.clone(),
             Some(options.paths.log_dir.clone()),
         ));
+        let marquee_clock = crate::marquee::monotonic_clock();
+        let key_effects = crate::effects::SharedEffects::new(marquee_clock.clone());
         let handle = AgentHandle {
             commands: commands_tx,
             events,
             terminals,
+            key_effects: key_effects.clone(),
             plugin_events: broadcast::channel(256).0,
             key_states: broadcast::channel(64).0,
             live_preview: broadcast::channel(256).0,
@@ -1140,7 +1157,8 @@ impl Agent {
             display_redraws: display_redraws::DisplayRedraws::default(),
             icons: render::Icons::default(),
             icons_version: 0,
-            marquee_clock: crate::marquee::monotonic_clock(),
+            marquee_clock,
+            key_effects,
             variables,
             active_projects: Arc::default(),
             context_watch: variables::ContextWatch::default(),
@@ -1170,6 +1188,7 @@ impl Agent {
     /// clock (before [`Agent::run`]; tests).
     #[must_use]
     pub fn with_marquee_clock(mut self, clock: crate::marquee::MarqueeClock) -> Self {
+        self.key_effects.set_clock(clock.clone());
         self.marquee_clock = clock;
         self
     }
@@ -1432,6 +1451,8 @@ impl Agent {
             reason: Some(reason),
         });
         let _ = self.shutdown_tx.send(true);
+        // Effects are never stored; none outlives the agent.
+        self.key_effects.lock().registry.clear_all();
         // Every device thread blanks its keys at the same time; together
         // they may take at most CLOSE_TIMEOUT.
         let sessions = std::mem::take(&mut self.sessions);
@@ -1657,6 +1678,14 @@ impl Agent {
             #[cfg(feature = "test-hooks")]
             Command::CallsView { reply } => {
                 let _ = reply.send(self.calls_view());
+                Flow::Continue
+            }
+            Command::KeyEffectsChanged(devices) => {
+                for device in devices {
+                    if self.sessions.contains_key(&device) {
+                        self.render(&device, false);
+                    }
+                }
                 Flow::Continue
             }
             #[cfg(feature = "test-hooks")]
@@ -2900,14 +2929,14 @@ impl Agent {
         let flapping = self.device_retry.opened(&device, now);
         self.open_failures.remove(&device);
         self.device_problems.remove(&device);
-        let animator = match crate::marquee::Animator::spawn(
+        let animator = match crate::animation::Animator::spawn(
             &device.serial,
             io.animation_sink(),
             self.marquee_clock.clone(),
         ) {
             Ok(animator) => Some(animator),
             Err(error) => {
-                warn!(%device, %error, "cannot start the thread of scrolling keys; titles stand still");
+                warn!(%device, %error, "cannot start the thread of animated keys; titles and key effects stand still");
                 None
             }
         };
@@ -2916,7 +2945,7 @@ impl Agent {
             io,
             rendered: BTreeMap::new(),
             animator,
-            scrolling: Vec::new(),
+            animated: Vec::new(),
             scrolling_icons: 0,
             brightness: self
                 .runtime
@@ -2942,7 +2971,9 @@ impl Agent {
 
     fn disconnect(&mut self, device: &DeviceId) {
         if let Some(mut session) = self.sessions.remove(device) {
-            // Scrolling stops first, so no frame follows the close.
+            // Animation stops first, so no frame follows the close. Key
+            // effects stay in the registry, their clocks running: they
+            // show again if the device comes back while they last.
             session.animator = None;
             session.io.close(Vec::new(), CLOSE_TIMEOUT);
             match self.device_retry.closed(device, (self.device_clock)()) {
@@ -2984,9 +3015,10 @@ impl Agent {
     /// Sends images for every control whose face changed (or all, if
     /// `force`). Faces include live states; images come from the frame
     /// cache, so only new faces are drawn. Keys whose title scrolls
-    /// (`marquee.rs`) are left to the device's animator, which gets the
-    /// new list whenever it changes; a key that stops scrolling gets its
-    /// still image.
+    /// (`marquee.rs`) or that show a key effect (`effects.rs`) are left to
+    /// the device's animator (`animation.rs`), which gets the new list
+    /// whenever it changes; a key that stops animating gets its still
+    /// image.
     fn render(&mut self, device: &DeviceId, force: bool) {
         let started = std::time::Instant::now();
         self.display_redraws.rendered(device);
@@ -3011,11 +3043,20 @@ impl Agent {
         };
         let capabilities = model.capabilities.clone();
         let look = model.effective_appearance();
+        let shown = self.shown_page(device);
         let Some(session) = self.sessions.get_mut(device) else {
             return;
         };
         let animating = session.animator.is_some();
-        let mut scrolling = Vec::new();
+        let mut effects = if animating {
+            let mut state = self.key_effects.lock();
+            let now = state.now();
+            state.registry.prune(now);
+            state.registry.visible(device, shown, now)
+        } else {
+            BTreeMap::new()
+        };
+        let mut animated = Vec::new();
         let mut updates = Vec::new();
         for (control, face) in faces {
             let size = match control {
@@ -3024,20 +3065,28 @@ impl Agent {
                 ControlId::Encoder { .. } => None,
             };
             let Some(spec) = size else { continue };
-            if animating && scrolls(&face, spec.width, spec.height, &self.icons) {
-                scrolling.push(crate::marquee::ScrollingKey {
-                    control,
-                    face: face.clone(),
-                    width: spec.width,
-                    height: spec.height,
+            let key_effects = effects.remove(&control).unwrap_or_default();
+            let scrolling = animating && scrolls(&face, spec.width, spec.height, &self.icons);
+            if scrolling || !key_effects.is_empty() {
+                let base = animated_base(
+                    &mut self.frames,
+                    &self.icons,
                     look,
+                    (control, &face),
+                    (spec.width, spec.height),
+                    scrolling,
+                );
+                animated.push(crate::animation::AnimatedKey {
+                    control,
+                    base,
+                    effects: key_effects,
                 });
                 states::record_face(device, control, &face);
                 session.rendered.insert(control, face);
                 continue;
             }
-            let was_scrolling = session.scrolling.iter().any(|key| key.control == control);
-            if !force && !was_scrolling && session.rendered.get(&control) == Some(&face) {
+            let was_animated = session.animated.iter().any(|key| key.control == control);
+            if !force && !was_animated && session.rendered.get(&control) == Some(&face) {
                 continue;
             }
             let frame = (!face.is_empty()).then(|| {
@@ -3057,18 +3106,31 @@ impl Agent {
                 "slow redraw"
             );
         }
-        if force || scrolling != session.scrolling || session.scrolling_icons != self.icons_version
-        {
+        if force || animated != session.animated || session.scrolling_icons != self.icons_version {
             // A new epoch before the still images: a frame of the old list
             // still on its way does not draw over them.
             let epoch = session.io.next_epoch();
             if let Some(animator) = &session.animator {
-                animator.set(scrolling.clone(), self.icons.clone(), epoch);
+                animator.set(animated.clone(), self.icons.clone(), epoch);
             }
-            session.scrolling = scrolling;
+            session.animated = animated;
             session.scrolling_icons = self.icons_version;
         }
         session.io.set_images(updates);
+    }
+
+    /// The layout and page `device` shows its own keys of: `None` while
+    /// locked (no profile), while an overlay (Calls) covers it, or without
+    /// a layout. Key effects are drawn only there (`effects.rs`).
+    fn shown_page(
+        &self,
+        device: &DeviceId,
+    ) -> Option<(deckpilot_core::LayoutId, deckpilot_core::PageId)> {
+        if self.runtime.profile().is_none() || self.runtime.shows_overlay(device) {
+            return None;
+        }
+        let layout = self.runtime.layout_of(device)?.id;
+        Some((layout, self.runtime.current_page(device)?))
     }
 
     fn profiles(&self) -> Vec<ProfileInfo> {
@@ -3251,6 +3313,31 @@ impl Agent {
         let _ = self.handle.events.send(AgentEvent::State {
             status: Box::new(self.status()),
         });
+    }
+}
+
+/// What an animated key shows under its effect: its scrolling title, or
+/// its still image from the frame cache (black for an empty face).
+fn animated_base(
+    frames: &mut render::FrameCache,
+    icons: &render::Icons,
+    look: deckpilot_core::DefaultAppearance,
+    (control, face): (ControlId, &KeyFace),
+    (width, height): (u32, u32),
+    scrolling: bool,
+) -> crate::animation::Base {
+    if scrolling {
+        crate::animation::Base::Marquee(Box::new(crate::marquee::ScrollingKey {
+            control,
+            face: face.clone(),
+            width,
+            height,
+            look,
+        }))
+    } else if face.is_empty() {
+        crate::animation::Base::Still(deckpilot_device::Frame::filled(width, height, [0; 3]))
+    } else {
+        crate::animation::Base::Still(frames.frame(face, width, height, icons, &look))
     }
 }
 
@@ -3616,6 +3703,7 @@ impl AgentHandle {
             key_states: broadcast::channel(16).0,
             live_preview: broadcast::channel(16).0,
             plugin_dialogs: Arc::default(),
+            key_effects: crate::effects::SharedEffects::new(crate::marquee::monotonic_clock()),
             desktop_clients: Arc::new(AtomicUsize::new(0)),
             work_session,
             variable_redraws: Arc::new(AtomicUsize::new(0)),
