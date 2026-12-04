@@ -1,0 +1,148 @@
+# Key effects
+
+A key effect temporarily changes how a key looks (a pulsing or flashing
+border) without changing its stored configuration. DeckPilot renders every
+effect itself; callers only describe it. Effects are never stored: an agent
+restart starts with none, and every key shows its own image.
+
+This page describes the engine (model, timing, ownership, device
+rendering). The actions that set and clear effects, effect profiles, the
+desktop preview command and the plugin API build on it and are documented
+with them.
+
+## Effects
+
+| Kind | Parameters (lengths in units of a 72 px key) | Ends |
+| --- | --- | --- |
+| Pulse | colour, min/max opacity (0–100 %, max ≥ 10, min ≤ max), cycle 400–10 000 ms, thickness 1–12, radius 0–24, easing Sine (default) or Triangle, optional timeout 1 s–24 h | at its timeout, or when stopped |
+| Flash | colour, count 1–10, on and off 50–2 000 ms each (all flashes ≤ 20 s), thickness 1–36 (36 fills the key), radius 0–24, then Restore or Hold 500–60 000 ms | after the flashes (and hold) |
+| Solid | colour, thickness 1–12, radius 0–24, optional duration 200 ms–24 h | at its duration, or when stopped |
+
+Defaults come from the owner's earlier Synapse app (concepts and constants
+only, no code): pulse 18–100 % over 1.4 s, thickness 4, radius 8; flash
+5 × 120/120 ms, thickness 6. Colours are written `#rrggbb`. A request
+outside the bounds is refused (`effect-invalid`), never clamped.
+
+Timing is a pure function of the time since the effect started
+(`deckpilot_core::key_effects::timing`): the device and the app's preview
+call the same functions.
+
+- **Pulse**: phase `p = (t mod cycle) / cycle`; Sine `w = (1 − cos 2πp) / 2`,
+  Triangle `w = 1 − |2p − 1|`; opacity `min + (max − min)·w`, starting at
+  the minimum. Opacity is quantized to 32 levels, so a frame is sent only
+  when the level changes.
+- **Flash**: visible during the first `on` ms of each `on + off` period;
+  changes only at its edges, so 5 flashes are 10 writes.
+- **Solid**: one frame; no timer at all unless it has a duration.
+
+The compositor (`deckpilot_render::effects::compose`) draws a band inside
+the key's edge with rounded outer corners, anti-aliased over one pixel, and
+blends `base·(1 − a·c) + colour·a·c` over the key's cached still image (or
+its scrolling title). Pixels outside the band are the base's, byte for
+byte.
+
+## Who shows what
+
+Every effect has an owner (a workflow run, a terminal session's automatic
+feedback, or a plugin) and a unique instance id (`fx-<n>`). The rules
+(`deckpilot_core::key_effects::registry`):
+
+1. **Anchor**: an effect belongs to the key `(device, layout, page,
+   control)` it was set on, resolved when it is set. It is drawn only
+   while that device shows that layout and page; on another page, while
+   locked or while an overlay (Calls) covers the device it is hidden and
+   its clock runs on. A page switch never moves it to another key.
+2. **Order**: on a key exactly one effect is drawn: the greatest
+   `(layer, owner order, set order)` among the unfinished ones. Layers,
+   lowest first: Status, Activity, Completion. The owner order is when the
+   run, session or plugin invocation started. Effects never stack.
+3. **Replacement**: a new effect of the same owner, key and layer replaces
+   the old one.
+4. **Completion**: an effect on the Completion layer also stops the same
+   owner's Activity effect on that key, never another owner's. A completion
+   effect must end by itself.
+5. **Concurrency**: an older run's completion flash may briefly show over a
+   newer run's running pulse (Completion beats Activity); when it is over
+   the pulse resumes by itself. An older run's result never hides a newer
+   run's result. A newer run never stops an older run's effect.
+6. **Clear**: owners clear their own effects (one instance, or all of the
+   owner's). Clearing every run of a workflow, or every effect of a key, is
+   for the user's own workflows only, never for plugins or system feedback.
+7. **Owner end**: when a run, session or plugin invocation ends, its scoped
+   effects stop, except Completion effects, which run out their own time.
+   Persistent effects (with a required timeout of at most 24 h) end when
+   cleared or at their timeout. A plugin that stops, crashes, is disabled
+   or uninstalled loses all of its effects.
+
+### Limits
+
+| Bound | Value |
+| --- | --- |
+| Effects per key (hidden ones included) | 4; over it the lowest is evicted if the new one outranks it, otherwise refused; plugins are refused, never evict |
+| Per run or session / per plugin / per device / in all | 16 / 8 / 32 / 256 |
+| Plugin set and clear rate | 5 a second, bursts of 10, per plugin |
+| Pulse frame interval | ≥ 100 ms (≤ 10 frames a second) |
+| Device writes from pulses and scrolling titles | ≤ 60 key writes a second: pulse intervals stretch evenly; scrolling titles keep their own rate (≤ 15 a second each) |
+| Composed frames cached | 64 per device (least recently used out) |
+| Threads | the device's existing animation thread; it sleeps while nothing changes |
+
+Refusals have stable codes: `effect-invalid`, `effect-limit`,
+`effect-rate`, `effect-target-not-permitted`, `no-trigger-key`,
+`effect-owner-ended`. Effect requests carry only the effect, its colours
+and ids; logs never include parameter values.
+
+## On devices
+
+The agent (`apps/agent/src/animation.rs`, `effects.rs`):
+
+- On every redraw of a device, the keys of the shown page that have a
+  visible effect, or a scrolling title, are handed to the device's
+  animation thread with their base: the cached still frame or the
+  scrolling title. The service does not send their still images.
+- The animation thread renders a key only when what it shows changes (the
+  title's offset, the effect's quantized overlay) and sends only frames that
+  differ from the last one sent. It sleeps until the next change and
+  blocks without a timeout when nothing changes: a finished effect or a
+  steady border costs nothing.
+- A thread that wakes late (a loaded machine) never skips a flash phase:
+  the effects of that key fall behind by the delay, at most 2 s, so each
+  on and off phase is still drawn for its full length and five flashes
+  look like five. Pulses and scrolling titles just catch up.
+- When an effect ends, the key's base frame is sent once; when an effect is
+  cleared, the key leaves the animation and gets its still image.
+- Setting or clearing an effect redraws only that device. Each new list is
+  a new epoch: frames of an older list still on their way (a page, layout
+  or profile switch, locking) are dropped by the device thread.
+- Disconnecting stops the device's animation thread; the effects stay,
+  their clocks running, and show again on reconnecting if they still last.
+  Shutting down clears them.
+
+### Cost
+
+Measured by `the_cost_of_an_effect_is_bounded`
+(`crates/deckpilot-render/src/effects.rs`; run with
+`cargo test --release -p deckpilot-render cost -- --nocapture`): the
+default pulse over a key with an icon, composed and encoded as JPEG at
+quality 90 as the HID driver sends it, on an Apple Silicon Mac:
+
+| Key | Interval | Frames per 1.4 s cycle | Compose + JPEG per frame | Data per key | 15 keys: CPU / data |
+| --- | --- | --- | --- | --- | --- |
+| 72 px (MK.2) | 50 ms | 25 (quantization limits it) | 0.12 ms | 50 KB/s | 3.3 % of a core / 742 KB/s |
+| 72 px (MK.2) | 66 ms | 21 | 0.10 ms | 41 KB/s | 2.2 % / 620 KB/s |
+| 72 px (MK.2) | **100 ms** | 14 | 0.10 ms | 28 KB/s | 1.5 % / 414 KB/s |
+| 72 px (MK.2) | 150 ms | 10 | 0.10 ms | 20 KB/s | 1.0 % / 293 KB/s |
+| 96 px (XL) | 100 ms | 14 | 0.13 ms | 37 KB/s | 1.9 % / 554 KB/s |
+| 120 px (+) | 100 ms | 14 | 0.17 ms | 49 KB/s | 2.6 % / 738 KB/s |
+
+Five flashes are 10 writes (about 26 KB at 72 px). CPU is small at every
+rate; data is what grows. The default is therefore 100 ms (10 frames a
+second) per pulsing key, with the device budget of 60 writes a second
+stretching it when many keys pulse (15 pulsing MK.2 keys: 250 ms each,
+about 120 KB/s in all), which keeps a full page of effects well within
+what a full page of scrolling titles already sends.
+
+**Not measured on hardware.** Whether 10 frames a second looks smooth on a
+physical MK.2, how visible 120 ms flashes are, how JPEG compression treats
+thin coloured borders, colour accuracy, and input latency with many
+animated keys all need a physical Stream Deck MK.2; none of this was
+validated on one.
