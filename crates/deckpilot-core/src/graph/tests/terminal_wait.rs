@@ -647,3 +647,298 @@ fn the_session_finished_answer_keeps_its_wire_form() {
     assert_eq!(old, Answer::SessionEnded { exit_code: 2 });
     let _ = TerminalStatus::Started;
 }
+
+/// The result is usable by an existing Condition on the error path: a
+/// failed, signaled or stopped session's `status` and `exitCode` reach
+/// the nodes after it, so `status = cancelled` tells a Stop from a
+/// failure (the example graph of `docs/key-effects.md`).
+#[test]
+fn a_condition_on_the_error_path_reads_the_result() {
+    use crate::graph::Predicate;
+    use crate::graph::mapping::Reference;
+    for (answer, branch) in [
+        (ended(5, Some(3), None, false), "failure"),
+        (ended(5, None, Some("Terminated"), false), "failure"),
+        (ended(5, None, Some("Hangup"), true), "stopped"),
+    ] {
+        let mut w = fixture(None);
+        let action = w.session("wait", 5);
+        let workflow = w.f.workflow(graph(
+            vec![
+                node("start", NodeKind::Trigger),
+                super::action("run", action),
+                node("after", NodeKind::stop()),
+                node(
+                    "was_stopped",
+                    NodeKind::Condition {
+                        predicate: Predicate::Equals {
+                            reference: Reference {
+                                node: n("run"),
+                                output: "status".into(),
+                            },
+                            value: "cancelled".into(),
+                        },
+                    },
+                ),
+                node("stopped", NodeKind::stop()),
+                node("failure", NodeKind::stop()),
+            ],
+            vec![
+                edge("start", Port::Out, "run"),
+                edge("run", Port::Out, "after"),
+                edge("run", Port::Error, "was_stopped"),
+                edge("was_stopped", Port::True, "stopped"),
+                edge("was_stopped", Port::False, "failure"),
+            ],
+        ));
+        let first = w.step(workflow, None, &[]);
+        let report = w.step(workflow, Some(&paused(&first)), &[("run", answer.clone())]);
+        assert_eq!(
+            status_of(&report, branch),
+            Some(NodeStatus::Succeeded),
+            "{answer:?}: {:#?}",
+            report.nodes
+        );
+    }
+}
+
+/// `start → <tested> -error→ check (did <tested> succeed?) → yes | no`,
+/// with `<tested>`'s `out` to `done`.
+fn checks_success(tested: Node) -> WorkflowGraph {
+    use crate::graph::Predicate;
+    let id = tested.id.clone();
+    graph(
+        vec![
+            node("start", NodeKind::Trigger),
+            tested,
+            node("done", NodeKind::stop()),
+            node(
+                "check",
+                NodeKind::Condition {
+                    predicate: Predicate::Succeeded { node: id.clone() },
+                },
+            ),
+            node("yes", NodeKind::stop()),
+            node("no", NodeKind::stop()),
+        ],
+        vec![
+            edge("start", Port::Out, id.as_str()),
+            edge(id.as_str(), Port::Out, "done"),
+            edge(id.as_str(), Port::Error, "check"),
+            edge("check", Port::True, "yes"),
+            edge("check", Port::False, "no"),
+        ],
+    )
+}
+
+fn answered_by(report: &GraphReport) -> &'static str {
+    match (status_of(report, "yes"), status_of(report, "no")) {
+        (Some(NodeStatus::Succeeded), _) => "yes",
+        (_, Some(NodeStatus::Succeeded)) => "no",
+        _ => "neither",
+    }
+}
+
+/// "Did it succeed?" is the node's result, never whether it has outputs: a
+/// failed wait-mode `terminal.run` keeps `status`, `exitCode` and
+/// `errorCode` for the error path, and still did not succeed.
+#[test]
+fn a_failed_waited_session_did_not_succeed() {
+    for answer in [
+        ended(5, Some(3), None, false),
+        ended(5, None, Some("Terminated"), false),
+        ended(5, None, Some("Hangup"), true),
+    ] {
+        let mut w = fixture(None);
+        let action = w.session("wait", 5);
+        let workflow = w.f.workflow(checks_success(super::action("run", action)));
+        let first = w.step(workflow, None, &[]);
+        let report = w.step(workflow, Some(&paused(&first)), &[("run", answer.clone())]);
+        assert!(output(&report, "run", "errorCode").is_some(), "{answer:?}");
+        assert_eq!(
+            answered_by(&report),
+            "no",
+            "{answer:?}: {:#?}",
+            report.nodes
+        );
+    }
+}
+
+/// A launch failure keeps `status` and `errorCode` too, and did not
+/// succeed.
+#[test]
+fn a_launch_failure_did_not_succeed() {
+    let mut w = fixture(None);
+    let action = w.session("refused", 1);
+    let workflow = w.f.workflow(checks_success(super::action("run", action)));
+    let report = w.step(workflow, None, &[]);
+    assert_eq!(output(&report, "run", "status"), Some("launchFailed"));
+    assert_eq!(answered_by(&report), "no", "{:#?}", report.nodes);
+}
+
+/// A Run Command node that failed by its exit code keeps `exitCode` and
+/// `errorCode` for the error path (as before) and did not succeed: it used
+/// to count as succeeded because it had outputs.
+#[test]
+fn a_failed_command_did_not_succeed() {
+    use crate::graph::command::{CommandNode, CommandOutcome};
+    let runner = Arc::new(ScriptedRunner::new(vec![CommandOutcome::Finished {
+        exit_code: 2,
+        stdout: String::new(),
+        stderr: String::new(),
+        truncated: false,
+        timed_out: false,
+        duration_ms: 1,
+    }]));
+    let mut f = Fixture::new();
+    f.engine = Engine::new(ActionRegistry::default()).with_commands(runner.clone());
+    let workflow = f.workflow(checks_success(node(
+        "cmd",
+        NodeKind::Command(CommandNode {
+            command: Mapping::Template {
+                template: "fixture".into(),
+            },
+            working_directory: None,
+            timeout_seconds: None,
+            max_output_kib: None,
+            accept_exit_codes: Vec::new(),
+            confirm: None,
+            policy: ErrorPolicy::default(),
+        }),
+    )));
+    let w = Waits { f, runner };
+    let report = w.step(workflow, None, &[]);
+    assert_eq!(output(&report, "cmd", "exitCode"), Some("2"));
+    assert_eq!(output(&report, "cmd", "errorCode"), Some(codes::EXIT));
+    assert_eq!(answered_by(&report), "no", "{:#?}", report.nodes);
+}
+
+/// A declined confirmation gives `errorCode` `declined` on the error path
+/// and the action did not succeed.
+#[test]
+fn a_declined_action_did_not_succeed() {
+    let mut w = fixture(None);
+    let action = w.session("launch", 1);
+    let mut run = super::action("run", action);
+    if let NodeKind::Action { confirm, .. } = &mut run.kind {
+        *confirm = Some(crate::graph::ConfirmSpec {
+            prompt: "Start it?".into(),
+        });
+    }
+    let workflow = w.f.workflow(checks_success(run));
+    let first = w.step(workflow, None, &[]);
+    let report = w.step(
+        workflow,
+        Some(&paused(&first)),
+        &[("run", Answer::YesNo { value: false })],
+    );
+    assert_eq!(output(&report, "run", "errorCode"), Some("declined"));
+    assert_eq!(answered_by(&report), "no", "{:#?}", report.nodes);
+}
+
+/// A run that paused after the node and is resumed from its stored
+/// snapshot still knows the node's result: from the reports the snapshot
+/// keeps (also in snapshots stored before this was kept), never from its
+/// outputs. A node that did succeed still is succeeded.
+#[test]
+fn a_resumed_run_still_knows_what_succeeded() {
+    use crate::graph::Predicate;
+    use crate::graph::interactive::{AnswerSpec, Question};
+    for (answer, port, expected) in [
+        (ended(5, Some(3), None, false), Port::Error, "no"),
+        (ended(5, Some(0), None, false), Port::Out, "yes"),
+    ] {
+        let mut w = fixture(None);
+        let action = w.session("wait", 5);
+        let workflow = w.f.workflow(graph(
+            vec![
+                node("start", NodeKind::Trigger),
+                super::action("run", action),
+                node(
+                    "ask",
+                    NodeKind::Question(Question {
+                        prompt: "Go on?".into(),
+                        description: String::new(),
+                        answer: AnswerSpec::YesNo,
+                        required: true,
+                        default: None,
+                        visible_when: None,
+                    }),
+                ),
+                node(
+                    "check",
+                    NodeKind::Condition {
+                        predicate: Predicate::Succeeded { node: n("run") },
+                    },
+                ),
+                node("yes", NodeKind::stop()),
+                node("no", NodeKind::stop()),
+            ],
+            vec![
+                edge("start", Port::Out, "run"),
+                edge("run", port, "ask"),
+                edge("ask", Port::True, "check"),
+                edge("check", Port::True, "yes"),
+                edge("check", Port::False, "no"),
+            ],
+        ));
+        let first = paused(&w.step(workflow, None, &[]));
+        // The session's end: the run goes on and pauses at the question.
+        let asked = paused(&w.step(workflow, Some(&first), &[("run", answer.clone())]));
+        assert!(asked.waiting.contains_key(&n("ask")), "{answer:?}");
+        // Read back as stored, then answered: a new engine run.
+        let report = w.step(
+            workflow,
+            Some(&asked),
+            &[("ask", Answer::YesNo { value: true })],
+        );
+        assert_eq!(
+            answered_by(&report),
+            expected,
+            "{answer:?}: {:#?}",
+            report.nodes
+        );
+    }
+}
+
+/// A converted step workflow: "previous step failed" and "previous step
+/// succeeded" follow the step's result after a step that failed with
+/// outputs (a launch failure, continue on failure).
+#[test]
+fn previous_step_failed_follows_the_result() {
+    let mut w = fixture(None);
+    let refused = w.session("refused", 1);
+    let on_success = w.session("launch", 2);
+    let on_failure = w.session("launch", 3);
+    let mut legacy = Workflow::new("Legacy");
+    legacy.steps = vec![
+        WorkflowStep::new(refused, OnFailure::Continue),
+        WorkflowStep {
+            condition: StepCondition::PreviousSucceeded,
+            ..WorkflowStep::new(on_success, OnFailure::Stop)
+        },
+        WorkflowStep {
+            condition: StepCondition::PreviousFailed,
+            ..WorkflowStep::new(on_failure, OnFailure::Stop)
+        },
+    ];
+    let conversion = from_steps(&legacy, &w.f.profile);
+    let converted = w.f.workflow(conversion.graph);
+    let report = w.f.run(converted);
+    let ran: Vec<&str> = report
+        .nodes
+        .iter()
+        .filter(|r| r.status == NodeStatus::Succeeded && r.action.is_some())
+        .filter_map(|r| r.output.get("session").map(String::as_str))
+        .collect();
+    assert!(
+        !ran.contains(&"2"),
+        "the success step ran: {:#?}",
+        report.nodes
+    );
+    assert!(
+        ran.contains(&"3"),
+        "the failure step did not run: {:#?}",
+        report.nodes
+    );
+}
