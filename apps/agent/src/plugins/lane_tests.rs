@@ -197,6 +197,21 @@ fn job(broker: &Broker, agent: &Agent) -> (Job, mpsc::Receiver<Result<ActionOutc
     (job, rx)
 }
 
+/// Whether the stand-in host can run. Without Python a local run skips
+/// these tests (saying so); in CI (`CI` set) it fails instead, so the lane's
+/// wiring is never left untested unnoticed.
+fn have_python() -> bool {
+    if python().is_some() {
+        return true;
+    }
+    assert!(
+        std::env::var_os("CI").is_none(),
+        "no Python (python3 or python) for the stand-in host in CI"
+    );
+    eprintln!("skipped: no Python for the stand-in host");
+    false
+}
+
 /// The stand-in host's interpreter: `python3` (Linux, macOS) or `python`
 /// (Windows runners).
 fn python() -> Option<&'static str> {
@@ -218,14 +233,19 @@ fn pulse() -> serde_json::Value {
 /// finishes: the scoped pulse is gone.
 #[test]
 fn the_lane_begins_and_ends_an_invocations_owner() {
-    if python().is_none() {
-        eprintln!("skipped: no Python for the stand-in host");
+    if !have_python() {
         return;
     }
     let agent = Agent::new();
     let (lane, broker) = lane("answer", &serde_json::json!({"effect": pulse()}));
+    // Attached to the invocation, not yet given to the lane: nothing is
+    // registered until the lane starts it.
     let (job, answer) = job(&broker, &agent);
-    assert_eq!(agent.owners(), 0, "nothing registered while queued");
+    assert_eq!(
+        agent.owners(),
+        0,
+        "nothing registered before the lane starts it"
+    );
     lane.submit(job);
     let outcome = answer
         .recv_timeout(Duration::from_secs(10))
@@ -252,8 +272,7 @@ fn the_lane_begins_and_ends_an_invocations_owner() {
 /// plugin, a persistent one included.
 #[test]
 fn a_host_that_fails_ends_the_plugins_effects() {
-    if python().is_none() {
-        eprintln!("skipped: no Python for the stand-in host");
+    if !have_python() {
         return;
     }
     let agent = Agent::new();
