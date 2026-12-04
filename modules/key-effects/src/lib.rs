@@ -714,16 +714,25 @@ impl SetEffect {
         no_sensitive(context, SET_KEYS)?;
         let effects = sink(context)?;
         let target = target(parameters, false, Target::Trigger).map_err(|e| configuration(&e))?;
-        // A profile that does not exist (deleted, or from a newer
-        // DeckPilot) fails clearly; no look is invented.
-        if literal(parameters, params::EFFECT).is_none()
-            && let Err(missing @ ProfileLookupError::Unknown(_)) = context
-                .effect_profile(literal(parameters, params::PROFILE).unwrap_or(TERMINAL_STATUS))
-        {
+        // The profile is looked up once (a delete meanwhile cannot change
+        // what this run sees); one that does not exist (deleted, or from a
+        // newer DeckPilot) fails clearly, and no look is invented.
+        let profile = literal(parameters, params::EFFECT).is_none().then(|| {
+            context.effect_profile(literal(parameters, params::PROFILE).unwrap_or(TERMINAL_STATUS))
+        });
+        if let Some(Err(missing @ ProfileLookupError::Unknown(_))) = &profile {
             return Err(ActionResult::error(missing.code(), missing.to_string()));
         }
-        let look = look(parameters, &|id| context.effect_profile(id), false)
-            .map_err(|e| configuration(&e))?;
+        let look = look(
+            parameters,
+            &|id| {
+                profile
+                    .clone()
+                    .unwrap_or_else(|| context.effect_profile(id))
+            },
+            false,
+        )
+        .map_err(|e| configuration(&e))?;
         let anchor = resolve(&target, context)?.expect("a set has a key");
         let (owner, in_run) = owner(context);
         if !in_run && look.lifetime == Lifetime::Scoped && look.layer != EffectLayer::Completion {

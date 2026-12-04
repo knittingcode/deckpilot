@@ -623,3 +623,35 @@ fn a_stored_custom_profile_is_used_by_its_id() {
         "{result:?}"
     );
 }
+
+/// Set Key Effect looks its profile up once a run: a delete meanwhile can
+/// never turn the answer into another error.
+#[test]
+fn the_profile_is_looked_up_once() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    struct Counting(Stored, Arc<AtomicUsize>);
+    impl deckpilot_core::key_effects::EffectProfiles for Counting {
+        fn profile(
+            &self,
+            id: &deckpilot_core::key_effects::EffectProfileId,
+        ) -> Option<deckpilot_core::key_effects::EffectProfile> {
+            self.1.fetch_add(1, Ordering::SeqCst);
+            self.0.profile(id)
+        }
+    }
+    let mut mine = deckpilot_core::key_effects::EffectProfile::terminal_status();
+    mine.id = "0b8f2c0e-3c2f-4d1e-9a3b-6f1e2d3c4b5a".parse().unwrap();
+    mine.name = "Deploy".into();
+    let lookups = Arc::new(AtomicUsize::new(0));
+    let mut s = Setup::new();
+    s.engine = std::mem::take(&mut s.engine).with_effect_profiles(Arc::new(Counting(
+        Stored(vec![mine.clone()]),
+        lookups.clone(),
+    )));
+    let set = s.action(
+        &set_id(),
+        state("running").with(params::PROFILE, ParameterValue::Text(mine.id.to_string())),
+    );
+    assert!(s.run(set, &run_of(Some(&pressed(1)))).is_success());
+    assert_eq!(lookups.load(Ordering::SeqCst), 1);
+}

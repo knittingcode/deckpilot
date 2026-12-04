@@ -55,18 +55,33 @@ afterEach(() => {
 })
 
 describe("a step's overrides", () => {
-  it("treats an emptied number as no override", async () => {
+  it("keeps an emptied number while typing, and saves it as no override", async () => {
+    api.saveWorkflow.mockImplementation((_, workflow) =>
+      Promise.resolve({ ...workflow, agentReload: { state: "applied" as const } }),
+    )
     const { user } = renderWithApp(<WorkflowsPage />, {
       modules: builtInModules({ general: { actionTypes: [logWithRepeat] } }),
     })
     await screen.findByRole("combobox", { name: "Action of step 1" })
     await user.click(screen.getByRole("button", { name: "Override parameters for this step" }))
-    const override = screen.getByRole("checkbox", { name: "Override “Repeat”" })
-    await user.click(override)
+    await user.click(screen.getByRole("checkbox", { name: "Override “Repeat”" }))
     const repeat = screen.getByRole("spinbutton", { name: /Repeat/ })
     expect(repeat).toHaveValue(1)
+    // Cleared to type another number: the field and the override stay.
     await user.clear(repeat)
-    expect(screen.getByRole("checkbox", { name: "Override “Repeat”" })).not.toBeChecked()
-    expect(screen.queryByRole("spinbutton", { name: /Repeat/ })).toBeNull()
+    expect(screen.getByRole("checkbox", { name: "Override “Repeat”" })).toBeChecked()
+    await user.type(screen.getByRole("spinbutton", { name: /Repeat/ }), "4")
+    await user.click(screen.getByRole("button", { name: /^Save/ }))
+    expect(api.saveWorkflow).toHaveBeenLastCalledWith(
+      "profile-1",
+      expect.objectContaining({
+        steps: [expect.objectContaining({ overrides: { repeat: { type: "integer", value: 4 } } })],
+      }),
+    )
+    // Emptied and saved: no override at all.
+    await user.clear(screen.getByRole("spinbutton", { name: /Repeat/ }))
+    await user.click(screen.getByRole("button", { name: /^Save/ }))
+    const saved = api.saveWorkflow.mock.lastCall?.[1] as { steps: { overrides?: unknown }[] }
+    expect(saved.steps[0]?.overrides).toEqual({})
   })
 })

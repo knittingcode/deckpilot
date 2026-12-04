@@ -10,7 +10,7 @@ import { projectsPlugin } from "@/test/first-party"
 import { renderWithApp } from "@/test/render"
 
 import type { Lookup } from "./describe"
-import { DEFAULT_POLICY } from "./graph"
+import { DEFAULT_POLICY, withoutUnsetOverrides } from "./graph"
 import { NodeInspector } from "./inspector"
 import { outputOptions } from "./mapping"
 
@@ -184,9 +184,27 @@ describe("condition inspector without the Projects plugin", () => {
 describe("an action node's fixed value", () => {
   afterEach(cleanup)
 
-  it("is no fixed value once an optional number is emptied", async () => {
+  const repeatType = {
+    id: "general.log",
+    name: "Log message",
+    description: "",
+    category: "General",
+    requiresProject: false,
+    parameters: [
+      {
+        key: "repeat",
+        label: "Repeat",
+        kind: { type: "integer" as const, min: 1, max: 10 },
+        required: false,
+      },
+    ],
+  }
+  const sayHello = { id: "a-log", name: "Say hello", actionType: "general.log", parameters: {} }
+  const overridesOf = (node: GraphNode) => (node.type === "action" ? node.overrides : null)
+
+  it("keeps an emptied number while typing; saved, it is no fixed value", async () => {
     const user = userEvent.setup()
-    const node: GraphNode = {
+    let node: GraphNode = {
       id: "say",
       type: "action",
       action: "a-log",
@@ -194,43 +212,32 @@ describe("an action node's fixed value", () => {
       overrides: { repeat: { type: "integer", value: 3 } },
       position: at,
     }
-    const changes: GraphNode[] = []
-    render(
+    const view = () => (
       <NodeInspector
         graph={graphWith(node)}
         node={node}
         issues={[]}
-        lookup={{
-          ...lookup,
-          actions: [{ id: "a-log", name: "Say hello", actionType: "general.log", parameters: {} }],
-          types: [
-            {
-              id: "general.log",
-              name: "Log message",
-              description: "",
-              category: "General",
-              requiresProject: false,
-              parameters: [
-                {
-                  key: "repeat",
-                  label: "Repeat",
-                  kind: { type: "integer", min: 1, max: 10 },
-                  required: false,
-                },
-              ],
-            },
-          ],
-        }}
+        lookup={{ ...lookup, actions: [sayHello], types: [repeatType] }}
         projects={[]}
         loopTargets={[]}
         onChange={(change) => {
-          changes.push(change(node))
+          node = change(node)
+          rerender(view())
         }}
         onDelete={() => undefined}
-      />,
+      />
     )
+    const { rerender } = render(view())
     await user.clear(screen.getByDisplayValue("3"))
-    const last = changes.at(-1)
-    expect(last?.type === "action" ? last.overrides : null).toEqual({})
+    // The field stays, empty, while the user types.
+    expect(overridesOf(node)).toEqual({ repeat: { type: "text", value: "" } })
+    // Saved like this, it is no fixed value at all.
+    expect(
+      withoutUnsetOverrides(graphWith(node), { actions: [sayHello], types: [repeatType] }).nodes[1],
+    ).toMatchObject({ overrides: {} })
+    await user.type(screen.getByRole("spinbutton", { name: /Value/ }), "5")
+    expect(overridesOf(node)).toEqual({
+      repeat: { type: "integer", value: 5 },
+    })
   })
 })

@@ -71,7 +71,7 @@ import { CatalogPanel } from "./catalog-panel"
 import { type Lookup, describeNode } from "./describe"
 import { type Panels, loadPanels, loadViewport, savePanels, saveViewport } from "./view-state"
 import { commit, history, redo, replace, settle, undo } from "@/lib/history"
-import { withRequiredVersion } from "./graph"
+import { withRequiredVersion, withoutUnsetOverrides } from "./graph"
 
 import {
   type Clipboard,
@@ -417,7 +417,7 @@ function Builder({
       description: description.trim(),
       // Format 1 unless a node needs 2 (`required_version`), so untouched
       // workflows stay readable by older versions.
-      graph: withRequiredVersion(graph),
+      graph: withRequiredVersion(withoutUnsetOverrides(graph, lookup)),
       projectScope,
       inputs: inputs.length ? inputs : undefined,
       outputs: outputs.length ? outputs : undefined,
@@ -442,6 +442,7 @@ function Builder({
       icon,
       states,
       enabled,
+      lookup,
     ],
   )
   const edited =

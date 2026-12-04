@@ -57,7 +57,7 @@ impl Agent {
                         error
                     })?;
                 info!(revision = saved.revision, "effect profile saved");
-                self.stored_profiles.load(store);
+                self.handle.stored_profiles.load(store);
                 Ok(Response::EffectProfile {
                     profile: Box::new(saved),
                 })
@@ -69,7 +69,7 @@ impl Agent {
                     error
                 })?;
                 info!("effect profile deleted");
-                self.stored_profiles.load(store);
+                self.handle.stored_profiles.load(store);
                 Ok(Response::Ok)
             }
             other => Err(IpcError::new(

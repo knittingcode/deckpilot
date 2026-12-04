@@ -47,6 +47,12 @@ export interface ActionEditValues {
   /** Only for an action; empty means none. */
   overrides: ActionParameters
   /**
+   * Overrides being edited that are unset (an emptied number, or Default):
+   * kept in `overrides` so the field stays while the user types, and
+   * removed when the edit is saved. Left out: none.
+   */
+  unset?: string[]
+  /**
    * The key's own timing of the gesture in milliseconds (the double-click
    * window of a double click, the long-press time of a long press);
    * `null`: this computer's default. Always `null` for a single press.
@@ -131,6 +137,19 @@ function sameParameters(a: ActionParameters, b: ActionParameters): boolean {
   return keys.every((key) => key in b && JSON.stringify(a[key]) === JSON.stringify(b[key]))
 }
 
+/** The values as saved: unset overrides ({@link ActionEditValues.unset}) removed. */
+export function effectiveValues(values: ActionEditValues): ActionEditValues {
+  const unset = values.unset ?? []
+  if (unset.length === 0) return values
+  return {
+    ...values,
+    overrides: Object.fromEntries(
+      Object.entries(values.overrides).filter(([key]) => !unset.includes(key)),
+    ),
+    unset: [],
+  }
+}
+
 /** Whether two sets of values are the same (an empty label is none). */
 export function sameValues(a: ActionEditValues, b: ActionEditValues): boolean {
   return (
@@ -178,7 +197,8 @@ export function applyEdit(
   const stale = staleness(layout, edit)
   const binding = bindingOf(layout, edit.context)
   if (stale || !binding) return { error: stale ?? "missing" }
-  const { initial, values } = edit
+  const { initial } = edit
+  const values = effectiveValues(edit.values)
   let target: BindingTarget = binding.target
   if (binding.target.type === "action") {
     const overrides: ActionParameters = { ...(binding.target.overrides ?? {}) }

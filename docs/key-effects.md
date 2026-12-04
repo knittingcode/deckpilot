@@ -102,8 +102,12 @@ the same owner's running effect).
 
 Both actions resolve the id in one place,
 `deckpilot_core::key_effects::lookup`: built-in ids without storage, the
-user's own through the agent's store (`SqliteStore::effect_profile`),
-looked up when the action runs, so an edit applies to the next run. When
+user's own from the agent's copy of its store (`SqliteStore::effect_profiles`,
+loaded with the configuration and again after every save or delete). Each
+action looks its profile up when it runs, once: Run in terminal at launch
+(an edit made while its program runs changes nothing for that session),
+Set Key Effect at each step, so an edit also reaches the later Set Key
+Effect steps of a run already in progress or resumed. When
 the action is saved, a user profile's id passes (the editor offers the
 existing ones); text that is not an id, or a built-in id that names none,
 is refused. A profile that does not exist when the action runs (deleted,

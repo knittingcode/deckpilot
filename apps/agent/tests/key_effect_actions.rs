@@ -756,3 +756,57 @@ async fn a_stored_custom_profile_is_used_by_its_id() {
     );
     agent.shutdown().await;
 }
+
+/// What actions resolve profile ids from follows the store: a profile
+/// saved is there, one deleted is gone, and profiles an import (or a
+/// restore) wrote to the store are there once the configuration is
+/// reloaded, as the app asks after an import.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_profiles_actions_see_follow_saves_deletes_and_imports() {
+    use deckpilot_core::key_effects::{EffectProfile, EffectProfileId};
+    let dir = TempDir::new("deckpilot-key-effects-profile-copy");
+    let profile = Profile::new("Work");
+    let (paths, key_material) = support::data_dir(&dir, &profile, &[]);
+    let agent = TestAgent::start_unlocked(&paths, &key_material, &MockBackend::new(), None).await;
+    let custom = |id: &str, name: &str| {
+        let mut profile = EffectProfile::terminal_status();
+        profile.id = id.parse().unwrap();
+        profile.name = name.into();
+        profile
+    };
+    let saved = custom("0b8f2c0e-3c2f-4d1e-9a3b-6f1e2d3c4b5a", "Deploy");
+    let id: EffectProfileId = saved.id.clone();
+    assert_eq!(agent.handle.stored_effect_profile(&id), None);
+
+    assert!(matches!(
+        agent
+            .request(Request::SaveEffectProfile {
+                profile: Box::new(saved.clone()),
+                expected_revision: None,
+            })
+            .await
+            .unwrap(),
+        Response::EffectProfile { .. }
+    ));
+    assert_eq!(agent.handle.stored_effect_profile(&id), Some(saved));
+
+    assert_eq!(
+        agent
+            .request(Request::DeleteEffectProfile { id: id.clone() })
+            .await
+            .unwrap(),
+        Response::Ok
+    );
+    assert_eq!(agent.handle.stored_effect_profile(&id), None);
+
+    // An import writes to the store, then the app asks for a reload.
+    let imported = custom("5d1a6b7c-8e9f-4a0b-9c1d-2e3f4a5b6c7d", "Imported");
+    agent.store().save_effect_profile(&imported, None).unwrap();
+    assert_eq!(agent.handle.stored_effect_profile(&imported.id), None);
+    agent.request(Request::ReloadConfiguration).await.unwrap();
+    assert_eq!(
+        agent.handle.stored_effect_profile(&imported.id),
+        Some(imported)
+    );
+    agent.shutdown().await;
+}

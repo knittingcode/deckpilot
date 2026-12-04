@@ -85,6 +85,13 @@ function compact(spec: ParameterSpec): boolean {
  * action, and the parameters it overrides for this gesture only; Cancel and
  * Save stay below the form, which scrolls on its own.
  */
+/** `values` with `unset` (left out when empty, as the values were before). */
+function withUnset(values: ActionEditValues, unset: string[]): ActionEditValues {
+  const rest: ActionEditValues = { ...values }
+  Reflect.deleteProperty(rest, "unset")
+  return unset.length > 0 ? { ...rest, unset } : rest
+}
+
 export function GestureActionEditor(props: GestureActionEditorProps) {
   const { t } = useTranslation()
   const { edit, draft, profile } = props
@@ -107,7 +114,13 @@ export function GestureActionEditor(props: GestureActionEditorProps) {
   const overrides = values.overrides
 
   const setOverrides = (next: ActionEditValues["overrides"]) => {
-    props.onChange({ ...values, overrides: next })
+    // An override that changes (removed, or set again) is no longer an
+    // unset draft.
+    const unset = (values.unset ?? []).filter(
+      (key) =>
+        next[key] !== undefined && JSON.stringify(next[key]) === JSON.stringify(overrides[key]),
+    )
+    props.onChange(withUnset({ ...values, overrides: next }, unset))
   }
   // The key's timing this gesture uses (a double click's window, a long
   // press's time): what was typed, kept in the edit; only a valid value
@@ -270,12 +283,13 @@ export function GestureActionEditor(props: GestureActionEditorProps) {
                           targets={{ actions: profile.actions, workflows: profile.workflows }}
                           idPrefix={`${base}-parameter`}
                           onChange={(next) => {
-                            // Emptied, or back on Default: no override.
-                            setOverrides(
-                              setOverride(
-                                overrides,
-                                spec.key,
-                                isUnset(spec, next) ? undefined : next,
+                            // Emptied, or back on Default: the field stays
+                            // while the user types; saved, it is no override.
+                            const unset = (values.unset ?? []).filter((key) => key !== spec.key)
+                            props.onChange(
+                              withUnset(
+                                { ...values, overrides: setOverride(overrides, spec.key, next) },
+                                isUnset(spec, next) ? [...unset, spec.key] : unset,
                               ),
                             )
                           }}

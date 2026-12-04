@@ -914,14 +914,31 @@ describe("gesture action editor", () => {
     expect(saved.pages[1]).toEqual(layout.pages[1])
   })
 
-  it("treats an emptied number as no override, never as an empty value", async () => {
+  it("keeps an emptied number while typing, and saves it as no override", async () => {
     const user = renderEditor()
     await openEditor(user, "Key 2", "Single press")
     await user.click(screen.getByRole("checkbox", { name: "Override “Repeat”" }))
     const repeat = screen.getByRole("spinbutton", { name: /^Repeat/ })
+    // Cleared to type another number: the field and the override stay.
     await user.clear(repeat)
-    expect(screen.getByRole("checkbox", { name: "Override “Repeat”" })).not.toBeChecked()
-    expect(screen.queryByRole("spinbutton", { name: /^Repeat/ })).toBeNull()
+    expect(screen.getByRole("checkbox", { name: "Override “Repeat”" })).toBeChecked()
+    expect(screen.getByRole("spinbutton", { name: /^Repeat/ })).toHaveValue(null)
+    await user.type(screen.getByRole("spinbutton", { name: /^Repeat/ }), "4")
+    const saved = await editorSave(user)
+    const clickOf = (layout: typeof saved) =>
+      layout.pages[0]?.bindings.find((b) => b.control.index === 1 && b.trigger.type === "click")
+    expect(clickOf(saved)?.target).toEqual({
+      type: "action",
+      action: "shop",
+      overrides: { message: teamName, repeat: { type: "integer", value: 4 } },
+    })
+  })
+
+  it("saves an emptied number as no override, never as an empty value", async () => {
+    const user = renderEditor()
+    await openEditor(user, "Key 2", "Single press")
+    await user.click(screen.getByRole("checkbox", { name: "Override “Repeat”" }))
+    await user.clear(screen.getByRole("spinbutton", { name: /^Repeat/ }))
     // Saved with another override: Repeat is not among them.
     await user.click(screen.getByRole("checkbox", { name: "Override “Level”" }))
     const saved = await editorSave(user)
