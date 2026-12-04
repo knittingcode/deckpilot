@@ -104,6 +104,10 @@ The agent (`apps/agent/src/animation.rs`, `effects.rs`):
   differ from the last one sent. It sleeps until the next change and
   blocks without a timeout when nothing changes: a finished effect or a
   steady border costs nothing.
+- A thread that wakes late (a loaded machine) never skips a flash phase:
+  the effects of that key fall behind by the delay, at most 2 s, so each
+  on and off phase is still drawn for its full length and five flashes
+  look like five. Pulses and scrolling titles just catch up.
 - When an effect ends, the key's base frame is sent once; when an effect is
   cleared, the key leaves the animation and gets its still image.
 - Setting or clearing an effect redraws only that device. Each new list is

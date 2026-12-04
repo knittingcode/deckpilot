@@ -390,3 +390,51 @@ fn the_overlay_cache_is_bounded() {
     play(&mut scheduler, Duration::ZERO, ms(10_000));
     assert!(scheduler.cache.len() <= OVERLAY_CACHE);
 }
+
+/// A thread that wakes `late` after each frame is due (a loaded machine):
+/// no on or off phase of a flash is skipped. Each phase still shows, for
+/// its full length from when it was drawn, so five flashes look like five.
+#[test]
+fn a_late_thread_never_skips_a_flash_phase() {
+    for late in [ms(30), ms(130), ms(250)] {
+        let mut scheduler = AnimationScheduler::default();
+        let base = base(72, 5);
+        scheduler.set(
+            vec![still(
+                0,
+                base.clone(),
+                vec![flash(1, SUCCESS_GREEN, Duration::ZERO, 1)],
+            )],
+            Icons::default(),
+            Duration::ZERO,
+        );
+        let mut sent = Vec::new();
+        let mut now = Duration::ZERO;
+        while now < ms(20_000) {
+            for (_, frame) in scheduler.due(now) {
+                sent.push((now, frame));
+            }
+            match scheduler.next_due() {
+                Some(due) => now = due.max(now) + late,
+                None => break,
+            }
+        }
+        assert_eq!(sent.len(), 10, "{late:?}: {} frames", sent.len());
+        for (i, (_, frame)) in sent.iter().enumerate() {
+            if i % 2 == 0 {
+                assert_eq!(colour_at_edge(frame), SUCCESS_GREEN.0, "{late:?} flash {i}");
+            } else {
+                assert_eq!(frame, &base, "{late:?} off {i}");
+            }
+        }
+        // Each phase was shown at least as long as it lasts.
+        for pair in sent.windows(2) {
+            assert!(
+                pair[1].0.saturating_sub(pair[0].0) >= ms(120),
+                "{late:?}: {:?}",
+                pair[1].0
+            );
+        }
+        assert_eq!(scheduler.next_due(), None, "{late:?}");
+    }
+}

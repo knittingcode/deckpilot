@@ -57,6 +57,12 @@ const MIN_EFFECT_WRITES: u32 = 10;
 /// Composed frames kept per device (the overlays of still keys).
 pub const OVERLAY_CACHE: usize = 64;
 
+/// How far a key's effects may fall behind when the thread is late on the
+/// edges of a flash (a loaded machine): each phase is then still drawn,
+/// for its full length, instead of being skipped (five flashes always look
+/// like five). Beyond it the effect catches up and may skip a phase.
+pub const MAX_EFFECT_LAG: Duration = Duration::from_secs(2);
+
 /// What an animated key shows under its effect.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Base {
@@ -100,6 +106,11 @@ struct Slot {
     started: Duration,
     /// When the next frame is due; `None`: nothing changes any more.
     due: Option<Duration>,
+    /// When the effects' next change is due.
+    effect_due: Option<Duration>,
+    /// How far the effects' clock runs behind the scheduler's: the time a
+    /// late thread lost on flash edges ([`MAX_EFFECT_LAG`]).
+    lag: Duration,
     shown: Option<Shown>,
 }
 
@@ -171,6 +182,11 @@ impl AnimationScheduler {
                 .as_ref()
                 .filter(|old| old.key.base == key.base && old.marquee == marquee)
                 .map_or(now, |old| old.started);
+            // The same effects keep the time they lost.
+            let lag = old
+                .as_ref()
+                .filter(|old| old.key.effects == key.effects)
+                .map_or(Duration::ZERO, |old| old.lag);
             if old.is_none_or(|old| old.key.base != key.base) {
                 self.cache
                     .retain(|((control, _), _)| *control != key.control);
@@ -182,6 +198,8 @@ impl AnimationScheduler {
                     marquee,
                     started,
                     due: Some(now),
+                    effect_due: Some(now),
+                    lag,
                     shown: None,
                 },
             );
@@ -238,6 +256,12 @@ impl AnimationScheduler {
     }
 
     /// The frames due at `now` that differ from the ones sent.
+    ///
+    /// A title is drawn at its offset `now`, catching up if the thread was
+    /// late. An effect is too, except on a flash edge drawn late: its
+    /// key's effects then fall behind by the delay (at most
+    /// [`MAX_EFFECT_LAG`]), so the phase that edge starts is drawn and
+    /// lasts its full length rather than being skipped.
     pub fn due(&mut self, now: Duration) -> Vec<(ControlId, Frame)> {
         let mut frames = Vec::new();
         let interval = self.effect_interval_ms;
@@ -245,9 +269,16 @@ impl AnimationScheduler {
             if slot.due.is_none_or(|due| due > now) {
                 continue;
             }
+            if let Some(edge) = slot.effect_due.filter(|due| *due <= now) {
+                let at = edge.saturating_sub(slot.lag);
+                if top(&slot.key.effects, at).is_some_and(|e| !e.spec.is_continuous()) {
+                    slot.lag = (slot.lag + now.saturating_sub(edge)).min(MAX_EFFECT_LAG);
+                }
+            }
+            let effects_at = now.saturating_sub(slot.lag);
             let elapsed = now.saturating_sub(slot.started);
             let offset = slot.marquee.map(|marquee| marquee.offset_at(elapsed));
-            let overlay = drawn(&slot.key.effects, now).map(|(_, overlay)| overlay);
+            let overlay = drawn(&slot.key.effects, effects_at).map(|(_, overlay)| overlay);
             let shown = Shown { offset, overlay };
             if slot.shown == Some(shown) {
                 self.stats.unchanged += 1;
@@ -264,11 +295,13 @@ impl AnimationScheduler {
                 slot.shown = Some(shown);
                 self.stats.frames += 1;
             }
-            let title = slot.marquee.map(|marquee| {
+            let title_due = slot.marquee.map(|marquee| {
                 slot.started + deckpilot_render::next_frame(&marquee, elapsed, self.fps)
             });
-            let effect = top(&slot.key.effects, now).and_then(|e| e.next_change(now, interval));
-            slot.due = match (title, effect) {
+            slot.effect_due = top(&slot.key.effects, effects_at)
+                .and_then(|e| e.next_change(effects_at, interval))
+                .map(|change| change + slot.lag);
+            slot.due = match (title_due, slot.effect_due) {
                 (Some(a), Some(b)) => Some(a.min(b)),
                 (a, b) => a.or(b),
             };

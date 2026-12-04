@@ -11,6 +11,7 @@
 mod support;
 
 use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use deckpilot_core::key_effects::{
@@ -23,7 +24,10 @@ use deckpilot_core::{
 };
 use deckpilot_core::{Trigger, WorkflowId};
 use deckpilot_device::mock::MockBackend;
-use deckpilot_device::{ConnectionState, ControlId, DeviceId, Frame, models};
+use deckpilot_device::{
+    ConnectionState, ControlId, ControlInput, DeviceBackend, DeviceError, DeviceHandle, DeviceId,
+    DiscoveredDevice, Frame, models,
+};
 use deckpilot_ipc::Request;
 use deckpilot_modules::general;
 use support::{TIMEOUT, TempDir, TestAgent};
@@ -69,6 +73,91 @@ fn profile() -> Profile {
     layout.pages.push(folder);
     profile.layouts.push(layout);
     profile
+}
+
+/// Every image the agent sent, in order: what the device was shown, not
+/// only its last state.
+type Sent = Arc<Mutex<Vec<(ControlId, Frame)>>>;
+
+/// The mock devices, with every image written recorded in [`Sent`].
+struct Recording {
+    mock: MockBackend,
+    sent: Sent,
+}
+
+struct RecordingHandle {
+    inner: Box<dyn DeviceHandle>,
+    sent: Sent,
+}
+
+impl DeviceBackend for Recording {
+    fn name(&self) -> &'static str {
+        "mock"
+    }
+
+    fn discover(&mut self) -> Result<Vec<DiscoveredDevice>, DeviceError> {
+        self.mock.discover()
+    }
+
+    fn open(&mut self, device: &DeviceId) -> Result<Box<dyn DeviceHandle>, DeviceError> {
+        Ok(Box::new(RecordingHandle {
+            inner: self.mock.open(device)?,
+            sent: self.sent.clone(),
+        }))
+    }
+}
+
+impl DeviceHandle for RecordingHandle {
+    fn id(&self) -> &DeviceId {
+        self.inner.id()
+    }
+
+    fn read_input(
+        &mut self,
+        timeout: Duration,
+    ) -> Result<Vec<(ControlId, ControlInput)>, DeviceError> {
+        self.inner.read_input(timeout)
+    }
+
+    fn set_image(&mut self, control: ControlId, frame: &Frame) -> Result<(), DeviceError> {
+        self.sent.lock().unwrap().push((control, frame.clone()));
+        self.inner.set_image(control, frame)
+    }
+
+    fn clear_image(&mut self, control: ControlId) -> Result<(), DeviceError> {
+        self.inner.clear_image(control)
+    }
+
+    fn set_brightness(&mut self, percent: u8) -> Result<(), DeviceError> {
+        self.inner.set_brightness(percent)
+    }
+
+    fn flush(&mut self) -> Result<(), DeviceError> {
+        self.inner.flush()
+    }
+}
+
+/// The flashes `control` was shown in `sent` (each run of images with
+/// `color` at the edge counts once), and whether every image was either
+/// such a flash or `base`.
+fn flashes_shown(
+    sent: &[(ControlId, Frame)],
+    control: ControlId,
+    color: [u8; 3],
+    base: &Frame,
+) -> (usize, bool) {
+    let mut flashes = 0;
+    let mut on = false;
+    let mut clean = true;
+    for (_, frame) in sent.iter().filter(|(c, _)| *c == control) {
+        let lit = edge(frame) == color;
+        clean &= lit || frame == base;
+        if lit && !on {
+            flashes += 1;
+        }
+        on = lit;
+    }
+    (flashes, clean)
 }
 
 async fn connected(agent: &TestAgent, connected: bool) {
@@ -158,7 +247,20 @@ async fn effects_animate_their_key_only_and_restore_it_exactly() {
     let (paths, key_material) = support::data_dir(&dir, &profile, &[]);
     let mock = MockBackend::new();
     let device = mock.plug(&models::stream_deck_mk2(), "MK2-FX");
-    let agent = TestAgent::start_unlocked(&paths, &key_material, &mock, None).await;
+    let sent = Sent::default();
+    let recording = Recording {
+        mock: mock.clone(),
+        sent: sent.clone(),
+    };
+    let agent = TestAgent::start_with_backend(
+        &paths,
+        &key_material,
+        &mock,
+        Box::new(recording),
+        None,
+        None,
+    );
+    agent.unlock().await;
     connected(&agent, true).await;
     assert!(mock.wait_for(&device, TIMEOUT, |frames, _| frames.contains_key(&key(5))));
     std::thread::sleep(Duration::from_millis(200));
@@ -236,8 +338,9 @@ async fn effects_animate_their_key_only_and_restore_it_exactly() {
     assert_eq!(writes(&mock, &device, key(1)), after, "no timer left");
     assert!(effects.is_empty());
 
-    // Five flashes: ten writes (on and off), then the base again.
-    let before = writes(&mock, &device, key(1));
+    // Five flashes, then the base again: counted from what the device
+    // was sent, in order. A thread that is late draws every phase anyway.
+    let before = sent.lock().unwrap().len();
     effects
         .set(EffectRequest {
             spec: EffectSpec::flash(SUCCESS_GREEN, 5),
@@ -250,13 +353,18 @@ async fn effects_animate_their_key_only_and_restore_it_exactly() {
             .get(&key(1))
             .is_some_and(|f| edge(f) == SUCCESS_GREEN.0)
     }));
-    assert!(shows(&mock, &device, key(1), &base));
-    std::thread::sleep(Duration::from_millis(1_500));
-    let flashes = writes(&mock, &device, key(1)) - before;
-    assert!(
-        (10..=11).contains(&flashes),
-        "{flashes} writes for 5 flashes"
-    );
+    let shown = || {
+        let sent = sent.lock().unwrap();
+        flashes_shown(&sent[before..], key(1), SUCCESS_GREEN.0, &base)
+    };
+    let until = Instant::now() + TIMEOUT;
+    while !(shown().0 == 5 && mock.frames(&device).get(&key(1)) == Some(&base)) {
+        assert!(Instant::now() < until, "{:?} flashes shown", shown());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // The effect is over: nothing more is drawn, nothing else was.
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(shown(), (5, true));
     assert_eq!(mock.frames(&device)[&key(1)], base);
 
     // The owner ends: its pulse stops and the base is back.
