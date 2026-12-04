@@ -108,13 +108,47 @@ pub fn command_outputs() -> Vec<OutputSpec> {
     ]
 }
 
-/// The outputs of an Interactive Terminal node: the program's exit code
-/// when the session ended (absent when the user continued while it ran or
-/// after it was lost), and whether it ended.
+/// The outputs of an Interactive Terminal node: the session's result
+/// ([`crate::terminal::TerminalResult::outputs`]) when it ended — its exit
+/// code only when the program exited by itself — and whether it ended
+/// (`false` when the user continued while it ran).
 pub fn terminal_outputs() -> Vec<OutputSpec> {
-    vec![
+    let mut outputs = vec![
         OutputSpec::new("exitCode", "Exit code", ValueKind::Integer).optional(),
         OutputSpec::new("ended", "Session ended", ValueKind::Boolean),
+        OutputSpec::new("errorCode", "Error code", ValueKind::Text).optional(),
+    ];
+    outputs.extend(
+        session_result_outputs()
+            .into_iter()
+            .filter(|o| !matches!(o.key.as_str(), "exitCode" | "errorCode"))
+            .map(|o| {
+                // Not given by a session end an older agent reported.
+                if matches!(o.key.as_str(), "session" | "status") {
+                    o
+                } else {
+                    o.optional()
+                }
+            }),
+    );
+    outputs
+}
+
+/// The outputs of `terminal.run`: the session and its status
+/// (`started` in launch mode, the final one when the run waited, or
+/// `launchFailed`), the exit code only when the program exited by itself,
+/// the signal that ended it, its times and why it did not succeed
+/// (`errorCode`: `command-exit`, `terminal-signal`, `terminal-cancelled`,
+/// `terminal-lost` or the launch failure's code).
+pub fn session_result_outputs() -> Vec<OutputSpec> {
+    vec![
+        OutputSpec::new("session", "Terminal session", ValueKind::Integer),
+        OutputSpec::new("status", "Status", ValueKind::Text),
+        OutputSpec::new("exitCode", "Exit code", ValueKind::Integer).optional(),
+        OutputSpec::new("signal", "Signal", ValueKind::Text).optional(),
+        OutputSpec::new("startedAt", "Started at (ms)", ValueKind::Integer),
+        OutputSpec::new("finishedAt", "Finished at (ms)", ValueKind::Integer).optional(),
+        OutputSpec::new("durationMs", "Duration (ms)", ValueKind::Integer).optional(),
         OutputSpec::new("errorCode", "Error code", ValueKind::Text).optional(),
     ]
 }
@@ -170,7 +204,7 @@ pub enum CommandOutcome {
     Failed { code: String, message: String },
     /// An interactive terminal session started
     /// ([`CommandRunner::start_session`]); the run waits until the session
-    /// ends (`Answer::SessionEnded`) or the user continues.
+    /// ends (`Answer::SessionFinished`) or the user continues.
     SessionStarted { session: u64 },
 }
 
@@ -186,9 +220,9 @@ pub trait CommandRunner: Send + Sync {
     /// allowed, allow-list, denied classes, consent, audit; refused where
     /// sessions are not supported) and returns at once:
     /// [`CommandOutcome::SessionStarted`], `NeedsConsent`, `Refused` or
-    /// `Failed`. When the session ends the caller answers the waiting run
-    /// with `Answer::SessionEnded`. Without an implementation sessions are
-    /// unavailable (`terminal-unavailable`).
+    /// `Failed`. When the session ends, however it ends, the caller
+    /// answers the waiting run with `Answer::SessionFinished`. Without an
+    /// implementation sessions are unavailable (`terminal-unavailable`).
     fn start_session(
         &self,
         request: &CommandRequest,
@@ -200,6 +234,13 @@ pub trait CommandRunner: Send + Sync {
             message: "terminal sessions run only in the DeckPilot agent".into(),
         }
     }
+
+    /// Stops terminal session `session` that a `terminal.run` started for
+    /// a run that waits for it, because the run was cancelled. Without an
+    /// implementation nothing is stopped.
+    fn stop_session(&self, session: u64) {
+        let _ = session;
+    }
 }
 
 /// A runner that records requests and answers from a script, for tests on
@@ -208,6 +249,7 @@ pub trait CommandRunner: Send + Sync {
 pub struct ScriptedRunner {
     answers: std::sync::Mutex<Vec<CommandOutcome>>,
     calls: std::sync::Mutex<Vec<CommandRequest>>,
+    stopped: std::sync::Mutex<Vec<u64>>,
 }
 
 impl ScriptedRunner {
@@ -217,7 +259,16 @@ impl ScriptedRunner {
         Self {
             answers: std::sync::Mutex::new(answers.into_iter().rev().collect()),
             calls: std::sync::Mutex::new(Vec::new()),
+            stopped: std::sync::Mutex::new(Vec::new()),
         }
+    }
+
+    /// The sessions it was asked to stop, in order.
+    pub fn stopped(&self) -> Vec<u64> {
+        self.stopped
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     /// Every request it was given, in order.
@@ -252,6 +303,13 @@ impl CommandRunner for ScriptedRunner {
         cancel: &super::CancellationToken,
     ) -> CommandOutcome {
         self.run(request, cancel)
+    }
+
+    fn stop_session(&self, session: u64) {
+        self.stopped
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(session);
     }
 }
 

@@ -112,6 +112,10 @@ pub struct RunServices<'a> {
     pub test: Option<&'a super::test_mode::TestMode>,
     /// The workflow revision the run started on.
     pub revision: Option<u32>,
+    /// The run is a workflow inside another (Loop, Sub-workflow): it
+    /// cannot pause, so a `terminal.run` in wait mode cannot wait there
+    /// (`terminal-wait-unavailable`).
+    pub nested: bool,
 }
 
 impl std::fmt::Debug for RunServices<'_> {
@@ -123,6 +127,7 @@ impl std::fmt::Debug for RunServices<'_> {
             .field("commands", &self.commands.is_some())
             .field("test", &self.test.is_some())
             .field("revision", &self.revision)
+            .field("nested", &self.nested)
             .finish()
     }
 }
@@ -1990,6 +1995,7 @@ impl Executor<'_> {
         }
     }
 
+    #[allow(clippy::too_many_lines)] // The attempts, retries and a waited session, in order.
     fn run_action_node(
         &self,
         id: &NodeId,
@@ -2041,7 +2047,7 @@ impl Executor<'_> {
                 return finished(report, vec![]);
             }
             let mut working = context.clone();
-            let (status, error, message, output) = self.attempt(
+            let ((status, error, message, output), handoff) = self.attempt(
                 id,
                 instance,
                 &parameters,
@@ -2063,6 +2069,12 @@ impl Executor<'_> {
                 sets_variables: false,
             };
             if status == NodeStatus::Succeeded {
+                if let Some(crate::terminal::TerminalHandoff::Await {
+                    session, program, ..
+                }) = handoff
+                {
+                    return self.await_session(report, (session, program), policy.on_error);
+                }
                 let mut outcome = finished(report, vec![Port::Out]);
                 outcome.context = Some(working);
                 return outcome;
@@ -2098,6 +2110,54 @@ impl Executor<'_> {
         self.route_failure(report, policy.on_error, id)
     }
 
+    /// A `terminal.run` in wait mode started `session`: the run pauses
+    /// until the agent says how it ended (`Answer::SessionFinished`) or
+    /// the user continues; nothing blocks while it runs. A run cancelled
+    /// meanwhile stops the session; a run that cannot pause (inside a
+    /// Loop or Sub-workflow) leaves it running and fails the node.
+    fn await_session(
+        &self,
+        mut report: NodeReport,
+        (session, program): (u64, String),
+        on_error: OnError,
+    ) -> Outcome {
+        let id = report.node.clone();
+        if self.cancel.is_cancelled() {
+            if let Some(runner) = self.services.commands {
+                runner.stop_session(session);
+            }
+            report.status = NodeStatus::Cancelled;
+            report
+                .output
+                .insert("status".into(), "cancelled".to_owned());
+            report.error = Some(StepError::new(
+                "cancelled",
+                "cancelled while the terminal session started; it was stopped",
+                false,
+            ));
+            return finished(report, vec![]);
+        }
+        if self.services.nested {
+            let code = crate::terminal::codes::WAIT_UNAVAILABLE;
+            report.status = NodeStatus::Failed;
+            report.output.insert("errorCode".into(), code.to_owned());
+            report.error = Some(StepError::new(
+                code,
+                format!(
+                    "a workflow inside another cannot wait for terminal session {session}; it \
+                     runs on in Terminals"
+                ),
+                false,
+            ));
+            return self.route_failure(report, on_error, &id);
+        }
+        paused(
+            &id,
+            report.started_ms,
+            InteractionKind::TerminalSession { session, program },
+        )
+    }
+
     /// Runs one attempt of an action with its own token, cancelled with the
     /// run or at the timeout, and classifies the result.
     fn attempt(
@@ -2108,12 +2168,7 @@ impl Executor<'_> {
         working: &mut ActiveProjectContext,
         (timeout, retry_safe): (Duration, bool),
         (outputs, redactor, sensitive): (&Outputs, &Redactor, &std::collections::BTreeSet<String>),
-    ) -> (
-        NodeStatus,
-        Option<StepError>,
-        String,
-        BTreeMap<String, String>,
-    ) {
+    ) -> (Attempt, Option<crate::terminal::TerminalHandoff>) {
         let begun = Instant::now();
         let token = self.cancel.child_with_deadline(begun + timeout);
         let progress = |progress: crate::Progress| {
@@ -2138,17 +2193,44 @@ impl Executor<'_> {
             outputs,
             executor: self,
         };
-        let result =
+        let mut result =
             (self.run_action)(instance, parameters, working, &control, &outputs, sensitive)
                 .map(|result| redactor.redact_result(result));
+        let handoff = result
+            .as_mut()
+            .ok()
+            .and_then(|result| result.terminal.take())
+            .map(|handoff| *handoff);
         let late = begun.elapsed() > timeout;
-        classify(
+        let mut attempt = classify(
             result,
             late,
             timeout,
             retry_safe,
             self.cancel.is_cancelled(),
-        )
+        );
+        // A session that started for an attempt that does not count (the
+        // run was cancelled, or it came too late): nobody will wait for it.
+        if attempt.0 != NodeStatus::Succeeded
+            && let Some(crate::terminal::TerminalHandoff::Await { session, .. }) = &handoff
+            && let Some(runner) = self.services.commands
+        {
+            runner.stop_session(*session);
+        }
+        // A terminal session that never started: no exit code, its launch
+        // error.
+        if attempt.0 == NodeStatus::Failed
+            && let Some(crate::terminal::TerminalHandoff::LaunchFailed { code }) = &handoff
+        {
+            attempt.3.insert(
+                "status".into(),
+                crate::terminal::TerminalStatus::LaunchFailed
+                    .as_str()
+                    .to_owned(),
+            );
+            attempt.3.insert("errorCode".into(), code.clone());
+        }
+        (attempt, handoff)
     }
 
     /// A failed action continues through `error` if connected, through `out`
@@ -2795,6 +2877,7 @@ impl Executor<'_> {
 
     /// A paused node the user answered: run it (and how), or what it does
     /// at once. `None` when the answer does not fit (it keeps waiting).
+    #[allow(clippy::too_many_lines)] // One arm per kind of pause and answer.
     fn continue_paused(&self, id: &NodeId, state: &mut RunState) -> Option<Continued> {
         let answer = self.answer(id)?;
         let interaction = state.waiting.get(id)?;
@@ -2864,14 +2947,37 @@ impl Executor<'_> {
                     }],
                 )))
             }
-            // The terminal session ended: its exit code decides like a
-            // command's; the user continuing goes on through `out`.
-            (InteractionKind::TerminalSession { .. }, Answer::SessionEnded { exit_code }) => {
-                self.session_ended(id, *exit_code, accepted.outputs, started_ms)?
+            // The terminal session ended: its result decides (an exit code
+            // like a command's); the user continuing goes on through `out`.
+            (
+                InteractionKind::TerminalSession { session, .. },
+                Answer::SessionEnded { exit_code },
+            ) => {
+                let result = crate::terminal::TerminalResult {
+                    exit_code: Some(i64::from(*exit_code)),
+                    status: if *exit_code == 0 {
+                        crate::terminal::TerminalStatus::Succeeded
+                    } else {
+                        crate::terminal::TerminalStatus::Failed
+                    },
+                    ..crate::terminal::TerminalResult::lost(session)
+                };
+                let mut outputs = accepted.outputs;
+                outputs.insert("session".into(), session.to_string());
+                self.session_ended(id, result, outputs, started_ms)?
+            }
+            (InteractionKind::TerminalSession { .. }, Answer::SessionFinished { result }) => {
+                self.session_ended(id, result.clone(), accepted.outputs, started_ms)?
             }
             (InteractionKind::TerminalSession { .. }, _) => {
                 let mut report = done(id, started_ms, "continued while the session ran");
                 report.output = accepted.outputs;
+                // `terminal.run` in wait mode: its own outputs, its action.
+                if let Some(NodeKind::Action { action, .. }) = self.graph.node(id).map(|n| &n.kind)
+                {
+                    report.output.remove("ended");
+                    report.action = Some(*action);
+                }
                 Continued::Done(Box::new(finished(report, vec![Port::Out])))
             }
             (InteractionKind::Interrupted { .. }, _) => {
@@ -2883,33 +2989,73 @@ impl Executor<'_> {
         })
     }
 
-    /// An Interactive Terminal's session ended: its exit code decides
-    /// like a command's.
+    /// A waited-for terminal session ended (an Interactive Terminal's, or a
+    /// `terminal.run` in wait mode): succeeded goes on through `out`; every
+    /// other end is a failure with its `errorCode` (`command-exit`,
+    /// `terminal-signal`, `terminal-cancelled`, `terminal-lost`), through
+    /// `error` when connected, else as the node's error policy says. An
+    /// Interactive Terminal's session the user stopped or closed asks
+    /// instead.
     fn session_ended(
         &self,
         id: &NodeId,
-        exit_code: i32,
-        outputs: BTreeMap<String, String>,
+        result: crate::terminal::TerminalResult,
+        mut outputs: BTreeMap<String, String>,
         started_ms: u64,
     ) -> Option<Continued> {
-        let Some(NodeKind::Terminal(command)) = self.graph.node(id).map(|n| &n.kind) else {
-            return None;
+        let (result, on_error, action) = match self.graph.node(id).map(|n| &n.kind) {
+            // The user stopped or closed an Interactive Terminal's session:
+            // the run asks (retry or mark as done), as decided for it
+            // (D-L2); only `terminal.run` reports these as results.
+            Some(NodeKind::Terminal(_))
+                if matches!(
+                    result.status,
+                    crate::terminal::TerminalStatus::Cancelled
+                        | crate::terminal::TerminalStatus::Lost
+                ) =>
+            {
+                return Some(Continued::Done(Box::new(paused(
+                    id,
+                    started_ms,
+                    InteractionKind::Interrupted {
+                        effect: super::ActionEffect::Modifies,
+                    },
+                ))));
+            }
+            Some(NodeKind::Terminal(command)) => (
+                result.accepting(&|code| command.accepts(code)),
+                command.policy.on_error,
+                None,
+            ),
+            Some(NodeKind::Action { action, policy, .. }) => {
+                // Only an Interactive Terminal says whether it ended.
+                outputs.remove("ended");
+                (
+                    result.accepting(&crate::terminal::exit_zero),
+                    policy.on_error,
+                    Some(*action),
+                )
+            }
+            _ => return None,
         };
-        if command.accepts(exit_code) {
-            let mut report = done(id, started_ms, &format!("exited with {exit_code}"));
+        // The node's own accepted codes may change the status.
+        outputs.extend(result.outputs());
+        if result.status.error_code().is_none() {
+            outputs.remove("errorCode");
+        }
+        if result.status == crate::terminal::TerminalStatus::Succeeded {
+            let mut report = done(id, started_ms, &result.message());
             report.output = outputs;
+            report.action = action;
             return Some(Continued::Done(Box::new(finished(report, vec![Port::Out]))));
         }
-        let mut outcome = self.coded_failure(
-            id,
-            started_ms,
-            (
-                "command-exit",
-                format!("the program exited with {exit_code}"),
-            ),
-            command.policy.on_error,
-        );
+        let code = result
+            .status
+            .error_code()
+            .unwrap_or(crate::terminal::codes::LOST);
+        let mut outcome = self.coded_failure(id, started_ms, (code, result.message()), on_error);
         outcome.report.output.extend(outputs);
+        outcome.report.action = action;
         Some(Continued::Done(Box::new(outcome)))
     }
 
@@ -3360,6 +3506,14 @@ fn paused(id: &NodeId, started_ms: u64, kind: InteractionKind) -> Outcome {
 }
 
 /// The outcome of one attempt: status, error, message and outputs.
+type Attempt = (
+    NodeStatus,
+    Option<StepError>,
+    String,
+    BTreeMap<String, String>,
+);
+
+/// The outcome of one attempt: status, error, message and outputs.
 ///
 /// - An action that succeeded in time succeeded, even if the run was
 ///   cancelled meanwhile: its effects happened.
@@ -3372,12 +3526,7 @@ fn classify(
     timeout: Duration,
     retry_safe: bool,
     cancelled: bool,
-) -> (
-    NodeStatus,
-    Option<StepError>,
-    String,
-    BTreeMap<String, String>,
-) {
+) -> Attempt {
     let succeeded = matches!(&result, Ok(r) if r.is_success());
     if cancelled && (!succeeded || late) {
         let message = result.map(|r| r.message).unwrap_or_default();

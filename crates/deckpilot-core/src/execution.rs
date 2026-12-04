@@ -670,6 +670,11 @@ pub struct ActionResult {
     /// the request and takes it out. Boxed to keep results small.
     #[serde(skip)]
     pub request: Option<Box<DeckRequest>>,
+    /// A terminal session the workflow may wait for, or why none started
+    /// (`terminal.run`, [`crate::terminal::TerminalHandoff`]). Never
+    /// serialized; only the workflow engine reads it.
+    #[serde(skip)]
+    pub terminal: Option<Box<crate::terminal::TerminalHandoff>>,
 }
 
 impl ActionResult {
@@ -681,6 +686,7 @@ impl ActionResult {
             data: BTreeMap::new(),
             code: None,
             request: None,
+            terminal: None,
         }
     }
 
@@ -692,6 +698,7 @@ impl ActionResult {
             data: BTreeMap::new(),
             code: None,
             request: None,
+            terminal: None,
         }
     }
 
@@ -703,6 +710,7 @@ impl ActionResult {
             data: BTreeMap::new(),
             code: None,
             request: None,
+            terminal: None,
         }
     }
 
@@ -729,6 +737,12 @@ impl ActionResult {
     #[must_use]
     pub fn with_request(mut self, request: DeckRequest) -> Self {
         self.request = Some(Box::new(request));
+        self
+    }
+
+    #[must_use]
+    pub fn with_terminal(mut self, handoff: crate::terminal::TerminalHandoff) -> Self {
+        self.terminal = Some(Box::new(handoff));
         self
     }
 
