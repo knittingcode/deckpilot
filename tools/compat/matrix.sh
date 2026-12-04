@@ -41,10 +41,10 @@ WORK=${2:-$(mktemp -d "${TMPDIR:-/tmp}/deckpilot-compat.XXXXXX")}
 # `deckpilot_core::variables::X` in 0.22.0), followed through the
 # revision's crates/ a few steps at most.
 protocol_of() {
-  local source value name step
+  local source value name
   source=$(git -C "$ROOT" show "$1:crates/deckpilot-ipc/src/protocol.rs") || return 1
   value=$(sed -n 's/^pub const PROTOCOL_VERSION: u32 = \([A-Za-z0-9_:]*\);.*/\1/p' <<<"$source")
-  for step in 1 2 3 4; do
+  for _ in 1 2 3 4; do
     case "$value" in
       '') return 1 ;;
       *[!0-9]*)
