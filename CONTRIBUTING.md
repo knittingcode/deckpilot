@@ -97,6 +97,11 @@ these checks passing on the up-to-date branch:
 - `Storage with SQLCipher`
 - `Updater signing keys match` (uses no secret and runs for every pull
   request, including pull requests from forks)
+- `Dependency licenses`
+- `Plugins in the agent (ubuntu-latest)`, `Plugins in the agent
+  (macos-latest)`, `Plugins in the agent (windows-latest)`: they report on
+  every pull request; one that changes no plugin-relevant path succeeds
+  within about a minute without building anything
 
 Other workflows (compatibility, packaging, credential store) run when the
 paths they cover change.

@@ -957,7 +957,7 @@ origin), oversized (declared or not), cut off, 503 and 403, an untrusted
 certificate, path and URL checks, and package downloads (tampered, short,
 cut off, oversized, foreign URLs, redirects to allowed and other hosts).
 `.github/workflows/plugins-agent.yml` runs all of it on Linux, macOS and
-Windows (not a required check).
+Windows (required checks "Plugins in the agent (<os>)").
 
 ## Not done
 

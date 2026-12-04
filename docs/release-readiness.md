@@ -70,7 +70,7 @@ Still open:
    `verified`, `FAILED` or `skipped` — a skipped check is not verified.
 3. **CI on main.** All required checks green on the release commit: Rust on
    macOS, Linux and Windows, Frontend, Storage with SQLCipher, Dependency
-   licenses, Linux and Windows packaging, the signing checks, and the
+   licenses, Plugins in the agent on macOS, Linux and Windows, Linux and Windows packaging, the signing checks, and the
    Compatibility workflow.
 4. **Unsigned installer checks on the tag.** The release workflow's first
    stage calls the *Packaging* workflow on the tagged commit (`.deb`,

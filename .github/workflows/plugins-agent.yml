@@ -9,43 +9,28 @@
 # runs a plugin only in a host that reports a full sandbox, and the test
 # checks that a host reporting a partial one is refused.
 #
-# Not a required check. No secrets, read-only token, no environment.
+# Required checks: "Plugins in the agent (ubuntu-latest)", "(macos-latest)"
+# and "(windows-latest)" (tools/release-pipeline/required-checks.txt and the
+# "Protect main" ruleset). So that they report on every pull request, merge
+# group and push to main under exactly these names, the workflow has no
+# paths filter and the matrix job no job-level `if`: each leg always starts,
+# and its first step after the checkout decides from the changed files
+# whether the rest runs (the PATHS list below, tools/ci/merge-group-paths.sh).
+# Without a plugin-relevant change every other step is skipped and the leg
+# succeeds in about a minute, saying "no plugin-relevant change; skipped" in
+# its summary. A manual run, or changed files that cannot be determined,
+# runs everything. No secrets, read-only token, no environment.
 name: Plugins in the agent
 
+# No paths filter: a filtered workflow reports no check at all for a pull
+# request outside its paths, which would block a required check forever.
+# The step "Changed paths" applies the PATHS list instead.
 on:
   push:
     branches: [main]
-    paths:
-      - apps/agent/**
-      - crates/deckpilot-ipc/**
-      - crates/deckpilot-net/**
-      - crates/deckpilot-plugin-*/**
-      - plugins/**
-      - Cargo.toml
-      - Cargo.lock
-      - rust-toolchain.toml
-      - tools/ci/rust-pinned-toolchain.sh
-      - tools/release-pipeline/check-bundled-plugins.sh
-      - tools/release-pipeline/check-released-pins.sh
-      - .github/workflows/plugins-agent.yml
   pull_request:
-    paths:
-      - apps/agent/**
-      - crates/deckpilot-ipc/**
-      - crates/deckpilot-net/**
-      - crates/deckpilot-plugin-*/**
-      - plugins/**
-      - Cargo.toml
-      - Cargo.lock
-      - rust-toolchain.toml
-      - tools/ci/rust-pinned-toolchain.sh
-      - tools/release-pipeline/check-bundled-plugins.sh
-      - tools/release-pipeline/check-released-pins.sh
-      - .github/workflows/plugins-agent.yml
-  # A merge queue group (gh-readonly-queue/main/...). GitHub applies no
-  # paths filter to it, so the merge-group-paths job applies the
-  # pull_request paths above to the group's files and the jobs report as
-  # skipped when none matches. Inert until the merge queue is enabled.
+  # A merge queue group (gh-readonly-queue/main/...). Inert until the merge
+  # queue is enabled.
   merge_group:
     types: [checks_requested]
   workflow_dispatch:
@@ -69,34 +54,10 @@ env:
   CARGO_PROFILE_TEST_DEBUG: line-tables-only
 
 jobs:
-  # Merge queue groups only (skipped for every other event): whether the
-  # group changes a path of on.pull_request.paths
-  # (tools/ci/merge-group-paths.sh). The jobs below run unless this job
-  # succeeded and found no such path: skipped (any other event) or failed
-  # (when in doubt), they run.
-  merge-group-paths:
-    name: Changed paths (merge group)
-    if: github.event_name == 'merge_group'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    outputs:
-      run: ${{ steps.paths.outputs.run }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - id: paths
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.merge_group.base_sha }}
-        run: tools/ci/merge-group-paths.sh .github/workflows/plugins-agent.yml
-
+  # No `needs` and no job-level `if`: a skipped matrix job would report
+  # under the unexpanded name "Plugins in the agent (${{ matrix.os }})".
   e2e:
     name: Plugins in the agent (${{ matrix.os }})
-    needs: merge-group-paths
-    if: ${{ !cancelled() && (needs.merge-group-paths.result != 'success' || needs.merge-group-paths.outputs.run == 'true') }}
     strategy:
       fail-fast: false
       matrix:
@@ -110,12 +71,54 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # A pull request's merge commit and its first parent, the base;
+          # a push's previous head is fetched by the next step if needed.
+          fetch-depth: 2
+      # Whether this event changes a file of PATHS (GitHub filter patterns,
+      # read from this file by tools/ci/merge-group-paths.sh): a pull
+      # request against its base (merge commit HEAD^1..HEAD), a merge group
+      # against its base commit, a push to main against its previous head
+      # (github.event.before). Every later step runs unless this step says
+      # run=false: a manual run, an error or changed files that cannot be
+      # determined run everything.
+      - name: Changed paths
+        id: paths
+        continue-on-error: true
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event_name == 'push' && github.event.before || '' }}
+          # Everything the agent's plugin build and these tests can depend
+          # on: the agent, every crate and module (the agent's dependencies,
+          # transitively), the plugins, the workspace and toolchain files,
+          # the scripts the steps run, and this workflow.
+          PATHS: |
+            apps/agent/**
+            crates/**
+            modules/**
+            plugins/**
+            Cargo.toml
+            Cargo.lock
+            rust-toolchain.toml
+            tools/ci/rust-pinned-toolchain.sh
+            tools/ci/install-linux-deps.sh
+            tools/ci/merge-group-paths.sh
+            tools/release-pipeline/check-bundled-plugins.sh
+            tools/release-pipeline/check-released-pins.sh
+            tools/release-pipeline/common.sh
+            .github/workflows/plugins-agent.yml
+        run: |
+          tools/ci/merge-group-paths.sh .github/workflows/plugins-agent.yml
+          if grep -qx 'run=false' "$GITHUB_OUTPUT"; then
+            echo "no plugin-relevant change; skipped" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "plugin-relevant change (or none could be determined); running every step" >> "$GITHUB_STEP_SUMMARY"
+          fi
       # Windows: the Security log records every process start (with its
       # command line) and end (with its exit status), so a bundle build
       # that ends early (Bundle layout dry run, #607) leaves the Windows
       # exit status of its shell and the processes around it.
       - name: Audit process starts and ends (Windows)
-        if: runner.os == 'Windows'
+        if: steps.paths.outputs.run != 'false' && runner.os == 'Windows'
         shell: pwsh
         run: |
           auditpol /set /subcategory:"Process Creation" /success:enable
@@ -123,11 +126,12 @@ jobs:
           New-ItemProperty -Path "HKLM:\Software\Microsoft\Windows\CurrentVersion\Policies\System\Audit" -Name ProcessCreationIncludeCmdLine_Enabled -Value 1 -PropertyType DWord -Force | Out-Null
           wevtutil sl Security /ms:1073741824
       - name: Install Linux system dependencies
-        if: runner.os == 'Linux'
+        if: steps.paths.outputs.run != 'false' && runner.os == 'Linux'
         run: tools/ci/install-linux-deps.sh
       # rust-toolchain.toml pins the compiler; the sample plugin needs the
       # wasm32 target.
       - name: Install Rust toolchain
+        if: steps.paths.outputs.run != 'false'
         run: |
           rustup toolchain install
           rustup target add wasm32-unknown-unknown
@@ -136,6 +140,7 @@ jobs:
       # this, a runner whose image preinstalls a newer stable misses main's
       # cache (tools/ci/rust-pinned-toolchain.sh).
       - name: Only the pinned Rust toolchain
+        if: steps.paths.outputs.run != 'false'
         shell: bash
         run: tools/ci/rust-pinned-toolchain.sh
       # Restores the CI Rust job's workspace cache for this OS (same
@@ -147,6 +152,7 @@ jobs:
       # so adding plugins/runtime would miss ci-workspace entirely. The
       # plugin host and the guest plugins build cold.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: steps.paths.outputs.run != 'false'
         with:
           shared-key: ci-workspace
           save-if: false
@@ -154,15 +160,17 @@ jobs:
       # on Windows would find Git's minimal Perl, which lacks modules the
       # configure script needs; use the runner's Strawberry Perl.
       - name: Use Strawberry Perl for OpenSSL (Windows)
-        if: runner.os == 'Windows'
+        if: steps.paths.outputs.run != 'false' && runner.os == 'Windows'
         shell: pwsh
         run: |
           $perl = "C:\Strawberry\perl\bin\perl.exe"
           if (-not (Test-Path $perl)) { Write-Error "Strawberry Perl not found at $perl"; exit 1 }
           "OPENSSL_SRC_PERL=$perl" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: The default build pulls in no plugin crates
+        if: steps.paths.outputs.run != 'false'
         run: cargo test -p deckpilot-agent --test plugins_feature --locked
       - name: Clippy with plugins
+        if: steps.paths.outputs.run != 'false'
         run: cargo clippy -p deckpilot-agent --features plugins --all-targets --locked -- -D warnings
       # The test builds these itself when they are missing; building them
       # first keeps compile time out of the test's timeouts.
@@ -172,15 +180,17 @@ jobs:
       # cover for ResolveUnix; below that `partial`, which the agent
       # refuses, so this explains a Linux failure at a glance.
       - name: Kernel and Landlock ABI (Linux)
-        if: runner.os == 'Linux'
+        if: steps.paths.outputs.run != 'false' && runner.os == 'Linux'
         run: |
           uname -a
           cat /sys/kernel/security/lsm || true
           python3 -c 'import ctypes; libc = ctypes.CDLL(None, use_errno=True); v = libc.syscall(444, None, 0, 1); print("landlock ABI:", v if v >= 0 else "error %d" % ctypes.get_errno())'
       - name: Build the plugin host
+        if: steps.paths.outputs.run != 'false'
         working-directory: plugins/runtime
         run: cargo build --locked -p deckpilot-plugin-host --bin deckpilot-plugin-host
       - name: Build the example plugins and the SDK test guest
+        if: steps.paths.outputs.run != 'false'
         working-directory: plugins/runtime
         run: cargo build --locked -p hello-weather -p hello-world -p developer-tools -p deckpilot-sdk-test-guest -p deckpilot-example-default -p deckpilot-legacy-fixture -p deckpilot-projects-open-fixture -p deckpilot-scripts-bridge-fixture --target wasm32-unknown-unknown --profile guest
       # The official plugins the tests run are the ones a release bundles:
@@ -190,6 +200,7 @@ jobs:
       # and the revocations, and unpacked (apps/agent/tests/support/
       # official.rs). The registry tool is the one built from this commit.
       - name: Stage the official plugins from their release artifacts
+        if: steps.paths.outputs.run != 'false'
         run: |
           exe=""; [ "$RUNNER_OS" = Windows ] && exe=.exe
           native() { if command -v cygpath >/dev/null; then cygpath -m "$1"; else echo "$1"; fi; }
@@ -204,31 +215,38 @@ jobs:
           done
           echo "DECKPILOT_E2E_OFFICIAL_PLUGINS=$(native "$RUNNER_TEMP/official/bundled")" >> "$GITHUB_ENV"
       - name: Plugin unit tests (incl. the registry over HTTPS)
+        if: steps.paths.outputs.run != 'false'
         run: "cargo test -p deckpilot-agent --features plugins --lib --locked plugins::"
       - name: End to end
+        if: steps.paths.outputs.run != 'false'
         run: cargo test -p deckpilot-agent --features plugins --test plugins_e2e --locked -- --nocapture
       # Hello World and Developer Tools packaged from their directories,
       # installed, enabled and run; GitHub answers are canned.
       - name: Example plugins end to end
+        if: steps.paths.outputs.run != 'false'
         run: cargo test -p deckpilot-agent --features plugins --test plugins_examples --locked -- --nocapture
       # A local TLS server with a throwaway CA only the agent under test
       # trusts; nothing reaches the network or the real registry.
       - name: End to end over HTTPS
+        if: steps.paths.outputs.run != 'false'
         run: cargo test -p deckpilot-agent --features plugins --test plugins_registry_https --locked -- --nocapture
       # The test fixture bundled as an installed application ships it,
       # seeded offline, checked against its pins and run in the host.
       - name: Bundled plugins end to end
+        if: steps.paths.outputs.run != 'false'
         run: cargo test -p deckpilot-agent --features plugins --test plugins_bundled --locked -- --nocapture
       # Calls: a device that went "back to work" comes back to the call when
       # the plugin action its key started really ends (the bundled test
       # fixture in the host, the mock call provider of a test-hooks agent).
       - name: Calls follow a plugin action to its end
+        if: steps.paths.outputs.run != 'false'
         run: cargo test -p deckpilot-agent --features plugins --test calls_plugin_action --locked -- --nocapture
       # Projects acceptance (plugin API 1.13, repository.open): the owner's
       # PLG/FRG/Shared scenario through the real agent and host, with the
       # test fixture standing in for Projects 0.3.0; fake IDEs, launches
       # recorded, never started.
       - name: Projects acceptance
+        if: steps.paths.outputs.run != 'false'
         run: cargo test -p deckpilot-agent --features plugins --test projects_acceptance --locked -- --nocapture
       # Plugin API 1.14 (docs/scripts-bridge.md): Scripts 0.1.0 staged as its
       # privileged policy reviewed it, over the test fixture that sends the
@@ -236,12 +254,14 @@ jobs:
       # call budget, the time limit, a confirmation in the app's dialog,
       # Stop, and an agent of 1.13 refusing it.
       - name: Scripts at plugin API 1.14
+        if: steps.paths.outputs.run != 'false'
         run: cargo test -p deckpilot-agent --features plugins --test plugins_scripts --locked -- --nocapture
       # The released Scripts 0.1.0 as the release bundles it (class
       # `default`, its own QuickJS module): a fresh install seeds it
       # disabled, nothing granted, nothing run before the user's consent;
       # with it, a script reads and writes inside its grant only.
       - name: Released Scripts plugin end to end
+        if: steps.paths.outputs.run != 'false'
         run: cargo test -p deckpilot-agent --features plugins --test plugins_scripts_released --locked -- --nocapture
       # Project variables (docs/variables.md §2.9): the owner's FRG/PLG/Shared
       # command per project, overrides, switches, a running and a paused run
@@ -249,6 +269,7 @@ jobs:
       # references, through the real agent with Projects enabled. Values
       # are read only; nothing is started.
       - name: Project variables
+        if: steps.paths.outputs.run != 'false'
         run: cargo test -p deckpilot-agent --features plugins --test project_variables --locked -- --nocapture
       # Decision workflows (docs/workflow-graphs.md): the acceptance
       # scenarios A–G, the After Meeting example (a fixture tool, consent,
@@ -257,32 +278,38 @@ jobs:
       # the Projects-backed ones through the real agent with Projects
       # enabled. Fixture data only.
       - name: Decision workflows
+        if: steps.paths.outputs.run != 'false'
         run: cargo test -p deckpilot-agent --features plugins --test decision_workflows --locked -- --nocapture
       # Run in terminal from a project variable (OD-3), with the Projects
       # plugin enabled: a fake program prints its arguments; refusals start
       # nothing (macOS, Linux; Windows refuses every session).
       - name: Terminal sessions with project variables
+        if: steps.paths.outputs.run != 'false'
         run: cargo test -p deckpilot-agent --features plugins --test terminal --locked -- --nocapture
       # A built-in module moved to its migration-class bundled plugin: the
       # agent's fixture legacy module and the fixture plugin, consent,
       # restarts mid-migration, health check, retries, drift, the user's
       # disable and uninstall, and downgrades.
       - name: Module migration end to end
+        if: steps.paths.outputs.run != 'false'
         run: cargo test -p deckpilot-agent --features plugins --test plugins_migration --locked -- --nocapture
       # deckpilot.github against the built-in github module on the same
       # canned GitHub answers: every action, the same results.
       - name: GitHub plugin parity end to end
+        if: steps.paths.outputs.run != 'false'
         run: cargo test -p deckpilot-agent --features plugins --test plugins_github --locked -- --nocapture
       # deckpilot.gitlab against the built-in gitlab module on the same
       # canned GitLab answers: every action, the same results, on
       # GitLab.com and on a self-managed GitLab the user enters and allows.
       - name: GitLab plugin parity end to end
+        if: steps.paths.outputs.run != 'false'
         run: cargo test -p deckpilot-agent --features plugins --test plugins_gitlab --locked -- --nocapture
       # deckpilot.jira against the built-in jira module on the same canned
       # Jira answers: every action, the same results and the same
       # requests, on Jira Cloud and on a Data Center under a path, each a
       # site the user enters and allows.
       - name: Jira plugin parity end to end
+        if: steps.paths.outputs.run != 'false'
         run: cargo test -p deckpilot-agent --features plugins --test plugins_jira --locked -- --nocapture
       # The GitHub cut-over (P9): an alpha.3 configuration upgraded to a
       # plugin-enabled build, the consent through IPC, a key and a workflow
@@ -290,6 +317,7 @@ jobs:
       # Enterprise, disable, uninstall and decline. GitHub never answers:
       # canned for the plugin, a stand-in on 127.0.0.1 for the built-in.
       - name: GitHub cut-over end to end
+        if: steps.paths.outputs.run != 'false'
         run: cargo test -p deckpilot-agent --features plugins --test plugins_cutover --locked -- --nocapture
       # The GitLab and Jira cut-overs (P11): an alpha.3 configuration
       # whose module talks to a server the user entered, upgraded to a
@@ -300,23 +328,27 @@ jobs:
       # server ever answers: canned for the plugin, a stand-in on
       # 127.0.0.1 for the built-in.
       - name: GitLab and Jira cut-over end to end
+        if: steps.paths.outputs.run != 'false'
         run: cargo test -p deckpilot-agent --features plugins --test plugins_cutover_servers --locked -- --nocapture
       # The Git, Projects and Workspace cut-overs through the released
       # artifacts, and the upgrades of 0.10.0 / 0.11.0 installations to
       # them: cut over, and still waiting for the user's consent (Git's
       # fake `git` is a shell script: Unix only).
       - name: Git, Projects and Workspace cut-over end to end
+        if: steps.paths.outputs.run != 'false'
         run: cargo test -p deckpilot-agent --features plugins --test plugins_cutover_git --test plugins_cutover_projects --test plugins_cutover_workspace --locked -- --nocapture
       # The bundled catalog: Projects (class `migration`) listed as
       # available on a fresh data directory, installed on the user's
       # request, and a migration that becomes eligible later keeping the
       # user's copy, grants and disable.
       - name: Bundled catalog end to end
+        if: steps.paths.outputs.run != 'false'
         run: cargo test -p deckpilot-agent --features plugins --test plugins_bundled_catalog --locked -- --nocapture
       # Plugin API 1.12 in the host: Projects 0.2.0 as reviewed (its files
       # over the released module) at 1.12 through the test-only API
       # override, and refused by an agent of 1.11.
       - name: Plugin API 1.12 with Projects 0.2.0 end to end
+        if: steps.paths.outputs.run != 'false'
         run: cargo test -p deckpilot-agent --features plugins --test plugins_projects_repositories --locked -- --nocapture
       # deckpilot.notifications, the first default-class plugin: parity
       # with the built-in through the real agent, first launch on a fresh
@@ -324,19 +356,21 @@ jobs:
       # and upgrades, and an alpha.3 upgrade through the alias with an
       # older build on the same data.
       - name: Notifications plugin end to end
+        if: steps.paths.outputs.run != 'false'
         run: cargo test -p deckpilot-agent --features plugins --test plugins_notifications --locked -- --nocapture
       # Plugin API 1.9's first-party plugins through the real host
       # operations: resource handles and a recording launcher (Workspace),
       # the project context and host-published variables (Projects), and
       # the host views (Workflows, Projects).
       - name: Workspace, Projects and Workflows plugins end to end
+        if: steps.paths.outputs.run != 'false'
         run: cargo test -p deckpilot-agent --features plugins --test plugins_workspace --test plugins_projects --test plugins_workflows --locked -- --nocapture
       # deckpilot.git and deckpilot.docker through the real `tool.run`:
       # a fake git and a fake docker first on the agent's PATH print the
       # built-in tests' recorded output; consent, sub-grants and the
       # user-started rule for Compose changes (Unix only).
       - name: Git and Docker plugins end to end
-        if: runner.os != 'Windows'
+        if: steps.paths.outputs.run != 'false' && runner.os != 'Windows'
         run: cargo test -p deckpilot-agent --features plugins --test plugins_git --test plugins_docker --locked -- --nocapture
       # The bundle layout as the release builds it (and
       # DECKPILOT_RELEASE_PLUGINS=1 locally), with the test fixture: built twice from clean
@@ -344,6 +378,7 @@ jobs:
       # version with other files, the agent compiled with the pins, and the
       # release check against both. Last, because it rebuilds the agent.
       - name: Bundle layout dry run
+        if: steps.paths.outputs.run != 'false'
         run: |
           exe=""; [ "$RUNNER_OS" = Windows ] && exe=.exe
           # The release set: exactly the plugins of bundled.json, with their
@@ -423,6 +458,7 @@ jobs:
       # keys), never both, and a mixed source and artifact build. Throwaway
       # keys made in the test, through the test-only keys hook; no network.
       - name: Bundled plugins from release artifacts
+        if: steps.paths.outputs.run != 'false'
         run: |
           exe=""; [ "$RUNNER_OS" = Windows ] && exe=.exe
           cargo build --locked -p deckpilot-plugin-registry --features publish --bin deckpilot-registry
@@ -482,7 +518,7 @@ jobs:
       # files), to compare byte for byte with a build on another machine
       # when this platform's recorded pins (released-pins.json) differ.
       - name: Upload the bundled plugins
-        if: always()
+        if: ${{ always() && steps.paths.outputs.run != 'false' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bundled-plugins-${{ matrix.os }}
