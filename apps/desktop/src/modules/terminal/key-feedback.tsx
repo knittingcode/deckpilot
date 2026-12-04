@@ -16,7 +16,7 @@ import {
 import { useAsync } from "@/hooks/use-async"
 import { type TranslationKey, useTranslation } from "@/i18n"
 import { api } from "@/lib/api"
-import type { ParameterValue } from "@/lib/types"
+import type { EffectProfileEntry, ParameterValue } from "@/lib/types"
 
 /** `terminal.run`'s parameter (`deckpilot_modules::terminal::KEY_FEEDBACK`). */
 export const KEY_FEEDBACK = "keyFeedback"
@@ -53,7 +53,10 @@ export function KeyFeedbackSection({
   // saved id no profile has (deleted, or from a newer version) is shown as
   // it is, never replaced. Without the agent, the built-in one only.
   const listed = useAsync(
-    () => Promise.resolve(api.listEffectProfiles()).then((entries) => entries ?? []),
+    () =>
+      Promise.resolve(api.listEffectProfiles()).then(
+        (entries: EffectProfileEntry[] | undefined) => entries ?? [],
+      ),
     "key-feedback-profiles",
   )
   const names = new Map<string, string>(
