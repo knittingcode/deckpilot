@@ -270,7 +270,11 @@ use crate::{connections, plugins};
 /// the agent from such a connection), receives a paused run without the
 /// interactions it cannot show (`unsupported`, still cancellable), sees
 /// the trigger `test` as `other`, and gets no revision, business state or
-/// test flag in run summaries ([`Response::for_protocol`]).
+/// test flag in run summaries ([`Response::for_protocol`]). The references
+/// `workflow.state`, `workflow.revision` and `workflow.vars.<key>`
+/// (grammar revision 3) are new too: such a client cannot parse them, so
+/// its catalogs leave them out and a preview of one is `invalid`, as
+/// before.
 ///
 /// Version 27: the Workday confirmation window (capability
 /// `workSessionConfirmation`, [`crate::work_session`]). The work session
@@ -2218,7 +2222,7 @@ impl Response {
     #[must_use]
     pub fn for_protocol(mut self, protocol: u32) -> Self {
         if protocol < TRIGGER_CONTEXT_PROTOCOL {
-            self = self.without_trigger_context(protocol);
+            self = self.without_newer_references(protocol);
         }
         if protocol < crate::work_session::WORK_SESSION_CONFIRMATION_PROTOCOL {
             self = self.without_confirmation_window();
@@ -2292,25 +2296,30 @@ impl Response {
         self
     }
 
-    /// Nothing of the trigger context for a client before protocol 28: it
-    /// cannot parse a `workflow.trigger.…` reference, so catalogs leave
-    /// those variables out and a preview of one is `invalid`, as it was
-    /// before; `noTriggerKey` is `noValue`.
-    fn without_trigger_context(self, protocol: u32) -> Self {
+    /// No reference a client before protocol 28 cannot parse: catalogs
+    /// leave out the `workflow.trigger.…` variables (protocol 28) and,
+    /// before protocol 26, `workflow.state` and `workflow.revision`; a
+    /// preview of such a reference (or, before 26, of a
+    /// `workflow.vars.<key>` spelling) is `invalid`, as that client's own
+    /// agent answered it; `noTriggerKey` is `noValue`.
+    fn without_newer_references(self, protocol: u32) -> Self {
         use deckpilot_core::variables::{UnresolvedReason, VariableRef};
-        let is_trigger = |reference: &VariableRef| matches!(reference, VariableRef::System(variable) if variable.is_trigger());
+        let newer = |reference: &VariableRef| matches!(reference, VariableRef::System(variable) if variable.since_protocol() > protocol);
         match self {
             Self::Variables { entries } => Self::Variables {
                 entries: entries
                     .into_iter()
-                    .filter(|entry| !is_trigger(&entry.reference))
+                    .filter(|entry| !newer(&entry.reference))
                     .collect(),
             },
             Self::ReferencePreviews { previews } => Self::ReferencePreviews {
                 previews: previews
                     .into_iter()
                     .map(|preview| {
-                        if VariableRef::parse(&preview.reference).is_ok_and(|r| is_trigger(&r)) {
+                        if VariableRef::parse(&preview.reference).is_ok_and(|r| newer(&r))
+                            || (protocol < crate::workflows::WORKFLOW_DECISIONS_PROTOCOL
+                                && is_workflow_variable_alias(&preview.reference))
+                        {
                             ReferencePreview {
                                 status: ReferenceStatus::Invalid {
                                     message: deckpilot_core::variables::ExpressionError::Invalid(
@@ -2931,6 +2940,15 @@ fn without_device_states(devices: Vec<DeviceInfo>) -> Vec<DeviceInfo> {
             ..device
         })
         .collect()
+}
+
+/// Whether `reference` is written `workflow.vars.<key>`, the spelling of a
+/// workflow variable since protocol 26 (grammar revision 3); older clients
+/// know only `steps.vars.output.<key>`.
+fn is_workflow_variable_alias(reference: &str) -> bool {
+    let reference = reference.trim();
+    reference.starts_with("workflow.vars.")
+        && deckpilot_core::variables::VariableRef::parse(reference).is_ok()
 }
 
 /// Whether `reference` names a plugin's variable (protocol 10).
@@ -5764,5 +5782,117 @@ mod tests {
                 reason: MissingReason::NoValue
             }
         );
+    }
+
+    /// Protocol 26: a client of 25 or older cannot parse `workflow.state`,
+    /// `workflow.revision` or a `workflow.vars.<key>` spelling (grammar
+    /// revision 3), so its catalog leaves the first two out (and still
+    /// decodes), and a preview of any of them is `invalid`, as its own
+    /// agent answered; a client of 26 or 27 gets them, without the
+    /// trigger context.
+    #[test]
+    fn the_run_state_and_revision_need_protocol_26() {
+        use deckpilot_core::variables::{
+            CatalogEntry, DECISION_WORKFLOWS_PROTOCOL, ReferenceAvailability, ReferencePreview,
+            ReferenceStatus, SystemVariable, VariableGroup, VariableRef,
+        };
+        assert_eq!(DECISION_WORKFLOWS_PROTOCOL, 26);
+        assert_eq!(crate::workflows::WORKFLOW_DECISIONS_PROTOCOL, 26);
+        for variable in [
+            SystemVariable::WorkflowState,
+            SystemVariable::WorkflowRevision,
+        ] {
+            assert_eq!(variable.since_protocol(), 26, "{variable:?}");
+        }
+        let entry = |variable: SystemVariable| CatalogEntry {
+            reference: VariableRef::System(variable),
+            label: variable.path().into(),
+            description: String::new(),
+            group: VariableGroup::Workflow,
+            value_type: variable.value_type(),
+            scope: None,
+            module: None,
+            sensitive: false,
+            dynamic: true,
+            availability: ReferenceAvailability::RuntimeOnly,
+            owner: None,
+            read_only: true,
+            deprecated: None,
+            declared_scope: None,
+            members: Vec::new(),
+            map_keys: Vec::new(),
+            members_only: false,
+            member_of: None,
+        };
+        let catalog = Response::Variables {
+            entries: [
+                SystemVariable::WorkflowExecutionId,
+                SystemVariable::WorkflowState,
+                SystemVariable::WorkflowRevision,
+                SystemVariable::TriggerType,
+            ]
+            .into_iter()
+            .map(entry)
+            .collect(),
+        };
+        let listed = |protocol: u32| {
+            let old = catalog.clone().for_protocol(protocol);
+            // What an older client receives still decodes.
+            let wire = serde_json::to_string(&old).unwrap();
+            assert_eq!(serde_json::from_str::<Response>(&wire).unwrap(), old);
+            let Response::Variables { entries } = old else {
+                panic!()
+            };
+            entries
+                .iter()
+                .map(|e| e.reference.to_string())
+                .collect::<Vec<_>>()
+        };
+        let current = [
+            "workflow.execution.id",
+            "workflow.state",
+            "workflow.revision",
+        ];
+        assert_eq!(listed(28).len(), 4);
+        assert_eq!(listed(27), current);
+        assert_eq!(listed(26), current);
+        assert_eq!(listed(25), ["workflow.execution.id"]);
+        assert_eq!(listed(24), ["workflow.execution.id"]);
+        assert_eq!(listed(8), ["workflow.execution.id"]);
+        let wire = serde_json::to_string(&catalog.clone().for_protocol(25)).unwrap();
+        assert!(!wire.contains("workflow.state"), "{wire}");
+        assert!(!wire.contains("workflow.revision"), "{wire}");
+
+        let runtime = |reference: &str| ReferencePreview {
+            reference: reference.into(),
+            status: ReferenceStatus::UnavailableUntilRuntime,
+        };
+        let previews = Response::ReferencePreviews {
+            previews: vec![
+                runtime(" workflow.state "),
+                runtime("workflow.revision"),
+                runtime("workflow.vars.ticket"),
+                runtime("steps.vars.output.ticket"),
+                runtime("workflow.execution.id"),
+            ],
+        };
+        assert_eq!(previews.clone().for_protocol(28), previews);
+        assert_eq!(previews.clone().for_protocol(27), previews);
+        assert_eq!(previews.clone().for_protocol(26), previews);
+        let Response::ReferencePreviews { previews: old } = previews.for_protocol(25) else {
+            panic!()
+        };
+        for (preview, name) in old[..3].iter().zip([
+            "workflow.state",
+            "workflow.revision",
+            "workflow.vars.ticket",
+        ]) {
+            assert!(
+                matches!(&preview.status, ReferenceStatus::Invalid { message } if message.contains(&format!("`{name}`"))),
+                "{old:?}"
+            );
+        }
+        assert_eq!(old[3].status, ReferenceStatus::UnavailableUntilRuntime);
+        assert_eq!(old[4].status, ReferenceStatus::UnavailableUntilRuntime);
     }
 }

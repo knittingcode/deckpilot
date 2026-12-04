@@ -141,6 +141,11 @@ remove those uses before going back.
   user" when DeckPilot stopped it for a cancelled or expired run.
 - docs/terminal.md calls the Terminals button *Stop*, as the app does.
 
+- An app older than 0.19 connected to this agent no longer receives
+  `workflow.state` and `workflow.revision` in its variable list, which it
+  could not read. A preview of one of them (or of a `workflow.vars.<key>`
+  spelling) now says it is not a reference, as that app's own agent said.
+
 ### Security
 
 - Workflow files (Export workflow) and whole configuration exports no
