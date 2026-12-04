@@ -56,6 +56,9 @@ pub(crate) struct Events {
     /// The agent's script store (plugin API 1.14); without it every run of
     /// `deckpilot.scripts` ends with `scriptMissing`.
     pub scripts: Option<Arc<dyn crate::plugins::script_host::ScriptHost>>,
+    /// The agent's key effects (plugin API 1.15); without them
+    /// `keyEffect.*` is `unavailable`.
+    pub key_effects: Option<Arc<super::executor::key_effects::PluginKeyEffects>>,
 }
 
 /// Why an engine invocation produced no outcome: a stable code for the

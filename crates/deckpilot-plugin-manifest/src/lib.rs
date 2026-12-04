@@ -39,6 +39,7 @@ mod error;
 mod icon;
 mod identity;
 mod integrity;
+mod key_effects;
 pub mod locale;
 mod localize;
 mod model;
@@ -74,6 +75,7 @@ pub use integrity::{
     DigestError, IntegrityError, MAX_PACKAGE_BYTES, MAX_PACKAGE_ENTRIES, PackageDigest,
     PackageIntegrity, REQUIRED_FILES, Sha256Digest,
 };
+pub use key_effects::{KEY_EFFECTS_API, KeyEffectsScope};
 pub use locale::LOCALIZATION_API;
 pub use model::*;
 pub use path_rules::{MAX_PATH_LEN, check_relative as check_relative_path};

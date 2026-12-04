@@ -168,6 +168,15 @@ shows a standard confirm, alert, form or selection dialog and returns the
 user's checked answer. It needs the `dialogs` permission and a run the
 user started; see [dialogs.md](dialogs.md).
 
+## Key effects
+
+`Context::set_key_effect(KeyEffect::pulse("#facc15"))` (op `keyEffect.set`,
+plugin API 1.15) starts a temporary effect that DeckPilot draws on a key: a
+pulsing, flashing or steady border. `clear_key_effect` and
+`clear_key_effects` (op `keyEffect.clear`) stop the plugin's own effects.
+They need the `keyEffects` permission with a scope that reaches the key;
+see [key-effects.md](key-effects.md).
+
 ## Language and translations
 
 `Context::locale()` (op `locale.get`, plugin API 1.6) is the app's language
@@ -649,7 +658,8 @@ ambient clock or random source: `std::time::SystemTime::now()` and random
 number generators that read the system fail or panic in the guest; the
 time and random bytes come from the agent ([Time](#time),
 [Randomness](#randomness)). No sleep before plugin API 1.14's bounded
-`time.sleep`, and no timers. No reading of the
+`time.sleep`, and no timers. No key images: plugin API 1.15's key effects
+are described, never drawn by the plugin. No reading of the
 active profile or project before plugin API 1.9's `profile.read` (the run
 context names what started the run and how its workflow run is going,
 nothing more), no reading of variables, no device

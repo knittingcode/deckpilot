@@ -4,7 +4,8 @@
 // `network:<host>`, `network:private-network`,
 // `network:user-origin:<setting>`, `credentials:<ref>`,
 // `notifications`, `profile`, `variables:<entry>`, `storage`,
-// `openUrl:<host>`, `background`, `device:state`, `device:icons`. A
+// `openUrl:<host>`, `background`, `device:state`, `device:icons`,
+// `keyEffects` (its scope in the grant's facts). A
 // consent names exactly these keys, so `grantsOf` must normalize a
 // manifest the way the agent does. Installed plugins come with the
 // agent's own normalization (`GrantInfo`) and are only described here.
@@ -92,6 +93,8 @@ interface Facts {
   routed?: boolean
   pathPrefix?: boolean
   privateNetwork?: boolean
+  /** The keys a `keyEffects` grant reaches. */
+  scope?: string
 }
 
 /** "Read the active profile", "… project", "… profile and project". */
@@ -208,6 +211,28 @@ function describe(key: string, facts: Facts): Omit<Grant, "key" | "justification
             : i18n.t("permissions:grant.device.titleState"),
         detail: i18n.t("permissions:grant.device.detail"),
       }
+    case "keyEffects":
+      // Plugin API 1.15: the tier follows which keys it reaches. A missing
+      // or unknown scope fails closed: described as any key, high tier.
+      if (facts.scope === "trigger") {
+        return {
+          tier: "low",
+          title: i18n.t("permissions:grant.keyEffects.titleTrigger"),
+          detail: i18n.t("permissions:grant.keyEffects.detail"),
+        }
+      }
+      if (facts.scope === "layout") {
+        return {
+          tier: "medium",
+          title: i18n.t("permissions:grant.keyEffects.titleLayout"),
+          detail: i18n.t("permissions:grant.keyEffects.detail"),
+        }
+      }
+      return {
+        tier: "high",
+        title: i18n.t("permissions:grant.keyEffects.titleDevices"),
+        detail: i18n.t("permissions:grant.keyEffects.detail"),
+      }
     case "tools": {
       // `tools:<executable>` (its declared read-only commands) or
       // `tools:<executable>:modify` (also the commands that change things).
@@ -287,6 +312,9 @@ export function grantsOf(permissions: ManifestPermission[]): Grant[] {
         if (permission.state) add("device:state", justification)
         if (permission.icons) add("device:icons", justification)
         break
+      case "keyEffects":
+        add("keyEffects", justification, { scope: permission.scope })
+        break
     }
   }
   return [...grants.values()]
@@ -306,6 +334,7 @@ function scopeFacts(scope: unknown): Facts {
   if (typeof s.minIntervalSeconds === "number") facts.minIntervalSeconds = s.minIntervalSeconds
   if (s.pathPrefix === true) facts.pathPrefix = true
   if (s.privateNetwork === true) facts.privateNetwork = true
+  if (typeof s.scope === "string") facts.scope = s.scope
   return facts
 }
 

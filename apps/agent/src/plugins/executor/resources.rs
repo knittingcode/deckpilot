@@ -71,6 +71,9 @@ pub(crate) struct InvocationResources {
     /// Where a `project.select` or `project.cycle` of a workflow run puts
     /// the run's new project, for the action's result (X6, `project.rs`).
     pub switch: super::project::ProjectSwitch,
+    /// The key that started the run and the run, for key effects (plugin
+    /// API 1.15, `key_effects.rs`).
+    pub effects: super::key_effects::EffectContext,
 }
 
 /// One `resource` parameter's binding.
@@ -105,8 +108,19 @@ impl InvocationResources {
                 })
                 .collect(),
         };
+        let resolution = context.resolution_context();
         let mut out = Self {
             project: project.map(roles),
+            effects: super::key_effects::EffectContext {
+                trigger: context
+                    .trigger()
+                    .and_then(|trigger| trigger.key.as_ref())
+                    .map(super::key_effects::EffectContext::anchor_of),
+                execution: resolution.and_then(|r| r.execution),
+                workflow: resolution.and_then(|r| r.workflow),
+                // Given its own owner when the executor is attached.
+                invocation: None,
+            },
             ..Self::default()
         };
         for (key, value) in parameters.iter() {

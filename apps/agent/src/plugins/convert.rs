@@ -963,6 +963,12 @@ pub fn approved_with(
             (PermissionKind::Notifications, _) => out.push(ApprovedPermission::Notifications {}),
             // Standard dialogs (plugin API 1.5).
             (PermissionKind::Dialogs, _) => out.push(ApprovedPermission::Dialogs {}),
+            // Key effects (plugin API 1.15): the keys the effects may reach.
+            (PermissionKind::KeyEffects, GrantScope::KeyEffects { scope }) => {
+                out.push(ApprovedPermission::KeyEffects {
+                    scope: key_effects_scope(*scope),
+                });
+            }
             // Key state (plugin API 1.2): the plugin describes what its
             // keys show. `device:icons` gives nothing yet.
             (PermissionKind::Device, _) if key.key == "state" => {
@@ -1005,6 +1011,19 @@ pub fn approved_with(
     }
     out.extend(privileged(effective));
     (ApprovedPermissions(out), skipped)
+}
+
+/// The scope of a `keyEffects` grant, as the broker reads it.
+fn key_effects_scope(
+    scope: deckpilot_plugin_manifest::KeyEffectsScope,
+) -> deckpilot_plugin_abi::key_effects::KeyEffectsScope {
+    use deckpilot_plugin_abi::key_effects::KeyEffectsScope as Abi;
+    use deckpilot_plugin_manifest::KeyEffectsScope as Manifest;
+    match scope {
+        Manifest::Trigger => Abi::Trigger,
+        Manifest::Layout => Abi::Layout,
+        Manifest::Devices => Abi::Devices,
+    }
 }
 
 /// Plugin API 1.13: `repository.open` rides on `resources:open`, and only

@@ -45,7 +45,7 @@ pub(crate) const ALL_METHODS: [HttpMethod; 6] = [
     HttpMethod::Delete,
 ];
 
-const KINDS: [PermissionKind; 17] = [
+const KINDS: [PermissionKind; 18] = [
     PermissionKind::Network,
     PermissionKind::Credentials,
     PermissionKind::Notifications,
@@ -63,6 +63,7 @@ const KINDS: [PermissionKind; 17] = [
     PermissionKind::Scripts,
     PermissionKind::Connections,
     PermissionKind::Calls,
+    PermissionKind::KeyEffects,
 ];
 
 pub(crate) fn parse_kind(text: &str) -> Option<PermissionKind> {
@@ -239,6 +240,13 @@ pub enum GrantScope {
     /// `calls:control` (plugin API 1.16): asking the host to control the
     /// focused call (`call.control`), consented to on its own.
     CallsControl,
+    /// `keyEffects` (plugin API 1.15): temporary effects DeckPilot draws on
+    /// the keys `scope` reaches. Its tier follows the scope: the key that
+    /// started the run is low, the rest of its layout medium, any key high.
+    /// A wider scope in an update is an escalation.
+    KeyEffects {
+        scope: deckpilot_plugin_manifest::KeyEffectsScope,
+    },
 }
 
 /// The consent tier of a grant (architecture section 5.2).
@@ -272,12 +280,20 @@ impl GrantScope {
             | Self::Connections { .. }
             // Plugin API 1.16: controlling the user's calls is always
             // asked for, never derived.
-            | Self::CallsControl => Tier::High,
+            | Self::CallsControl
+            // Plugin API 1.15: any key of any device.
+            | Self::KeyEffects {
+                scope: deckpilot_plugin_manifest::KeyEffectsScope::Devices,
+            } => Tier::High,
             Self::Notifications
             | Self::Storage { .. }
             | Self::DeviceState
             | Self::DeviceIcons
-            | Self::HostViews => Tier::Low,
+            | Self::HostViews
+            // Plugin API 1.15: only the key that started the run.
+            | Self::KeyEffects {
+                scope: deckpilot_plugin_manifest::KeyEffectsScope::Trigger,
+            } => Tier::Low,
             Self::Host { .. }
             | Self::UserOriginSlot { .. }
             | Self::Profile { .. }
@@ -289,7 +305,11 @@ impl GrantScope {
             | Self::ResourcePaths
             | Self::OpenUrlFromParams
             | Self::ProjectRead
-            | Self::CallsObserve => Tier::Medium,
+            | Self::CallsObserve
+            // Plugin API 1.15: the keys of the trigger's layout.
+            | Self::KeyEffects {
+                scope: deckpilot_plugin_manifest::KeyEffectsScope::Layout,
+            } => Tier::Medium,
         }
     }
 
@@ -355,6 +375,7 @@ impl GrantScope {
                 })
             }
             (Self::Storage { quota_kb: old }, Self::Storage { quota_kb: new }) => new <= old,
+            (Self::KeyEffects { scope: old }, Self::KeyEffects { scope: new }) => new <= old,
             // The Scripts bridge's ceiling covers a narrower one.
             (
                 Self::Scripts {
@@ -393,6 +414,9 @@ impl GrantScope {
             }
             (Self::Storage { quota_kb: a }, Self::Storage { quota_kb: b }) => {
                 Self::Storage { quota_kb: a.max(b) }
+            }
+            (Self::KeyEffects { scope: a }, Self::KeyEffects { scope: b }) => {
+                Self::KeyEffects { scope: a.max(b) }
             }
             (
                 Self::Background {
@@ -611,6 +635,7 @@ impl GrantSet {
                     GrantKey::new(PermissionKind::Dialogs, ""),
                     GrantScope::Dialogs,
                 ),
+                Permission::KeyEffects { scope, .. } => set.insert_key_effects(*scope),
                 Permission::Tools { .. }
                 | Permission::Resources { .. }
                 | Permission::ProjectContext { .. }
@@ -646,6 +671,14 @@ impl GrantSet {
                 },
             );
         }
+    }
+
+    /// `keyEffects` (plugin API 1.15): one key, its scope.
+    fn insert_key_effects(&mut self, scope: deckpilot_plugin_manifest::KeyEffectsScope) {
+        self.insert(
+            GrantKey::new(PermissionKind::KeyEffects, ""),
+            GrantScope::KeyEffects { scope },
+        );
     }
 
     /// `device:state` and `device:icons`, each when set.
@@ -1520,6 +1553,41 @@ mod tests {
             .expect("a dialogs grant");
         assert_eq!(scope, &GrantScope::Dialogs);
         assert_eq!(scope.tier(), Tier::Medium);
+    }
+
+    /// Plugin API 1.15's `keyEffects`: one key; its tier follows the scope,
+    /// and a wider scope in an update is an escalation that needs consent.
+    #[test]
+    fn the_key_effects_permission_is_tiered_by_its_scope() {
+        use deckpilot_plugin_manifest::KeyEffectsScope::{Devices, Layout, Trigger};
+        let scope = |scope| GrantScope::KeyEffects { scope };
+        assert_eq!(scope(Trigger).tier(), Tier::Low);
+        assert_eq!(scope(Layout).tier(), Tier::Medium);
+        assert_eq!(scope(Devices).tier(), Tier::High);
+        assert!(scope(Devices).covers(&scope(Layout)));
+        assert!(scope(Layout).covers(&scope(Trigger)));
+        assert!(!scope(Trigger).covers(&scope(Layout)));
+        assert!(!scope(Layout).covers(&scope(Devices)));
+        assert_eq!(
+            serde_json::to_value(scope(Layout)).unwrap(),
+            serde_json::json!({"type": "keyEffects", "scope": "layout"})
+        );
+
+        let mut value: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/fixtures/example-manifest.json")).unwrap();
+        value["engines"]["pluginApi"] =
+            format!("^{}", deckpilot_plugin_manifest::KEY_EFFECTS_API).into();
+        value["permissions"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({"kind": "keyEffects", "scope": "trigger",
+                "justification": "Shows a run's state on its key."}));
+        let manifest = Manifest::from_json(&value.to_string()).unwrap();
+        let set = GrantSet::from_manifest(&manifest);
+        let key: GrantKey = "keyEffects".parse().unwrap();
+        assert!(!key.is_first_party_only(), "every publisher may ask");
+        let (_, granted) = set.iter().find(|(k, _)| **k == key).expect("a grant");
+        assert_eq!(granted, &scope(Trigger));
     }
 
     /// Plugin API 1.14's `connections`: one high-tier key for being

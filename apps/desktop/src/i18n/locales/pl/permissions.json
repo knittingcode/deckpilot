@@ -83,6 +83,12 @@
       "titleState": "Stream Deck: zmiana tego, co pokazują jej własne klawisze",
       "detail": "Tylko klawisze przypisane do własnych akcji wtyczki."
     },
+    "keyEffects": {
+      "titleTrigger": "Stream Deck: efekty na klawiszu, który uruchomił akcję",
+      "titleLayout": "Stream Deck: efekty na klawiszach tego samego układu",
+      "titleDevices": "Stream Deck: efekty na dowolnym klawiszu dowolnego urządzenia",
+      "detail": "Tymczasowe obramowania (pulsujące, migające lub stałe), które DeckPilot rysuje i potem usuwa. Wtyczka nigdy nie zmienia tego, co klawisze mają pokazywać."
+    },
     "tools": {
       "title": "Uruchamianie poleceń narzędzia {{tool}}, które tylko odczytują",
       "detail": "Tylko polecenia narzędzia {{tool}} zadeklarowane przez wtyczkę, z zadeklarowanymi opcjami; niczego nie zmieniają.",

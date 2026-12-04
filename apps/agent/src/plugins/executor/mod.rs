@@ -110,6 +110,7 @@ use super::variables::{PublishedVariables, typed};
 
 pub(super) mod calls;
 mod connections;
+pub(crate) mod key_effects;
 mod open;
 pub(super) mod project;
 mod repository;
@@ -611,6 +612,10 @@ pub(super) struct Executor {
     /// The `call.control`s of this invocation (at most
     /// [`calls::MAX_CONTROLS`]).
     call_controls: std::sync::atomic::AtomicU32,
+    /// Key effects (plugin API 1.15, `key_effects.rs`): the agent's, and
+    /// what the engine knows of the invocation's run; without them
+    /// `keyEffect.*` is `unavailable`.
+    key_effects: Option<key_effects::InvocationEffects>,
 }
 
 /// One audit record of a plugin API 1.9 operation the executor carried
@@ -735,6 +740,7 @@ impl Executor {
             connections: std::collections::BTreeSet::new(),
             calls: None,
             call_controls: std::sync::atomic::AtomicU32::new(0),
+            key_effects: None,
         }
     }
 
@@ -1559,6 +1565,13 @@ impl Executor {
             // Plugin API 1.16 (`calls.rs`).
             Allowed::CallState | Allowed::CallControl { .. } => {
                 self.calls(plugin, allowed, interrupt)
+            }
+            // Plugin API 1.15 (`key_effects.rs`).
+            Allowed::KeyEffectSet { request, scope } => {
+                self.set_key_effect(plugin, request, *scope)
+            }
+            Allowed::KeyEffectClear { request, scope } => {
+                self.clear_key_effects(plugin, request, *scope)
             }
             Allowed::TimeNow => super::ambient::now(),
             Allowed::RandomBytes { length } => super::ambient::random(*length),

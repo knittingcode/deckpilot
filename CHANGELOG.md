@@ -26,7 +26,9 @@ database goes from schema 21 to 22 after its encrypted backup
 profiles, nothing rewritten. A 0.21 agent refuses the upgraded database and
 changes nothing; the way back is restoring that backup. An export that
 carries your key effect profiles is export payload 10, which 0.21 refuses;
-every other export keeps its version. The plugin API is unchanged.
+every other export keeps its version. The agent provides plugin API
+1.15 (key effects for plugins, below); a plugin that needs it is reported
+incompatible by 0.21 and not offered there.
 A profile that uses one of the new variables outside a `{{ … }}`
 template (as a whole action parameter, or in a workflow's mapping,
 condition or decision options source) cannot be read by 0.21 or older;
@@ -34,6 +36,16 @@ remove those uses before going back.
 
 ### Added
 
+- **Key effects for plugins** (plugin API 1.15): a plugin can describe a
+  temporary pulsing, flashing or steady border on a key with the new
+  `keyEffects` permission, whose scope says which keys it reaches: the key
+  that started the run (low), the keys of its layout (medium) or any key
+  (high). DeckPilot draws the effect and restores the key; the plugin never
+  sends pixels or reaches a device. Each plugin holds at most 8 effects and
+  sets or clears at most 5 a second; its effects end with its run, and all
+  of them when it crashes or stops. The SDK has `KeyEffect` builders and
+  `Context::set_key_effect` / `clear_key_effects`
+  ([docs/marketplace/sdk/key-effects.md](docs/marketplace/sdk/key-effects.md)).
 - **Key effect profiles** (Settings › Key effects): a profile says how a
   key looks while a command runs (*Running*) and how it ended
   (*Succeeded*, *Failed*, *Cancelled*): a pulsing, flashing or solid
