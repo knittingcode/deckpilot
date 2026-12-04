@@ -450,21 +450,23 @@ mod tests {
     fn random_keys_round_trip_and_mutations_are_canonical() {
         let mut rng = Rng(0x00DE_C4B1_1075_EED5);
         let mut accepted_mutations = 0;
-        for _ in 0..20_000 {
+        // Failure messages name the case number only: the seed is fixed, so
+        // the case can be reproduced without printing generated values.
+        for case in 0..20_000 {
             let anchor = random_anchor(&mut rng);
             let id = key_id(&anchor);
-            assert!(!id.chars().any(char::is_control), "{id:?}");
-            assert_eq!(id.matches('/').count(), 3, "{id:?}");
+            assert!(!id.chars().any(char::is_control), "case {case}");
+            assert_eq!(id.matches('/').count(), 3, "case {case}");
             if id.len() <= MAX_KEY_ID {
-                assert_eq!(parse_key_id(&id).as_ref(), Some(&anchor), "{id:?}");
+                assert!(parse_key_id(&id).as_ref() == Some(&anchor), "case {case}");
             } else {
-                assert_eq!(parse_key_id(&id), None, "{id:?}");
+                assert!(parse_key_id(&id).is_none(), "case {case}");
             }
             let mut text = id;
             for _ in 0..3 {
                 text = mutate(&mut rng, &text);
                 if let Some(read) = parse_key_id(&text) {
-                    assert_eq!(key_id(&read), text, "accepted a second spelling");
+                    assert!(key_id(&read) == text, "case {case}: a second spelling");
                     accepted_mutations += 1;
                 }
             }
