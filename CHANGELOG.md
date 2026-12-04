@@ -37,6 +37,20 @@ released either. 0.6.0 is the first version intended for publication.
 
 ### Fixed
 
+- A workflow's "node succeeded" condition (and "previous step
+  succeeded/failed" in a workflow made of steps) now follows the node's
+  result. A Run Command or Interactive Terminal node that failed by its
+  exit code used to count as succeeded, because it kept its outputs for
+  the error path. A paused run resumed after a restart decides the same
+  way, from the results it stored, including runs paused before this
+  change.
+- A failed action node now gives the nodes on its error path (or after
+  it, with *Continue*) the outputs DeckPilot set for it: `errorCode`
+  (`declined`, a launch failure's code, …) and, for Run in terminal,
+  `status`, `exitCode` and the session's other results, so a Condition
+  can branch on them. Conditions that read these on that path could
+  previously never see a value. An action's own data from a failed
+  attempt is still never passed on.
 - A workflow waiting at an Interactive Terminal step whose program was
   ended by a signal it did not get from you (a crash, an external `kill`)
   no longer waits for you: the step now fails with `terminal-signal` and

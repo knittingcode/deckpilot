@@ -1122,6 +1122,7 @@ impl Engine {
             }),
             started: std::time::Instant::now(),
             business: std::sync::Mutex::new(None),
+            succeeded: std::sync::Mutex::new(std::collections::BTreeSet::new()),
             resume,
         }
         .run(context)

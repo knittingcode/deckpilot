@@ -355,6 +355,12 @@ pub(crate) struct Executor<'a> {
     pub resume: Option<Resume<'a>>,
     /// The run's business state ([`super::states`]), shared by its nodes.
     pub business: std::sync::Mutex<Option<String>>,
+    /// The nodes whose result is *succeeded*, which is what a "node
+    /// succeeded" condition asks ([`Predicate::Succeeded`]); having outputs
+    /// is not the same, since a failed command or action keeps its outputs
+    /// for the error path. Kept from the run's reports, which every
+    /// snapshot and checkpoint stores, so nothing new is persisted.
+    pub succeeded: std::sync::Mutex<BTreeSet<NodeId>>,
 }
 
 /// What a paused run continues with.
@@ -464,7 +470,16 @@ impl Executor<'_> {
                 checkpoints: Vec::new(),
                 acted: None,
             },
-            Some(resume) => Self::restore(resume.snapshot)?,
+            Some(resume) => {
+                // What succeeded before the pause, from the stored reports
+                // (snapshots stored before this was kept have them too).
+                *self
+                    .succeeded
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                    succeeded_in(&resume.snapshot.reports);
+                Self::restore(resume.snapshot)?
+            }
         };
         *self
             .business
@@ -1198,6 +1213,19 @@ impl Executor<'_> {
         Ok(merged)
     }
 
+    /// Keeps whether `id` succeeded, for "node succeeded" conditions.
+    fn note_result(&self, id: &NodeId, status: NodeStatus) {
+        let mut succeeded = self
+            .succeeded
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if status == NodeStatus::Succeeded {
+            succeeded.insert(id.clone());
+        } else {
+            succeeded.remove(id);
+        }
+    }
+
     /// Records what a node did: the context it passes on (what it received
     /// plus its own change), its outputs, the ports it took and its report.
     fn record(
@@ -1261,16 +1289,18 @@ impl Executor<'_> {
         }
         // A command that failed by its exit code still gives its outputs
         // to the error path, and so does an action that failed with
-        // outputs (`terminal.run` in wait mode: `status`, `exitCode`,
-        // `errorCode`), so a condition after it can branch on them.
-        let command = self.graph.node(&id).is_some_and(|n| {
+        // outputs (`errorCode`; `terminal.run` in wait mode also `status`,
+        // `exitCode`), so a condition after it can branch on them. Whether
+        // the node succeeded is its result, never whether it has outputs.
+        let keeps_failed_outputs = self.graph.node(&id).is_some_and(|n| {
             matches!(
                 n.kind,
                 NodeKind::Command(_) | NodeKind::Terminal(_) | NodeKind::Action { .. }
             )
         });
+        self.note_result(&id, outcome.report.status);
         if outcome.report.status == NodeStatus::Succeeded
-            || (command && !outcome.report.output.is_empty())
+            || (keeps_failed_outputs && !outcome.report.output.is_empty())
         {
             state
                 .outputs
@@ -1668,8 +1698,17 @@ impl Executor<'_> {
             Predicate::NotEmpty { reference } => {
                 lookup(outputs, reference).is_some_and(|v| !v.is_empty())
             }
-            // Outputs are recorded for every succeeded node, and only for them.
-            Predicate::Succeeded { node } => outputs.contains_key(node),
+            // Its result, not its outputs: a failed command or action keeps
+            // outputs for the error path. Recorded by the time the node
+            // was prepared (its outputs), and succeeded.
+            Predicate::Succeeded { node } => {
+                outputs.contains_key(node)
+                    && self
+                        .succeeded
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .contains(node)
+            }
             Predicate::ActiveProject { key } => context
                 .project(self.profile)
                 .ok()
@@ -3500,6 +3539,19 @@ fn finished(report: NodeReport, ports: Vec<Port>) -> Outcome {
         variables: BTreeMap::new(),
         pause: None,
     }
+}
+
+/// The nodes whose latest report says they succeeded.
+pub(crate) fn succeeded_in(reports: &[NodeReport]) -> BTreeSet<NodeId> {
+    let mut succeeded = BTreeSet::new();
+    for report in reports {
+        if report.status == NodeStatus::Succeeded {
+            succeeded.insert(report.node.clone());
+        } else {
+            succeeded.remove(&report.node);
+        }
+    }
+    succeeded
 }
 
 /// The node pauses with `kind`; it runs (or resolves) when answered.
