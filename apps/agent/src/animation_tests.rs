@@ -438,3 +438,74 @@ fn a_late_thread_never_skips_a_flash_phase() {
         assert_eq!(scheduler.next_due(), None, "{late:?}");
     }
 }
+
+/// However late the thread is on a flash's edges, the effects of a key
+/// never fall more than [`MAX_EFFECT_LAG`] behind.
+#[test]
+fn the_effect_lag_never_exceeds_its_cap() {
+    let mut scheduler = AnimationScheduler::default();
+    scheduler.set(
+        vec![still(
+            0,
+            base(72, 5),
+            vec![flash(1, SUCCESS_GREEN, Duration::ZERO, 1)],
+        )],
+        Icons::default(),
+        Duration::ZERO,
+    );
+    let mut now = Duration::ZERO;
+    let mut highest = Duration::ZERO;
+    while now < ms(60_000) {
+        scheduler.due(now);
+        let lag = scheduler
+            .slots
+            .get(&key(0))
+            .map_or(Duration::ZERO, |s| s.lag);
+        assert!(lag <= MAX_EFFECT_LAG, "{lag:?} at {now:?}");
+        highest = highest.max(lag);
+        match scheduler.next_due() {
+            // A whole second late on every edge.
+            Some(due) => now = due.max(now) + ms(1_000),
+            None => break,
+        }
+    }
+    assert_eq!(highest, MAX_EFFECT_LAG, "the cap was reached");
+}
+
+/// The lag belongs to the effects it was lost on: a new effect, a clear or
+/// the owner ending (each a new list with other effects) starts the key
+/// again at 0; the same effects keep it.
+#[test]
+fn the_effect_lag_resets_when_the_key_s_effects_change() {
+    let running = pulse(1, Duration::ZERO);
+    let flashing = flash(2, SUCCESS_GREEN, Duration::ZERO, 2);
+    let lagging = || {
+        let mut scheduler = AnimationScheduler::default();
+        scheduler.set(
+            vec![still(0, base(72, 5), vec![running, flashing])],
+            Icons::default(),
+            Duration::ZERO,
+        );
+        let mut now = Duration::ZERO;
+        for _ in 0..4 {
+            scheduler.due(now);
+            now = scheduler.next_due().unwrap() + ms(200);
+        }
+        assert!(scheduler.slots[&key(0)].lag > Duration::ZERO);
+        (scheduler, now)
+    };
+    let lag_after = |effects: Vec<ScheduledEffect>| {
+        let (mut scheduler, now) = lagging();
+        scheduler.set(vec![still(0, base(72, 5), effects)], Icons::default(), now);
+        scheduler.slots[&key(0)].lag
+    };
+    // The same effects (a page shown again): the lag stays.
+    assert!(lag_after(vec![running, flashing]) > Duration::ZERO);
+    // A new effect set on the key.
+    let newer = flash(3, FAILURE_RED, ms(900), 3);
+    assert_eq!(lag_after(vec![running, flashing, newer]), Duration::ZERO);
+    // The flash cleared: the pulse under it starts from no lag.
+    assert_eq!(lag_after(vec![running]), Duration::ZERO);
+    // The pulse's owner ended: only the flash is left.
+    assert_eq!(lag_after(vec![flashing]), Duration::ZERO);
+}

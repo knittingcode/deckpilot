@@ -116,8 +116,17 @@ impl KeyEffectsHandle {
     }
 
     /// How many effects there are, hidden ones included (diagnostics).
+    /// Those that ended by themselves are let go first, so they are never
+    /// counted (the registry otherwise drops them at its next change).
     pub fn len(&self) -> usize {
-        self.effects.lock().registry.len()
+        let (count, changed) = {
+            let mut state = self.effects.lock();
+            let now = state.now();
+            let changed = state.registry.prune(now);
+            (state.registry.len(), changed)
+        };
+        self.redraw(changed);
+        count
     }
 
     pub fn is_empty(&self) -> bool {

@@ -266,19 +266,9 @@ async fn answer(agent: &TestAgent, session: u64, line: &str) {
     );
 }
 
-/// How many effects the agent keeps once those that ended are let go (the
-/// registry lets them go at its next change: a clear that stops nothing).
+/// How many effects the agent keeps (those that ended are not counted).
 fn live_effects(agent: &TestAgent) -> usize {
-    let effects = agent.handle.key_effects();
-    let nobody = EffectOwner::Session(u64::MAX);
-    effects
-        .clear(
-            &nobody,
-            None,
-            deckpilot_core::key_effects::ClearScope::Owner,
-        )
-        .unwrap();
-    effects.len()
+    agent.handle.key_effects().len()
 }
 
 /// Waits until the agent shows the key's base again, then reads it.

@@ -214,7 +214,11 @@ The agent (`apps/agent/src/animation.rs`, `effects.rs`):
 - A thread that wakes late (a loaded machine) never skips a flash phase:
   the effects of that key fall behind by the delay, at most 2 s, so each
   on and off phase is still drawn for its full length and five flashes
-  look like five. Pulses and scrolling titles just catch up.
+  look like five. Pulses and scrolling titles just catch up. The delay
+  belongs to the key's effects: a pulse running under a completion flash
+  keeps that flash's delay (up to 2 s) when the flash is over, until the
+  key's effects change (a new effect, a clear, its owner ending), which
+  starts them again without delay.
 - When an effect ends, the key's base frame is sent once; when an effect is
   cleared, the key leaves the animation and gets its still image.
 - Setting or clearing an effect redraws only that device. Each new list is
