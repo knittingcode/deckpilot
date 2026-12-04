@@ -702,6 +702,20 @@ fn a_restore_is_refused_without_changing_anything() {
         Err(RestoreRefusal::NotPinned(_))
     ));
     assert!(!restorable(&manager, &bundle, &github));
+    // Official before its first signed release is bundled (Key Effects):
+    // no build pins it, so it is neither restored nor installed from here.
+    for ahead in deckpilot_plugin_bundled::OFFICIAL_AHEAD_OF_BUNDLE {
+        let ahead = PluginId::parse(ahead).unwrap();
+        assert!(matches!(
+            restore(&mut manager, &bundle, &ahead),
+            Err(RestoreRefusal::NotPinned(_))
+        ));
+        assert!(matches!(
+            install_by_user(&mut manager, &bundle, &ahead),
+            Err(RestoreRefusal::NotPinned(_))
+        ));
+        assert!(!restorable(&manager, &bundle, &ahead));
+    }
 
     // Installed and healthy.
     seed(&mut manager, &bundle);
