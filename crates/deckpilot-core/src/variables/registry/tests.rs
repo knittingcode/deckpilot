@@ -100,6 +100,15 @@ fn the_core_owns_only_genuine_system_variables() {
             "workflow.id",
             "workflow.revision",
             "workflow.state",
+            "workflow.trigger.device.id",
+            "workflow.trigger.device.model",
+            "workflow.trigger.gesture",
+            "workflow.trigger.key.id",
+            "workflow.trigger.key.index",
+            "workflow.trigger.layout.id",
+            "workflow.trigger.page.id",
+            "workflow.trigger.profile.id",
+            "workflow.trigger.type",
         ]
     );
     for variable in registry.variables() {

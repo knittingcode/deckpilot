@@ -110,7 +110,8 @@ pub use editor_navigation::{
 };
 pub use execution::{
     ActionResult, ActionStatus, CapabilityDenied, ContextEffect, DeckRequest, ExecutionContext,
-    ExecutionControl, ProfileTarget, Progress, RunOrigin, RunSummary, WorkflowCause,
+    ExecutionControl, KEY_ID_PREFIX, ProfileTarget, Progress, RunOrigin, RunSummary,
+    TriggerContext, TriggerGesture, TriggerKey, TriggerType, WorkflowCause,
 };
 pub use face::{
     FaceLabel, FaceStyle, KeyFace, LabelMarker, PageLabel, render_label, render_page_label,

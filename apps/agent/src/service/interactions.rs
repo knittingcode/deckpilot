@@ -140,6 +140,7 @@ impl Agent {
             snapshot: *snapshot,
             meta: WaitingMeta {
                 origin: Some(run.origin),
+                trigger: Some(run.trigger.clone()),
             },
             due_at,
             created_at,
@@ -721,11 +722,19 @@ impl Agent {
         });
         let start_project = record.summary.initial_project;
         let origin = run.meta.origin.unwrap_or(deckpilot_core::RunOrigin::App);
+        // What started it, as it was when it started (a run an older
+        // version paused: the kind its record says, without a key).
+        let trigger = run
+            .meta
+            .trigger
+            .clone()
+            .unwrap_or_else(|| deckpilot_core::TriggerContext::of(record.summary.trigger));
         let context = run.snapshot.initial_context().clone();
         let cancel = deckpilot_core::graph::CancellationToken::new();
         let extras = RunExtras {
             revision: run.revision.or(run.snapshot.revision),
             test: run.snapshot.test.clone().map(|t| t.mode),
+            trigger: Some(trigger.clone()),
         };
         spawn_run(
             execution,
@@ -764,6 +773,7 @@ impl Agent {
                 purpose,
                 origin,
                 captured: Some(captured),
+                trigger,
             },
         ));
         let _ = self

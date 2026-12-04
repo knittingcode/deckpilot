@@ -65,6 +65,10 @@ pub struct Invocation {
     /// A test run's mocks and settings ([`crate::graph::test_mode`]):
     /// nodes that act are mocked or skipped.
     pub test: Option<crate::graph::test_mode::TestMode>,
+    /// What started the run, captured when it started
+    /// (`workflow.trigger.…`). `None`: derived from [`Invocation::origin`]
+    /// when the context is made, without a control.
+    pub trigger: Option<crate::TriggerContext>,
 }
 
 impl Invocation {
@@ -107,6 +111,41 @@ impl Invocation {
         }
     }
 
+    /// The same invocation, started as `trigger` says. A control's device
+    /// becomes the invocation's device when it has none, so
+    /// `system.device.current.id` is the triggering device's in a run a
+    /// key started.
+    #[must_use]
+    pub fn with_trigger(self, trigger: Option<crate::TriggerContext>) -> Self {
+        let device = self
+            .device
+            .or_else(|| trigger.as_ref().and_then(|t| t.device().cloned()));
+        Self {
+            device,
+            trigger,
+            ..self
+        }
+    }
+
+    /// What started the run: the captured trigger, else the kind its
+    /// origin says, without a control; `None` when neither is known.
+    pub fn trigger_context(&self) -> Option<crate::TriggerContext> {
+        self.trigger.clone().or_else(|| {
+            self.origin.map(|origin| {
+                crate::TriggerContext::without_key(crate::TriggerType::of_origin(origin))
+            })
+        })
+    }
+
+    /// The same invocation with its trigger settled
+    /// ([`Invocation::trigger_context`]), so that a workflow's nodes and
+    /// the sub-workflows it calls all read the same one.
+    #[must_use]
+    pub fn settled(self) -> Self {
+        let trigger = self.trigger_context();
+        self.with_trigger(trigger)
+    }
+
     /// The context of an action that runs now, with `project` as its
     /// project. Inside a workflow the project is the run's own, which may
     /// differ from the application's active project.
@@ -126,6 +165,7 @@ impl Invocation {
             phase: ResolutionPhase::Execution,
             business_state: None,
             revision: None,
+            trigger: self.trigger_context(),
         }
     }
 }
@@ -240,6 +280,56 @@ pub fn system_value(
         | SystemVariable::WorkSessionElapsedSeconds
         | SystemVariable::WorkSessionProjectId
         | SystemVariable::WorkSessionCanFinish => Resolution::Missing(MissingReason::NoValue),
+        SystemVariable::TriggerType
+        | SystemVariable::TriggerGesture
+        | SystemVariable::TriggerKeyId
+        | SystemVariable::TriggerKeyIndex
+        | SystemVariable::TriggerDeviceId
+        | SystemVariable::TriggerDeviceModel
+        | SystemVariable::TriggerPageId
+        | SystemVariable::TriggerLayoutId
+        | SystemVariable::TriggerProfileId => trigger_value(variable, context),
+    }
+}
+
+/// The value of a `workflow.trigger.…` variable in `context`: only while
+/// something runs. `workflow.trigger.type` has a value in every run whose
+/// start is known; a key field is missing (`noTriggerKey`) in a run no
+/// device's control started, so an action that needs it fails before it
+/// does anything, as with any other missing variable.
+pub fn trigger_value(variable: SystemVariable, context: &ResolutionContext) -> Resolution {
+    if context.phase == ResolutionPhase::Preview {
+        return Resolution::UnavailableUntilRuntime;
+    }
+    let value = |value: VariableValue| Resolution::Value {
+        value,
+        source: ValueSource::System,
+        sensitive: false,
+    };
+    let text = |text: String| value(VariableValue::String(text));
+    let Some(trigger) = &context.trigger else {
+        return Resolution::Missing(MissingReason::NoValue);
+    };
+    if variable == SystemVariable::TriggerType {
+        return text(trigger.kind.as_str().to_owned());
+    }
+    let Some(key) = &trigger.key else {
+        return Resolution::Missing(MissingReason::NoTriggerKey);
+    };
+    match variable {
+        SystemVariable::TriggerGesture => key
+            .gesture
+            .map_or(Resolution::Missing(MissingReason::NoValue), |gesture| {
+                text(gesture.as_str().to_owned())
+            }),
+        SystemVariable::TriggerKeyId => text(key.key_id()),
+        SystemVariable::TriggerKeyIndex => value(VariableValue::Integer(i64::from(key.index()))),
+        SystemVariable::TriggerDeviceId => text(key.device.to_string()),
+        SystemVariable::TriggerDeviceModel => text(key.device.model.as_str().to_owned()),
+        SystemVariable::TriggerPageId => text(key.page.to_string()),
+        SystemVariable::TriggerLayoutId => text(key.layout.to_string()),
+        SystemVariable::TriggerProfileId => value(VariableValue::ProfileId(key.profile)),
+        _ => Resolution::Missing(MissingReason::UnknownVariable),
     }
 }
 

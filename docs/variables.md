@@ -43,6 +43,7 @@ module that declared shared variables makes them `permissionDenied`
 | `workflow.vars.<key>` | the variable's | `steps.vars.output.<key>` | alias (grammar revision 3); printed as `steps.vars.output.<key>` |
 | `workflow.state` | string | `workflow.state` (core) | grammar revision 3: the run's business state key, runtime only |
 | `workflow.revision` | integer | `workflow.revision` (core) | grammar revision 3: the revision the run started on, runtime only |
+| `workflow.trigger.type`, `….gesture`, `….key.id`, `….key.index`, `….device.id`, `….device.model`, `….page.id`, `….layout.id`, `….profile.id` | see §2.10 | the same (core) | protocol 28: what started the run and the key that did, runtime only |
 | `system.work.session.id` | string | `workSession.id` (work-session) | alias, deprecated since 0.6.0 |
 | `system.work.session.state` | string | `workSession.state` (work-session) | alias, deprecated since 0.6.0 |
 | `system.work.session.startedAt` | string | `workSession.startedAt` (work-session) | alias, deprecated since 0.6.0 |
@@ -494,6 +495,69 @@ for what fits the field: text, numbers and yes/no inside text; a command
 (`argv`) only whole, in a one-argument-per-line field such as *Run in
 terminal*'s `command`; a secret only in a credential field. The app lists
 them from the definitions when the agent does not list them itself.
+
+### 2.10 Trigger context
+
+What started a run, and for a run a device's control started, that control
+and where it was (`TriggerContext`, `crates/deckpilot-core/src/execution.rs`).
+Read-only, runtime-only core variables in the closed `workflow` root; a
+preview shows them as available only while running, and key titles never
+show them.
+
+| Reference | Type | Value | In a run no key started |
+|---|---|---|---|
+| `workflow.trigger.type` | string | `key` (a raw press or release), `gesture` (click, double click, long press), `simulated` (a press the app simulated), `app`, `schedule`, `lifecycle`, `event`, `workSession`, `test`, `other` | always present |
+| `workflow.trigger.gesture` | string | `press`, `release`, `click`, `doubleClick`, `longPress` | missing (`noTriggerKey`) |
+| `workflow.trigger.key.id` | string | the key's opaque id (below) | missing (`noTriggerKey`) |
+| `workflow.trigger.key.index` | integer | the control's index among its kind (a key, a dial, a touch zone) | missing (`noTriggerKey`) |
+| `workflow.trigger.device.id` | string | `<model>#<serial>`, as `system.device.current.id` | missing (`noTriggerKey`) |
+| `workflow.trigger.device.model` | string | the device's model id | missing (`noTriggerKey`) |
+| `workflow.trigger.page.id` | string | the page the key was on at the press | missing (`noTriggerKey`) |
+| `workflow.trigger.layout.id` | string | the layout the key was on at the press | missing (`noTriggerKey`) |
+| `workflow.trigger.profile.id` | profileId | the profile active at the press | missing (`noTriggerKey`) |
+
+The run's id is `workflow.execution.id`, as before. A key that was rotated
+or touched (a dial, a touch zone) has no gesture: `workflow.trigger.gesture`
+is missing (`noValue`) there.
+
+**Rules.**
+
+- **Captured once, at the press.** The agent captures the device, control,
+  active profile, the layout and page the device shows and the edge or
+  gesture when it dispatches the input, before the binding runs
+  (`Runtime::capture_trigger`). The run keeps that capture: a later page,
+  layout or profile change never moves it to another key.
+- **The actual key.** The same position on two devices is two keys: the id
+  names the device. Users never copy it; actions read it back
+  (`TriggerKey::parse_key_id`).
+- **Everything a press starts.** An action the key runs in place, a
+  plugin's action that runs detached, a workflow, a Random Action's pick and
+  a Multi Action Switch's state all keep the press's capture.
+- **Per run.** Each run has its own; concurrent runs never see each other's.
+- **Inherited.** Call and Loop sub-workflows read the run's.
+- **Paused runs** store it with the run (`WaitingMeta.trigger`) and continue
+  with it after the agent restarts. A run an older version paused has none
+  and continues with the kind its record says, without a key.
+- **Non-key runs** (the app, a schedule, a lifecycle or event trigger, a
+  work session, a test run) have only `workflow.trigger.type`. A reference
+  to a key field there is missing, so the action or node that needs it
+  fails with `reference-missing` before it does anything ("no device's
+  control started the run"), like any other missing variable.
+- **`system.device.current.id`** is the triggering key's device in a run a
+  key started (it was empty in key-started workflows before 0.22).
+- **Privacy.** Ids only: never an input, an output or a value.
+
+**The key's id.** `dk1:<device>/<layout>/<page>/<kind>-<index>`: `<device>`
+is `<model>#<serial>` with `%` and `/` written `%25` and `%2F`, `<layout>`
+and `<page>` are ids, `<kind>` is `key`, `encoder` or `touchZone`. It is
+opaque: the format is versioned by its prefix and may change.
+
+**Compatibility (protocol 28).** A client of protocol 27 or older cannot
+parse these references: its catalogs leave them out, a preview of one is
+`invalid` as it was, and `noTriggerKey` is `noValue`
+(`Response::for_protocol`). A configuration that uses them still loads in
+an older version, where the reference does not parse and the action fails
+as with any unknown reference.
 
 ## 3. Variables in key titles
 

@@ -574,12 +574,16 @@ impl Runtime {
             Some(BindingTarget::Stateful(binding)) => {
                 Ok(RuntimeOutcome::StatefulRequested { binding, gesture })
             }
-            Some(target) => self.dispatch(
-                device,
-                target,
-                origin,
-                ActionContext::of_trigger(Trigger::from(gesture)),
-            ),
+            Some(target) => {
+                let trigger = self.capture_trigger(device, control, Some(gesture.into()), origin);
+                self.dispatch(
+                    device,
+                    target,
+                    origin,
+                    ActionContext::of_trigger(Trigger::from(gesture)),
+                    Some(&trigger),
+                )
+            }
         }
     }
 
@@ -818,6 +822,9 @@ impl Runtime {
     /// key binding's, as for a press; `origin` says what started it (a
     /// key, a gesture, the app), and `context` where it runs (that of
     /// [`RuntimeOutcome::ActionRequested`]; `None` from the app).
+    ///
+    /// `trigger`: what a key's input captured, for its references
+    /// (`workflow.trigger.…`); `None` from the app.
     pub fn detached_action(
         &self,
         action: ActionInstanceId,
@@ -825,6 +832,7 @@ impl Runtime {
         device: Option<DeviceId>,
         origin: crate::RunOrigin,
         context: Option<ActionContext>,
+        trigger: Option<crate::TriggerContext>,
     ) -> Result<DetachedAction, EngineError> {
         let session = self.session.as_ref().ok_or(EngineError::NoActiveProfile)?;
         if session.profile.action(action).is_none() {
@@ -845,6 +853,7 @@ impl Runtime {
                         crate::resolution::Invocation::from_device,
                     )
                     .with_origin(origin)
+                    .with_trigger(trigger)
             },
         })
     }
@@ -1008,6 +1017,34 @@ impl Runtime {
                 name: layout.name.clone(),
                 issues: issues.iter().map(ToString::to_string).collect(),
             }
+        }
+    }
+
+    /// What an input of `control` on `device` started, captured now: the
+    /// active profile, the layout and page the device shows, the control
+    /// and its `gesture`, as `origin` (a key's edge, a gesture, a simulated
+    /// press). Without a profile, layout or page it has no key. Frozen from
+    /// here on: a run it starts keeps it whatever the device shows later.
+    pub fn capture_trigger(
+        &self,
+        device: &DeviceId,
+        control: ControlId,
+        gesture: Option<crate::TriggerGesture>,
+        origin: crate::RunOrigin,
+    ) -> crate::TriggerContext {
+        let key = self.profile().and_then(|profile| {
+            Some(crate::TriggerKey {
+                device: device.clone(),
+                control,
+                profile: profile.id,
+                layout: self.layout_of(device)?.id,
+                page: self.current_page(device)?,
+                gesture,
+            })
+        });
+        match key {
+            Some(key) => crate::TriggerContext::from_key(origin, key),
+            None => crate::TriggerContext::without_key(crate::TriggerType::of_origin(origin)),
         }
     }
 
@@ -1558,7 +1595,7 @@ impl Runtime {
                 // A raw input (press, release, rotation, touch) is a key's.
                 match target {
                     None => ignored("control is not bound"),
-                    Some(target) => self.dispatch(device, target, origin, ActionContext::Key),
+                    Some(target) => self.dispatch_input(device, *control, *input, target, origin),
                 }
             }
         }
@@ -1593,12 +1630,27 @@ impl Runtime {
         };
         Some(match input {
             deckpilot_device::ControlInput::Press => {
-                self.dispatch(device, target, origin, ActionContext::Key)
+                self.dispatch(device, target, origin, ActionContext::Key, None)
             }
             _ => Ok(RuntimeOutcome::Ignored {
                 reason: refusal.into(),
             }),
         })
+    }
+
+    /// Runs the binding `target` of a raw input of `control`, with what
+    /// the input captured ([`Runtime::capture_trigger`]).
+    fn dispatch_input(
+        &mut self,
+        device: &DeviceId,
+        control: ControlId,
+        input: deckpilot_device::ControlInput,
+        target: BindingTarget,
+        origin: crate::RunOrigin,
+    ) -> Result<RuntimeOutcome, EngineError> {
+        let gesture = crate::TriggerGesture::of_input(input);
+        let trigger = self.capture_trigger(device, control, gesture, origin);
+        self.dispatch(device, target, origin, ActionContext::Key, Some(&trigger))
     }
 
     fn dispatch(
@@ -1607,12 +1659,13 @@ impl Runtime {
         target: BindingTarget,
         origin: crate::RunOrigin,
         context: ActionContext,
+        trigger: Option<&crate::TriggerContext>,
     ) -> Result<RuntimeOutcome, EngineError> {
         // A folder that exits after its actions complete is left when what
         // the key started is over, not here: the caller holds the folder
         // for the key's runs and releases it when they end
         // (`folder_activity.rs`).
-        let outcome = self.dispatch_target(device, target, origin, context)?;
+        let outcome = self.dispatch_target(device, target, origin, context, trigger)?;
         self.follow_folders(device, false);
         Ok(outcome)
     }
@@ -1623,6 +1676,9 @@ impl Runtime {
     /// already closed it if it closes. It runs in the `key` context,
     /// whatever gesture ran the Random Action.
     ///
+    /// `trigger`: what the key's own input captured, which the pick
+    /// keeps (`workflow.trigger.…`).
+    ///
     /// # Errors
     ///
     /// As a key's binding: no active profile, an unknown action or
@@ -1632,8 +1688,9 @@ impl Runtime {
         device: &DeviceId,
         target: BindingTarget,
         origin: crate::RunOrigin,
+        trigger: Option<&crate::TriggerContext>,
     ) -> Result<RuntimeOutcome, EngineError> {
-        let outcome = self.dispatch_target(device, target, origin, ActionContext::Key);
+        let outcome = self.dispatch_target(device, target, origin, ActionContext::Key, trigger);
         self.follow_folders(device, false);
         outcome
     }
@@ -1644,6 +1701,7 @@ impl Runtime {
         target: BindingTarget,
         origin: crate::RunOrigin,
         context: ActionContext,
+        trigger: Option<&crate::TriggerContext>,
     ) -> Result<RuntimeOutcome, EngineError> {
         match target {
             BindingTarget::Action { action, overrides } => {
@@ -1656,8 +1714,9 @@ impl Runtime {
                     });
                 }
                 // The key's device is part of the context its references
-                // are resolved in (`system.device.current.id`). The
-                // binding's overrides are resolved in the same pipeline.
+                // are resolved in (`system.device.current.id`), and so is
+                // the key itself (`workflow.trigger.…`). The binding's
+                // overrides are resolved in the same pipeline.
                 let session = self.session.as_mut().ok_or(EngineError::NoActiveProfile)?;
                 let mut result = self.engine.run_action_with(
                     &session.profile,
@@ -1667,7 +1726,8 @@ impl Runtime {
                     Some(&overrides),
                     &crate::resolution::Invocation::from_device(device.clone())
                         .with_origin(origin)
-                        .with_context(context),
+                        .with_context(context)
+                        .with_trigger(trigger.cloned()),
                 )?;
                 self.apply_page_request(device, &mut result);
                 Ok(RuntimeOutcome::Action { action, result })
@@ -2414,6 +2474,9 @@ mod working_tests;
 mod deck_tests;
 
 #[cfg(test)]
+mod trigger_tests;
+
+#[cfg(test)]
 mod layout_tests;
 
 #[cfg(test)]
@@ -2639,6 +2702,7 @@ mod tests {
                 Some(from),
                 crate::RunOrigin::Key,
                 context,
+                None,
             )
             .unwrap();
         assert_eq!(run.name(), "Later");
@@ -2655,6 +2719,7 @@ mod tests {
                 None,
                 None,
                 crate::RunOrigin::App,
+                None,
                 None
             ),
             Err(EngineError::UnknownAction(_))

@@ -654,6 +654,7 @@ impl Agent {
             detail: Some(detail.to_owned()),
             purpose: Some(purpose),
             test: None,
+            trigger: None,
         };
         self.start_execution_with(workflow, ExecutionTrigger::WorkSession, launch)
             .map(|summary| summary.id)

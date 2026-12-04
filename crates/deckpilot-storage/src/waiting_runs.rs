@@ -62,6 +62,28 @@ pub(crate) const SCHEMA: &str = r"
 pub struct WaitingMeta {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<deckpilot_core::RunOrigin>,
+    /// What started the run and the control that did
+    /// (`workflow.trigger.…`), as captured when it started; it continues
+    /// with it after a restart. Absent in a row an older version wrote
+    /// (the run continues with the kind its record says, without a key),
+    /// and a value this version cannot read is treated as absent, never
+    /// as a reason to lose the run. An older version ignores it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient_trigger"
+    )]
+    pub trigger: Option<deckpilot_core::TriggerContext>,
+}
+
+fn lenient_trigger<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Option<deckpilot_core::TriggerContext>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| serde_json::from_value(value).ok()))
 }
 
 /// Whether a stored run waits for the user or was running (a checkpoint).
@@ -482,5 +504,70 @@ mod tests {
         assert!(!store.delete_waiting_run(first.execution).unwrap());
         store.delete_profile(profile.id).unwrap();
         assert_eq!(store.waiting_runs(profile.id).unwrap(), Vec::new());
+    }
+
+    /// The trigger a run started with is stored with it; a row an older
+    /// version wrote (no trigger) and a trigger this version cannot read
+    /// both decode, without one.
+    #[test]
+    fn the_trigger_is_kept_and_older_or_unreadable_metadata_decodes() {
+        let older: WaitingMeta = serde_json::from_str(r#"{"origin":{"type":"key"}}"#).unwrap();
+        assert_eq!(older.origin, Some(deckpilot_core::RunOrigin::Key));
+        assert_eq!(older.trigger, None);
+        let unreadable: WaitingMeta = serde_json::from_str(
+            r#"{"origin":{"type":"key"},"trigger":{"type":"key","key":{"device":7}}}"#,
+        )
+        .unwrap();
+        assert_eq!(unreadable.origin, Some(deckpilot_core::RunOrigin::Key));
+        assert_eq!(unreadable.trigger, None);
+        assert_eq!(
+            serde_json::to_string(&WaitingMeta {
+                origin: Some(deckpilot_core::RunOrigin::App),
+                trigger: None,
+            })
+            .unwrap(),
+            r#"{"origin":{"type":"app"}}"#,
+            "without a trigger, as an older version wrote it"
+        );
+
+        let store = SqliteStore::open_in_memory().unwrap();
+        let profile = Profile::new("Work");
+        store.save_profile(&profile).unwrap();
+        let trigger = deckpilot_core::TriggerContext::from_key(
+            deckpilot_core::RunOrigin::Gesture,
+            deckpilot_core::TriggerKey {
+                device: deckpilot_device::DeviceId {
+                    model: deckpilot_device::DeviceModelId::new("elgato.streamdeck-mk2"),
+                    serial: "A1".into(),
+                },
+                control: deckpilot_device::ControlId::Key { index: 4 },
+                profile: profile.id,
+                layout: deckpilot_core::LayoutId::new(),
+                page: deckpilot_core::PageId::new(),
+                gesture: Some(deckpilot_core::TriggerGesture::LongPress),
+            },
+        );
+        let run = WaitingRun {
+            execution: ExecutionId::new(),
+            profile: profile.id,
+            definition: Workflow::new("Deploy"),
+            definition_version: "v1".into(),
+            snapshot: snapshot(),
+            meta: WaitingMeta {
+                origin: Some(deckpilot_core::RunOrigin::Workflow {
+                    cause: deckpilot_core::WorkflowCause::User,
+                }),
+                trigger: Some(trigger.clone()),
+            },
+            due_at: None,
+            created_at: 1_000,
+            updated_at: 1_000,
+            revision: None,
+            phase: RunPhase::Paused,
+            event_source: None,
+        };
+        store.save_waiting_run(&run).unwrap();
+        let read = store.waiting_run(run.execution).unwrap().unwrap();
+        assert_eq!(read.meta.trigger, Some(trigger));
     }
 }

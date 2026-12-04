@@ -288,6 +288,7 @@ fn inside_a_folder_turning_the_page_leaves_it() {
                 BindingTarget::Back,
                 crate::RunOrigin::Key,
                 ActionContext::Key,
+                None,
             )
             .unwrap(),
         RuntimeOutcome::Navigated { page, .. } if page == pages.three
@@ -378,6 +379,7 @@ fn a_folder_that_closes_returns_after_its_keys_ran_something() {
             BindingTarget::Back,
             crate::RunOrigin::Key,
             ActionContext::Key,
+            None,
         )
         .unwrap();
     assert_eq!(runtime.current_page(&deck), Some(pages.folder));

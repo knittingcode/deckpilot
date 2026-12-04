@@ -13,6 +13,7 @@
 //! | `workflow` | `workflow.execution.id`              | the running workflow            |
 //! |            | `workflow.vars.<key>`                | a workflow variable: an alias of `steps.vars.output.<key>` (grammar revision 3) |
 //! |            | `workflow.state`, `workflow.revision` | the run's business state and the revision it runs (grammar revision 3, runtime only) |
+//! |            | `workflow.trigger.type`, `workflow.trigger.key.id`, … | what started the run and the control that did (protocol 28, runtime only) |
 //! | a module's namespace | `projects.current.key`     | a variable the module declares (see `docs/variables.md`) |
 //!
 //! `system.project.current.…` and `system.work.session.…` are aliases of
@@ -68,10 +69,28 @@ pub enum SystemVariable {
     WorkflowState,
     /// `workflow.revision`: the workflow revision the run started on.
     WorkflowRevision,
+    /// `workflow.trigger.type`: what kind of thing started the run.
+    TriggerType,
+    /// `workflow.trigger.gesture`: the input of the triggering control.
+    TriggerGesture,
+    /// `workflow.trigger.key.id`: the triggering key's opaque id.
+    TriggerKeyId,
+    /// `workflow.trigger.key.index`: its index among its kind's controls.
+    TriggerKeyIndex,
+    /// `workflow.trigger.device.id`: `<model>#<serial>` of its device.
+    TriggerDeviceId,
+    /// `workflow.trigger.device.model`: the model of its device.
+    TriggerDeviceModel,
+    /// `workflow.trigger.page.id`: the page it was on.
+    TriggerPageId,
+    /// `workflow.trigger.layout.id`: the layout it was on.
+    TriggerLayoutId,
+    /// `workflow.trigger.profile.id`: the profile that was active.
+    TriggerProfileId,
 }
 
 impl SystemVariable {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 26] = [
         Self::ProjectCurrentId,
         Self::ProjectCurrentKey,
         Self::ProjectCurrentName,
@@ -89,7 +108,35 @@ impl SystemVariable {
         Self::WorkSessionCanFinish,
         Self::WorkflowState,
         Self::WorkflowRevision,
+        Self::TriggerType,
+        Self::TriggerGesture,
+        Self::TriggerKeyId,
+        Self::TriggerKeyIndex,
+        Self::TriggerDeviceId,
+        Self::TriggerDeviceModel,
+        Self::TriggerPageId,
+        Self::TriggerLayoutId,
+        Self::TriggerProfileId,
     ];
+
+    /// The `workflow.trigger.…` variables (protocol 28).
+    pub const TRIGGER: [Self; 9] = [
+        Self::TriggerType,
+        Self::TriggerGesture,
+        Self::TriggerKeyId,
+        Self::TriggerKeyIndex,
+        Self::TriggerDeviceId,
+        Self::TriggerDeviceModel,
+        Self::TriggerPageId,
+        Self::TriggerLayoutId,
+        Self::TriggerProfileId,
+    ];
+
+    /// Whether this is a `workflow.trigger.…` variable, which clients
+    /// before protocol 28 cannot read.
+    pub fn is_trigger(self) -> bool {
+        Self::TRIGGER.contains(&self)
+    }
 
     /// The work session variable this is, if it is one.
     pub fn work_session(self) -> Option<WorkSessionVariable> {
@@ -118,6 +165,15 @@ impl SystemVariable {
             Self::WorkflowExecutionId => "workflow.execution.id",
             Self::WorkflowState => "workflow.state",
             Self::WorkflowRevision => "workflow.revision",
+            Self::TriggerType => "workflow.trigger.type",
+            Self::TriggerGesture => "workflow.trigger.gesture",
+            Self::TriggerKeyId => "workflow.trigger.key.id",
+            Self::TriggerKeyIndex => "workflow.trigger.key.index",
+            Self::TriggerDeviceId => "workflow.trigger.device.id",
+            Self::TriggerDeviceModel => "workflow.trigger.device.model",
+            Self::TriggerPageId => "workflow.trigger.page.id",
+            Self::TriggerLayoutId => "workflow.trigger.layout.id",
+            Self::TriggerProfileId => "workflow.trigger.profile.id",
             Self::WorkSessionId
             | Self::WorkSessionState
             | Self::WorkSessionStartedAt
@@ -132,8 +188,8 @@ impl SystemVariable {
     pub fn value_type(self) -> VariableType {
         match self {
             Self::ProjectCurrentId => VariableType::ProjectId,
-            Self::ProfileCurrentId => VariableType::ProfileId,
-            Self::WorkflowRevision => VariableType::Integer,
+            Self::ProfileCurrentId | Self::TriggerProfileId => VariableType::ProfileId,
+            Self::WorkflowRevision | Self::TriggerKeyIndex => VariableType::Integer,
             _ => self
                 .work_session()
                 .map_or(VariableType::String, WorkSessionVariable::value_type),
@@ -153,6 +209,19 @@ impl SystemVariable {
             Self::WorkflowExecutionId => "Id of this run of the workflow",
             Self::WorkflowState => "The business state of this run",
             Self::WorkflowRevision => "The workflow revision this run started on",
+            Self::TriggerType => {
+                "What started this run: key, gesture, simulated, app, schedule, lifecycle, event, workSession, test or other"
+            }
+            Self::TriggerGesture => {
+                "The input that started this run: press, release, click, doubleClick or longPress"
+            }
+            Self::TriggerKeyId => "The key that started this run (an opaque id)",
+            Self::TriggerKeyIndex => "The index of the key that started this run",
+            Self::TriggerDeviceId => "The device whose key started this run",
+            Self::TriggerDeviceModel => "The model of the device whose key started this run",
+            Self::TriggerPageId => "The page the key that started this run was on",
+            Self::TriggerLayoutId => "The layout the key that started this run was on",
+            Self::TriggerProfileId => "The profile that was active when a key started this run",
             Self::WorkSessionId
             | Self::WorkSessionState
             | Self::WorkSessionStartedAt
@@ -170,7 +239,7 @@ impl SystemVariable {
         matches!(
             self,
             Self::WorkflowExecutionId | Self::WorkflowState | Self::WorkflowRevision
-        )
+        ) || self.is_trigger()
     }
 
     /// The value changes with the context (project, device, run) or the
