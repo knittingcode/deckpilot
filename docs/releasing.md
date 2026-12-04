@@ -54,7 +54,12 @@ changing anything:
    `Rust (windows-latest)`, `Updater signing keys match` and
    `Dependency licenses` (the *CI* workflow's `cargo deny check licenses`
    of both Rust lock files, which runs on every pull request and every
-   push to `main`), the required status checks of the *Protect main*
+   push to `main`) and `Plugins in the agent (ubuntu-latest)`,
+   `(macos-latest)` and `(windows-latest)` (*Plugins in the agent*,
+   `plugins-agent.yml`: every push to `main` runs it, a commit that changes
+   no plugin-relevant path concludes `success` after its "Changed paths"
+   step, so a release commit is never left with a skipped or missing
+   run), the required status checks of the *Protect main*
    ruleset — plus whatever the branch rules of `main` require when the
    release runs (read with `GET /repos/{owner}/{repo}/rules/branches/main`;
    if that cannot be read, the pinned list alone applies, with a warning).

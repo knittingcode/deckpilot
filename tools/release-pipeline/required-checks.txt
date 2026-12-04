@@ -9,3 +9,6 @@ Rust (macos-latest)
 Rust (windows-latest)
 Updater signing keys match
 Dependency licenses
+Plugins in the agent (ubuntu-latest)
+Plugins in the agent (macos-latest)
+Plugins in the agent (windows-latest)

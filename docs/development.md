@@ -246,8 +246,17 @@ deckpilot-<name> …` in `plugins/runtime`); the test builds them itself
 when they are missing.
 
 The required checks (Frontend, Storage with SQLCipher, Rust on ubuntu, macos
-and windows, Updater signing keys match) run on every pull request; none of
-them uses a secret. Dependency licenses runs on every pull request too:
+and windows, Updater signing keys match, Dependency licenses, and Plugins in
+the agent on ubuntu, macos and windows) run on every pull request; none of
+them uses a secret. *Plugins in the agent* (`plugins-agent.yml`) has no
+`paths` filter so that its three checks always report under their names:
+each leg checks out the commit, and its "Changed paths" step applies the
+workflow's `PATHS` list (`tools/ci/merge-group-paths.sh`) to the pull
+request's files (merge commit against its base), a merge group's (against
+its base commit) or a push's (against `github.event.before`). Without a
+match every later step is skipped and the leg succeeds in about a minute,
+with "no plugin-relevant change; skipped" in its summary; a manual run or
+files that cannot be determined run everything. Dependency licenses runs on every pull request too:
 `cargo deny check licenses` for both Rust lock files against the allow list
 of `deny.toml` and `plugins/runtime/deny.toml`. The Frontend check applies
 the same list to the desktop app's production npm packages
@@ -292,15 +301,17 @@ Callers may pass both as inputs (`prerelease`, `msi-version`); otherwise they
 are derived from the version. `tools/ci/test-check-packages.sh` tests this on
 fake packages in the "Release manifest assembly" job.
 
-Merge queue (prepared, not enabled): `ci.yml` and `signing-check.yml` also
-run for `merge_group` events, so the required checks would report for queue
-groups under their usual names. The optional jobs then compare the group's
+Merge queue (prepared, not enabled): `ci.yml`, `signing-check.yml` and
+`plugins-agent.yml` also run for `merge_group` events, so the required
+checks would report for queue groups under their usual names
+(`plugins-agent.yml` applies its `PATHS` list to the group's files in each
+leg, as above). The optional jobs then compare the group's
 base commit with its head (every pull request in the group). The signing
 job holds no secret and runs the group's own scripts. `packaging.yml` runs
 for merge groups too, with the same comparison (`tools/ci/changed-paths.sh`,
 group `packaging`), and its "Packaging result" job always reports: success
 when every package job passed or was skipped. The path-filtered workflows
-(`desktop-e2e.yml`, `plugins-agent.yml`, `compatibility.yml`,
+(`desktop-e2e.yml`, `compatibility.yml`,
 `plugin-runtime.yml`, `release-tests.yml`, `advisories.yml`,
 `website.yml`) run for merge groups as well. GitHub applies no `paths`
 filter to `merge_group` events, so each starts a "Changed paths (merge
