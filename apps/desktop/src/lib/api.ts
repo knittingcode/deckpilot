@@ -4,6 +4,11 @@ import type { IncompleteUse, SavedAction } from "./action-completeness"
 import { errorCode, rawErrorMessage } from "./backend-error"
 
 import type {
+  EffectLimits,
+  EffectProfileEntry,
+  EffectProfileInput,
+  EffectSpec,
+  KeyEffectPreview,
   Script,
   ScriptCommandClass,
   TerminalAttached,
@@ -666,6 +671,33 @@ export const api = {
    */
   watchKeyStates: (profileId: string, actions: string[]) =>
     invoke<number>("watch_key_states", { profileId, actions }),
+
+  // Key effects (IPC protocol 28, docs/key-effects.md). Profiles go through
+  // the agent; previews are drawn by the app with the device's timing.
+  listEffectProfiles: () => invoke<EffectProfileEntry[]>("list_effect_profiles"),
+  /** Creates (no id, no revision) or changes (the revision it was edited from) a profile. */
+  saveEffectProfile: (profile: EffectProfileInput, expectedRevision: number | null) =>
+    invoke<EffectProfileEntry>("save_effect_profile", { profile, expectedRevision }),
+  /** Refused while an action, layout or workflow uses it. */
+  deleteEffectProfile: (id: string) => invoke<null>("delete_effect_profile", { id }),
+  /** The engine's bounds of every effect parameter. */
+  keyEffectLimits: () => invoke<EffectLimits>("key_effect_limits"),
+  /**
+   * The frames of `spec` as the device shows them, `keyPixels` wide: over a
+   * sample key, or with `overlay` only the border, to lay over a key image.
+   */
+  previewKeyEffect: (spec: EffectSpec, keyPixels: number | null, overlay = false) =>
+    invoke<KeyEffectPreview>("preview_key_effect", { spec, keyPixels, overlay }),
+  /**
+   * Watches the effects on the keys of a page of a device, replacing the
+   * previous watch; no device stops. Returns the watch's number, which its
+   * `key-effects` events carry (settings/key-effects/use-key-effect-overlays.tsx).
+   */
+  watchKeyEffects: (
+    device: { model: string; serial: string } | null,
+    layoutId: string | null,
+    pageId: string | null,
+  ) => invoke<number>("watch_key_effects", { device, layoutId, pageId }),
   /**
    * Begins the live preview of `layoutId` on `device` (IPC protocol 16),
    * replacing the running one; returns the session's number, which its

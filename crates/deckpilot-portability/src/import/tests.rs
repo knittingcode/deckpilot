@@ -915,7 +915,7 @@ fn stateful_keys_travel_with_their_profile() {
     assert_eq!(payload.profiles[0].layouts, work.layouts);
     // Rules of 0.20 names only: the export keeps its version.
     assert!(
-        payload.version < crate::PAYLOAD_VERSION,
+        payload.version < crate::PAYLOAD_VERSION_WITH_WORKDAY_RULES,
         "{}",
         payload.version
     );
@@ -1424,8 +1424,8 @@ fn rules_of_0_21_make_the_export_payload_9() {
     source.save_profile(&work).unwrap();
 
     let payload = round_trip(&exported(&source));
-    assert_eq!(payload.version, crate::PAYLOAD_VERSION);
-    assert_eq!(crate::PAYLOAD_VERSION, 9);
+    assert_eq!(payload.version, crate::PAYLOAD_VERSION_WITH_WORKDAY_RULES);
+    assert_eq!(crate::PAYLOAD_VERSION_WITH_WORKDAY_RULES, 9);
     let target = SqliteStore::open_in_memory().unwrap();
     apply(
         &target,

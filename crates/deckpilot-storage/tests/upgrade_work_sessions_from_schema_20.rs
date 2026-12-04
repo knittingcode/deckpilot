@@ -154,11 +154,12 @@ fn upgrading_adds_the_settings_with_their_defaults_and_rewrites_no_session() {
         3
     );
     let store = copy.open().unwrap();
-    assert_eq!(store.schema_version().unwrap(), 21);
-    assert_eq!(SqliteStore::supported_schema_version(), 21);
+    // To the current schema (22 adds key effect profiles, an empty table).
+    assert_eq!(store.schema_version().unwrap(), 22);
+    assert_eq!(SqliteStore::supported_schema_version(), 22);
     let history = store.migration_history().unwrap();
     let upgrade = history.last().unwrap();
-    assert_eq!((upgrade.from_version, upgrade.to_version), (20, 21));
+    assert_eq!((upgrade.from_version, upgrade.to_version), (20, 22));
     assert_eq!(upgrade.result, "ok");
     assert_eq!(copy.backups().len(), 1);
     drop(store);

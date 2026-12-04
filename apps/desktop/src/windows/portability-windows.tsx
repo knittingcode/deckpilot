@@ -897,6 +897,20 @@ function ImportDone({
           })}
         </p>
       )}
+      {(summary.effectProfiles ?? []).length > 0 && (
+        <p className="text-sm">
+          {t("settings:portability.done.effectProfiles", {
+            names: format.list(summary.effectProfiles ?? [], "unit"),
+          })}
+        </p>
+      )}
+      {(summary.keptEffectProfiles ?? []).length > 0 && (
+        <p className="text-sm">
+          {t("settings:portability.done.keptEffectProfiles", {
+            names: format.list(summary.keptEffectProfiles ?? [], "unit"),
+          })}
+        </p>
+      )}
       {(summary.unboundCloseActions ?? []).length > 0 && (
         <p className="text-sm" role="note">
           {t("settings:portability.done.unboundCloses", {

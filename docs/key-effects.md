@@ -6,10 +6,9 @@ effect itself; callers only describe it. Effects are never stored: an agent
 restart starts with none, and every key shows its own image.
 
 This page describes the engine (model, timing, ownership, device
-rendering), the actions that set and clear effects, the built-in profile
-and Run in terminal's automatic feedback. Profiles of the user's own, the
-desktop preview command and the plugin API build on it and are documented
-with them.
+rendering), effect profiles, the app's previews and device mirror, the
+actions that set and clear effects, and Run in terminal's automatic
+feedback. The plugin API builds on it and is documented with it.
 
 ## Effects
 
@@ -92,31 +91,24 @@ Refusals have stable codes: `effect-invalid`, `effect-limit`,
 `effect-owner-ended`. Effect requests carry only the effect, its colours
 and ids; logs never include parameter values.
 
-## Profiles
+## Profiles in actions
 
-A profile names one effect for each state: running, succeeded, failed and
-cancelled (`deckpilot_core::key_effects::profile`). Actions refer to it by
-id. This version has one, built in:
+Actions name an effect profile ("Effect profiles", below) by its id, as
+plain text: `terminal.run`'s `keyFeedback` and Set Key Effect's `profile`
+(`builtin:terminal-status` when empty). A terminal status maps to a state
+with `EffectState::of_terminal`; running is drawn on the Activity layer,
+the others on the Completion layer (they end by themselves, and replace
+the same owner's running effect).
 
-| `builtin:terminal-status` | Effect |
-| --- | --- |
-| running | Pulse `#FACC15`, 18–100 % over 1.4 s, thickness 4, radius 8 |
-| succeeded | Flash `#22C55E` × 5 (120 ms on, 120 ms off), thickness 6 |
-| failed | Flash `#DC2626` × 5 |
-| cancelled | Flash `#9CA3AF` × 2 |
-
-A terminal status maps to a state: `started` is running; `succeeded`;
-`cancelled`; `failed`, `signaled`, `lost` and `launchFailed` are failed.
-Running is drawn on the Activity layer, the others on the Completion layer
-(they end by themselves, and replace the same owner's running effect).
-Actions store a profile as a plain text id: `builtin:<name>` or a
-profile's lowercase UUID (`EffectProfileId`). They resolve it in one place,
-`deckpilot_core::key_effects::lookup::find_profile`, which in this version
-answers the built-in profiles; profiles of the user's own are found by the
-same ids once they are stored, so nothing that refers to a profile changes.
-When the action is saved, an id of the user's own passes (it is looked up
-when it runs); text that is not an id or an unknown built-in id is
-refused.
+Both actions resolve the id in one place,
+`deckpilot_core::key_effects::lookup`: built-in ids without storage, the
+user's own through the agent's store (`SqliteStore::effect_profile`),
+looked up when the action runs, so an edit applies to the next run. When
+the action is saved, a user profile's id passes (the editor offers the
+existing ones); text that is not an id, or a built-in id that names none,
+is refused. A profile that does not exist when the action runs (deleted,
+or from a newer DeckPilot): Run in terminal shows nothing and runs as
+always; Set Key Effect fails (`effect-profile-unknown`).
 
 ## Set Key Effect and Clear Key Effect
 
@@ -214,7 +206,7 @@ that started it without any workflow node:
   that ignores being stopped keeps its thread until the agent process
   exits.
 
-## On devices## On devices
+## On devices
 
 The agent (`apps/agent/src/animation.rs`, `effects.rs`):
 
@@ -273,3 +265,99 @@ physical MK.2, how visible 120 ms flashes are, how JPEG compression treats
 thin coloured borders, colour accuracy, and input latency with many
 animated keys all need a physical Stream Deck MK.2; none of this was
 validated on one.
+
+## Effect profiles
+
+A profile names the effect a key shows for each state of something that
+runs: **running**, **succeeded**, **failed** and **cancelled**
+(`deckpilot_core::key_effects::profile`). A state without an effect shows
+the key's own look. Running is drawn on the Activity layer and may last
+until it is stopped; the other three are drawn on the Completion layer and
+must end by themselves (a flash, or a pulse or border with its end). A
+terminal session that ended by a signal DeckPilot did not send, never
+started, or ended unseen shows *failed* (`EffectState::of_terminal`).
+
+| Id | Name | Running | Succeeded | Failed | Cancelled |
+| --- | --- | --- | --- | --- | --- |
+| `builtin:terminal-status` | Terminal status | pulse `#facc15`, 18–100 %, 1.4 s, thickness 4 | 5 flashes `#22c55e`, 120/120 ms, thickness 6 | 5 flashes `#dc2626` | 2 flashes `#9ca3af` |
+
+- **Ids.** Built-in profiles are `builtin:<name>` and are never stored or
+  exported; they cannot be changed or deleted, only duplicated. A user's
+  profile has a lowercase UUID. A reference (e.g. `terminal.run`'s
+  `keyFeedback`) is the id as text, at most 64 characters.
+- **Resolving** an id: `deckpilot_core::key_effects::builtin(&id)` for
+  built-in ids without storage; `SqliteStore::effect_profile(&id)` for both
+  kinds, which is what the agent uses when a run starts. An id with no
+  profile (deleted, or from a newer DeckPilot) resolves to `None`: no
+  effect is shown and none is invented.
+- **Bounds.** Every effect of a profile is checked with the engine's own
+  bounds (`EffectSpec::validate`, see "Effects" above): colours, counts,
+  durations, thickness and radius are refused out of range, never clamped.
+  A name is 1–60 characters (trimmed, no control characters) and unique
+  among all profiles, ignoring case. A database keeps at most 100 profiles.
+  A profile needs an effect for at least one state.
+- **Storage** (schema 22, `key_effect_profiles`): one row per user
+  profile with its revision. A save names the revision it was edited from;
+  a save over a newer revision is refused (`revision`), so two windows never
+  overwrite each other. Nothing caches profiles: an edit applies to the
+  next run.
+- **Deleting** is refused (`inUse`) while an action, a layout's key or a
+  workflow of any DeckPilot profile names the id; the refusal and the list
+  carry where (names only, at most 20 listed, the count is exact).
+  The check reads saved actions, layouts and the workflows of the
+  DeckPilot profiles. It does not read workflow revisions, unpublished
+  drafts or paused runs: a run of such a revision or a paused run that
+  names a profile deleted meanwhile shows no effect for it (a missing
+  profile resolves to none), and the run itself goes on.
+- **Exports** (payload 10) carry the user's profiles the exported
+  configuration uses, or all of them in an export of everything; built-in
+  ones never. An import validates each, adds those whose id no profile here
+  has (`Name (2)` … for a taken name) and keeps a local profile with the
+  same id as it is. An import whose new profiles would take the database
+  past 100 is refused (`limit`) before anything is written, so no imported
+  action names a profile that was not added; its summary names each added
+  profile as it is stored. An export without user profiles keeps its
+  version.
+
+### IPC (protocol 28, capability `keyEffects`)
+
+| Request | Answer | Notes |
+| --- | --- | --- |
+| `listEffectProfiles` | `effectProfiles{profiles}` | built-in first, then by name; each with `builtin`, `revision`, `useCount`, `uses` |
+| `saveEffectProfile{profile, expectedRevision}` | `effectProfile{profile}` | no revision: create (a new id); otherwise the revision it was edited from |
+| `deleteEffectProfile{id}` | `ok` | refused while used |
+| `watchKeyEffects{device, layout, page}` | `keyEffects{effects}` | desktop clients only; then `keyEffects{device, layout, page, effects}` messages with the whole list after every change |
+
+Refusals carry the reason `effectProfile.<code>` (`nameTaken`, `revision`,
+`inUse`, `builtin`, `limit`, `unknown`, `nameEmpty`, `nameTooLong`,
+`nameInvalid`, `noEffects`, `invalidEffect`); messages name a parameter and
+its bounds, never a value. A watched entry is `{control, instance, layer,
+spec, elapsedMs, endsMs?}`: the effect drawn on that key now, with its
+clock; nothing of a run's inputs or outputs. The agent logs only the
+operation, the revision and the refusal code. A client of protocol 27 has
+none of this (see [compatibility.md](compatibility.md)).
+
+## Previews and the device mirror
+
+The app draws previews itself with the device's code
+(`deckpilot_render::effect_preview`), through the Tauri command
+`preview_key_effect(spec, keyPixels, overlay)`:
+
+- the frames come from `timeline` with the device's pulse interval
+  (100 ms, `PREVIEW_FRAME_INTERVAL_MS`, the agent's `EFFECT_INTERVAL_MS`)
+  and the drawing from `compose`: over a sample key for Settings › Key
+  effects (`effect_frames`), or only the border for the editor
+  (`overlay_rgba`, the band's coverage recovered from `compose` over black
+  and white, so the browser's blending over the key's image gives what the
+  device composes, within rounding);
+- a pulse plays one cycle in a loop until it ends; flashes play once (the
+  settings page plays them again after a short pause); at most 90 s are
+  drawn;
+- with reduced motion, a still frame (a pulse at its brightest, a flash
+  lit) stands for the effect while it lasts.
+
+The Layout Designer watches the page it shows on the selected, connected
+device (`watchKeyEffects`) and lays each key's effect over that key,
+playing from the effect's `elapsedMs`, so the editor shows what the
+device's keys show. The settings page bounds every field with the engine's
+limits (`key_effect_limits`) and says what is out of range.
