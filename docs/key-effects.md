@@ -165,8 +165,9 @@ invocation starts running:
   refused on a full key rather than evicting;
 - the effects end when the run ends (outside a run, when the invocation
   ends, however it ends), and all of them, persistent ones included, when
-  the plugin's host fails during an invocation (a crash, a trap, a
-  timeout) or the plugin stops, is disabled, updated or uninstalled; an
+  the plugin's host is gone after an invocation (the supervisor's own
+  rule: a crash, a trap, a timeout, a host stopped to cancel it) or the
+  plugin stops, is disabled, updated or uninstalled; an
   ended plugin owner sets no effect at all afterwards
   (`apps/agent/src/plugins/executor/key_effects.rs`).
 

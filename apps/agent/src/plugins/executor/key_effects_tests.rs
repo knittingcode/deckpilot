@@ -873,3 +873,46 @@ fn a_key_id_is_never_two_keys() {
     );
     assert_eq!(agent.total(), 0);
 }
+
+/// The agent's own check of `persistentTimeoutMs` (behind the ABI's, which
+/// a request reaching the executor has passed): one out of 1 s to 1 h is
+/// refused, never clamped.
+#[test]
+fn an_out_of_range_persistent_timeout_is_refused_by_the_agent() {
+    use deckpilot_plugin_abi::key_effects::{
+        Effect, EffectTarget, KeyEffectSet, KeyEffectsScope, MAX_PLUGIN_EFFECT_MS,
+        MIN_PERSISTENT_TIMEOUT_MS,
+    };
+    let agent = Agent::new();
+    let press = Press::new();
+    let plugin = Plugin::scope("trigger");
+    let mut executor = plugin.executor(Some(&agent), press.context(None));
+    let effect: Effect = serde_json::from_value(pulse()).unwrap();
+    let set = |timeout: u32| deckpilot_plugin_broker::Allowed::KeyEffectSet {
+        request: KeyEffectSet {
+            target: EffectTarget::Trigger,
+            effect: effect.clone(),
+            layer: None,
+            persistent_timeout_ms: Some(timeout),
+        },
+        scope: KeyEffectsScope::Trigger,
+    };
+    for timeout in [
+        0,
+        MIN_PERSISTENT_TIMEOUT_MS - 1,
+        MAX_PLUGIN_EFFECT_MS + 1,
+        u32::MAX,
+    ] {
+        let result = executor.execute(&plugin.id, &set(timeout));
+        assert_eq!(
+            refusal(&result),
+            (CallErrorCode::BadRequest, "effect-invalid".into()),
+            "{timeout}"
+        );
+    }
+    assert_eq!(agent.total(), 0);
+    for timeout in [MIN_PERSISTENT_TIMEOUT_MS, MAX_PLUGIN_EFFECT_MS] {
+        agent.advance(1_000);
+        instance(&executor.execute(&plugin.id, &set(timeout)));
+    }
+}

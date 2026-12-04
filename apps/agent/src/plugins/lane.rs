@@ -297,19 +297,16 @@ fn run(
     info!(plugin, ?status, "plugin host stopped");
 }
 
-/// Whether the plugin's host failed during the invocation: it crashed or
-/// trapped, timed out, broke the protocol, failed to load, or the broker or
-/// the executor panicked. Its key effects then end (plugin API 1.15).
+/// Whether the plugin's host failed during the invocation: the supervisor's
+/// own rule for a host that is gone ([`HostError::host_died`]: a crash or
+/// trap, a timeout, an abort that killed it, a protocol or load failure, a
+/// spawn or sandbox failure), the crash-loop breaker, or a panic of the
+/// broker or the executor. Its key effects then end (plugin API 1.15). A
+/// refusal before the host ran (invalid parameters, backing off) is not.
 fn host_failed<T>(outcome: &std::thread::Result<Result<T, SupervisorError>>) -> bool {
     match outcome {
         Err(_) | Ok(Err(SupervisorError::Disabled)) => true,
-        Ok(Err(SupervisorError::Host(error))) => matches!(
-            error,
-            HostError::Crashed { .. }
-                | HostError::Timeout { .. }
-                | HostError::Protocol { .. }
-                | HostError::LoadFailed { .. }
-        ),
+        Ok(Err(SupervisorError::Host(error))) => error.host_died(),
         Ok(Ok(_) | Err(SupervisorError::BackingOff { .. })) => false,
     }
 }
@@ -364,3 +361,7 @@ pub(super) fn declared_outputs(action: &deckpilot_plugin_manifest::Action) -> BT
         .map(|outputs| outputs.iter().map(|o| o.key.clone()).collect())
         .unwrap_or_default()
 }
+
+#[cfg(test)]
+#[path = "lane_tests.rs"]
+mod tests;

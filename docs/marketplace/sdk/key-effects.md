@@ -103,7 +103,10 @@ plugin's effects in these cases:
 - **When the plugin's host fails or the plugin stops**: a single crash,
   trap or timeout of an invocation, a disable, an update, an uninstall or
   quarantine. Every effect of the plugin ends, persistent ones included,
-  and an ended owner sets no effect at all afterwards.
+  and an ended owner sets no effect at all afterwards. A timeout counts as
+  a crash: one invocation that runs past its time limit (its host is
+  stopped) ends **all** of the plugin's effects, those of other runs too.
+  So does a host stopped to cancel a run. Keep invocations short.
 - **After one hour at most**, whatever else happens. A pulse without
   `timeoutMs` or a steady border without `durationMs` is given that end.
 - **Never by another plugin.** `keyEffect.clear` only stops the plugin's
