@@ -4,6 +4,7 @@
 //! Shared by the agent (device images) and the configuration app
 //! (previews), so both draw exactly the same.
 
+pub mod effect_preview;
 pub mod effects;
 mod face;
 mod gradient;

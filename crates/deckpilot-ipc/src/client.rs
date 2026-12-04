@@ -111,6 +111,8 @@ pub struct AgentClient {
     /// `terminal` messages of the sessions this connection attached to
     /// (protocol 23).
     terminal: VecDeque<crate::terminal::TerminalMessage>,
+    /// `keyEffects` messages after `watchKeyEffects` (protocol 28).
+    key_effects: VecDeque<crate::key_effects::KeyEffectsUpdate>,
 }
 
 impl Drop for AgentClient {
@@ -200,6 +202,7 @@ impl AgentClient {
             key_states: VecDeque::new(),
             live_preview: VecDeque::new(),
             terminal: VecDeque::new(),
+            key_effects: VecDeque::new(),
         };
         let hello = ClientMessage::Hello {
             protocol,
@@ -307,6 +310,77 @@ impl AgentClient {
                 ServerMessage::KeyStates { states } => self.key_states.push_back(states),
                 ServerMessage::LivePreview { event } => self.live_preview.push_back(event),
                 ServerMessage::Terminal { message } => self.terminal.push_back(message),
+                ServerMessage::KeyEffects {
+                    device,
+                    layout,
+                    page,
+                    effects,
+                } => self
+                    .key_effects
+                    .push_back(crate::key_effects::KeyEffectsUpdate {
+                        device,
+                        layout,
+                        page,
+                        effects,
+                    }),
+                other => return Err(ClientError::Protocol(format!("{other:?}"))),
+            }
+        }
+    }
+
+    /// Watches the effects on the keys of `page` of `layout` on `device`
+    /// on this connection (protocol 28), replacing what it watched.
+    /// Returns what the keys show now; changes follow with
+    /// [`AgentClient::next_key_effects`].
+    pub async fn watch_key_effects(
+        &mut self,
+        device: deckpilot_device::DeviceId,
+        layout: deckpilot_core::LayoutId,
+        page: deckpilot_core::PageId,
+    ) -> Result<Vec<crate::key_effects::KeyEffectEntry>, ClientError> {
+        match self
+            .request(Request::WatchKeyEffects {
+                device,
+                layout,
+                page,
+            })
+            .await?
+        {
+            Response::KeyEffects { effects } => Ok(effects),
+            other => Err(ClientError::Protocol(format!("{other:?}"))),
+        }
+    }
+
+    /// Waits for the next `keyEffects` message after
+    /// [`AgentClient::watch_key_effects`]. Events that arrive meanwhile are
+    /// kept for [`AgentClient::next_event`].
+    pub async fn next_key_effects(
+        &mut self,
+    ) -> Result<crate::key_effects::KeyEffectsUpdate, ClientError> {
+        loop {
+            if let Some(update) = self.key_effects.pop_front() {
+                return Ok(update);
+            }
+            match self.receive().await? {
+                ServerMessage::KeyEffects {
+                    device,
+                    layout,
+                    page,
+                    effects,
+                } => {
+                    return Ok(crate::key_effects::KeyEffectsUpdate {
+                        device,
+                        layout,
+                        page,
+                        effects,
+                    });
+                }
+                ServerMessage::Event { event } => self.events.push_back(event),
+                ServerMessage::PluginEvent { event } => self.plugin_events.push_back(event),
+                ServerMessage::KeyStates { states } => self.key_states.push_back(states),
+                ServerMessage::LivePreview { event } => self.live_preview.push_back(event),
+                ServerMessage::Terminal { message } => self.terminal.push_back(message),
+                ServerMessage::Error { error, .. } => return Err(ClientError::Agent(error)),
                 other => return Err(ClientError::Protocol(format!("{other:?}"))),
             }
         }
@@ -533,6 +607,16 @@ impl AgentClient {
                 self.terminal
                     .drain(..)
                     .map(|message| ServerMessage::Terminal { message }),
+            )
+            .chain(
+                self.key_effects
+                    .drain(..)
+                    .map(|update| ServerMessage::KeyEffects {
+                        device: update.device,
+                        layout: update.layout,
+                        page: update.page,
+                        effects: update.effects,
+                    }),
             );
         for message in queued {
             let _ = sender.send(Ok(message));

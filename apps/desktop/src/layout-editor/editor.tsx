@@ -189,6 +189,7 @@ import { LiveValuesNote } from "./live-values-note"
 import { useLiveKeyStates } from "./use-live-key-states"
 import { usePreviewFaces } from "./use-preview-faces"
 import { useMarqueeFrames } from "./use-marquee-frames"
+import { useKeyEffectOverlays } from "@/settings/key-effects/use-key-effect-overlays"
 import { previewPixels } from "./canvas-viewport"
 import { DeviceViewport } from "./device-viewport"
 import {
@@ -642,6 +643,35 @@ export function LayoutEditor({
     draft,
     pageId,
   ])
+  // The key effects the device shows (a running command's pulse, a
+  // finished one's flashes), drawn over the same keys here, under the
+  // label outlines.
+  const effectOverlays = useKeyEffectOverlays({
+    agent,
+    device,
+    layoutId: draft.id,
+    pageId,
+    keyPixels,
+  })
+  const canvasOverlays = useMemo(() => {
+    if (effectOverlays.size === 0) return labelOverlays
+    const merged = new Map(effectOverlays)
+    for (const [key, node] of labelOverlays) {
+      const effect = merged.get(key)
+      merged.set(
+        key,
+        effect ? (
+          <>
+            {effect}
+            {node}
+          </>
+        ) : (
+          node
+        ),
+      )
+    }
+    return merged
+  }, [effectOverlays, labelOverlays])
   // Without the Workflows plugin, graph workflows on keys are kept and not
   // run, and read-only here.
   const workflowsActive = useIsPluginActive(WORKFLOWS_PLUGIN)
@@ -1880,7 +1910,7 @@ export function LayoutEditor({
                   draggable
                   dropRejection={dropRejection}
                   rejected={rejected?.control ?? null}
-                  overlays={labelOverlays}
+                  overlays={canvasOverlays}
                   wrapControl={(control, element) => {
                     const protectedBack = isSystemBack(model, draft, pageId, control)
                     return (

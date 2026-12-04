@@ -121,6 +121,7 @@ fn released_stores_get_the_repository_of_their_role_and_nothing_else_changes() {
         assert_eq!(
             added,
             [
+                "key_effect_profiles",
                 "managed_layouts",
                 "project_variable_values",
                 "project_variables",

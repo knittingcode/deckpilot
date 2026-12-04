@@ -88,6 +88,29 @@ struct KeyWatch {
     changes: Option<broadcast::Receiver<Vec<KeyStateEntry>>>,
     /// The connection previewed a Calls page: its previews end with it.
     calls_preview: bool,
+    /// The page whose key effects it watches (`watchKeyEffects`, protocol
+    /// 28): device, layout, page.
+    effects: Option<(
+        deckpilot_device::DeviceId,
+        deckpilot_core::LayoutId,
+        deckpilot_core::PageId,
+    )>,
+    /// Devices whose key effects changed, while it watches some.
+    effect_changes: Option<broadcast::Receiver<deckpilot_core::key_effects::Changed>>,
+}
+
+impl KeyWatch {
+    /// The `keyEffects` message of the watched page now.
+    fn key_effects(&self, handle: &AgentHandle) -> Option<ServerMessage> {
+        let (device, layout, page) = self.effects.clone()?;
+        let effects = handle.key_effects_on(&device, layout, page);
+        Some(ServerMessage::KeyEffects {
+            device,
+            layout,
+            page,
+            effects,
+        })
+    }
 }
 
 /// The live preview messages of a connection that began a session
@@ -420,6 +443,8 @@ async fn serve_connection<R, W>(
         actions: BTreeSet::new(),
         changes: None,
         calls_preview: false,
+        effects: None,
+        effect_changes: None,
     };
     let mut live: LiveEvents = None;
     let mut terminals = TerminalAttachments::default();
@@ -499,6 +524,31 @@ async fn serve_connection<R, W>(
                 }
                 Err(broadcast::error::RecvError::Lagged(_)) => {}
                 Err(broadcast::error::RecvError::Closed) => watch.changes = None,
+            },
+            // Only the watched device's, only to the connection that
+            // watches: the whole list of its page again.
+            changed = next_event(&mut watch.effect_changes) => match changed {
+                Ok(devices) => {
+                    let watched = watch
+                        .effects
+                        .as_ref()
+                        .is_some_and(|(device, ..)| devices.contains(device));
+                    if watched
+                        && let Some(message) = watch.key_effects(&handle)
+                        && !send(&mut writer, &message).await
+                    {
+                        break;
+                    }
+                }
+                // Missed changes: the list as it is now.
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    if let Some(message) = watch.key_effects(&handle)
+                        && !send(&mut writer, &message).await
+                    {
+                        break;
+                    }
+                }
+                Err(broadcast::error::RecvError::Closed) => watch.effect_changes = None,
             },
             // Only this connection's sessions.
             message = next_event(&mut live) => match message {
@@ -687,6 +737,33 @@ async fn handle_message(
                 id: Some(id),
                 error,
             },
+        };
+    }
+    if let Request::WatchKeyEffects {
+        device,
+        layout,
+        page,
+    } = request
+    {
+        // Subscribed before the list is read, so no change after it is
+        // missed. Only the configuration app mirrors a device's keys.
+        if client != ClientKind::Desktop {
+            return ServerMessage::Error {
+                id: Some(id),
+                error: IpcError::new(
+                    ErrorCode::Unauthorized,
+                    "only the configuration app watches key effects",
+                ),
+            };
+        }
+        if watch.effect_changes.is_none() {
+            watch.effect_changes = Some(handle.subscribe_key_effects());
+        }
+        let effects = handle.key_effects_on(&device, layout, page);
+        watch.effects = Some((device, layout, page));
+        return ServerMessage::Response {
+            id,
+            response: Response::KeyEffects { effects },
         };
     }
     if matches!(

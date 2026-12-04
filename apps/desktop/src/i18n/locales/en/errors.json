@@ -115,7 +115,20 @@
     "ideExecutableNotFound": "the {{ide}} program was not found: {{path}}",
     "ideSettingsInvalid": "the IDE settings of {{name}} are not valid",
     "ideLaunchFailed": "the IDE could not be started for {{name}}",
-    "projectVariablesChanged": "the project variables were changed elsewhere; reload them and try again"
+    "projectVariablesChanged": "the project variables were changed elsewhere; reload them and try again",
+    "effectsAgentNotRunning": "start the DeckPilot agent to manage key effect profiles",
+    "effectsAgentTooOld": "key effects are not supported by the running agent ({{agent}}); restart the agent to use the one of this version",
+    "effectProfileNameTaken": "an effect profile with this name already exists",
+    "effectProfileRevision": "the effect profile was changed elsewhere; reload it",
+    "effectProfileInUse": "the effect profile is used; remove those uses first",
+    "effectProfileBuiltin": "a built-in effect profile cannot be changed or deleted; duplicate it instead",
+    "effectProfileLimit": "no more effect profiles can be kept; delete one first",
+    "effectProfileUnknown": "the effect profile no longer exists",
+    "effectProfileNameEmpty": "the name must not be empty",
+    "effectProfileNameTooLong": "the name is too long",
+    "effectProfileNameInvalid": "the name contains control characters",
+    "effectProfileNoEffects": "the profile has no effect for any state",
+    "effectProfileInvalid": "an effect is out of range: {{detail}}"
   },
   "storage": {
     "database": "database error: {{detail}}",
@@ -163,7 +176,8 @@
     "scriptNameTaken": "a script named “{{name}}” already exists in this profile",
     "scriptRevision": "the script was changed elsewhere (now revision {{revision}}); reload it",
     "scriptChanged": "the script changed after it was reviewed; review it again",
-    "scriptNotTrusted": "the script is not trusted; review it first"
+    "scriptNotTrusted": "the script is not trusted; review it first",
+    "effectProfile": "the effect profile was refused: {{detail}}"
   },
   "registry": {
     "duplicate": "action type `{{actionType}}` is already registered",

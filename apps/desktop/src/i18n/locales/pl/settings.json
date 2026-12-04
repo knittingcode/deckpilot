@@ -83,6 +83,10 @@
     "connections": {
       "title": "Połączenia",
       "description": "Serwery, z którymi łączą się wtyczki, takie jak GitHub i GitLab, oraz ich tokeny."
+    },
+    "keyEffects": {
+      "title": "Efekty klawiszy",
+      "description": "Profile efektów: jak wyglądają klawisze, gdy polecenie działa i gdy się kończy."
     }
   },
   "language": {
@@ -619,7 +623,125 @@
       "setUp": "Skonfiguruj te zasoby na tym komputerze",
       "usedBy": "— używane przez: {{profiles}}",
       "unboundCloses": "Zaimportowano bez aplikacji, więc na razie niczego nie zamykają: {{actions}}. Wybierz ich aplikację w edytorze, aby ich używać.",
-      "scripts": "Zaimportowano jako niezaufane, więc na razie się nie uruchamiają: {{scripts}}. Sprawdź je i zaufaj im na stronie Skrypty, aby ich używać."
+      "scripts": "Zaimportowano jako niezaufane, więc na razie się nie uruchamiają: {{scripts}}. Sprawdź je i zaufaj im na stronie Skrypty, aby ich używać.",
+      "effectProfiles": "Dodane profile efektów klawiszy: {{names}}.",
+      "keptEffectProfiles": "Profile efektów klawiszy, które już tu są, zostały bez zmian: {{names}}."
+    }
+  },
+  "keyEffects": {
+    "profiles": {
+      "title": "Profile efektów",
+      "description": "Jak wygląda klawisz, gdy polecenie działa i gdy się kończy. Uruchom w terminalu pokazuje go na klawiszu, który je uruchomił; sam wygląd klawisza nigdy się nie zmienia.",
+      "list": "Profile efektów",
+      "new": "Nowy profil",
+      "builtin": "Wbudowany",
+      "usedBy_one": "Używany w {{count}} miejscu",
+      "usedBy_few": "Używany w {{count}} miejscach",
+      "usedBy_many": "Używany w {{count}} miejscach",
+      "usedBy_other": "Używany w {{count}} miejsca",
+      "unused": "Nieużywany",
+      "noEffect": "Bez efektu",
+      "view": "Pokaż",
+      "edit": "Edytuj",
+      "duplicate": "Duplikuj",
+      "rename": "Zmień nazwę",
+      "delete": "Usuń",
+      "inUse": "Jest używany, więc nie można go usunąć: {{uses}}.",
+      "more": "Działania dla {{name}}",
+      "duplicated": "Utworzono „{{name}}”",
+      "deleted": "Usunięto „{{name}}”",
+      "duplicateFailed": "Nie udało się zduplikować profilu",
+      "loadFailed": "Nie udało się wczytać profili efektów",
+      "use": {
+        "action": "akcja „{{name}}”",
+        "layout": "układ „{{name}}”",
+        "workflow": "przepływ „{{name}}” w profilu {{profile}}",
+        "profile": "przepływ w profilu {{profile}}"
+      }
+    },
+    "newName": "Nowy profil",
+    "copySuffix": " (kopia)",
+    "copySuffixNumbered": " (kopia {{n}})",
+    "rename": {
+      "title": "Zmień nazwę „{{name}}”",
+      "name": "Nazwa",
+      "save": "Zmień nazwę",
+      "failed": "Nie udało się zmienić nazwy profilu"
+    },
+    "delete": {
+      "title": "Usunąć „{{name}}”?",
+      "description": "Nic go nie używa, więc żaden klawisz się nie zmieni.",
+      "failed": "Nie udało się usunąć profilu"
+    },
+    "editor": {
+      "back": "Wróć do profili efektów",
+      "name": "Nazwa",
+      "builtinNote": "Profili wbudowanych nie można zmieniać. Zduplikuj go, aby utworzyć własny.",
+      "duplicateToChange": "Duplikuj, aby zmienić",
+      "save": "Zapisz",
+      "saved": "Zapisano „{{name}}”",
+      "saveFailed": "Nie udało się zapisać profilu",
+      "cancel": "Anuluj",
+      "unsaved": "Niezapisane zmiany",
+      "needsEffect": "Wybierz efekt dla co najmniej jednego stanu.",
+      "show": "Pokaż efekt",
+      "kind": "Efekt",
+      "color": "Kolor"
+    },
+    "states": {
+      "running": {
+        "title": "Działa",
+        "description": "Gdy polecenie działa. Zostaje, aż polecenie się zakończy."
+      },
+      "succeeded": {
+        "title": "Udane",
+        "description": "Polecenie zakończyło się akceptowanym kodem wyjścia."
+      },
+      "failed": {
+        "title": "Nieudane",
+        "description": "Inny kod wyjścia, sygnał, polecenie, którego nie udało się uruchomić, albo koniec, którego DeckPilot nie widział."
+      },
+      "cancelled": {
+        "title": "Anulowane",
+        "description": "Ktoś zatrzymał polecenie."
+      }
+    },
+    "kinds": {
+      "pulse": "Pulsowanie",
+      "flash": "Błyski",
+      "solid": "Stała ramka"
+    },
+    "params": {
+      "minOpacity": "Najmniejsze krycie (%)",
+      "maxOpacity": "Największe krycie (%)",
+      "cycleMs": "Jeden puls (ms)",
+      "thickness": "Grubość",
+      "radius": "Zaokrąglenie rogów",
+      "easing": "Ruch",
+      "easingSine": "Płynny",
+      "easingTriangle": "Równomierny",
+      "timeoutMs": "Kończy się po (ms)",
+      "count": "Błyski",
+      "onMs": "Włączony (ms)",
+      "offMs": "Wyłączony (ms)",
+      "restore": "Potem",
+      "restoreKey": "Własny wygląd klawisza",
+      "restoreHold": "Zostaw ramkę",
+      "holdMs": "Zostaw na (ms)",
+      "durationMs": "Kończy się po (ms)",
+      "ends": "Kończy się sam",
+      "unitsNote": "Grubość i zaokrąglenie są w pikselach klawisza 72-pikselowego; większe klawisze je skalują."
+    },
+    "problems": {
+      "range": "{{parameter}}: dozwolone {{min}}–{{max}}.",
+      "opacityOrder": "Najmniejsze krycie nie może być większe od największego.",
+      "flashTooLong": "Wszystkie błyski razem trwają najwyżej {{max}} ms.",
+      "mustEnd": "Efekt zakończenia polecenia musi kończyć się sam: ustaw, kiedy się kończy.",
+      "color": "Wybierz kolor."
+    },
+    "preview": {
+      "label": "Podgląd: {{state}}, {{kind}}",
+      "reducedMotion": "Nieruchoma klatka (ograniczony ruch)"
     }
   }
 }

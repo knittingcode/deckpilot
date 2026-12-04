@@ -60,6 +60,8 @@ pub struct AppState {
     authorized_at: Mutex<Option<Instant>>,
     /// The layout editor's watch of live key states.
     pub key_watch: crate::commands::key_states::KeyStateWatch,
+    /// The editor's device mirror of key effects (`watch_key_effects`).
+    pub effect_watch: crate::commands::key_states::KeyStateWatch,
     /// The plugin visual assets the editor's previews draw.
     pub visual_assets: crate::commands::assets::VisualAssets,
     /// The workflows of the profiles sharing each layout of a profile, as
@@ -142,6 +144,7 @@ impl AppState {
             presence,
             authorized_at: Mutex::new(None),
             key_watch: crate::commands::key_states::KeyStateWatch::default(),
+            effect_watch: crate::commands::key_states::KeyStateWatch::default(),
             visual_assets: crate::commands::assets::VisualAssets::default(),
             workflow_sharing: Mutex::new(None),
             open_targets: deckpilot_core::TargetCache::new(),

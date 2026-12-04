@@ -300,6 +300,11 @@ fn storage_code(error: &StorageError) -> (String, Params) {
         E::WorkSessionActive => ("workSessionActive", Params::new()),
         E::VariableInUse(uses) => ("variableInUse", params([("count", uses.len().into())])),
         E::ActionInUse(uses) => ("actionInUse", params([("count", uses.len().into())])),
+        // Names a parameter and its bounds, never a value.
+        E::EffectProfile(error) => (
+            "effectProfile",
+            params([("detail", error.to_string().into())]),
+        ),
         E::ProjectVariable(error) => return project_variable_code(error),
         E::UnknownScript
         | E::ScriptNameTaken(_)

@@ -71,7 +71,7 @@ fn payload_8_only_when_needed() {
         PAYLOAD_VERSION_WITH_DECISION_WORKFLOWS
     );
     assert_eq!(PAYLOAD_VERSION_WITH_DECISION_WORKFLOWS, 8);
-    assert_eq!(PAYLOAD_VERSION, 9);
+    assert_eq!(PAYLOAD_VERSION, 10);
     let mut disabled = plain;
     disabled.enabled = false;
     assert_eq!(exported(&store(disabled, false).0).version, 8);
