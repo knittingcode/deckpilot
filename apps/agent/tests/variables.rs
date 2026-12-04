@@ -891,6 +891,113 @@ async fn module_variables_have_owners_and_follow_the_module() {
     s.agent.shutdown().await;
 }
 
+/// An older app gets only the references it can parse: no
+/// `workflow.trigger.…` before protocol 28, no `workflow.state` or
+/// `workflow.revision` before 26, and a preview of one is `invalid`, as
+/// that app's own agent answered it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn older_clients_get_only_the_references_they_can_parse() {
+    let s = setup().await;
+    let everything = CatalogFilter {
+        include_unavailable: true,
+        ..CatalogFilter::default()
+    };
+    let references = |entries: &[deckpilot_core::variables::CatalogEntry]| {
+        entries
+            .iter()
+            .map(|e| e.reference.to_string())
+            .collect::<Vec<_>>()
+    };
+    let current = references(&s.list(everything.clone()).await);
+    for reference in [
+        "workflow.execution.id",
+        "workflow.state",
+        "workflow.revision",
+        "workflow.trigger.type",
+    ] {
+        assert!(current.iter().any(|r| r == reference), "{reference}");
+    }
+    let asked = [
+        "workflow.state",
+        "workflow.revision",
+        "workflow.vars.ticket",
+        "workflow.trigger.type",
+        "workflow.execution.id",
+    ];
+    for (protocol, decisions, trigger) in [(25, false, false), (26, true, false), (27, true, false)]
+    {
+        let mut old =
+            AgentClient::connect_with_protocol(&s.agent.paths, ClientKind::Desktop, protocol)
+                .await
+                .unwrap();
+        let Response::Variables { entries } = old
+            .request(Request::ListVariables {
+                context: Box::new(s.context(0, ProjectSource::Application)),
+                filter: Box::new(everything.clone()),
+            })
+            .await
+            .unwrap()
+        else {
+            panic!("variables");
+        };
+        let listed = references(&entries);
+        assert!(
+            listed.iter().any(|r| r == "workflow.execution.id"),
+            "{protocol}"
+        );
+        for reference in ["workflow.state", "workflow.revision"] {
+            assert_eq!(
+                listed.iter().any(|r| r == reference),
+                decisions,
+                "{reference} for {protocol}"
+            );
+        }
+        assert_eq!(
+            listed.iter().any(|r| r.starts_with("workflow.trigger.")),
+            trigger,
+            "{protocol}"
+        );
+        let Response::ReferencePreviews { previews } = old
+            .request(Request::PreviewReferences {
+                context: Box::new(s.context(0, ProjectSource::Explicit)),
+                items: asked
+                    .iter()
+                    .map(|reference| PreviewItem {
+                        reference: (*reference).to_owned(),
+                        expected: None,
+                    })
+                    .collect(),
+            })
+            .await
+            .unwrap()
+        else {
+            panic!("previews");
+        };
+        let invalid: Vec<&str> = previews
+            .iter()
+            .filter(|p| {
+                matches!(
+                    p.status,
+                    deckpilot_core::variables::ReferenceStatus::Invalid { .. }
+                )
+            })
+            .map(|p| p.reference.as_str())
+            .collect();
+        let expected: &[&str] = if decisions {
+            &["workflow.trigger.type"]
+        } else {
+            &[
+                "workflow.state",
+                "workflow.revision",
+                "workflow.vars.ticket",
+                "workflow.trigger.type",
+            ]
+        };
+        assert_eq!(invalid, expected, "{protocol}");
+    }
+    s.agent.shutdown().await;
+}
+
 fn entry_of(
     entries: &[deckpilot_core::variables::CatalogEntry],
     reference: &str,

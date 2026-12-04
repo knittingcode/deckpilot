@@ -39,6 +39,7 @@
 
 mod support;
 
+use std::ops::RangeInclusive;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -125,6 +126,13 @@ impl FakeClock {
     /// does, so the agent's sleep and clock check never sees it set back.
     fn follow_real_time(&self) {
         self.since.set(Instant::now()).expect("follows once");
+    }
+
+    /// Whole seconds from `start` to some instant between `before` and now,
+    /// as the agent counts them: for a value read while the clock follows
+    /// real time.
+    fn elapsed_seconds_since(&self, start: i64, before: i64) -> RangeInclusive<i64> {
+        (before - start) / 1000..=(self.now_ms() - start) / 1000
     }
 
     fn now_ms(&self) -> i64 {
@@ -856,15 +864,20 @@ async fn a_restart_resumes_the_session_and_flags_only_long_gaps() {
     f.wait_face(&working_face("0:08", Indicator::Warning));
 
     // The key goes on from where it was.
+    let followed = f.clock.now_ms();
     f.clock.follow_real_time();
     f.long_press().await;
     assert_eq!(snapshot(&agent).state, S::ReadyToFinish);
     f.past_guards().await;
     f.click().await;
     wait_state(&agent, S::Idle).await;
-    // Plus the real time the confirmation took.
-    let elapsed = f.history(&agent)[0].elapsed_ms;
-    assert!((8 * 60_000..9 * 60_000).contains(&elapsed), "{elapsed}");
+    // Plus the real time the confirmation took, as far as the clock moved.
+    let elapsed = i64::try_from(f.history(&agent)[0].elapsed_ms).unwrap();
+    let moved = f.clock.now_ms() - followed;
+    assert!(
+        (8 * MINUTE..=8 * MINUTE + moved).contains(&elapsed),
+        "{elapsed}, the clock moved {moved} ms"
+    );
     agent.shutdown().await;
 }
 
@@ -895,6 +908,7 @@ async fn a_disconnect_never_stops_the_session_and_the_face_comes_back() {
     // Unplugged while the confirmation window is open: the window stays,
     // and nothing is finished by the disconnect or the reconnect.
     f.clock.advance(MINUTE);
+    let followed = f.clock.now_ms();
     f.clock.follow_real_time();
     f.past_guards().await;
     f.long_press().await;
@@ -919,8 +933,12 @@ async fn a_disconnect_never_stops_the_session_and_the_face_comes_back() {
     wait_state(&agent, S::Idle).await;
     let history = f.history(&agent);
     assert_eq!(history[0].session.status, SessionStatus::Stopped);
-    let elapsed = history[0].elapsed_ms;
-    assert!((3 * 60_000..4 * 60_000).contains(&elapsed), "{elapsed}");
+    let elapsed = i64::try_from(history[0].elapsed_ms).unwrap();
+    let moved = f.clock.now_ms() - followed;
+    assert!(
+        (3 * MINUTE..=3 * MINUTE + moved).contains(&elapsed),
+        "{elapsed}, the clock moved {moved} ms"
+    );
     agent.shutdown().await;
 }
 
@@ -1043,21 +1061,37 @@ async fn variables_and_workflow_steps_see_the_session_the_key_runs() {
         format!("working|120|{id}|{T0_TEXT}|{project}")
     );
 
-    // Ready, three minutes in: the state and canFinish follow.
+    // Ready, three minutes in: the state and canFinish follow. The clock
+    // follows real time from here (the confirmation window needs it), so
+    // the elapsed time is three minutes plus the real time that passed by
+    // each read: between what the clock said before and after it.
     f.clock.advance(MINUTE);
     f.clock.follow_real_time();
     f.past_guards().await;
     f.long_press().await;
+    let before = f.clock.now_ms();
     let values = previews(&agent, &f.profile, &PATHS).await;
+    let elapsed = f.clock.elapsed_seconds_since(T0, before);
     assert_eq!(values[1]["value"]["value"], "readyToFinish");
-    assert_eq!(values[3]["value"]["value"], 180);
+    assert_eq!(values[3]["value"]["type"], "integer");
+    let seconds = values[3]["value"]["value"].as_i64().unwrap();
+    assert!(
+        seconds >= 180 && elapsed.contains(&seconds),
+        "{seconds} s, the clock said {elapsed:?}"
+    );
     assert_eq!(
         values[5]["value"],
         json!({"type": "boolean", "value": true})
     );
-    assert_eq!(
-        report(&agent, &f.profile).await.unwrap(),
-        format!("readyToFinish|180|{id}|{T0_TEXT}|{project}")
+    let before = f.clock.now_ms();
+    let reported = report(&agent, &f.profile).await.unwrap();
+    let elapsed = f.clock.elapsed_seconds_since(T0, before);
+    let seconds = elapsed
+        .clone()
+        .find(|s| reported == format!("readyToFinish|{s}|{id}|{T0_TEXT}|{project}"));
+    assert!(
+        seconds.is_some_and(|s| s >= 180),
+        "{reported:?}, the clock said {elapsed:?} s"
     );
 
     // Finished: no values again.

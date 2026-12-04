@@ -30,7 +30,7 @@ use deckpilot_core::graph::NodeId;
 use deckpilot_core::graph::test_mode::TestMode;
 
 /// The protocol of decision workflows.
-pub const WORKFLOW_DECISIONS_PROTOCOL: u32 = 26;
+pub const WORKFLOW_DECISIONS_PROTOCOL: u32 = deckpilot_core::variables::DECISION_WORKFLOWS_PROTOCOL;
 
 /// Refusal reasons of protocol 26.
 pub mod reason {

@@ -52,11 +52,11 @@ pub use registry::{
     module_variable_alias,
 };
 pub use resolution::{
-    DeviceContext, ExecutionDependencies, MissingReason, PROJECT_VARIABLES_PROTOCOL, PreviewItem,
-    ProjectResolver, ProjectSource, ReferenceError, ReferencePreview, ReferenceProblem,
-    ReferenceStatus, Resolution, ResolutionContext, ResolutionPhase, ResourceResolver,
-    TRIGGER_CONTEXT_PROTOCOL, ValueSource, VariableResolver, bind, current_descriptor, preview,
-    preview_reference, select_value,
+    DECISION_WORKFLOWS_PROTOCOL, DeviceContext, ExecutionDependencies, MissingReason,
+    PROJECT_VARIABLES_PROTOCOL, PreviewItem, ProjectResolver, ProjectSource, ReferenceError,
+    ReferencePreview, ReferenceProblem, ReferenceStatus, Resolution, ResolutionContext,
+    ResolutionPhase, ResourceResolver, TRIGGER_CONTEXT_PROTOCOL, ValueSource, VariableResolver,
+    bind, current_descriptor, preview, preview_reference, select_value,
 };
 pub use shape::{
     Filesystem, FolderProbe, MapEntry, MapValue, Member, MemberPath, MemberTarget, MemberValue,
