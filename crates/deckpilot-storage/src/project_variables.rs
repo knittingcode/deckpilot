@@ -150,8 +150,7 @@ pub(crate) fn definitions(connection: &Connection) -> Result<Vec<ProjectVariable
             continue;
         }
         definitions.push(ProjectVariableDefinition {
-            key: ProjectVariableKey::new(key)
-                .map_err(|e| StorageError::Document(serde::de::Error::custom(e.to_string())))?,
+            key: ProjectVariableKey::new(key).map_err(|_| StorageError::invalid_document())?,
             label,
             description,
             value_type: serde_json::from_str(&value_type)?,
@@ -210,8 +209,7 @@ pub(crate) fn values_of(
     })?;
     for row in rows {
         let (project, key, value) = row?;
-        let key = ProjectVariableKey::new(key)
-            .map_err(|e| StorageError::Document(serde::de::Error::custom(e.to_string())))?;
+        let key = ProjectVariableKey::new(key).map_err(|_| StorageError::invalid_document())?;
         values
             .entry(project)
             .or_default()

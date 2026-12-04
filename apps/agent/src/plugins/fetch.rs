@@ -107,14 +107,15 @@ impl HttpsConfig {
 }
 
 /// `text` as the base URL of a directory: https, a host, no credentials,
-/// query or fragment; a final `/` is added.
+/// query or fragment; a final `/` is added. The errors never repeat
+/// `text`: a URL may carry a password or a token.
 pub(super) fn https_base(text: &str, what: &str) -> Result<Url, String> {
-    let mut url = Url::parse(text).map_err(|e| format!("{what} `{text}` is not a URL: {e}"))?;
+    let mut url = Url::parse(text).map_err(|_| format!("{what} is not a URL"))?;
     if url.scheme() != "https" {
-        return Err(format!("{what} must be an https URL (not `{text}`)"));
+        return Err(format!("{what} must be an https URL"));
     }
     if url.host_str().is_none_or(str::is_empty) {
-        return Err(format!("{what} `{text}` has no host"));
+        return Err(format!("{what} has no host"));
     }
     if !url.username().is_empty() || url.password().is_some() {
         return Err(format!("{what} must not contain credentials"));

@@ -531,7 +531,9 @@ fn check_name(
     } else {
         Err(ParameterError::Invalid {
             key: spec.key.clone(),
-            reason: format!("“{text}” is not {what}"),
+            // Not repeated: a secret pasted where its name belongs would
+            // be shown and logged.
+            reason: format!("the value is not {what}"),
         })
     }
 }
@@ -842,13 +844,19 @@ fn check_pairs(
         reason,
     };
     let mut names: Vec<String> = Vec::new();
-    for line in lines_of(text) {
+    // A line is named by its number, never repeated: its value may be a
+    // secret (a header, say).
+    for (number, line) in text.lines().enumerate().map(|(i, l)| (i + 1, l)) {
+        let line = line.trim_end_matches('\r');
+        if line.trim().is_empty() {
+            continue;
+        }
         let Some((name, _)) = line.split_once(separator.as_str()) else {
-            return Err(invalid(format!("“{line}” has no {separator}")));
+            return Err(invalid(format!("line {number} has no {separator}")));
         };
         let name = name.trim();
         if name.is_empty() {
-            return Err(invalid(format!("“{line}” has no name")));
+            return Err(invalid(format!("line {number} has no name")));
         }
         if *no_secrets && looks_secret(name) {
             return Err(invalid(format!(
@@ -1310,6 +1318,15 @@ mod structured_text_tests {
                 .contains("has no :")
         );
         assert!(check(headers(), ": value").unwrap_err().contains("no name"));
+        // A line is named by its number, never repeated.
+        for (text, problem) in [
+            ("Accept: a\n\nBearer hunter2", "line 3 has no :"),
+            ("Accept: a\n: hunter2", "line 2 has no name"),
+        ] {
+            let error = check(headers(), text).unwrap_err();
+            assert!(error.contains(problem), "{error}");
+            assert!(!error.contains("hunter2"), "{error}");
+        }
         assert!(
             check(headers(), "X-Api-Key: 1")
                 .unwrap_err()
@@ -1332,6 +1349,9 @@ mod structured_text_tests {
         assert!(check(ParameterKind::Credential, "github.token").is_ok());
         assert!(check(ParameterKind::Credential, "").is_ok());
         assert!(check(ParameterKind::Credential, "Not A Name").is_err());
+        // A secret pasted where its name belongs is never repeated (#636).
+        let error = check(ParameterKind::Credential, "ghp_hunter2 secret").unwrap_err();
+        assert!(!error.contains("hunter2"), "{error}");
         // A script by id, never a source.
         assert!(check(ParameterKind::Script, &crate::ScriptId::new().to_string()).is_ok());
         assert!(check(ParameterKind::Script, "").is_ok());

@@ -323,7 +323,7 @@ pub(crate) struct PendingVersion {
 
 impl PendingVersion {
     pub(crate) fn manifest(&self) -> Result<Manifest> {
-        serde_json::from_str(&self.manifest_json).map_err(StoreError::record)
+        serde_json::from_str(&self.manifest_json).map_err(StoreError::json)
     }
 }
 
@@ -509,7 +509,7 @@ impl PluginStore {
                 |row| row.get(0),
             )
             .optional()?;
-        text.map(|t| serde_json::from_str(&t).map_err(StoreError::record))
+        text.map(|t| serde_json::from_str(&t).map_err(StoreError::json))
             .transpose()
     }
 
@@ -897,8 +897,8 @@ fn load_versions(conn: &Connection, id: &PluginId) -> Result<Vec<VersionRecord>>
                     version: Version::parse(&version).map_err(StoreError::record)?,
                     role: VersionRole::parse(&role)?,
                     install_dir,
-                    integrity: serde_json::from_str(&integrity).map_err(StoreError::record)?,
-                    manifest: serde_json::from_str(&manifest).map_err(StoreError::record)?,
+                    integrity: serde_json::from_str(&integrity).map_err(StoreError::json)?,
+                    manifest: serde_json::from_str(&manifest).map_err(StoreError::json)?,
                     installed_at,
                     activated_at,
                 })
@@ -936,7 +936,7 @@ pub(crate) fn load_grants(conn: &Connection, id: &PluginId) -> Result<Vec<Stored
                             .ok_or_else(|| StoreError::record(format!("grant kind {kind:?}")))?,
                         key,
                     ),
-                    scope: serde_json::from_str(&scope).map_err(StoreError::record)?,
+                    scope: serde_json::from_str(&scope).map_err(StoreError::json)?,
                     status: GrantStatus::parse(&status)
                         .ok_or_else(|| StoreError::record(format!("grant status {status:?}")))?,
                     source: GrantSource::parse(&source)
@@ -1221,7 +1221,7 @@ fn load_journal(conn: &Connection) -> Result<Vec<JournalEntry>> {
         .map(|(id, plugin_id, op, step, payload, started_at)| {
             let op = Operation::parse(&op)
                 .ok_or_else(|| StoreError::record(format!("journal op {op:?}")))?;
-            let payload: Payload = serde_json::from_str(&payload).map_err(StoreError::record)?;
+            let payload: Payload = serde_json::from_str(&payload).map_err(StoreError::json)?;
             if payload.op() != op {
                 return Err(StoreError::record("journal op and payload differ"));
             }

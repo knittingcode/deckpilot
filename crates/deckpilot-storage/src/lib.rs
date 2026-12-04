@@ -107,8 +107,11 @@ pub struct LaunchInfo {
 pub enum StorageError {
     #[error("database error: {0}")]
     Database(#[from] rusqlite::Error),
+    /// The kind of problem and where it is, never the document's content
+    /// (serde's own error repeats the values it refuses, and a document
+    /// may hold secrets).
     #[error("stored document is invalid: {0}")]
-    Document(#[from] serde_json::Error),
+    Document(deckpilot_core::JsonProblem),
     #[error("database schema version {found} is newer than supported version {supported}")]
     UnsupportedSchema { found: u32, supported: u32 },
     #[error("document version {0} is not supported")]
@@ -212,6 +215,25 @@ pub enum StorageError {
     /// (`effectProfile.<code>`).
     #[error(transparent)]
     EffectProfile(Box<key_effect_profiles::EffectProfileError>),
+}
+
+impl From<serde_json::Error> for StorageError {
+    fn from(error: serde_json::Error) -> Self {
+        Self::Document(deckpilot_core::JsonProblem::from(&error))
+    }
+}
+
+impl StorageError {
+    /// A stored value that parsed but is not one this build accepts (a key
+    /// of the wrong form, say): its shape is wrong, and what it says is
+    /// not repeated.
+    pub(crate) fn invalid_document() -> Self {
+        Self::Document(deckpilot_core::JsonProblem {
+            kind: deckpilot_core::JsonProblemKind::Shape,
+            line: 0,
+            column: 0,
+        })
+    }
 }
 
 pub type Result<T> = std::result::Result<T, StorageError>;

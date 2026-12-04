@@ -29,6 +29,7 @@ pub mod history;
 pub mod i18n;
 pub mod id;
 pub mod ide;
+pub mod json_problem;
 pub mod key_effects;
 pub mod key_id;
 pub mod launch;
@@ -139,6 +140,7 @@ pub use id::{
     VerificationId, WorkSessionId, WorkflowId,
 };
 pub use ide::{IdeKind, IdeSettings};
+pub use json_problem::{JsonProblem, JsonProblemKind};
 pub use key_id::KEY_ID_PREFIX;
 pub use layout::{
     BindingTarget, ControlBinding, DeviceLayout, IncompatibleBinding, LayoutIssue, LayoutPage,

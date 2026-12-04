@@ -14,10 +14,18 @@ pub enum FrameError {
     Io(#[from] std::io::Error),
     #[error("message exceeds {MAX_MESSAGE_BYTES} bytes")]
     TooLarge,
+    /// The kind of problem and where it is, never the message itself
+    /// (serde's own error repeats the values it refuses).
     #[error("malformed message: {0}")]
-    Malformed(#[from] serde_json::Error),
+    Malformed(deckpilot_core::JsonProblem),
     #[error("message is not valid UTF-8")]
     Encoding,
+}
+
+impl From<serde_json::Error> for FrameError {
+    fn from(error: serde_json::Error) -> Self {
+        Self::Malformed(deckpilot_core::JsonProblem::from(&error))
+    }
 }
 
 /// Reads one message. Returns `Ok(None)` when the peer closed the connection.
@@ -157,6 +165,15 @@ mod tests {
             read_message::<_, serde_json::Value>(&mut reader).await,
             Err(FrameError::Malformed(_))
         ));
+
+        // A message of the wrong shape is refused without its content
+        // (#636): serde's own message would repeat the value.
+        let mut reader = BufReader::new(&b"{\"token\": \"hunter2\"}\n"[..]);
+        let error = read_message::<_, Vec<u32>>(&mut reader).await.unwrap_err();
+        assert!(matches!(error, FrameError::Malformed(_)), "{error:?}");
+        for shown in [error.to_string(), format!("{error:?}")] {
+            assert!(!shown.contains("hunter2"), "{shown}");
+        }
 
         let huge = vec![b'x'; MAX_MESSAGE_BYTES + 10];
         let mut reader = BufReader::new(huge.as_slice());

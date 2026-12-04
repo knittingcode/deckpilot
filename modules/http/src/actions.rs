@@ -513,8 +513,17 @@ impl HttpAction {
                 Some((body.to_owned(), "text/plain; charset=utf-8"))
             }
             Some(body) => {
-                serde_json::from_str::<serde_json::Value>(body)
-                    .map_err(|e| fail(codes::INVALID_BODY, format!("the body is not JSON: {e}")))?;
+                // Where and what kind of problem, never a part of the body
+                // (it may hold a secret).
+                serde_json::from_str::<serde_json::Value>(body).map_err(|e| {
+                    fail(
+                        codes::INVALID_BODY,
+                        format!(
+                            "the body is not JSON: {}",
+                            deckpilot_core::JsonProblem::from(&e)
+                        ),
+                    )
+                })?;
                 Some((body.to_owned(), "application/json"))
             }
             None => None,

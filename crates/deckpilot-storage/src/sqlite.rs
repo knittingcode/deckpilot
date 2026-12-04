@@ -1657,9 +1657,7 @@ pub(crate) fn projects_of(connection: &Connection, profile: ProfileId) -> Result
         let own = variables.remove(&id).unwrap_or_default();
         projects.push(Project {
             id: parse_id(&id)?,
-            key: ProjectKey::new(key).map_err(|error| {
-                StorageError::Document(serde::de::Error::custom(error.to_string()))
-            })?,
+            key: ProjectKey::new(key).map_err(|_| StorageError::invalid_document())?,
             name,
             resources: serde_json::from_str(&resources)?,
             repositories: serde_json::from_str(&repositories)?,
@@ -2310,6 +2308,34 @@ impl ConfigStore for SqliteStore {
 #[cfg(test)]
 mod tests {
     use super::{EMPTY_PLACES, MIGRATIONS, empty_place_in, empty_place_passed};
+
+    /// A stored document that does not read is reported with where and
+    /// what kind of problem it has, never with its content (#636).
+    #[test]
+    fn an_invalid_document_is_reported_without_its_content() {
+        for document in [
+            r#"{"id": "hunter2", "name": "Work"}"#,
+            r#"{"name": hunter2}"#,
+            r#""token=hunter2""#,
+            r#"{"name": "hunter2"#,
+        ] {
+            let error = super::decode::<deckpilot_core::Profile>(super::DOCUMENT_VERSION, document)
+                .unwrap_err();
+            assert!(
+                matches!(error, crate::StorageError::Document(_)),
+                "{error:?}"
+            );
+            for shown in [error.to_string(), format!("{error:?}")] {
+                assert!(!shown.contains("hunter2"), "{shown}");
+            }
+            assert!(
+                error
+                    .to_string()
+                    .starts_with("stored document is invalid: "),
+                "{error}"
+            );
+        }
+    }
 
     #[test]
     fn a_database_on_disk_is_never_upgraded_past_an_empty_place() {

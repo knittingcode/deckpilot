@@ -867,7 +867,12 @@ impl Executor {
         let mut spec =
             match serde_json::to_value(&shown).and_then(serde_json::from_value::<DialogSpec>) {
                 Ok(spec) => spec,
-                Err(e) => return CallResult::error(CallErrorCode::Failed, e.to_string()),
+                // Never serde's message: it repeats what it refuses.
+                Err(e) => {
+                    let problem = deckpilot_core::JsonProblem::from(&e);
+                    let message = format!("the dialog is not valid: {problem}");
+                    return CallResult::error(CallErrorCode::Failed, message);
+                }
             };
         // Plugin API 1.6: texts given as the plugin's own keys, in the
         // app's language, before the app draws them (plain text there).

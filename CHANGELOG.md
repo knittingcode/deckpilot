@@ -193,6 +193,18 @@ remove those uses before going back.
   column, never with a part of the file: the previous message could repeat
   a value from the file, which may be a secret (#632).
 
+- Error messages no longer repeat what was sent or stored, which may be a
+  secret: a request the agent cannot read, a stored document or plugin
+  record that does not read, and a JSON body of an HTTP request say what
+  kind of problem they have and, where known, its line and column. An
+  invalid plugin origin setting, the plugin registry URL and an HTTP
+  request's URL are refused without the address; a `Name: value` header,
+  a query parameter or a row of name/value pairs is named by its line
+  number; a credential or script parameter that is not a name, and a
+  mapped workflow value that is not a number, true/false or a project
+  key, are refused without the value. Error codes and the shape of
+  replies are unchanged (#636).
+
 - The publisher ids `terminal` and `deck`, the ids of two built-in
   modules, are now reserved like the others: a plugin manifest or registry
   publisher that uses them is refused, so no plugin can pass itself off as
