@@ -662,3 +662,4 @@ Action types belong to a feature module (see [Feature modules](modules.md)).
 
 The Action Library and Workflow editor generate their forms from the type's
 parameter schema, so no UI code is needed for a new type.
+
