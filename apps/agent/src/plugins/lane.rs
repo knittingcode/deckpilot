@@ -257,6 +257,9 @@ fn run(
         // only reads (the broker's `authorize_state`).
         let answer = match reply {
             Reply::Action(done) => {
+                // Plugin API 1.15: the invocation's key effects owner
+                // starts now, not when it was queued.
+                executor.start_key_effects();
                 let outcome = catch_unwind(AssertUnwindSafe(|| {
                     supervisor.invoke_abortable(
                         &action,
@@ -266,6 +269,9 @@ fn run(
                         Some(&abort),
                     )
                 }));
+                if host_failed(&outcome) {
+                    executor.key_effects_host_failed();
+                }
                 let result = settle(plugin, &action, outcome, &abort, &mut end);
                 Box::new(move || done(result)) as Box<dyn FnOnce()>
             }
@@ -289,6 +295,23 @@ fn run(
     }
     let status = supervisor.shutdown();
     info!(plugin, ?status, "plugin host stopped");
+}
+
+/// Whether the plugin's host failed during the invocation: it crashed or
+/// trapped, timed out, broke the protocol, failed to load, or the broker or
+/// the executor panicked. Its key effects then end (plugin API 1.15).
+fn host_failed<T>(outcome: &std::thread::Result<Result<T, SupervisorError>>) -> bool {
+    match outcome {
+        Err(_) | Ok(Err(SupervisorError::Disabled)) => true,
+        Ok(Err(SupervisorError::Host(error))) => matches!(
+            error,
+            HostError::Crashed { .. }
+                | HostError::Timeout { .. }
+                | HostError::Protocol { .. }
+                | HostError::LoadFailed { .. }
+        ),
+        Ok(Ok(_) | Err(SupervisorError::BackingOff { .. })) => false,
+    }
 }
 
 /// One job less is pending when this is dropped.

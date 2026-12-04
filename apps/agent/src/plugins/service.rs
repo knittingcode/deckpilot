@@ -118,23 +118,6 @@ const INVALID_PARAMETERS: &str = "invalid-parameters";
 /// ([`deckpilot_plugin_manifest::KEY_EFFECTS_API`]).
 /// A plugin whose manifest asks for a higher minor is `incompatible`.
 const PLUGIN_API: ApiLevel = deckpilot_plugin_manifest::KEY_EFFECTS_API;
-/// Ends an invocation's key effects owner ([`PluginService::attach_key_effects`]).
-struct InvocationEffects(
-    Option<(
-        Arc<super::executor::key_effects::PluginKeyEffects>,
-        String,
-        super::executor::key_effects::EffectContext,
-    )>,
-);
-
-impl InvocationEffects {
-    fn end(&self) {
-        if let Some((effects, plugin, context)) = &self.0 {
-            effects.invocation_ended(plugin, context);
-        }
-    }
-}
-
 /// Longest any invocation may take, whatever the manifest says.
 const MAX_INVOCATION: Duration = Duration::from_secs(600);
 /// Where the registry's verified state is kept (outside `plugins/`,
@@ -3108,7 +3091,7 @@ impl PluginService {
         );
         let bound = connections::bound(&declaration, &params);
         // Plugin API 1.15: a run from the app has no trigger key.
-        let (executor, effects) = self.attach_key_effects(
+        let executor = self.attach_key_effects(
             executor,
             &record,
             super::executor::key_effects::EffectContext::default(),
@@ -3121,7 +3104,6 @@ impl PluginService {
         let plugin = id.to_string();
         let name = action.to_owned();
         let done: Done = Box::new(move |result| {
-            effects.end();
             let answer = match result {
                 Ok(outcome) => Ok(Response::PluginActionResult {
                     outcome: connections::checked_records(
@@ -3222,8 +3204,7 @@ impl PluginService {
         // before resource handles join the parameters.
         let bound = connections::bound(&declaration, &params);
         // Plugin API 1.15: the run's trigger key, captured by the engine.
-        let (executor, effects) =
-            self.attach_key_effects(executor, &record, resources.effects.clone());
+        let executor = self.attach_key_effects(executor, &record, resources.effects.clone());
         let (executor, handles) =
             executor.with_resources(record.id.as_str(), &version, resource_kinds, resources);
         let executor = super::executor::scripts::attach(
@@ -3241,7 +3222,6 @@ impl PluginService {
         let id = record.id.to_string();
         let name = action.to_owned();
         let done: Done = Box::new(move |result| {
-            effects.end();
             let answer = match result {
                 Ok(outcome) => Ok(filter_outputs(outcome, &outputs)),
                 Err(e) => {
@@ -3266,17 +3246,17 @@ impl PluginService {
     }
 
     /// Gives an invocation of `record` the agent's key effects (plugin API
-    /// 1.15) when its manifest asks for them, and starts its owner; the
-    /// returned guard ends it when the invocation ends (however it ends:
-    /// a result, a failure, a crash, a refusal). Other plugins' invocations
-    /// leave the effects alone; their `keyEffect.*` is refused by the
-    /// broker anyway.
+    /// 1.15) when its manifest asks for them. Nothing is registered here:
+    /// the lane starts the invocation's owner when it runs it, and the
+    /// executor ends it when it is dropped, however the invocation ended
+    /// (`executor/key_effects.rs`). Other plugins' invocations leave the
+    /// effects alone; their `keyEffect.*` is refused by the broker anyway.
     fn attach_key_effects(
         &self,
         executor: Executor,
         record: &PluginRecord,
         context: super::executor::key_effects::EffectContext,
-    ) -> (Executor, InvocationEffects) {
+    ) -> Executor {
         let asks = record.active().is_some_and(|active| {
             active
                 .manifest
@@ -3286,18 +3266,9 @@ impl PluginService {
         });
         match &self.events.key_effects {
             Some(effects) if asks => {
-                effects.begin(record.id.as_str(), &context);
-                let guard = InvocationEffects(Some((
-                    effects.clone(),
-                    record.id.to_string(),
-                    context.clone(),
-                )));
-                (
-                    executor.with_key_effects(Some(effects.clone()), context),
-                    guard,
-                )
+                executor.with_key_effects(Some(effects.clone()), record.id.as_str(), context)
             }
-            _ => (executor, InvocationEffects(None)),
+            _ => executor,
         }
     }
 

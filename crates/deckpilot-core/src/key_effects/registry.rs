@@ -568,9 +568,14 @@ impl EffectRegistry {
             return Err(EffectError::CompletionUnbounded.into());
         }
         let owner = request.owner;
+        // An ended owner sets no effect that would end with it. A plugin's
+        // ended owner (its invocation or run is over, or the plugin
+        // stopped) sets none at all: not even a persistent or completion
+        // effect, which would outlive it.
         if self.owners.get(&owner).is_some_and(|state| state.ended)
-            && request.lifetime == Lifetime::Scoped
-            && request.layer != EffectLayer::Completion
+            && (owner.plugin().is_some()
+                || (request.lifetime == Lifetime::Scoped
+                    && request.layer != EffectLayer::Completion))
         {
             return Err(EffectRefusal::OwnerEnded);
         }

@@ -90,16 +90,20 @@ another run's or another plugin's.
 
 ## Lifetime and ownership
 
-The owner of an effect is the plugin in its run. The host ends the
+The owner of an effect is the plugin in its workflow run. Outside a
+run (a key's direct action, the app), each invocation is an owner of its
+own, so two quick presses never share one. The owner starts when the
+invocation starts running, not when it is queued. The host ends the
 plugin's effects in these cases:
 
-- **When the run ends** (succeeded, failed or cancelled). For a key's
-  direct action, the run ends when the invocation ends. So a workflow can
-  set *running* in one node and *succeeded* in a later one. Completion
+- **When the run ends** (succeeded, failed or cancelled). Outside a run,
+  when the invocation ends, however it ends. So a workflow can set
+  *running* in one node and *succeeded* in a later one. Completion
   flashes run out by themselves; persistent effects keep their timeout.
-- **When the plugin stops**: a crash, a disable, an update, an uninstall
-  or quarantine. Every effect of the plugin ends, persistent ones
-  included.
+- **When the plugin's host fails or the plugin stops**: a single crash,
+  trap or timeout of an invocation, a disable, an update, an uninstall or
+  quarantine. Every effect of the plugin ends, persistent ones included,
+  and an ended owner sets no effect at all afterwards.
 - **After one hour at most**, whatever else happens. A pulse without
   `timeoutMs` or a steady border without `durationMs` is given that end.
 - **Never by another plugin.** `keyEffect.clear` only stops the plugin's

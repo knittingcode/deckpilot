@@ -111,6 +111,7 @@ impl Press {
             trigger: Some(self.key(0)),
             execution,
             workflow: execution.map(|_| WorkflowId::new()),
+            invocation: None,
         }
     }
 }
@@ -145,9 +146,30 @@ impl Plugin {
         Self::granted(&format!(r#"[{{"kind":"keyEffects","scope":"{scope}"}}]"#))
     }
 
+    /// An invocation queued on the lane: attached, not started.
+    fn queued(&self, agent: &Agent, context: EffectContext) -> Executor {
+        self.bare().with_key_effects(
+            Some(agent.plugin_effects.clone()),
+            self.id.as_str(),
+            context,
+        )
+    }
+
+    /// An invocation the lane started (`start_key_effects`).
     fn executor(&self, agent: Option<&Agent>, context: EffectContext) -> Executor {
+        match agent {
+            Some(agent) => {
+                let mut executor = self.queued(agent, context);
+                executor.start_key_effects();
+                executor
+            }
+            None => self.bare(),
+        }
+    }
+
+    fn bare(&self) -> Executor {
         let (events, _) = broadcast::channel(4);
-        let executor = Executor::new(
+        Executor::new(
             self.broker.clone(),
             "Effects".into(),
             events,
@@ -160,14 +182,7 @@ impl Plugin {
             },
             Opener::System,
         )
-        .with_run(RunContext::direct(RunTrigger::Key));
-        match agent {
-            Some(agent) => {
-                agent.plugin_effects.begin(self.id.as_str(), &context);
-                executor.with_key_effects(Some(agent.plugin_effects.clone()), context)
-            }
-            None => executor,
-        }
+        .with_run(RunContext::direct(RunTrigger::Key))
     }
 
     /// What the supervisor does with one call.
@@ -329,6 +344,7 @@ fn a_run_no_key_started_has_no_trigger_key() {
         trigger: None,
         execution: Some(ExecutionId::new()),
         workflow: Some(WorkflowId::new()),
+        invocation: None,
     };
     let mut executor = plugin
         .executor(Some(&agent), context)
@@ -427,13 +443,84 @@ fn every_effect_ends_when_the_plugin_stops() {
     agent.plugin_effects.plugin_stopped(plugin.id.as_str());
     assert_eq!(agent.total(), 1, "persistent and completion effects too");
     assert_eq!(agent.on(&press.key(5)), 1);
-    // A late call of the stopped invocation sets nothing that lasts: its
-    // owner was ended.
-    let result = plugin.call(&mut executor, set(json!("trigger"), pulse()));
+    // A late call of the stopped invocation sets nothing at all, not even
+    // an effect that would outlive it: its owner was ended.
+    for late in [
+        set(json!("trigger"), pulse()),
+        set(json!("trigger"), flash()),
+        json!({"op": "keyEffect.set", "args": {"target": "trigger", "effect": pulse(),
+               "persistentTimeoutMs": 3_600_000}}),
+    ] {
+        let result = plugin.call(&mut executor, late);
+        assert_eq!(
+            refusal(&result),
+            (CallErrorCode::Failed, "effect-owner-ended".into())
+        );
+    }
+    assert_eq!(agent.total(), 1);
+}
+
+/// Two quick presses of the same plugin key action: the second waits on
+/// the lane while the first runs. Each has its own owner, begun when it
+/// starts, so the first one's end never refuses the second.
+#[test]
+fn two_quick_presses_each_show_their_effect() {
+    let agent = Agent::new();
+    let press = Press::new();
+    let plugin = Plugin::scope("trigger");
+    let mut first = plugin.queued(&agent, press.context(None));
+    let mut second = plugin.queued(&agent, press.context(None));
     assert_eq!(
-        refusal(&result),
-        (CallErrorCode::Failed, "effect-owner-ended".into())
+        agent.effects.lock().registry.owners(),
+        0,
+        "nothing registered while queued"
     );
+
+    first.start_key_effects();
+    instance(&plugin.call(&mut first, set(json!("trigger"), pulse())));
+    instance(&plugin.call(&mut first, set(json!("trigger"), flash())));
+    drop(first);
+    assert_eq!(
+        agent.on(&press.key(0)),
+        1,
+        "the first press's flash runs out"
+    );
+
+    second.start_key_effects();
+    agent.advance(1_000);
+    instance(&plugin.call(&mut second, set(json!("trigger"), pulse())));
+    instance(&plugin.call(&mut second, set(json!("trigger"), flash())));
+    assert_eq!(agent.on(&press.key(0)), 2, "both presses' flashes");
+    // Its scoped pulse ended when the flash replaced it, and the second's
+    // end (dropping its executor) leaves the flashes to run out.
+    drop(second);
+    assert_eq!(agent.on(&press.key(0)), 2);
+}
+
+/// One crash of the plugin's host (a trap, a timeout) ends every effect
+/// of the plugin, as a stop does; another plugin's stay.
+#[test]
+fn a_crash_ends_every_effect_of_the_plugin() {
+    let agent = Agent::new();
+    let press = Press::new();
+    let plugin = Plugin::scope("layout");
+    let run = Some(ExecutionId::new());
+    let mut earlier = plugin.executor(Some(&agent), press.context(run));
+    instance(&plugin.call(
+        &mut earlier,
+        json!({"op": "keyEffect.set", "args": {"target": {"layoutKey": 1}, "effect": pulse(),
+               "persistentTimeoutMs": 600_000}}),
+    ));
+    let other = Plugin::named("acme.other", r#"[{"kind":"keyEffects","scope":"layout"}]"#);
+    let mut theirs = other.executor(Some(&agent), press.context(run));
+    instance(&other.call(&mut theirs, set(json!({"layoutKey": 5}), pulse())));
+    let mut crashing = plugin.executor(Some(&agent), press.context(None));
+    instance(&plugin.call(&mut crashing, set(json!("trigger"), flash())));
+    assert_eq!(agent.total(), 3);
+    // What the lane does when the host failed.
+    crashing.key_effects_host_failed();
+    assert_eq!(agent.total(), 1);
+    assert_eq!(agent.on(&press.key(5)), 1);
 }
 
 #[test]
@@ -446,9 +533,7 @@ fn a_runs_effects_end_with_the_run() {
     // Set Running, in one node.
     let mut first = plugin.executor(Some(&agent), press.context(Some(run)));
     instance(&plugin.call(&mut first, set(json!("trigger"), pulse())));
-    agent
-        .plugin_effects
-        .invocation_ended(plugin.id.as_str(), &press.context(Some(run)));
+    drop(first);
     assert_eq!(agent.on(&press.key(0)), 1, "the pulse outlives its node");
 
     // A later node of the same run: its completion ends the run's own
@@ -472,9 +557,9 @@ fn a_runs_effects_end_with_the_run() {
     let mut direct = plugin.executor(Some(&agent), press.context(None));
     agent.advance(5_000);
     instance(&plugin.call(&mut direct, set(json!({"layoutKey": 4}), pulse())));
-    agent
-        .plugin_effects
-        .invocation_ended(plugin.id.as_str(), &press.context(None));
+    assert_eq!(agent.on(&press.key(4)), 1);
+    // However it ended: the executor is dropped.
+    drop(direct);
     assert_eq!(agent.on(&press.key(4)), 0);
 }
 
@@ -623,10 +708,14 @@ fn the_agents_run_end_ends_the_runs_plugin_effects() {
     let press = Press::new();
     let run = ExecutionId::new();
     let plugin = Plugin::scope("trigger");
-    plugin_effects.begin(plugin.id.as_str(), &press.context(Some(run)));
     let mut executor = plugin
         .executor(None, press.context(Some(run)))
-        .with_key_effects(Some(plugin_effects.clone()), press.context(Some(run)));
+        .with_key_effects(
+            Some(plugin_effects.clone()),
+            plugin.id.as_str(),
+            press.context(Some(run)),
+        );
+    executor.start_key_effects();
     instance(&plugin.call(&mut executor, set(json!("trigger"), pulse())));
     assert_eq!(effects.lock().registry.len(), 1);
 
@@ -650,4 +739,137 @@ fn the_agents_run_end_ends_the_runs_plugin_effects() {
         );
         std::thread::yield_now();
     }
+}
+
+/// Both key-id forms (a run's `workflow.trigger.key.id` and the registry's
+/// `dk1:` reference), with device serials that need escaping, are checked
+/// against the scope by the key they name.
+#[test]
+fn key_ids_of_both_forms_are_checked_against_the_scope() {
+    for serial in ["A/1", "B%2F", "C%25/x%"] {
+        let agent = Agent::new();
+        let press = Press::new();
+        let trigger = KeyAnchor {
+            device: device(serial),
+            ..press.key(0)
+        };
+        let context = EffectContext {
+            trigger: Some(trigger.clone()),
+            ..press.context(None)
+        };
+        let same_layout = KeyAnchor {
+            page: PageId::new(),
+            control: ControlId::Key { index: 6 },
+            ..trigger.clone()
+        };
+        let other_layout = KeyAnchor {
+            layout: LayoutId::new(),
+            ..trigger.clone()
+        };
+        let other_device = KeyAnchor {
+            device: device(&format!("{serial}-2")),
+            ..trigger.clone()
+        };
+        let layout = Plugin::scope("layout");
+        let mut executor = layout.executor(Some(&agent), context.clone());
+        for (anchor, allowed) in [
+            (&same_layout, true),
+            (&other_layout, false),
+            (&other_device, false),
+        ] {
+            // The registry's form of a serial with `%` would read as an
+            // escaped workflow id (another key), so it is left out here;
+            // `a_key_id_is_never_two_keys` covers it.
+            let mut ids = vec![Press::id_of(anchor)];
+            if !serial.contains('%') {
+                ids.push(anchor.key_ref().to_string());
+            }
+            for id in ids {
+                assert_eq!(super::parse_key(&id).as_ref(), Some(anchor), "{id}");
+                agent.advance(1_000);
+                let result = layout.call(&mut executor, set(json!({"key": id}), flash()));
+                if allowed {
+                    instance(&result);
+                } else {
+                    assert_eq!(
+                        refusal(&result),
+                        (
+                            CallErrorCode::NotPermitted,
+                            "effect-target-not-permitted".into()
+                        ),
+                        "{serial} {id}"
+                    );
+                }
+            }
+        }
+        // Every form named the same key: a later set replaced the earlier.
+        assert_eq!(agent.on(&same_layout), 1, "{serial}");
+        assert_eq!(
+            agent.on(&other_layout) + agent.on(&other_device),
+            0,
+            "{serial}"
+        );
+        // Under `trigger`, the executor (behind the broker) reaches only the
+        // trigger key, whatever form names it.
+        for id in [Press::id_of(&trigger), trigger.key_ref().to_string()] {
+            assert_eq!(
+                super::resolve(
+                    &deckpilot_plugin_abi::key_effects::EffectTarget::Key(id),
+                    Some(&trigger),
+                    deckpilot_plugin_abi::key_effects::KeyEffectsScope::Trigger,
+                ),
+                Err(deckpilot_core::key_effects::EffectRefusal::TargetNotPermitted),
+                "the broker requires `layout` for a key id"
+            );
+        }
+        assert_eq!(
+            super::resolve(
+                &deckpilot_plugin_abi::key_effects::EffectTarget::Trigger,
+                Some(&trigger),
+                deckpilot_plugin_abi::key_effects::KeyEffectsScope::Trigger,
+            ),
+            Ok(trigger.clone())
+        );
+    }
+}
+
+/// A registry-form text whose serial has `%` also reads as a workflow id;
+/// it is read as the workflow id, deterministically, and the scope is
+/// checked against that key: outside the layout's device it is refused.
+#[test]
+fn a_key_id_is_never_two_keys() {
+    let agent = Agent::new();
+    let press = Press::new();
+    let trigger = KeyAnchor {
+        device: device("B%2F"),
+        ..press.key(0)
+    };
+    let registry_form = KeyAnchor {
+        control: ControlId::Key { index: 3 },
+        ..trigger.clone()
+    }
+    .key_ref()
+    .to_string();
+    let read = super::parse_key(&registry_form).unwrap();
+    assert_eq!(
+        read.device.serial, "B/",
+        "read as the escaped workflow form"
+    );
+    let layout = Plugin::scope("layout");
+    let mut executor = layout.executor(
+        Some(&agent),
+        EffectContext {
+            trigger: Some(trigger),
+            ..press.context(None)
+        },
+    );
+    let result = layout.call(&mut executor, set(json!({"key": registry_form}), flash()));
+    assert_eq!(
+        refusal(&result),
+        (
+            CallErrorCode::NotPermitted,
+            "effect-target-not-permitted".into()
+        )
+    );
+    assert_eq!(agent.total(), 0);
 }

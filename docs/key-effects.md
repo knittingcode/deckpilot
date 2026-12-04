@@ -153,7 +153,9 @@ Plugins describe effects through plugin API 1.15: the `keyEffects`
 permission with a `scope` (`trigger`, `layout` or `devices`) and the
 operations `keyEffect.set` and `keyEffect.clear`
 ([SDK: key effects](marketplace/sdk/key-effects.md)). A plugin's effects
-are owned by the plugin in its run (`Plugin { plugin, execution }`):
+are owned by the plugin in its workflow run (`Plugin { plugin, execution }`);
+outside a run each invocation has an owner id of its own, begun when the
+invocation starts running:
 
 - the agent resolves `trigger` and `layoutKey` from the run's own trigger
   key and checks every key against the scope again;
@@ -161,9 +163,11 @@ are owned by the plugin in its run (`Plugin { plugin, execution }`):
   none;
 - the plugin's limits and rate (the table above) apply, and a plugin is
   refused on a full key rather than evicting;
-- the effects end when the run ends (for a key's direct action, when the
-  invocation ends), and all of them, persistent ones included, when the
-  plugin stops, crashes, is disabled, updated or uninstalled
+- the effects end when the run ends (outside a run, when the invocation
+  ends, however it ends), and all of them, persistent ones included, when
+  the plugin's host fails during an invocation (a crash, a trap, a
+  timeout) or the plugin stops, is disabled, updated or uninstalled; an
+  ended plugin owner sets no effect at all afterwards
   (`apps/agent/src/plugins/executor/key_effects.rs`).
 
 A plugin never reaches a device and never sends pixels.

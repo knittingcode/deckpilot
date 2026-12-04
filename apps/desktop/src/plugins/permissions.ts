@@ -212,11 +212,12 @@ function describe(key: string, facts: Facts): Omit<Grant, "key" | "justification
         detail: i18n.t("permissions:grant.device.detail"),
       }
     case "keyEffects":
-      // Plugin API 1.15: the tier follows which keys it reaches.
-      if (facts.scope === "devices") {
+      // Plugin API 1.15: the tier follows which keys it reaches. A missing
+      // or unknown scope fails closed: described as any key, high tier.
+      if (facts.scope === "trigger") {
         return {
-          tier: "high",
-          title: i18n.t("permissions:grant.keyEffects.titleDevices"),
+          tier: "low",
+          title: i18n.t("permissions:grant.keyEffects.titleTrigger"),
           detail: i18n.t("permissions:grant.keyEffects.detail"),
         }
       }
@@ -228,8 +229,8 @@ function describe(key: string, facts: Facts): Omit<Grant, "key" | "justification
         }
       }
       return {
-        tier: "low",
-        title: i18n.t("permissions:grant.keyEffects.titleTrigger"),
+        tier: "high",
+        title: i18n.t("permissions:grant.keyEffects.titleDevices"),
         detail: i18n.t("permissions:grant.keyEffects.detail"),
       }
     case "tools": {

@@ -118,6 +118,8 @@ impl InvocationResources {
                     .map(super::key_effects::EffectContext::anchor_of),
                 execution: resolution.and_then(|r| r.execution),
                 workflow: resolution.and_then(|r| r.workflow),
+                // Given its own owner when the executor is attached.
+                invocation: None,
             },
             ..Self::default()
         };

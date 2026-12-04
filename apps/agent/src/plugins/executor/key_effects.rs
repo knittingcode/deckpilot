@@ -14,12 +14,18 @@
 //! key refuses rather than evicts) and its rate (5 a second, bursts of
 //! 10), shared with DeckPilot's own Set Key Effect.
 //!
-//! Ownership ([`PluginKeyEffects`]): the owner is the plugin in its run
-//! (`Plugin { plugin, execution }`). Its effects end when that run ends
-//! (a key's direct action: when the invocation ends), and every effect of
-//! the plugin, persistent ones too, when it stops: a crash, a disable, an
-//! update or an uninstall ([`PluginKeyEffects::plugin_stopped`]). A plugin
-//! clears only its own effects.
+//! Ownership ([`PluginKeyEffects`]): the owner is the plugin in its
+//! workflow run (`Plugin { plugin, execution }`); outside a run, each
+//! invocation has an owner id of its own ([`EffectContext::for_invocation`]),
+//! so queued presses never share one. The lane begins the owner when it
+//! starts the invocation ([`Executor::start_key_effects`]); dropping the
+//! executor ends it, however the invocation ended ([`InvocationEffects`]).
+//! A run's effects end when that run ends, and every effect of the plugin,
+//! persistent ones too, when its host fails during an invocation (a crash,
+//! a trap, a timeout; [`Executor::key_effects_host_failed`]) or it stops:
+//! a disable, an update or an uninstall ([`PluginKeyEffects::plugin_stopped`]).
+//! An ended plugin owner sets no effect at all. A plugin clears only its
+//! own effects.
 //!
 //! The plugin never reaches a device or sends pixels: DeckPilot draws the
 //! effect, on the device's animation thread, within its budget. Logs carry
@@ -58,6 +64,11 @@ pub(crate) struct EffectContext {
     pub trigger: Option<KeyAnchor>,
     pub execution: Option<ExecutionId>,
     pub workflow: Option<WorkflowId>,
+    /// An invocation outside a workflow run (a key's direct action, the
+    /// app): its own owner id, made when the invocation is attached, so
+    /// two quick presses never share an owner. `None` within a run, whose
+    /// nodes share the run's owner.
+    pub invocation: Option<ExecutionId>,
 }
 
 impl EffectContext {
@@ -71,10 +82,22 @@ impl EffectContext {
         }
     }
 
+    /// The same context, owned by this invocation alone when it is not a
+    /// node of a workflow run.
+    #[must_use]
+    pub fn for_invocation(mut self) -> Self {
+        if self.execution.is_none() {
+            self.invocation = Some(ExecutionId::new());
+        }
+        self
+    }
+
+    /// The owner of the invocation's effects: the plugin in its run, or in
+    /// this invocation alone.
     fn owner(&self, plugin: &str) -> EffectOwner {
         EffectOwner::Plugin {
             plugin: plugin.to_owned(),
-            execution: self.execution,
+            execution: self.execution.or(self.invocation),
         }
     }
 }
@@ -173,6 +196,14 @@ impl PluginKeyEffects {
         }
     }
 
+    /// `plugin`'s host crashed during an invocation (a trap, a timeout, a
+    /// protocol failure, a panic): every effect it set ends, as when it
+    /// stops.
+    pub fn plugin_crashed(&self, plugin: &str) {
+        warn!(plugin, "a plugin's host failed; its key effects end");
+        self.plugin_stopped(plugin);
+    }
+
     /// The run `execution` ended: the scoped effects its plugins set stop
     /// (completion flashes run out, persistent ones keep their timeout).
     pub fn run_ended(&self, execution: ExecutionId) {
@@ -225,8 +256,12 @@ fn refused(refusal: &EffectRefusal) -> CallResult {
     CallResult::error(code, format!("{}: {refusal}", refusal.code()))
 }
 
-/// The key `text` names: a run's `workflow.trigger.key.id`, or the
-/// registry's own key reference.
+/// The key `text` names: a run's `workflow.trigger.key.id` (what plugins
+/// are handed), else the registry's own key reference. The two forms differ
+/// only for a device serial with `/` or `%`, which the workflow form
+/// escapes: a text that reads as a workflow id is read as one, so a text
+/// is never two keys. Either way the key it names is the one checked
+/// against the scope and the one the effect goes on.
 fn parse_key(text: &str) -> Option<KeyAnchor> {
     if let Some((device, layout, page, control)) = TriggerKey::parse_key_id(text) {
         return Some(KeyAnchor {
@@ -312,25 +347,57 @@ fn layer_of(layer: abi::EffectLayer) -> EffectLayer {
 impl Executor {
     /// The invocation's key effects: the agent's, and what the engine knows
     /// of its run.
+    /// The invocation of `plugin` reaches the agent's key effects with
+    /// what the engine knows of its run. Nothing is registered yet: the
+    /// owner begins when the lane starts the invocation
+    /// ([`Executor::start_key_effects`]) and ends when the executor is
+    /// dropped, however the invocation ended.
     pub(crate) fn with_key_effects(
         mut self,
         effects: Option<Arc<PluginKeyEffects>>,
+        plugin: &str,
         context: EffectContext,
     ) -> Self {
-        self.key_effects = effects.map(|effects| (effects, context));
+        self.key_effects = effects.map(|effects| InvocationEffects {
+            effects,
+            plugin: plugin.to_owned(),
+            context: context.for_invocation(),
+            started: false,
+        });
         self
     }
 
-    fn effects(&self) -> Result<&(Arc<PluginKeyEffects>, EffectContext), CallResult> {
-        self.key_effects.as_ref().ok_or_else(|| {
-            CallResult::error(
-                CallErrorCode::Unavailable,
-                format!(
-                    "{}: this DeckPilot draws no key effects here",
-                    codes::UNAVAILABLE
-                ),
-            )
-        })
+    /// The lane starts the invocation: its owner ranks from now, and a
+    /// run's owner is remembered until the run ends.
+    pub(crate) fn start_key_effects(&mut self) {
+        if let Some(invocation) = &mut self.key_effects {
+            invocation
+                .effects
+                .begin(&invocation.plugin, &invocation.context);
+            invocation.started = true;
+        }
+    }
+
+    /// The invocation's host failed: every effect of the plugin ends.
+    pub(crate) fn key_effects_host_failed(&self) {
+        if let Some(invocation) = &self.key_effects {
+            invocation.effects.plugin_crashed(&invocation.plugin);
+        }
+    }
+
+    fn effects(&self) -> Result<(&Arc<PluginKeyEffects>, &EffectContext), CallResult> {
+        self.key_effects
+            .as_ref()
+            .map(|invocation| (&invocation.effects, &invocation.context))
+            .ok_or_else(|| {
+                CallResult::error(
+                    CallErrorCode::Unavailable,
+                    format!(
+                        "{}: this DeckPilot draws no key effects here",
+                        codes::UNAVAILABLE
+                    ),
+                )
+            })
     }
 
     /// `keyEffect.set`, which the broker allowed under `scope`.
@@ -352,11 +419,22 @@ impl Executor {
                     .layer
                     .unwrap_or_else(|| request.effect.default_layer()),
             );
-            let lifetime = request
-                .persistent_timeout_ms
-                .map_or(Lifetime::Scoped, |timeout_ms| Lifetime::Persistent {
-                    timeout_ms: timeout_ms.min(MAX_PLUGIN_EFFECT_MS),
-                });
+            // The ABI's bounds again (never clamped): 1 s to 1 h.
+            let lifetime = match request.persistent_timeout_ms {
+                None => Lifetime::Scoped,
+                Some(timeout_ms)
+                    if (abi::MIN_PERSISTENT_TIMEOUT_MS..=MAX_PLUGIN_EFFECT_MS)
+                        .contains(&timeout_ms) =>
+                {
+                    Lifetime::Persistent { timeout_ms }
+                }
+                Some(_) => {
+                    return Err(EffectRefusal::Invalid(EffectError::OutOfRange {
+                        parameter: "persistentTimeoutMs",
+                        bounds: "1000–3600000",
+                    }));
+                }
+            };
             effects.handle.set(EffectRequest {
                 owner: context.owner(plugin.as_str()),
                 target: EffectTarget::Key(anchor.key_ref()),
@@ -405,6 +483,25 @@ impl Executor {
         match result {
             Ok(cleared) => reply(&KeyEffectClearReply { cleared }),
             Err(refusal) => refused(&refusal),
+        }
+    }
+}
+
+/// An invocation's key effects: the agent's, the plugin, and what the
+/// engine knows of its run. Dropping it ends the invocation's owner if the
+/// invocation started (a run's owner lives on until the run ends), so the
+/// cleanup never depends on an answer being delivered.
+pub(crate) struct InvocationEffects {
+    effects: Arc<PluginKeyEffects>,
+    plugin: String,
+    context: EffectContext,
+    started: bool,
+}
+
+impl Drop for InvocationEffects {
+    fn drop(&mut self) {
+        if self.started {
+            self.effects.invocation_ended(&self.plugin, &self.context);
         }
     }
 }

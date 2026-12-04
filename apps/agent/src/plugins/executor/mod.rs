@@ -615,10 +615,7 @@ pub(super) struct Executor {
     /// Key effects (plugin API 1.15, `key_effects.rs`): the agent's, and
     /// what the engine knows of the invocation's run; without them
     /// `keyEffect.*` is `unavailable`.
-    key_effects: Option<(
-        Arc<key_effects::PluginKeyEffects>,
-        key_effects::EffectContext,
-    )>,
+    key_effects: Option<key_effects::InvocationEffects>,
 }
 
 /// One audit record of a plugin API 1.9 operation the executor carried
