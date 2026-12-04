@@ -152,12 +152,26 @@ impl StoreError {
     /// A stored record that does not parse: the kind of problem and where,
     /// never the record itself (serde's own message repeats the values it
     /// refuses, and a record may hold plugin data or credentials).
+    ///
+    /// Its own words, close to `deckpilot_core::JsonProblem`'s: this crate
+    /// stays off the app's core crates.
     #[expect(
         clippy::needless_pass_by_value,
         reason = "for `map_err(StoreError::json)`"
     )]
     pub(crate) fn json(error: serde_json::Error) -> Self {
-        Self::InvalidRecord(deckpilot_core::JsonProblem::from(&error).to_string())
+        use serde_json::error::Category;
+        let kind = match error.classify() {
+            Category::Syntax => "it is not valid JSON",
+            Category::Data => "a field is missing or not allowed, or a value has the wrong type",
+            Category::Eof => "it ends too early",
+            Category::Io => "it could not be read",
+        };
+        Self::InvalidRecord(if error.line() > 0 {
+            format!("{kind} (line {}, column {})", error.line(), error.column())
+        } else {
+            kind.to_owned()
+        })
     }
 
     /// Whether this is an injected crash (nothing may clean up after it).

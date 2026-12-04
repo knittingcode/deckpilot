@@ -1515,7 +1515,6 @@ dependencies = [
 name = "deckpilot-plugin-store"
 version = "0.21.0"
 dependencies = [
- "deckpilot-core",
  "deckpilot-plugin-manifest",
  "deckpilot-plugin-package",
  "deckpilot-plugin-registry",

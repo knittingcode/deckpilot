@@ -9,17 +9,14 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-# Only for `JsonProblem`: a record that does not parse is reported in the
-# same words as everywhere else, never with its content.
-deckpilot-core.workspace = true
 deckpilot-plugin-manifest.workspace = true
 deckpilot-plugin-package.workspace = true
 # Only for the revocation verdict (`InstalledVerdict`) and its source.
 deckpilot-plugin-registry.workspace = true
 # The same SQLite build as deckpilot-storage (SQLCipher, see `[features]`),
 # but its own database file: this crate never opens the configuration
-# database and does not depend on deckpilot-storage (which pulls the
-# app's keystore crate).
+# database and does not depend on deckpilot-storage (which pulls the app's
+# core, device and keystore crates).
 rusqlite.workspace = true
 semver.workspace = true
 serde.workspace = true
