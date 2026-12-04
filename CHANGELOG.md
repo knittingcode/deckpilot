@@ -62,6 +62,12 @@ remove those uses before going back.
   variable and the default of a sensitive input never reach the log. Only
   the request's name is logged, as for answers and test runs.
 
+- A workflow file or a configuration export that cannot be read is
+  refused with what kind of problem it has (not valid JSON, cut short, or a
+  missing, unknown or wrongly typed field) and, where known, its line and
+  column, never with a part of the file: the previous message could repeat
+  a value from the file, which may be a secret (#632).
+
 ## [0.21.0] - 2026-12-03
 
 **Before you upgrade.** The configuration database goes from schema 20 to
