@@ -13,7 +13,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { useAsync } from "@/hooks/use-async"
 import { type TranslationKey, useTranslation } from "@/i18n"
+import { api } from "@/lib/api"
 import type { ParameterValue } from "@/lib/types"
 
 /** `terminal.run`'s parameter (`deckpilot_modules::terminal::KEY_FEEDBACK`). */
@@ -47,11 +49,22 @@ export function KeyFeedbackSection({
   const { t } = useTranslation()
   const profile = feedbackProfile(value)
   const id = `${idPrefix}-key-feedback`
-  // Profiles of the user's own come later; one saved by a newer version
-  // is shown as it is, never replaced.
+  // The built-in profile and the user's own (Settings › Key effects); a
+  // saved id no profile has (deleted, or from a newer version) is shown as
+  // it is, never replaced. Without the agent, the built-in one only.
+  const listed = useAsync(
+    () => Promise.resolve(api.listEffectProfiles()).then((entries) => entries ?? []),
+    "key-feedback-profiles",
+  )
+  const names = new Map<string, string>(
+    (listed.state.status === "ready" ? listed.state.data : [])
+      .filter((entry) => !entry.builtin)
+      .map((entry) => [entry.profile.id, entry.profile.name]),
+  )
   const profiles = [
     TERMINAL_STATUS_PROFILE,
-    ...(profile && profile !== TERMINAL_STATUS_PROFILE ? [profile] : []),
+    ...names.keys(),
+    ...(profile && profile !== TERMINAL_STATUS_PROFILE && !names.has(profile) ? [profile] : []),
   ]
   return (
     <section className="grid gap-3" aria-labelledby={`${id}-title`} data-testid="key-feedback">
@@ -95,7 +108,7 @@ export function KeyFeedbackSection({
                 <SelectItem key={candidate} value={candidate}>
                   {candidate === TERMINAL_STATUS_PROFILE
                     ? t("workspace:terminal.keyFeedback.builtin")
-                    : candidate}
+                    : (names.get(candidate) ?? candidate)}
                 </SelectItem>
               ))}
             </SelectContent>

@@ -39,6 +39,8 @@ pub struct ExecutionContext<'a> {
     terminals: Option<&'a dyn crate::terminal::TerminalLauncher>,
     /// Starts and stops key effects (`docs/key-effects.md`).
     key_effects: Option<EffectSink<'a>>,
+    /// The user's own key appearance profiles.
+    effect_profiles: Option<ProfileSource<'a>>,
     /// Injected services and the context references are resolved in.
     dependencies: Option<(
         crate::variables::ExecutionDependencies<'a>,
@@ -58,6 +60,16 @@ struct EffectSink<'a>(&'a dyn crate::key_effects::KeyEffects);
 impl fmt::Debug for EffectSink<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("KeyEffects")
+    }
+}
+
+/// The user's effect profiles an [`ExecutionContext`] hands out.
+#[derive(Clone, Copy)]
+struct ProfileSource<'a>(&'a dyn crate::key_effects::EffectProfiles);
+
+impl fmt::Debug for ProfileSource<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("EffectProfiles")
     }
 }
 
@@ -504,6 +516,7 @@ impl<'a> ExecutionContext<'a> {
             notifier: None,
             terminals: None,
             key_effects: None,
+            effect_profiles: None,
             dependencies: None,
             origin: None,
             provenance: None,
@@ -637,6 +650,27 @@ impl<'a> ExecutionContext<'a> {
     ) -> Result<Option<&'a dyn crate::key_effects::KeyEffects>, CapabilityDenied> {
         self.require(Capability::KeyEffects)?;
         Ok(self.key_effects.map(|sink| sink.0))
+    }
+
+    /// The same context with the user's own key appearance profiles.
+    #[must_use]
+    pub fn with_effect_profiles(
+        self,
+        profiles: &'a dyn crate::key_effects::EffectProfiles,
+    ) -> Self {
+        Self {
+            effect_profiles: Some(ProfileSource(profiles)),
+            ..self
+        }
+    }
+
+    /// The key appearance profile `text` names: a built-in one, or one of
+    /// the user's own where the engine has them (the agent).
+    pub fn effect_profile(
+        &self,
+        text: &str,
+    ) -> Result<crate::key_effects::EffectProfile, crate::key_effects::ProfileLookupError> {
+        crate::key_effects::find_profile_in(self.effect_profiles.map(|source| source.0), text)
     }
 
     /// The key that started the run, where it was when it was pressed

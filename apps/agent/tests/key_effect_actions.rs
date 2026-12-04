@@ -122,6 +122,35 @@ fn run_in_terminal(
     id
 }
 
+/// Run in terminal with `keyFeedback` set to `profile` (any id).
+fn run_with_profile(
+    profile: &mut Profile,
+    program: &Path,
+    arguments: &[&str],
+    feedback: &str,
+) -> ActionInstanceId {
+    let parameters = ActionParameters::new()
+        .with(
+            "program",
+            ParameterValue::Text(program.to_string_lossy().into_owned()),
+        )
+        .with("arguments", ParameterValue::Text(arguments.join("\n")))
+        .with(
+            terminal::KEY_FEEDBACK,
+            ParameterValue::Text(feedback.into()),
+        );
+    let instance = support::registry()
+        .create_instance(
+            &format!("Fixture {}", profile.actions.len()),
+            terminal::run_id(),
+            &parameters,
+        )
+        .unwrap();
+    let id = instance.id;
+    profile.actions.push(instance);
+    id
+}
+
 fn set_effect(profile: &mut Profile, state: &str) -> ActionInstanceId {
     let instance = support::registry()
         .create_instance(
@@ -629,5 +658,101 @@ async fn results_never_clear_effects_of_other_owners() {
     );
     restored(&mock, &device, key(1), &own);
     assert_eq!(live_effects(&agent), 0);
+    agent.shutdown().await;
+}
+
+/// A key appearance profile of the user's own, saved in the agent, works
+/// by its id: Run in terminal's feedback and Set Key Effect show its
+/// effects. A profile id nothing was saved under shows nothing on Run in
+/// terminal (the program runs as always) and fails Set Key Effect clearly.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stored_custom_profile_is_used_by_its_id() {
+    use deckpilot_core::key_effects::EffectProfile;
+    let dir = TempDir::new("deckpilot-key-effects-custom");
+    let bash = bash();
+    let custom = "0b8f2c0e-3c2f-4d1e-9a3b-6f1e2d3c4b5a";
+    let missing = "5d1a6b7c-8e9f-4a0b-9c1d-2e3f4a5b6c7d";
+    let violet = Rgb([0x7c, 0x3a, 0xed]);
+    let mut profile = Profile::new("Work");
+    let mine = run_with_profile(&mut profile, &bash, &["-lc", "exit 0"], custom);
+    let gone = run_with_profile(&mut profile, &bash, &["-lc", "exit 0"], missing);
+    let set_missing = {
+        let instance = support::registry()
+            .create_instance(
+                "Set missing",
+                key_effects::set_id(),
+                &ActionParameters::new()
+                    .with(
+                        key_effects::params::STATE,
+                        ParameterValue::Choice("succeeded".into()),
+                    )
+                    .with(
+                        key_effects::params::PROFILE,
+                        ParameterValue::Text(missing.into()),
+                    ),
+            )
+            .unwrap();
+        let id = instance.id;
+        profile.actions.push(instance);
+        id
+    };
+    let profile = with_keys(
+        profile,
+        &[
+            (1, BindingTarget::action(mine)),
+            (2, BindingTarget::action(gone)),
+        ],
+    );
+    let (paths, key_material) = support::data_dir(&dir, &profile, &[terminal_settings(&[&bash])]);
+    let mock = MockBackend::new();
+    let device = mock.plug(&models::stream_deck_mk2(), "MK2-CUSTOM");
+    let agent = TestAgent::start_unlocked(&paths, &key_material, &mock, None).await;
+    connected(&agent).await;
+    let own = base(&mock, &device, key(1));
+    let writes = || mock.control_writes(&device).get(&key(2)).copied();
+    let _ = base(&mock, &device, key(2));
+
+    // The user saves a profile of their own: violet flashes on success.
+    let mut deploy = EffectProfile::terminal_status();
+    deploy.id = custom.parse().unwrap();
+    deploy.name = "Deploy".into();
+    deploy.succeeded = Some(deckpilot_core::key_effects::EffectSpec::flash(violet, 3));
+    assert!(matches!(
+        agent
+            .request(Request::SaveEffectProfile {
+                profile: Box::new(deploy),
+                expected_revision: None,
+            })
+            .await
+            .unwrap(),
+        Response::EffectProfile { .. }
+    ));
+    mock.tap(&device, key(1));
+    new_session(&agent, 0).await;
+    sees_colour(&mock, &device, key(1), violet);
+    restored(&mock, &device, key(1), &own);
+
+    // An id with no profile: the program runs, the key keeps its look.
+    let before = writes();
+    mock.tap(&device, key(2));
+    new_session(&agent, 1).await;
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(writes(), before, "no feedback without its profile");
+
+    // Set Key Effect naming it fails with its stable code.
+    let Response::ActionResult { result } = agent
+        .request(Request::RunAction {
+            action: set_missing,
+        })
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(
+        result.code.as_deref(),
+        Some("effect-profile-unknown"),
+        "{result:?}"
+    );
     agent.shutdown().await;
 }

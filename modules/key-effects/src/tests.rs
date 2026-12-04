@@ -465,7 +465,11 @@ fn bad_configurations_are_refused_when_saved() {
         ),
     );
     let result = s.run(custom, &run_of(Some(&pressed(0))));
-    assert_eq!(result.code.as_deref(), Some("effect-invalid"), "{result:?}");
+    assert_eq!(
+        result.code.as_deref(),
+        Some("effect-profile-unknown"),
+        "{result:?}"
+    );
     assert!(
         result.message.contains("no key appearance profile"),
         "{result:?}"
@@ -574,4 +578,48 @@ fn what_the_editor_saves_is_accepted_and_runs() {
         let result = s.run(action, &run_of(trigger));
         assert!(result.is_success(), "{name}: {result:?}");
     }
+}
+
+/// The user's own profiles, as the agent keeps them from its store.
+struct Stored(Vec<deckpilot_core::key_effects::EffectProfile>);
+
+impl deckpilot_core::key_effects::EffectProfiles for Stored {
+    fn profile(
+        &self,
+        id: &deckpilot_core::key_effects::EffectProfileId,
+    ) -> Option<deckpilot_core::key_effects::EffectProfile> {
+        self.0.iter().find(|p| p.id == *id).cloned()
+    }
+}
+
+/// A stored custom profile works by its id: its own effects show; one
+/// deleted meanwhile fails clearly, and no look is invented.
+#[test]
+fn a_stored_custom_profile_is_used_by_its_id() {
+    use deckpilot_core::key_effects::{EffectProfile, EffectSpec};
+    let violet = Rgb([0x7c, 0x3a, 0xed]);
+    let mut mine = EffectProfile::terminal_status();
+    mine.id = "0b8f2c0e-3c2f-4d1e-9a3b-6f1e2d3c4b5a".parse().unwrap();
+    mine.name = "Deploy".into();
+    mine.succeeded = Some(EffectSpec::flash(violet, 3));
+    let mut s = Setup::new();
+    s.engine =
+        std::mem::take(&mut s.engine).with_effect_profiles(Arc::new(Stored(vec![mine.clone()])));
+    let set = s.action(
+        &set_id(),
+        state("succeeded").with(params::PROFILE, ParameterValue::Text(mine.id.to_string())),
+    );
+    let key = pressed(3);
+    let result = s.run(set, &run_of(Some(&key)));
+    assert!(result.is_success(), "{result:?}");
+    assert_eq!(s.effects.shown(&anchor_of(&key)), Some(violet));
+
+    // Deleted: the same action fails with its stable code.
+    s.engine = std::mem::take(&mut s.engine).with_effect_profiles(Arc::new(Stored(Vec::new())));
+    let result = s.run(set, &run_of(Some(&key)));
+    assert_eq!(
+        result.code.as_deref(),
+        Some("effect-profile-unknown"),
+        "{result:?}"
+    );
 }

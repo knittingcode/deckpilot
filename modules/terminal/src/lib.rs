@@ -684,11 +684,12 @@ fn feedback_id(parameters: &ActionParameters) -> Option<&str> {
 /// program runs as always, no look is invented).
 fn feedback_profile(
     parameters: &ActionParameters,
+    context: &ExecutionContext<'_>,
 ) -> Result<Option<key_effects::EffectProfile>, ActionResult> {
     let Some(text) = feedback_id(parameters) else {
         return Ok(None);
     };
-    match key_effects::find_profile(text) {
+    match context.effect_profile(text) {
         Ok(profile) => Ok(Some(profile)),
         Err(key_effects::ProfileLookupError::Unknown(_)) => Ok(None),
         Err(error) => Err(ActionResult::error(error.code(), error.to_string())),
@@ -717,7 +718,7 @@ fn feedback(
             ),
         ));
     }
-    let profile = feedback_profile(parameters)?;
+    let profile = feedback_profile(parameters, context)?;
     Ok(profile.and_then(|profile| {
         Some(TerminalFeedback {
             key: context.trigger_key()?,

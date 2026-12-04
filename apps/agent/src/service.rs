@@ -1014,6 +1014,9 @@ pub struct Agent {
     marquee_clock: crate::marquee::MarqueeClock,
     /// Every key effect, on that clock (`effects.rs`).
     key_effects: crate::effects::SharedEffects,
+    /// The user's key appearance profiles as stored, for actions that name
+    /// one (`effects.rs`, `StoredProfiles`).
+    stored_profiles: crate::effects::StoredProfiles,
     /// Shared variables, read by runs and previews.
     variables: Arc<variables::VariableStore>,
     /// The active project of each profile, for actions that ask.
@@ -1194,6 +1197,7 @@ impl Agent {
             icons_version: 0,
             marquee_clock,
             key_effects,
+            stored_profiles: crate::effects::StoredProfiles::default(),
             variables,
             active_projects: Arc::default(),
             context_watch: variables::ContextWatch::default(),
@@ -2467,6 +2471,8 @@ impl Agent {
             return Ok(());
         };
         let mut stages = ReloadStages::start();
+        // Profiles a restored or imported configuration brought apply now.
+        self.stored_profiles.load(store);
         if let Some(machine) = store.load_machine_config()?
             && machine != *self.runtime.machine()
         {
@@ -2511,6 +2517,7 @@ impl Agent {
                     effects: self.handle.key_effects(),
                 }))
                 .with_key_effects(Arc::new(self.handle.key_effects()))
+                .with_effect_profiles(Arc::new(self.stored_profiles.clone()))
                 .with_variables(self.variables.clone())
                 .with_live_state(self.variables.clone())
                 .with_variable_registry(Arc::new(self.modules.variables().clone()))

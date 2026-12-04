@@ -521,6 +521,42 @@ describe("Run in terminal: the Program in the action editor", () => {
     )
   })
 
+  it("offers the user's own key appearance profiles by name", async () => {
+    const deploy = {
+      profile: {
+        id: "0b8f2c0e-3c2f-4d1e-9a3b-6f1e2d3c4b5a",
+        name: "Deploy",
+        succeeded: {
+          type: "flash" as const,
+          color: "#7c3aed",
+          count: 3,
+          onMs: 120,
+          offMs: 120,
+          thickness: 6,
+          radius: 8,
+        },
+      },
+      builtin: false,
+      revision: 1,
+      useCount: 0,
+    }
+    api.listEffectProfiles.mockResolvedValue([deploy])
+    const program = { type: "text", value: "/usr/bin/bash" } as const
+    const { user } = renderEditor(
+      saved({ program, keyFeedback: { type: "text", value: "builtin:terminal-status" } }),
+    )
+    const section = screen.getByTestId("key-feedback")
+    await user.click(within(section).getByRole("combobox", { name: "Key appearance profile" }))
+    await user.click(await screen.findByRole("option", { name: "Deploy" }))
+    await user.click(screen.getByRole("button", { name: /^save$/i }))
+    expect(api.updateAction).toHaveBeenLastCalledWith(
+      "profile-1",
+      expect.objectContaining({
+        parameters: { program, keyFeedback: { type: "text", value: deploy.profile.id } },
+      }),
+    )
+  })
+
   it("reopens an action with key feedback on, and keeps a profile it does not know", () => {
     renderEditor(
       saved({

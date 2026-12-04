@@ -30,7 +30,9 @@ pub mod lookup;
 mod registry_tests;
 
 pub use keys::{anchor_of, parse_key, trigger_anchor};
-pub use lookup::{ProfileLookupError, find_profile, profile_id_problem};
+pub use lookup::{
+    EffectProfiles, ProfileLookupError, find_profile, find_profile_in, profile_id_problem,
+};
 pub use profile::{
     EffectProfile, EffectProfileEntry, EffectProfileId, EffectState, ProfileError, TERMINAL_STATUS,
     builtin, builtin_profiles,

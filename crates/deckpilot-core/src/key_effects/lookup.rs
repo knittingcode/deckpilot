@@ -2,9 +2,10 @@
 //! and Set Key Effect's `profile`, both stored as plain text profile ids
 //! ([`EffectProfileId`]: `builtin:<name>` or a lowercase UUID).
 //!
-//! The one place actions resolve an id. This version answers the built-in
-//! profiles ([`builtin`]); profiles of the user's own (stored, resolved by
-//! the agent) plug in here, so the actions do not change.
+//! The one place actions resolve an id: built-in ids with [`builtin`],
+//! the user's own through [`EffectProfiles`], which the agent provides
+//! from its store (`SqliteStore::effect_profile`) and the engine hands to
+//! actions ([`crate::ExecutionContext::effect_profile`]).
 
 use thiserror::Error;
 
@@ -31,11 +32,30 @@ impl ProfileLookupError {
     }
 }
 
-/// The profile `text` names.
-pub fn find_profile(text: &str) -> Result<EffectProfile, ProfileLookupError> {
+/// The user's own profiles, by id: what the agent stored. Never blocks
+/// beyond a short lock; `None` when there is no such profile.
+pub trait EffectProfiles: Send + Sync {
+    fn profile(&self, id: &EffectProfileId) -> Option<EffectProfile>;
+}
+
+/// The profile `text` names: a built-in one, or one of `profiles`.
+pub fn find_profile_in(
+    profiles: Option<&dyn EffectProfiles>,
+    text: &str,
+) -> Result<EffectProfile, ProfileLookupError> {
     let text = text.trim();
     let id: EffectProfileId = text.parse().map_err(|_| ProfileLookupError::Invalid)?;
-    builtin(&id).ok_or(ProfileLookupError::Unknown(id))
+    let found = if id.is_builtin() {
+        builtin(&id)
+    } else {
+        profiles.and_then(|profiles| profiles.profile(&id))
+    };
+    found.ok_or(ProfileLookupError::Unknown(id))
+}
+
+/// The built-in profile `text` names (no user profiles at hand).
+pub fn find_profile(text: &str) -> Result<EffectProfile, ProfileLookupError> {
+    find_profile_in(None, text)
 }
 
 /// What is wrong with `text` as a saved profile id, checked without any

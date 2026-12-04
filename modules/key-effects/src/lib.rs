@@ -579,9 +579,17 @@ struct Look {
     lifetime: Lifetime,
 }
 
+/// A profile by its id ([`ExecutionContext::effect_profile`] when the
+/// action runs; the built-in ones only when it is saved).
+type Lookup<'l> = &'l dyn Fn(&str) -> Result<EffectProfile, ProfileLookupError>;
+
 /// What a Set asks for; `checking`: when the action is saved, without the
 /// user's own profiles at hand.
-fn look(parameters: &ActionParameters, checking: bool) -> Result<Look, ParameterError> {
+fn look(
+    parameters: &ActionParameters,
+    lookup: Lookup<'_>,
+    checking: bool,
+) -> Result<Look, ParameterError> {
     let state = match literal(parameters, params::STATE) {
         Some(text) => EffectState::ALL
             .into_iter()
@@ -594,7 +602,7 @@ fn look(parameters: &ActionParameters, checking: bool) -> Result<Look, Parameter
             .map_err(|_| invalid(params::EFFECT, "this is not an effect (see the example)"))?
     } else {
         let id = literal(parameters, params::PROFILE).unwrap_or(TERMINAL_STATUS);
-        let profile = match (find_profile(id), checking) {
+        let profile = match (lookup(id), checking) {
             (Ok(profile), _) => profile,
             // A user's own profile is looked up when the action runs.
             (Err(ProfileLookupError::Unknown(unknown)), true) if !unknown.is_builtin() => {
@@ -706,7 +714,16 @@ impl SetEffect {
         no_sensitive(context, SET_KEYS)?;
         let effects = sink(context)?;
         let target = target(parameters, false, Target::Trigger).map_err(|e| configuration(&e))?;
-        let look = look(parameters, false).map_err(|e| configuration(&e))?;
+        // A profile that does not exist (deleted, or from a newer
+        // DeckPilot) fails clearly; no look is invented.
+        if literal(parameters, params::EFFECT).is_none()
+            && let Err(missing @ ProfileLookupError::Unknown(_)) = context
+                .effect_profile(literal(parameters, params::PROFILE).unwrap_or(TERMINAL_STATUS))
+        {
+            return Err(ActionResult::error(missing.code(), missing.to_string()));
+        }
+        let look = look(parameters, &|id| context.effect_profile(id), false)
+            .map_err(|e| configuration(&e))?;
         let anchor = resolve(&target, context)?.expect("a set has a key");
         let (owner, in_run) = owner(context);
         if !in_run && look.lifetime == Lifetime::Scoped && look.layer != EffectLayer::Completion {
@@ -762,7 +779,7 @@ impl SetEffect {
         ]
         .iter()
         .any(|key| is_reference(parameters, key));
-        if !resolved_later && let Err(problem) = look(parameters, true) {
+        if !resolved_later && let Err(problem) = look(parameters, &find_profile, true) {
             problems.push(problem);
         }
         problems

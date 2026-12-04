@@ -291,3 +291,61 @@ fn session_status(
         }
     }
 }
+
+/// The user's key appearance profiles as stored
+/// (`SqliteStore::effect_profile`), for actions that name one
+/// (`keyFeedback`, Set Key Effect) through the engine
+/// ([`EffectProfiles`](deckpilot_core::key_effects::EffectProfiles)). The
+/// store's connection stays on the service task, so actions, which run on
+/// threads of their own, read this copy; the service loads it with the
+/// configuration and again after every save or delete, so an edit applies
+/// to the next run.
+#[derive(Clone, Default)]
+pub(crate) struct StoredProfiles(
+    Arc<
+        std::sync::RwLock<
+            std::collections::BTreeMap<
+                deckpilot_core::key_effects::EffectProfileId,
+                deckpilot_core::key_effects::EffectProfile,
+            >,
+        >,
+    >,
+);
+
+impl std::fmt::Debug for StoredProfiles {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StoredProfiles").finish_non_exhaustive()
+    }
+}
+
+impl StoredProfiles {
+    /// Reads the user's profiles from `store`; on failure keeps none (an
+    /// action naming one then shows nothing or fails clearly).
+    pub(crate) fn load(&self, store: &deckpilot_storage::SqliteStore) {
+        let profiles = match store.effect_profiles() {
+            Ok(all) => all
+                .into_iter()
+                .filter(|entry| !entry.builtin)
+                .map(|entry| (entry.profile.id.clone(), entry.profile))
+                .collect(),
+            Err(error) => {
+                tracing::warn!(%error, "cannot read the key appearance profiles");
+                std::collections::BTreeMap::new()
+            }
+        };
+        *self.0.write().unwrap_or_else(PoisonError::into_inner) = profiles;
+    }
+}
+
+impl deckpilot_core::key_effects::EffectProfiles for StoredProfiles {
+    fn profile(
+        &self,
+        id: &deckpilot_core::key_effects::EffectProfileId,
+    ) -> Option<deckpilot_core::key_effects::EffectProfile> {
+        self.0
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(id)
+            .cloned()
+    }
+}

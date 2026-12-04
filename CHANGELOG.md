@@ -91,12 +91,14 @@ remove those uses before going back.
   looks as before. Its configuration is never changed. It is off for every
   existing action and for new ones until you tick it, and it shows only on
   the key that started the program (a key's own action, or a workflow a key
-  started), never on another key. An action saved with it is refused by
+  started), never on another key. Choose *Terminal status* or one of your
+  own key appearance profiles. An action saved with it is refused by
   0.21.0 and older (docs/key-effects.md, docs/terminal.md).
 - **Set Key Effect and Clear Key Effect** (new module *Key Effects*): a
   workflow can show running, succeeded, failed or cancelled on the key that
   started it (or another key of that page, or a key by its id), with the
-  built-in *Terminal status* profile, a colour, a duration or a persistent
+  built-in *Terminal status* profile or one of your own, a colour, a
+  duration or a persistent
   timeout, and clear its own effects, those of every run of the workflow
   or all of a key's. A run's effects end with the run; results run out
   their own time. A run no key started fails with `no-trigger-key` instead
