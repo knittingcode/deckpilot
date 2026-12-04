@@ -249,8 +249,9 @@ API change.
 - **Configurations** that use the new references only inside a `{{ … }}`
   template load in 0.21, where the reference does not parse and the step
   fails as with any unknown reference. Every other use is a typed
-  `VariableRef` that 0.21's grammar rejects: a whole-value variable mapping
-  (`{"type": "variable"}`), a condition side (`Operand::Reference` in
+  `VariableRef` that 0.21's grammar rejects: an action's whole-value
+  parameter (`ParameterValue::Reference`, `{"type": "reference"}`), a
+  whole-value variable mapping (`{"type": "variable"}`), a condition side (`Operand::Reference` in
   Compare or Is empty) and a decision's options source
   (`ChoiceSource::Variable`). A profile holding one cannot be loaded by
   0.21 or older after a downgrade, and their importers refuse a workflow

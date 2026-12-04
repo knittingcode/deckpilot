@@ -19,10 +19,10 @@ released either. 0.6.0 is the first version intended for publication.
 trigger context below). An older app connected to this agent does not list
 the new `workflow.trigger.…` variables; nothing else it receives changes.
 The database schema, the export payload and the plugin API are unchanged.
-A workflow that uses one of the new variables outside a `{{ … }}`
-template (a whole-parameter mapping, a condition, a decision's options
-source) cannot be read by 0.21 or older; remove those uses before going
-back.
+A profile that uses one of the new variables outside a `{{ … }}`
+template (as a whole action parameter, or in a workflow's mapping,
+condition or decision options source) cannot be read by 0.21 or older;
+remove those uses before going back.
 
 ### Added
 
