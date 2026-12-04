@@ -25,6 +25,7 @@ mod engine;
 pub mod executions;
 mod files;
 pub mod gestures;
+pub mod key_effect_profiles;
 pub mod layouts;
 mod legacy;
 pub mod managed_layouts;
@@ -207,6 +208,10 @@ pub enum StorageError {
     /// the listed uses first.
     #[error("the action is still used in {} place(s); replace or unbind those first", .0.len())]
     ActionInUse(Vec<references::ActionReference>),
+    /// A key effect profile operation was refused
+    /// (`effectProfile.<code>`).
+    #[error(transparent)]
+    EffectProfile(Box<key_effect_profiles::EffectProfileError>),
 }
 
 pub type Result<T> = std::result::Result<T, StorageError>;

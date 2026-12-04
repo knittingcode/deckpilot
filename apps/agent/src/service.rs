@@ -39,6 +39,7 @@ mod deck;
 mod device_retry;
 mod display;
 mod display_redraws;
+mod effect_profiles;
 mod executions;
 mod folders;
 mod gestures;
@@ -375,6 +376,8 @@ pub struct AgentHandle {
     variable_redraws: Arc<AtomicUsize>,
     /// Every key effect (`effects.rs`).
     key_effects: crate::effects::SharedEffects,
+    /// Devices whose key effects changed (protocol 28, `watchKeyEffects`).
+    key_effects_changed: broadcast::Sender<deckpilot_core::key_effects::Changed>,
 }
 
 impl AgentHandle {
@@ -538,6 +541,37 @@ impl AgentHandle {
 
     pub fn subscribe_key_states(&self) -> broadcast::Receiver<Vec<deckpilot_ipc::KeyStateEntry>> {
         self.key_states.subscribe()
+    }
+
+    /// Devices whose key effects were set, cleared or ended (protocol 28).
+    pub fn subscribe_key_effects(
+        &self,
+    ) -> broadcast::Receiver<deckpilot_core::key_effects::Changed> {
+        self.key_effects_changed.subscribe()
+    }
+
+    /// The effect drawn on each key of `page` of `layout` on `device` now
+    /// (`watchKeyEffects`): one short lock, no device is touched. Hidden
+    /// effects (another page shown) are listed too: the app's mirror
+    /// shows the page the editor shows.
+    pub fn key_effects_on(
+        &self,
+        device: &deckpilot_device::DeviceId,
+        layout: deckpilot_core::LayoutId,
+        page: deckpilot_core::PageId,
+    ) -> Vec<deckpilot_ipc::key_effects::KeyEffectEntry> {
+        let state = self.key_effects.lock();
+        let now = state.now();
+        state
+            .registry
+            .visible(device, Some((layout, page)), now)
+            .into_iter()
+            .filter_map(|(control, effects)| {
+                deckpilot_core::key_effects::top(&effects, now).map(|effect| {
+                    deckpilot_ipc::key_effects::KeyEffectEntry::of(control, effect, now)
+                })
+            })
+            .collect()
     }
 
     pub fn subscribe_plugins(&self) -> broadcast::Receiver<deckpilot_ipc::plugins::PluginEvent> {
@@ -1085,6 +1119,7 @@ impl Agent {
             events,
             terminals,
             key_effects: key_effects.clone(),
+            key_effects_changed: broadcast::channel(64).0,
             plugin_events: broadcast::channel(256).0,
             key_states: broadcast::channel(64).0,
             live_preview: broadcast::channel(256).0,
@@ -1681,6 +1716,9 @@ impl Agent {
                 Flow::Continue
             }
             Command::KeyEffectsChanged(devices) => {
+                // Watching connections (`watchKeyEffects`) send their list
+                // again; nobody listening is fine.
+                let _ = self.handle.key_effects_changed.send(devices.clone());
                 for device in devices {
                     if self.sessions.contains_key(&device) {
                         self.render(&device, false);
@@ -1886,6 +1924,13 @@ impl Agent {
                 ErrorCode::InvalidRequest,
                 "key states are watched per connection",
             )),
+            Request::WatchKeyEffects { .. } => Err(IpcError::new(
+                ErrorCode::InvalidRequest,
+                "key effects are watched per connection",
+            )),
+            request @ (Request::ListEffectProfiles
+            | Request::SaveEffectProfile { .. }
+            | Request::DeleteEffectProfile { .. }) => self.effect_profile_request(request),
             Request::SetLocale { locale } => {
                 self.set_locale(locale);
                 Ok(Response::Ok)
@@ -2090,6 +2135,10 @@ impl Agent {
             | Request::Subscribe
             | Request::SubscribePluginEvents { .. }
             | Request::WatchKeyStates { .. }
+            | Request::WatchKeyEffects { .. }
+            | Request::ListEffectProfiles
+            | Request::SaveEffectProfile { .. }
+            | Request::DeleteEffectProfile { .. }
             | Request::AnswerPluginDialog { .. }
             | Request::SetLocale { .. }
             | Request::Shutdown
@@ -3704,6 +3753,7 @@ impl AgentHandle {
             live_preview: broadcast::channel(16).0,
             plugin_dialogs: Arc::default(),
             key_effects: crate::effects::SharedEffects::new(crate::marquee::monotonic_clock()),
+            key_effects_changed: broadcast::channel(16).0,
             desktop_clients: Arc::new(AtomicUsize::new(0)),
             work_session,
             variable_redraws: Arc::new(AtomicUsize::new(0)),

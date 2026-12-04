@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use deckpilot_core::key_effects::{EffectProfile, EffectProfileId};
 use deckpilot_core::variables::project_variables::ProjectVariableDefinition;
 use deckpilot_core::variables::{ScopeKey, VariableDefinition, VariableKey, VariableValue};
 use deckpilot_core::{
@@ -53,7 +54,17 @@ use crate::{PortabilityError, archive};
 /// [`uses_workday_rules`]): a release that reads at most 8 refuses it
 /// instead of failing on, or dropping, those rules. An export without them
 /// keeps its version.
-pub const PAYLOAD_VERSION: u32 = 9;
+/// Version 10 marks an export with key effect profiles
+/// ([`Payload::effect_profiles`]): the user's profiles that the exported
+/// configuration uses (all of them in an export of everything). A release
+/// that reads at most 9 refuses it instead of importing actions that name
+/// profiles it does not have. An export without them keeps its version,
+/// and built-in profiles are never exported.
+pub const PAYLOAD_VERSION: u32 = 10;
+
+/// The version of an export with 0.21 work session rules and no key effect
+/// profiles.
+pub const PAYLOAD_VERSION_WITH_WORKDAY_RULES: u32 = 9;
 
 /// The version of an export with decision workflows and no 0.21 work
 /// session rules.
@@ -128,6 +139,7 @@ pub fn payload_version(
     library: &LibraryExport,
     scripts: &[ExportedScript],
     project_variables: &[ProjectVariableDefinition],
+    effect_profiles: &[EffectProfile],
 ) -> u32 {
     let labelled = |layouts: &[deckpilot_core::DeviceLayout]| {
         layouts.iter().any(|layout| {
@@ -153,8 +165,10 @@ pub fn payload_version(
             .iter()
             .flat_map(|profile| &profile.projects)
             .any(|project| !project.variables.is_empty());
-    if uses_workday_rules(profiles, library) {
+    if !effect_profiles.is_empty() {
         PAYLOAD_VERSION
+    } else if uses_workday_rules(profiles, library) {
+        PAYLOAD_VERSION_WITH_WORKDAY_RULES
     } else if uses_decision_workflows(profiles) {
         PAYLOAD_VERSION_WITH_DECISION_WORKFLOWS
     } else if with_project_variables {
@@ -255,6 +269,41 @@ pub struct Payload {
     /// `argv` values. Payload version 7.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub project_variables: Vec<ProjectVariableDefinition>,
+    /// The user's key effect profiles the exported configuration uses (an
+    /// action's `keyFeedback`, a workflow's Set Key Effect); every one of
+    /// them in an export of everything. Built-in profiles are never
+    /// exported. An import adds those whose id no profile here has; a local
+    /// one with the same id is kept. Payload version 10.
+    #[serde(
+        default,
+        rename = "keyEffectProfiles",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub effect_profiles: Vec<EffectProfile>,
+}
+
+/// The custom key effect profiles `profiles` and `library` name, among
+/// `known` (every custom profile's id): a reference is the id as a whole
+/// JSON string anywhere in their configuration (an action's parameter, a
+/// workflow node's), as an id is a UUID.
+pub fn referenced_effect_profiles(
+    profiles: &[Profile],
+    library: &LibraryExport,
+    known: &[EffectProfileId],
+) -> Result<Vec<EffectProfileId>, PortabilityError> {
+    let mut texts = Vec::new();
+    for profile in profiles {
+        texts.push(serde_json::to_string(profile)?);
+    }
+    texts.push(serde_json::to_string(library)?);
+    let mut found = Vec::new();
+    for id in known.iter().filter(|id| !id.is_builtin()) {
+        let quoted = serde_json::to_string(id.as_str())?;
+        if texts.iter().any(|text| text.contains(&quoted)) {
+            found.push(id.clone());
+        }
+    }
+    Ok(found)
 }
 
 /// One script of an exported profile ([`Payload::scripts`]).
@@ -566,9 +615,25 @@ pub fn export(
             });
         }
     }
+    // The user's effect profiles the exported configuration uses; all of
+    // them in an export of everything. Built-in ones are never exported.
+    let custom_ids = store.effect_profile_ids()?;
+    let effect_ids = if profiles.is_none() {
+        custom_ids
+    } else {
+        referenced_effect_profiles(&selected, &library, &custom_ids)?
+    };
+    let effect_profiles = store.effect_profiles_with_ids(&effect_ids)?;
     Ok(Payload {
         variables,
-        version: payload_version(&selected, &library, &scripts, &project_variables),
+        version: payload_version(
+            &selected,
+            &library,
+            &scripts,
+            &project_variables,
+            &effect_profiles,
+        ),
+        effect_profiles,
         project_variables,
         scripts,
         library,

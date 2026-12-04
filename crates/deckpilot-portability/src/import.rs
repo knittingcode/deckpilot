@@ -124,7 +124,40 @@ pub fn validate(
     validate_project_variables(payload)?;
     validate_library(payload, catalog, &mut warnings)?;
     validate_scripts(payload, &profile_ids)?;
+    validate_effect_profiles(payload)?;
     Ok(warnings)
+}
+
+/// The key effect profiles of an untrusted payload (version 10): custom
+/// ids only, each once, each valid with the engine's bounds (colours,
+/// counts, durations, thickness), at most as many as a database keeps.
+/// A name is not echoed when it is the problem.
+fn validate_effect_profiles(payload: &Payload) -> Result<(), PortabilityError> {
+    use deckpilot_core::key_effects::profile::MAX_CUSTOM_PROFILES;
+    let invalid = |message: String| Err(PortabilityError::Invalid(message));
+    if payload.effect_profiles.len() > MAX_CUSTOM_PROFILES {
+        return invalid(format!(
+            "more than {MAX_CUSTOM_PROFILES} key effect profiles"
+        ));
+    }
+    let mut ids = HashSet::new();
+    for profile in &payload.effect_profiles {
+        if profile.id.is_builtin() {
+            return invalid("a built-in key effect profile is in the export".into());
+        }
+        if !ids.insert(profile.id.clone()) {
+            return invalid("a key effect profile appears twice".into());
+        }
+        if let Err(error) = profile.validate() {
+            return match error {
+                deckpilot_core::key_effects::ProfileError::Effect { .. } => {
+                    invalid(format!("key effect profile “{}”: {error}", profile.name))
+                }
+                error => invalid(format!("a key effect profile is invalid: {error}")),
+            };
+        }
+    }
+    Ok(())
 }
 
 /// The scripts of an untrusted payload: each of an exported profile, valid
@@ -555,6 +588,8 @@ pub struct ImportPreview {
     /// and never runs until the user reviews it on the Scripts page;
     /// nothing runs on import.
     pub scripts: Vec<ScriptPreview>,
+    /// Names of the key effect profiles in the export (payload version 10).
+    pub effect_profiles: Vec<String>,
 }
 
 /// One script of an export, as the preview lists it.
@@ -899,6 +934,11 @@ pub fn preview(
                 bytes: s.script.source.len(),
             })
             .collect(),
+        effect_profiles: payload
+            .effect_profiles
+            .iter()
+            .map(|p| p.name.clone())
+            .collect(),
     })
 }
 
@@ -1017,6 +1057,11 @@ pub struct ImportSummary {
     /// Scripts that were written, as named here: each untrusted, until
     /// reviewed.
     pub scripts: Vec<String>,
+    /// Key effect profiles that were added (a taken name gets ` (2)` …).
+    pub effect_profiles: Vec<String>,
+    /// Key effect profiles of the export kept as they are here (a profile
+    /// with the same id exists).
+    pub kept_effect_profiles: Vec<String>,
 }
 
 /// How the layouts, actions and icons of an import relate to the shared
@@ -1191,6 +1236,27 @@ fn plan_scripts(
         summary.scripts.push(exported.script.name.clone());
         changes.scripts.push((target, exported.script.clone()));
     }
+}
+
+/// The key effect profiles of the export: those whose id no profile here
+/// has are added (a taken name gets ` (2)` …, when written); a local
+/// profile with the same id is kept as it is, so the imported actions
+/// show the local look.
+fn plan_effect_profiles(
+    payload: &Payload,
+    store: &SqliteStore,
+    changes: &mut ConfigChanges,
+    summary: &mut ImportSummary,
+) -> Result<(), PortabilityError> {
+    for profile in &payload.effect_profiles {
+        if store.effect_profile(&profile.id)?.is_some() {
+            summary.kept_effect_profiles.push(profile.name.clone());
+        } else {
+            summary.effect_profiles.push(profile.name.clone());
+        }
+        changes.effect_profiles.push(profile.clone());
+    }
+    Ok(())
 }
 
 fn unique_name(name: &str, taken: &BTreeSet<String>) -> String {
@@ -1461,6 +1527,7 @@ pub fn plan(
         &mut summary,
     )?;
     plan_scripts(payload, &moved_profiles, &mut changes, &mut summary);
+    plan_effect_profiles(payload, store, &mut changes, &mut summary)?;
     plan_project_variables(payload, store, &mut changes, &mut summary)?;
     if apply_settings && let Some(updates) = payload.settings.updates {
         changes.settings.push(plan_update_settings(updates, store)?);

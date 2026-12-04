@@ -18,6 +18,8 @@
 //! * [`display_templates`]: variables in key titles, protocol 17.
 //! * [`terminal`]: interactive terminal sessions, protocol 23.
 //! * [`interactions`]: paused interactive workflows, protocol 24.
+//! * [`key_effects`]: key effect profiles and the effects keys show,
+//!   protocol 28.
 //!
 //! Every connection starts with a `hello` carrying the protocol version and a
 //! random token that the agent writes to a file readable only by the current
@@ -32,6 +34,7 @@ pub mod endpoint;
 pub mod framing;
 pub mod instance;
 pub mod interactions;
+pub mod key_effects;
 pub mod live_preview;
 pub mod paths;
 pub mod plugin_answers;
