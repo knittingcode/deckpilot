@@ -119,8 +119,8 @@ pub enum ManifestError {
     #[error(
         "permissions[{index}]: plugins cannot be granted `{kind}`. Plugin API 1 has no file \
          system, process, clipboard, raw device or UI access; the kinds are network, credentials, \
-         notifications, profile, variables, storage, openUrl, background, device and dialogs \
-         (and, for DeckPilot's own bundled plugins, tools, resources, projectContext and \
+         notifications, profile, variables, storage, openUrl, background, device, dialogs and \
+         keyEffects (and, for DeckPilot's own bundled plugins, tools, resources, projectContext and \
          hostViews)"
     )]
     ForbiddenPermission { index: usize, kind: String },

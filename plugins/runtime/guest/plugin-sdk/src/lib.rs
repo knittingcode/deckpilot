@@ -86,7 +86,7 @@
 //! | --- | --- | --- |
 //! | [`SDK_VERSION`] | this crate's semver | breaking Rust API changes bump the major (the minor while 0.x) |
 //! | [`API_LEVEL`] | 1.0 | plugin API level (design §6.5) a plugin needs by default |
-//! | [`LATEST_API_LEVEL`] | 1.14 | highest plugin API level this SDK implements |
+//! | [`LATEST_API_LEVEL`] | 1.15 | highest plugin API level this SDK implements |
 //! | [`ABI_VERSION`] | 1 | guest ABI; checked at compile time |
 #![deny(unsafe_code)]
 
@@ -99,6 +99,7 @@ mod output;
 pub mod testing;
 
 pub use args::{Args, FromArg};
+pub use context::key_effects::{KeyEffect, KeyEffectRequest, refusal_code as key_effect_refusal};
 pub use context::{
     CapabilityError, CapabilityErrorKind, Context, MAX_LOG_LEN, MAX_RANDOM_BYTES, NotifyDelivery,
     Now, Request, Response, RunCause, RunContext, RunSummary, RunTrigger, SecretHandle, Settings,
@@ -120,6 +121,11 @@ pub use deckpilot_plugin_abi::capability::{AuthScheme, Header, LogLevel, NotifyS
 /// [`Context::report_connection_status`], [`Request::connection`]).
 pub use deckpilot_plugin_abi::connections::{ConnectionInfo, ConnectionStatus, Deployment};
 pub use deckpilot_plugin_abi::describe::{ParamKind, PluginDescriptor};
+/// The types of plugin API 1.15's key effects ([`Context::set_key_effect`],
+/// [`Context::clear_key_effects`]).
+pub use deckpilot_plugin_abi::key_effects::{
+    EffectLayer, EffectTarget, KeyEffectsScope, codes as key_effect_codes,
+};
 /// The types of plugin API 1.9's operations ([`Context::resource_param`],
 /// [`Context::run_tool`], [`Context::current_project`],
 /// [`Context::profile`]…) and of 1.13's [`Context::open_repository`].
@@ -186,10 +192,18 @@ pub const API_LEVEL: ApiLevel = ApiLevel { major: 1, minor: 0 };
 /// [`Context::open_repository`], and 1.14 connections
 /// ([`Context::connection`], [`Request::connection`],
 /// [`Context::report_connection_status`], [`Context::sleep`]) and the
-/// Scripts plugin's constructs (manifest and its own bridge).
-pub const LATEST_API_LEVEL: ApiLevel = ApiLevel {
+/// Scripts plugin's constructs (manifest and its own bridge), and 1.15 key
+/// effects ([`Context::set_key_effect`], [`Context::clear_key_effects`]).
+pub const LATEST_API_LEVEL: ApiLevel = KEY_EFFECTS_API_LEVEL;
+
+/// The plugin API level that introduced key effects
+/// ([`Context::set_key_effect`], [`Context::clear_key_effect`],
+/// [`Context::clear_key_effects`]; the manifest's `keyEffects`
+/// permission): a plugin that uses them needs it, and declares the same
+/// level in its manifest.
+pub const KEY_EFFECTS_API_LEVEL: ApiLevel = ApiLevel {
     major: 1,
-    minor: 14,
+    minor: 15,
 };
 
 /// The plugin API level that introduced [`Action::contexts`] (the

@@ -1277,6 +1277,7 @@ impl Agent {
                 }
             }),
             commands,
+            Some(self.handle.key_effects()),
         );
         if let Some(key) = &self.key {
             self.plugins.opened(key);

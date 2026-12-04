@@ -1,0 +1,653 @@
+//! Plugin API 1.15's key effects end to end inside the agent: the broker
+//! decides with the grant, the executor resolves and checks the key, the
+//! registry applies the plugin's limits, and the plugin's effects end with
+//! its run, its invocation and its host. Times are injected.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use deckpilot_core::key_effects::{EffectOwner, KeyAnchor};
+use deckpilot_core::{ExecutionId, LayoutId, PageId, TriggerKey, WorkflowId};
+use deckpilot_device::{ControlId, DeviceId, DeviceModelId};
+use deckpilot_plugin_abi::capability::{RunCause, RunContext, RunTrigger};
+use deckpilot_plugin_abi::{CallErrorCode, CallResult, CapabilityRequest};
+use deckpilot_plugin_broker::{Broker, Decision, PluginId};
+use deckpilot_plugin_supervisor::CapabilityExecutor as _;
+use serde_json::{Value, json};
+use tokio::sync::broadcast;
+
+use super::super::{Executor, Opener, OwnVariables, Transport};
+use super::{EffectContext, MAX_TRACKED_RUNS, PluginKeyEffects};
+use crate::effects::{KeyEffectsHandle, SharedEffects};
+use crate::plugins::variables::PublishedVariables;
+
+const PLUGIN: &str = "acme.effects";
+
+/// The agent's effects on a clock the test moves.
+struct Agent {
+    effects: SharedEffects,
+    now: Arc<AtomicU64>,
+    plugin_effects: Arc<PluginKeyEffects>,
+    _commands: tokio::sync::mpsc::UnboundedReceiver<crate::service::Command>,
+}
+
+impl Agent {
+    fn new() -> Self {
+        let now = Arc::new(AtomicU64::new(1_000));
+        let clock = {
+            let now = now.clone();
+            Arc::new(move || Duration::from_millis(now.load(Ordering::SeqCst)))
+        };
+        let effects = SharedEffects::new(clock);
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let handle = KeyEffectsHandle::new(effects.clone(), tx);
+        Self {
+            plugin_effects: PluginKeyEffects::new(handle),
+            effects,
+            now,
+            _commands: rx,
+        }
+    }
+
+    fn advance(&self, ms: u64) {
+        self.now.fetch_add(ms, Ordering::SeqCst);
+    }
+
+    fn on(&self, anchor: &KeyAnchor) -> usize {
+        self.effects.lock().registry.on(anchor).len()
+    }
+
+    fn total(&self) -> usize {
+        self.plugin_effects.handle().len()
+    }
+}
+
+fn device(serial: &str) -> DeviceId {
+    DeviceId {
+        model: DeviceModelId::new("elgato-stream-deck-mk2"),
+        serial: serial.into(),
+    }
+}
+
+/// A key press on device `A`, key 0 of one layout and page.
+struct Press {
+    layout: LayoutId,
+    page: PageId,
+}
+
+impl Press {
+    fn new() -> Self {
+        Self {
+            layout: LayoutId::new(),
+            page: PageId::new(),
+        }
+    }
+
+    fn key(&self, index: u16) -> KeyAnchor {
+        KeyAnchor {
+            device: device("A"),
+            layout: self.layout,
+            page: self.page,
+            control: ControlId::Key { index },
+        }
+    }
+
+    /// The id a workflow hands the plugin (`workflow.trigger.key.id`).
+    fn id_of(anchor: &KeyAnchor) -> String {
+        TriggerKey {
+            device: anchor.device.clone(),
+            control: anchor.control,
+            profile: deckpilot_core::ProfileId::new(),
+            layout: anchor.layout,
+            page: anchor.page,
+            gesture: None,
+        }
+        .key_id()
+    }
+
+    fn context(&self, execution: Option<ExecutionId>) -> EffectContext {
+        EffectContext {
+            trigger: Some(self.key(0)),
+            execution,
+            workflow: execution.map(|_| WorkflowId::new()),
+        }
+    }
+}
+
+struct Plugin {
+    broker: Broker,
+    id: PluginId,
+}
+
+impl Plugin {
+    fn granted(permissions: &str) -> Self {
+        Self::named(PLUGIN, permissions)
+    }
+
+    fn named(id: &str, permissions: &str) -> Self {
+        let broker = Broker::new(
+            Arc::new(deckpilot_plugin_broker::MemoryAudit::new(1000)),
+            Arc::new(deckpilot_plugin_broker::ManualClock::default()),
+            deckpilot_plugin_broker::RateLimits::default(),
+        );
+        let id = PluginId::new(id).unwrap();
+        broker
+            .set_grants(
+                &id,
+                &deckpilot_plugin_broker::ApprovedPermissions::from_json(permissions).unwrap(),
+            )
+            .unwrap();
+        Self { broker, id }
+    }
+
+    fn scope(scope: &str) -> Self {
+        Self::granted(&format!(r#"[{{"kind":"keyEffects","scope":"{scope}"}}]"#))
+    }
+
+    fn executor(&self, agent: Option<&Agent>, context: EffectContext) -> Executor {
+        let (events, _) = broadcast::channel(4);
+        let executor = Executor::new(
+            self.broker.clone(),
+            "Effects".into(),
+            events,
+            Transport::Network,
+            OwnVariables {
+                store: PublishedVariables::default(),
+                namespace: "plugins.acme.effects".into(),
+                generation: 0,
+                declared: Vec::new(),
+            },
+            Opener::System,
+        )
+        .with_run(RunContext::direct(RunTrigger::Key));
+        match agent {
+            Some(agent) => {
+                agent.plugin_effects.begin(self.id.as_str(), &context);
+                executor.with_key_effects(Some(agent.plugin_effects.clone()), context)
+            }
+            None => executor,
+        }
+    }
+
+    /// What the supervisor does with one call.
+    fn call(&self, executor: &mut Executor, request: Value) -> CallResult {
+        let request: CapabilityRequest = serde_json::from_value(request).unwrap();
+        request.validate().unwrap();
+        let session = self.broker.session(self.id.clone());
+        match session.authorize_in(&request, executor.run_context()) {
+            Decision::Allow(allowed) => executor.execute(&self.id, &allowed),
+            Decision::Deny(reason) => {
+                CallResult::error(reason.call_error_code(), reason.to_string())
+            }
+        }
+    }
+}
+
+fn pulse() -> Value {
+    json!({"type": "pulse", "color": "#facc15", "minOpacity": 18, "maxOpacity": 100,
+           "cycleMs": 1400, "thickness": 4, "radius": 8})
+}
+
+fn flash() -> Value {
+    json!({"type": "flash", "color": "#22c55e", "count": 5, "onMs": 120, "offMs": 120,
+           "thickness": 6, "radius": 8})
+}
+
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "the tests build both inline, as `json!` values"
+)]
+fn set(target: Value, effect: Value) -> Value {
+    json!({"op": "keyEffect.set", "args": {"target": target, "effect": effect}})
+}
+
+fn instance(result: &CallResult) -> String {
+    match result {
+        CallResult::Ok(value) => value["instance"].as_str().unwrap().to_owned(),
+        CallResult::Error(e) => panic!("refused: {e:?}"),
+    }
+}
+
+/// The error code and the stable code at the start of the message.
+fn refusal(result: &CallResult) -> (CallErrorCode, String) {
+    match result {
+        CallResult::Error(e) => (
+            e.code,
+            e.message.split(':').next().unwrap_or_default().to_owned(),
+        ),
+        CallResult::Ok(value) => panic!("allowed: {value}"),
+    }
+}
+
+#[test]
+fn the_trigger_key_is_reached_without_naming_it() {
+    let agent = Agent::new();
+    let press = Press::new();
+    let plugin = Plugin::scope("trigger");
+    let mut executor = plugin.executor(Some(&agent), press.context(None));
+    let result = plugin.call(&mut executor, set(json!("trigger"), pulse()));
+    assert!(instance(&result).starts_with("fx-"));
+    assert_eq!(agent.on(&press.key(0)), 1);
+    // The trigger's own id is the trigger, under `trigger` too.
+    let own = Press::id_of(&press.key(0));
+    let result = plugin.call(&mut executor, set(json!({"key": own}), flash()));
+    // `key` needs `layout` at least: the broker refuses it before the key
+    // is looked at.
+    assert_eq!(
+        refusal(&result),
+        (
+            CallErrorCode::NotPermitted,
+            "effect-target-not-permitted".into()
+        )
+    );
+}
+
+#[test]
+fn keys_outside_the_scope_are_refused() {
+    let agent = Agent::new();
+    let press = Press::new();
+    let other_page = KeyAnchor {
+        page: PageId::new(),
+        ..press.key(4)
+    };
+    let other_layout = KeyAnchor {
+        layout: LayoutId::new(),
+        ..press.key(4)
+    };
+    let other_device = KeyAnchor {
+        device: device("B"),
+        ..press.key(0)
+    };
+
+    // `trigger`: nothing but the key that started the run.
+    let trigger = Plugin::scope("trigger");
+    let mut executor = trigger.executor(Some(&agent), press.context(None));
+    for target in [
+        json!({"layoutKey": 1}),
+        json!({"key": Press::id_of(&press.key(1))}),
+        json!({"key": Press::id_of(&other_device)}),
+    ] {
+        let result = trigger.call(&mut executor, set(target.clone(), flash()));
+        assert_eq!(
+            refusal(&result),
+            (
+                CallErrorCode::NotPermitted,
+                "effect-target-not-permitted".into()
+            ),
+            "{target}"
+        );
+    }
+
+    // `layout`: the trigger's device and layout, any page of it; never
+    // another layout or another device.
+    let layout = Plugin::scope("layout");
+    let mut executor = layout.executor(Some(&agent), press.context(None));
+    instance(&layout.call(&mut executor, set(json!({"layoutKey": 3}), flash())));
+    instance(&layout.call(
+        &mut executor,
+        set(json!({"key": Press::id_of(&other_page)}), flash()),
+    ));
+    assert_eq!(agent.on(&press.key(3)), 1);
+    assert_eq!(agent.on(&other_page), 1);
+    for anchor in [&other_layout, &other_device] {
+        let result = layout.call(
+            &mut executor,
+            set(json!({"key": Press::id_of(anchor)}), flash()),
+        );
+        assert_eq!(
+            refusal(&result),
+            (
+                CallErrorCode::NotPermitted,
+                "effect-target-not-permitted".into()
+            ),
+        );
+        assert_eq!(agent.on(anchor), 0, "nothing reached the key");
+    }
+
+    // `devices`: any key, by its id.
+    let devices = Plugin::scope("devices");
+    let mut executor = devices.executor(Some(&agent), press.context(None));
+    instance(&devices.call(
+        &mut executor,
+        set(json!({"key": Press::id_of(&other_device)}), flash()),
+    ));
+    assert_eq!(agent.on(&other_device), 1);
+    // An id that names no key is refused as invalid, never guessed.
+    let result = devices.call(&mut executor, set(json!({"key": "dk1:nonsense"}), flash()));
+    assert_eq!(
+        refusal(&result),
+        (CallErrorCode::BadRequest, "effect-invalid".into())
+    );
+}
+
+#[test]
+fn a_run_no_key_started_has_no_trigger_key() {
+    let agent = Agent::new();
+    let plugin = Plugin::scope("layout");
+    let context = EffectContext {
+        trigger: None,
+        execution: Some(ExecutionId::new()),
+        workflow: Some(WorkflowId::new()),
+    };
+    let mut executor = plugin
+        .executor(Some(&agent), context)
+        .with_run(RunContext::workflow(RunCause::Schedule, None));
+    for target in [json!("trigger"), json!({"layoutKey": 2})] {
+        let result = plugin.call(&mut executor, set(target, pulse()));
+        assert_eq!(
+            refusal(&result),
+            (CallErrorCode::Failed, "no-trigger-key".into())
+        );
+    }
+    // Under `layout`, a key id cannot be checked against a trigger it does
+    // not have: refused, never let through.
+    let any = Press::new();
+    let result = plugin.call(
+        &mut executor,
+        set(json!({"key": Press::id_of(&any.key(0))}), pulse()),
+    );
+    assert_eq!(
+        refusal(&result),
+        (
+            CallErrorCode::NotPermitted,
+            "effect-target-not-permitted".into()
+        )
+    );
+    assert_eq!(agent.total(), 0);
+}
+
+#[test]
+fn flooding_is_bounded_by_rate_and_count() {
+    let agent = Agent::new();
+    let press = Press::new();
+    let plugin = Plugin::scope("layout");
+    let mut executor = plugin.executor(Some(&agent), press.context(None));
+
+    // A burst at one instant: the burst passes, the rest is refused.
+    let results: Vec<CallResult> = (0..100)
+        .map(|_| plugin.call(&mut executor, set(json!("trigger"), pulse())))
+        .collect();
+    let allowed = results
+        .iter()
+        .filter(|r| matches!(r, CallResult::Ok(_)))
+        .count();
+    assert_eq!(allowed, 10, "the burst");
+    assert!(
+        results
+            .iter()
+            .skip(10)
+            .all(|r| refusal(r) == (CallErrorCode::Throttled, "effect-rate".into()))
+    );
+    // Every one replaced the one before: the key holds one effect.
+    assert_eq!(agent.on(&press.key(0)), 1);
+
+    // Spread out, on many keys: at most 8 at once for the plugin.
+    let mut held = 0;
+    for index in 1..40 {
+        agent.advance(1_000);
+        let result = plugin.call(&mut executor, set(json!({"layoutKey": index}), pulse()));
+        match result {
+            CallResult::Ok(_) => held += 1,
+            ref refused_one @ CallResult::Error(_) => assert_eq!(
+                refusal(refused_one),
+                (CallErrorCode::Failed, "effect-limit".into())
+            ),
+        }
+    }
+    assert_eq!(
+        held + 1,
+        8,
+        "the plugin's cap, the trigger's effect included"
+    );
+    assert_eq!(agent.total(), 8);
+}
+
+#[test]
+fn every_effect_ends_when_the_plugin_stops() {
+    let agent = Agent::new();
+    let press = Press::new();
+    let plugin = Plugin::scope("layout");
+    let run = Some(ExecutionId::new());
+    let mut executor = plugin.executor(Some(&agent), press.context(run));
+    instance(&plugin.call(&mut executor, set(json!("trigger"), pulse())));
+    instance(&plugin.call(
+        &mut executor,
+        json!({"op": "keyEffect.set", "args": {"target": {"layoutKey": 2}, "effect": pulse(),
+               "persistentTimeoutMs": 600_000}}),
+    ));
+    instance(&plugin.call(&mut executor, set(json!({"layoutKey": 3}), flash())));
+    // Another plugin's effect on the same device stays.
+    let other = Plugin::named("acme.other", r#"[{"kind":"keyEffects","scope":"layout"}]"#);
+    let mut theirs = other.executor(Some(&agent), press.context(run));
+    instance(&other.call(&mut theirs, set(json!({"layoutKey": 5}), pulse())));
+    assert_eq!(agent.total(), 4);
+
+    // A crash, a disable, an update, an uninstall: `stop_host`.
+    agent.plugin_effects.plugin_stopped(plugin.id.as_str());
+    assert_eq!(agent.total(), 1, "persistent and completion effects too");
+    assert_eq!(agent.on(&press.key(5)), 1);
+    // A late call of the stopped invocation sets nothing that lasts: its
+    // owner was ended.
+    let result = plugin.call(&mut executor, set(json!("trigger"), pulse()));
+    assert_eq!(
+        refusal(&result),
+        (CallErrorCode::Failed, "effect-owner-ended".into())
+    );
+}
+
+#[test]
+fn a_runs_effects_end_with_the_run() {
+    let agent = Agent::new();
+    let press = Press::new();
+    let plugin = Plugin::scope("layout");
+    let run = ExecutionId::new();
+
+    // Set Running, in one node.
+    let mut first = plugin.executor(Some(&agent), press.context(Some(run)));
+    instance(&plugin.call(&mut first, set(json!("trigger"), pulse())));
+    agent
+        .plugin_effects
+        .invocation_ended(plugin.id.as_str(), &press.context(Some(run)));
+    assert_eq!(agent.on(&press.key(0)), 1, "the pulse outlives its node");
+
+    // A later node of the same run: its completion ends the run's own
+    // activity on the key, and a persistent status stays.
+    let mut second = plugin.executor(Some(&agent), press.context(Some(run)));
+    instance(&plugin.call(&mut second, set(json!("trigger"), flash())));
+    instance(&plugin.call(
+        &mut second,
+        json!({"op": "keyEffect.set", "args": {"target": {"layoutKey": 1}, "effect": pulse(),
+               "layer": "status", "persistentTimeoutMs": 60_000}}),
+    ));
+    instance(&plugin.call(&mut second, set(json!({"layoutKey": 2}), pulse())));
+    assert_eq!(agent.on(&press.key(0)), 1, "the flash replaced the pulse");
+
+    agent.plugin_effects.run_ended(run);
+    assert_eq!(agent.on(&press.key(2)), 0, "the run's scoped pulse ended");
+    assert_eq!(agent.on(&press.key(1)), 1, "persistent until its timeout");
+    assert_eq!(agent.on(&press.key(0)), 1, "the flash runs out by itself");
+
+    // A key's direct action: the invocation is the whole life.
+    let mut direct = plugin.executor(Some(&agent), press.context(None));
+    agent.advance(5_000);
+    instance(&plugin.call(&mut direct, set(json!({"layoutKey": 4}), pulse())));
+    agent
+        .plugin_effects
+        .invocation_ended(plugin.id.as_str(), &press.context(None));
+    assert_eq!(agent.on(&press.key(4)), 0);
+}
+
+#[test]
+fn run_owners_are_remembered_within_a_bound() {
+    let agent = Agent::new();
+    let press = Press::new();
+    let plugin = Plugin::scope("trigger");
+    let first = ExecutionId::new();
+    let mut executor = plugin.executor(Some(&agent), press.context(Some(first)));
+    instance(&plugin.call(&mut executor, set(json!("trigger"), pulse())));
+    for _ in 0..MAX_TRACKED_RUNS {
+        agent
+            .plugin_effects
+            .begin(plugin.id.as_str(), &press.context(Some(ExecutionId::new())));
+    }
+    // The oldest run's plugin effects ended when it was forgotten.
+    assert_eq!(agent.on(&press.key(0)), 0);
+    assert_eq!(agent.plugin_effects.runs().len(), MAX_TRACKED_RUNS);
+}
+
+#[test]
+fn effects_are_checked_and_never_endless() {
+    let agent = Agent::new();
+    let press = Press::new();
+    let plugin = Plugin::scope("trigger");
+    let mut executor = plugin.executor(Some(&agent), press.context(None));
+    let mut fast = pulse();
+    fast["cycleMs"] = json!(10);
+    let result = plugin.call(&mut executor, set(json!("trigger"), fast));
+    assert_eq!(
+        refusal(&result),
+        (CallErrorCode::BadRequest, "effect-invalid".into())
+    );
+    let mut many = flash();
+    many["count"] = json!(200);
+    let result = plugin.call(&mut executor, set(json!("trigger"), many));
+    assert_eq!(refusal(&result).1, "effect-invalid");
+
+    // A pulse without its own end gets the plugins' bound.
+    instance(&plugin.call(&mut executor, set(json!("trigger"), pulse())));
+    let ends = {
+        let state = agent.effects.lock();
+        let now = state.now();
+        state
+            .registry
+            .visible(&press.key(0).device, Some((press.layout, press.page)), now)
+            .values()
+            .flatten()
+            .map(|effect| effect.ends)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        ends,
+        [Some(
+            Duration::from_millis(1_000)
+                + Duration::from_millis(u64::from(
+                    deckpilot_plugin_abi::key_effects::MAX_PLUGIN_EFFECT_MS
+                ))
+        )]
+    );
+}
+
+#[test]
+fn a_plugin_clears_only_its_own() {
+    let agent = Agent::new();
+    let press = Press::new();
+    let run = Some(ExecutionId::new());
+    let mine = Plugin::scope("layout");
+    let theirs = Plugin::named("acme.other", r#"[{"kind":"keyEffects","scope":"layout"}]"#);
+    let mut my_executor = mine.executor(Some(&agent), press.context(run));
+    let mut their_executor = theirs.executor(Some(&agent), press.context(run));
+    let my_effect = instance(&mine.call(&mut my_executor, set(json!("trigger"), pulse())));
+    let their_effect = instance(&theirs.call(&mut their_executor, set(json!("trigger"), pulse())));
+    assert_eq!(agent.on(&press.key(0)), 2);
+
+    let clear = |instance: &str| json!({"op": "keyEffect.clear", "args": {"instance": instance}});
+    let result = mine.call(&mut my_executor, clear(&their_effect));
+    assert_eq!(result, CallResult::Ok(json!({"cleared": 0})));
+    let result = mine.call(
+        &mut my_executor,
+        json!({"op": "keyEffect.clear", "args": {"target": "trigger"}}),
+    );
+    assert_eq!(result, CallResult::Ok(json!({"cleared": 1})));
+    assert_eq!(agent.on(&press.key(0)), 1);
+    let result = theirs.call(&mut their_executor, clear(&their_effect));
+    assert_eq!(result, CallResult::Ok(json!({"cleared": 1})));
+    let _ = my_effect;
+    // Clearing a key the scope does not reach is refused, not a no-op.
+    let trigger_only = Plugin::scope("trigger");
+    let mut executor = trigger_only.executor(Some(&agent), press.context(run));
+    let result = trigger_only.call(
+        &mut executor,
+        json!({"op": "keyEffect.clear", "args": {"target": {"layoutKey": 2}}}),
+    );
+    assert_eq!(refusal(&result).1, "effect-target-not-permitted");
+}
+
+#[test]
+fn without_the_grant_or_the_agent_nothing_happens() {
+    let agent = Agent::new();
+    let press = Press::new();
+    // An older plugin that never asked: refused by the broker.
+    let older = Plugin::granted(r#"[{"kind":"notifications"}]"#);
+    let mut executor = older.executor(Some(&agent), press.context(None));
+    let result = older.call(&mut executor, set(json!("trigger"), pulse()));
+    assert_eq!(refusal(&result).0, CallErrorCode::NotPermitted);
+    assert_eq!(agent.total(), 0);
+    // Granted, but this agent has no key effects (no device runtime).
+    let granted = Plugin::scope("trigger");
+    let mut executor = granted.executor(None, press.context(None));
+    let result = granted.call(&mut executor, set(json!("trigger"), pulse()));
+    assert_eq!(
+        refusal(&result),
+        (CallErrorCode::Unavailable, "effects-unavailable".into())
+    );
+}
+
+#[test]
+fn both_key_id_forms_are_read() {
+    let press = Press::new();
+    let anchor = press.key(7);
+    let trigger_id = Press::id_of(&anchor);
+    let registry_ref = anchor.key_ref().to_string();
+    for text in [trigger_id, registry_ref] {
+        assert_eq!(super::parse_key(&text), Some(anchor.clone()), "{text}");
+    }
+    let _ = EffectOwner::Plugin {
+        plugin: PLUGIN.into(),
+        execution: None,
+    };
+}
+
+#[test]
+fn the_agents_run_end_ends_the_runs_plugin_effects() {
+    let now = Arc::new(AtomicU64::new(1_000));
+    let clock = {
+        let now = now.clone();
+        Arc::new(move || Duration::from_millis(now.load(Ordering::SeqCst)))
+    };
+    let effects = SharedEffects::new(clock);
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let (events, _) = broadcast::channel(16);
+    let plugin_effects =
+        PluginKeyEffects::start(KeyEffectsHandle::new(effects.clone(), tx), &events);
+    let press = Press::new();
+    let run = ExecutionId::new();
+    let plugin = Plugin::scope("trigger");
+    plugin_effects.begin(plugin.id.as_str(), &press.context(Some(run)));
+    let mut executor = plugin
+        .executor(None, press.context(Some(run)))
+        .with_key_effects(Some(plugin_effects.clone()), press.context(Some(run)));
+    instance(&plugin.call(&mut executor, set(json!("trigger"), pulse())));
+    assert_eq!(effects.lock().registry.len(), 1);
+
+    let finished = |id: ExecutionId| {
+        let summary: deckpilot_core::ExecutionSummary = serde_json::from_value(json!({
+            "id": id, "workflow": WorkflowId::new(), "workflowName": "Build",
+            "profile": deckpilot_core::ProfileId::new(), "trigger": "device",
+            "state": "cancelled", "startedAt": 0, "totalNodes": 3, "completedNodes": 1,
+        }))
+        .unwrap();
+        deckpilot_ipc::AgentEvent::ExecutionFinished { execution: summary }
+    };
+    // Another run's end changes nothing.
+    events.send(finished(ExecutionId::new())).unwrap();
+    events.send(finished(run)).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !effects.lock().registry.is_empty() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the run's end was not seen"
+        );
+        std::thread::yield_now();
+    }
+}

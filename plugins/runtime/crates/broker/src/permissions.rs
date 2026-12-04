@@ -12,6 +12,7 @@ use std::fmt;
 
 use deckpilot_plugin_abi::HttpMethod;
 use deckpilot_plugin_abi::capability::{AuthScheme, is_credential_key};
+use deckpilot_plugin_abi::key_effects::KeyEffectsScope;
 use deckpilot_plugin_abi::privileged::Tool;
 use serde::Deserialize;
 use serde_json::Value;
@@ -198,6 +199,11 @@ pub enum ApprovedPermission {
         #[serde(default)]
         control: bool,
     },
+    /// Plugin API 1.15 (`docs/key-effects.md`): `keyEffect.set` and
+    /// `keyEffect.clear`, temporary effects DeckPilot draws on the keys
+    /// `scope` reaches (`trigger`, `layout` or `devices`). Never pixels,
+    /// never a device, never the key's stored configuration.
+    KeyEffects { scope: KeyEffectsScope },
 }
 
 /// The `scripts` ceiling (plugin API 1.14).
@@ -322,6 +328,8 @@ pub struct Grants {
     pub(crate) scripts: Option<ScriptsGrant>,
     /// Plugin API 1.16: `call.state`; `Some(true)` with `call.control`.
     pub(crate) calls: Option<bool>,
+    /// Plugin API 1.15: the keys `keyEffect.*` may reach.
+    pub(crate) key_effects: Option<KeyEffectsScope>,
     /// Credential origins withheld because they have no network grant
     /// (revoked after consent), by slot key. A slot left with no origin is
     /// not in [`Grants::credentials`] at all: it is unusable until the
@@ -560,6 +568,11 @@ impl Grants {
                         return Err(GrantError::Duplicate);
                     }
                 }
+                ApprovedPermission::KeyEffects { scope } => {
+                    if g.key_effects.replace(*scope).is_some() {
+                        return Err(GrantError::Duplicate);
+                    }
+                }
                 ApprovedPermission::Profile { read } => {
                     if read.is_empty() || !g.profile.is_empty() {
                         return Err(GrantError::Malformed);
@@ -754,6 +767,11 @@ impl Grants {
     /// Whether the plugin may show dialogs.
     pub fn dialogs(&self) -> bool {
         self.dialogs
+    }
+
+    /// The keys the plugin's effects may reach (plugin API 1.15).
+    pub fn key_effects(&self) -> Option<KeyEffectsScope> {
+        self.key_effects
     }
 
     /// The granted tool `tool` (plugin API 1.9).

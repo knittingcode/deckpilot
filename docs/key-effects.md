@@ -8,7 +8,7 @@ restart starts with none, and every key shows its own image.
 This page describes the engine (model, timing, ownership, device
 rendering). The actions that set and clear effects, effect profiles, the
 desktop preview command and the plugin API build on it and are documented
-with them.
+with them; the plugin API is in [Plugins](#plugins) below.
 
 ## Effects
 
@@ -146,3 +146,24 @@ physical MK.2, how visible 120 ms flashes are, how JPEG compression treats
 thin coloured borders, colour accuracy, and input latency with many
 animated keys all need a physical Stream Deck MK.2; none of this was
 validated on one.
+
+## Plugins
+
+Plugins describe effects through plugin API 1.15: the `keyEffects`
+permission with a `scope` (`trigger`, `layout` or `devices`) and the
+operations `keyEffect.set` and `keyEffect.clear`
+([SDK: key effects](marketplace/sdk/key-effects.md)). A plugin's effects
+are owned by the plugin in its run (`Plugin { plugin, execution }`):
+
+- the agent resolves `trigger` and `layoutKey` from the run's own trigger
+  key and checks every key against the scope again;
+- the agent fills in a one-hour end for a pulse or a steady border that has
+  none;
+- the plugin's limits and rate (the table above) apply, and a plugin is
+  refused on a full key rather than evicting;
+- the effects end when the run ends (for a key's direct action, when the
+  invocation ends), and all of them, persistent ones included, when the
+  plugin stops, crashes, is disabled, updated or uninstalled
+  (`apps/agent/src/plugins/executor/key_effects.rs`).
+
+A plugin never reaches a device and never sends pixels.

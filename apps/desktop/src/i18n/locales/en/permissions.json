@@ -79,6 +79,12 @@
       "titleState": "Stream Deck: change what its own keys show",
       "detail": "Only keys bound to the plugin's own actions."
     },
+    "keyEffects": {
+      "titleTrigger": "Stream Deck: show effects on the key that started the action",
+      "titleLayout": "Stream Deck: show effects on keys of the same layout",
+      "titleDevices": "Stream Deck: show effects on any key of any device",
+      "detail": "Temporary borders (pulsing, flashing or steady) that DeckPilot draws and removes again. The plugin never changes what the keys are set up to show."
+    },
     "tools": {
       "title": "Running {{tool}} commands that read",
       "detail": "Only the {{tool}} commands the plugin declares, each with its declared options; they read and change nothing.",

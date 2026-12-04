@@ -206,6 +206,27 @@ describe("permissions", () => {
     ).toBe("Store up to 512 KB of its own data")
   })
 
+  it("tiers key effects by the keys they reach", () => {
+    const tiers = (["trigger", "layout", "devices"] as const).map((scope) => {
+      const [grant] = grantsOf([{ kind: "keyEffects", scope, justification: "Shows a run." }])
+      return [grant?.key, grant?.tier]
+    })
+    expect(tiers).toEqual([
+      ["keyEffects", "low"],
+      ["keyEffects", "medium"],
+      ["keyEffects", "high"],
+    ])
+    const installed = grantOfInfo({
+      key: "keyEffects",
+      kind: "keyEffects",
+      tier: "medium",
+      status: "granted",
+      scope: { type: "keyEffects", scope: "layout" },
+    })
+    expect(installed.title).toBe("Stream Deck: show effects on keys of the same layout")
+    expect(installed.detail).toContain("never changes what the keys are set up to show")
+  })
+
   it("says that pages open only in actions the user starts", () => {
     const grants = grantsOf([
       { kind: "openUrl", hosts: ["github.com"], justification: "Opens pull requests." },

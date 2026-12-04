@@ -29,6 +29,8 @@ use crate::output::{PluginError, codes};
 mod calls;
 #[path = "connections.rs"]
 mod connections;
+#[path = "key_effects.rs"]
+pub(crate) mod key_effects;
 #[path = "privileged.rs"]
 mod privileged;
 

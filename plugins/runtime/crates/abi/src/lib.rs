@@ -23,6 +23,7 @@ pub mod describe;
 pub mod dialog;
 pub mod frame;
 pub mod guest;
+pub mod key_effects;
 pub mod limits;
 pub mod locale;
 pub mod privileged;
@@ -73,5 +74,8 @@ pub use value::{ActionOutcome, ParamValue, Params, ValidationError};
 /// `connections.reportStatus`, `time.sleep`) and the `connection` member
 /// of `http.fetch`, which only a guest that uses them sends; and the
 /// capability operations of plugin API 1.16 ([`calls`]: `call.state` and
-/// `call.control`), which only a guest that uses them sends.
+/// `call.control`), which only a guest that uses them sends; and the
+/// capability operations of plugin API 1.15 ([`key_effects`]:
+/// `keyEffect.set` and `keyEffect.clear`), which only a guest that uses
+/// them sends.
 pub const ABI_VERSION: u32 = 1;

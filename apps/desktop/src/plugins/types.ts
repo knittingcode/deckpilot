@@ -88,6 +88,14 @@ export interface DevicePermission {
   justification: string
 }
 
+/** Plugin API 1.15: temporary effects DeckPilot draws on keys. */
+export interface KeyEffectsPermission {
+  kind: "keyEffects"
+  /** Which keys: the one that started the run, its layout, or any key. */
+  scope: "trigger" | "layout" | "devices"
+  justification: string
+}
+
 /** `$defs/permission` of the manifest schema. */
 export type ManifestPermission =
   | NetworkPermission
@@ -99,6 +107,7 @@ export type ManifestPermission =
   | OpenUrlPermission
   | BackgroundPermission
   | DevicePermission
+  | KeyEffectsPermission
 
 export type PermissionKind = ManifestPermission["kind"]
 
