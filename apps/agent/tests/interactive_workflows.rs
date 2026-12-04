@@ -427,6 +427,102 @@ async fn sensitive_initial_values_of_drafts_and_imports_are_never_logged() {
     agent.shutdown().await;
 }
 
+/// A workflow file of the wrong shape is refused with where and what kind
+/// of problem it has, never with a part of the file (which may hold a
+/// secret): the error reaches the app and any log of IPC errors.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_malformed_workflow_file_is_refused_without_its_content() {
+    let profile = Profile::new("Work");
+    let dir = TempDir::new("deckpilot-malformed-workflow-file");
+    let (paths, key) = support::data_dir(&dir, &profile, &[]);
+    let mock = MockBackend::new();
+    let agent = TestAgent::start_unlocked(&paths, &key, &mock, None).await;
+
+    for workflow in [
+        json!("token=marker-hunter2"),
+        json!({"id": "marker-hunter2"}),
+        json!({"graph": {"version": "marker-hunter2"}}),
+    ] {
+        let refused = agent
+            .request(Request::ImportWorkflowFile {
+                file: json!({
+                    "kind": "deckpilot.workflow",
+                    "format": 1,
+                    "workflow": workflow,
+                }),
+                replace: None,
+            })
+            .await;
+        let Err(deckpilot_ipc::ClientError::Agent(error)) = refused else {
+            panic!("the file was not refused: {refused:?}");
+        };
+        assert_eq!(error.code, ErrorCode::InvalidRequest);
+        let shown = format!("{error:?}");
+        assert!(
+            !shown.contains("hunter2"),
+            "the error repeats the file: {shown}"
+        );
+        assert!(
+            error.message.contains("the workflow file cannot be read"),
+            "the error says what was refused: {}",
+            error.message
+        );
+    }
+    agent.shutdown().await;
+}
+
+/// Plugin settings (one declared `sensitive` holds a token) and an
+/// action's parameters (a header, say) reach the plugin, never the agent's
+/// log. The agent answers both requests in its plugin worker, which logs
+/// neither, and never passes them to the request log of the service.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn plugin_settings_and_action_parameters_are_never_logged() {
+    let profile = Profile::new("Work");
+    let dir = TempDir::new("deckpilot-plugin-values-log");
+    let (paths, key) = support::data_dir(&dir, &profile, &[]);
+    let mock = MockBackend::new();
+    let agent = TestAgent::start_unlocked(&paths, &key, &mock, None).await;
+
+    // A plugin that is not installed: the request is answered (with an
+    // error) after everything that could log it has run.
+    let _ = agent
+        .request(Request::SetPluginSettings {
+            plugin: "com.example.missing".into(),
+            values: [("apiToken".to_owned(), json!("setting-hunter2"))].into(),
+        })
+        .await;
+    let _ = agent
+        .request(Request::InvokePluginAction {
+            plugin: "com.example.missing".into(),
+            action: "send".into(),
+            params: [(
+                "headers".to_owned(),
+                json!("Authorization: Bearer param-hunter2"),
+            )]
+            .into(),
+        })
+        .await;
+    // Something at debug level from this test, so the capture is known to
+    // be working when the values are looked for.
+    let _ = agent
+        .request(Request::ListWorkflowRevisions {
+            workflow: deckpilot_core::WorkflowId::new(),
+        })
+        .await;
+    wait_logged(&["istWorkflowRevisions"]).await;
+
+    let log = support::agent_log::test_log();
+    assert!(
+        !log.contains("setting-hunter2"),
+        "a plugin setting's value was logged:\n{log}"
+    );
+    assert!(
+        !log.contains("param-hunter2"),
+        "a plugin action's parameter was logged:\n{log}"
+    );
+    agent.shutdown().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_wait_continues_when_its_time_has_come() {
     let mut profile = Profile::new("Work");
