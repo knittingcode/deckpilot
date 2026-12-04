@@ -287,7 +287,12 @@ by itself. **0.21.0 and older refuse** an action that has `keyFeedback`
 (unknown parameter) and do not know the two new action types (reported as
 unavailable; nothing runs, nothing is rewritten). Effects are never
 stored. An older app lists the new action types like any other, from the
-agent's module list, and edits `keyFeedback` as a plain text field.
+agent's module list, and edits `keyFeedback` as a plain text field. Both
+modules declare the new module capability `key-effects` (*Show temporary
+effects on keys*), which gates the effects and nothing else; it is not a
+plugin permission and nothing stores it. An app lists the capabilities of
+the modules it was built with; one that does not know a capability shows
+its id.
 
 0.17.0 also adds, without a protocol or schema change, the plugin runtime
 feature `bundledCatalog` (like `storefront`, gated by the feature, not by a

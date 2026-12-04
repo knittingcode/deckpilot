@@ -15,16 +15,17 @@ use super::spec::EffectError;
 /// stable.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ProfileLookupError {
-    #[error("“{0}” is not a key appearance profile id (builtin:<name> or a profile's id)")]
-    Invalid(String),
-    #[error("there is no key appearance profile “{0}”")]
+    /// Never says what the text was (it may come from a variable).
+    #[error("this is not a key appearance profile id (builtin:<name> or a profile's id)")]
+    Invalid,
+    #[error("there is no key appearance profile with this id")]
     Unknown(EffectProfileId),
 }
 
 impl ProfileLookupError {
     pub fn code(&self) -> &'static str {
         match self {
-            Self::Invalid(_) => EffectError::CODE,
+            Self::Invalid => EffectError::CODE,
             Self::Unknown(_) => "effect-profile-unknown",
         }
     }
@@ -33,9 +34,7 @@ impl ProfileLookupError {
 /// The profile `text` names.
 pub fn find_profile(text: &str) -> Result<EffectProfile, ProfileLookupError> {
     let text = text.trim();
-    let id: EffectProfileId = text
-        .parse()
-        .map_err(|_| ProfileLookupError::Invalid(text.chars().take(64).collect()))?;
+    let id: EffectProfileId = text.parse().map_err(|_| ProfileLookupError::Invalid)?;
     builtin(&id).ok_or(ProfileLookupError::Unknown(id))
 }
 
@@ -71,6 +70,10 @@ mod tests {
         }
         let unknown = find_profile("builtin:rainbow").unwrap_err();
         assert_eq!(unknown.code(), "effect-profile-unknown");
+        // Errors never repeat the text.
+        for text in ["builtin:rainbow", "s3cr3t value"] {
+            assert!(!find_profile(text).unwrap_err().to_string().contains(text));
+        }
         assert!(profile_id_problem("builtin:rainbow").is_some());
         // A profile of the user's own: not here yet, but a valid saved id.
         let custom = "0b8f2c0e-3c2f-4d1e-9a3b-6f1e2d3c4b5a";

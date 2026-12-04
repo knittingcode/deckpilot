@@ -116,8 +116,11 @@ impl KeyEffectsHandle {
     }
 
     /// How many effects there are, hidden ones included (diagnostics).
-    /// Those that ended by themselves are let go first, so they are never
-    /// counted (the registry otherwise drops them at its next change).
+    ///
+    /// Not a plain getter: it first lets go of the effects that ended by
+    /// themselves (the registry otherwise drops them at its next change),
+    /// under the registry's lock, and when that changes a device it asks
+    /// the service to redraw that device. Keep it off hot paths.
     pub fn len(&self) -> usize {
         let (count, changed) = {
             let mut state = self.effects.lock();

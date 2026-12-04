@@ -124,7 +124,7 @@ impl KeyEffectsModule {
                     .into(),
                 platforms: Vec::new(),
                 pages: Vec::new(),
-                capabilities: vec![Capability::DeckControl],
+                capabilities: vec![Capability::KeyEffects],
                 config: Vec::new(),
                 dependencies: Vec::new(),
                 enabled_by_default: true,

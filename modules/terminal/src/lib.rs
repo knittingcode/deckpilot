@@ -191,12 +191,12 @@ impl TerminalModule {
                     icon: "terminal".into(),
                     order: 30,
                 }],
-                // Deck control: the key that started a session may show its
+                // Key effects: the key that started a session may show its
                 // state (`keyFeedback`).
                 capabilities: vec![
                     Capability::MachineResources,
                     Capability::ProcessExecution,
-                    Capability::DeckControl,
+                    Capability::KeyEffects,
                 ],
                 config: vec![
                     ParameterSpec {
@@ -702,6 +702,21 @@ fn feedback(
     parameters: &ActionParameters,
     context: &ExecutionContext<'_>,
 ) -> Result<Option<TerminalFeedback>, ActionResult> {
+    // A value of a sensitive variable never names a profile (nor is it
+    // repeated in an error).
+    if context
+        .provenance()
+        .and_then(|p| p.interpolation(KEY_FEEDBACK))
+        .is_some_and(|i| i.sensitive)
+    {
+        return Err(ActionResult::error(
+            codes::SENSITIVE_VALUE,
+            format!(
+                "{} takes a value of a sensitive variable, which is never used",
+                label(KEY_FEEDBACK)
+            ),
+        ));
+    }
     let profile = feedback_profile(parameters)?;
     Ok(profile.and_then(|profile| {
         Some(TerminalFeedback {
@@ -936,6 +951,7 @@ fn label(key: &str) -> &'static str {
         "program" => "Program",
         "arguments" => "Arguments",
         "workingDirectory" => "Working folder",
+        KEY_FEEDBACK => "Key appearance during execution",
         _ => "Session title",
     }
 }
@@ -2299,6 +2315,31 @@ bonprix start fr --allow-local-cert",
             &Effects::default(),
         );
         assert_eq!(refused.code.as_deref(), Some("effect-invalid"));
+        // A value of a sensitive variable is refused, and never repeated.
+        let secret = "builtin:s3cr3t";
+        let refused = {
+            use deckpilot_core::resolution::{Interpolation, Provenances};
+            let p = programs();
+            let profile = Profile::new("Work");
+            let machine = machine(&p.bonprix.to_string_lossy());
+            let provenance = Provenances::default().with_interpolation(
+                KEY_FEEDBACK,
+                Interpolation {
+                    sensitive: true,
+                    ..Interpolation::default()
+                },
+            );
+            let launcher = Recorded::default();
+            let context = ExecutionContext::new(&profile, None, &machine)
+                .with_terminals(&launcher)
+                .with_provenance(&provenance);
+            Run::new(true).execute(
+                &bound("start").with(KEY_FEEDBACK, ParameterValue::Text(secret.into())),
+                &context,
+            )
+        };
+        assert_eq!(refused.code.as_deref(), Some(codes::SENSITIVE_VALUE));
+        assert!(!format!("{refused:?}").contains(secret), "{refused:?}");
         // A profile of the user's own (stored by a later version) is a
         // valid id; one that is not there shows nothing, and the program
         // runs as always.

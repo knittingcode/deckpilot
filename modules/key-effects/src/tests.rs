@@ -535,3 +535,43 @@ fn a_sensitive_value_never_becomes_part_of_an_effect() {
     assert!(!result.message.contains("#123456"), "{result:?}");
     assert!(effects.registry.lock().unwrap().is_empty());
 }
+
+/// What the desktop editor saves for new Set and Clear Key Effect actions
+/// (`apps/desktop/src/lib/key-effects.contract.json`, built there with the
+/// editor's own `buildParameters` from these very schemas) is accepted
+/// when saved and runs.
+#[test]
+fn what_the_editor_saves_is_accepted_and_runs() {
+    let contract: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../apps/desktop/src/lib/key-effects.contract.json"
+    ))
+    .unwrap();
+    // The editor's schemas are the definitions.
+    for (id, handler) in [
+        (SET, Box::new(SetEffect::new()) as Box<dyn ActionHandler>),
+        (CLEAR, Box::new(ClearEffect::new())),
+    ] {
+        assert_eq!(
+            contract["types"][id],
+            serde_json::to_value(&handler.definition().parameters).unwrap(),
+            "{id}: regenerate the contract's types"
+        );
+    }
+    let cases = contract["cases"].as_array().unwrap();
+    assert!(cases.len() >= 7);
+    for case in cases {
+        let name = case["name"].as_str().unwrap();
+        let kind = ActionTypeId::new(case["actionType"].as_str().unwrap()).unwrap();
+        let saved: ActionParameters = serde_json::from_value(case["saved"].clone()).unwrap();
+        let saved_instance =
+            |case: &serde_json::Value| case["saved"].get(params::INSTANCE).cloned();
+        let mut s = Setup::new();
+        let action = s.action(&kind, saved);
+        let key = pressed(2);
+        // On the trigger key; a Clear by Instance alone also in a run no
+        // key started (it is found on any key).
+        let trigger = saved_instance(case).is_none().then_some(&key);
+        let result = s.run(action, &run_of(trigger));
+        assert!(result.is_success(), "{name}: {result:?}");
+    }
+}

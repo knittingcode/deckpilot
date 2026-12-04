@@ -87,14 +87,15 @@ impl Agent {
         };
         let workflow = run.record.summary.workflow;
         let Some(definition) = run.profile.workflow(workflow).cloned() else {
-            // Which waits are `terminal.run`'s is not known without it: a
-            // session it waits for keeps running, and the user is told.
-            let message = if waits_for_terminal(&snapshot) {
-                "the workflow no longer exists; its terminal session keeps running in Terminals"
-            } else {
-                "the workflow no longer exists"
-            };
-            self.fail_paused(execution, run, message);
+            // Without the graph, each session says whether a
+            // `terminal.run` started it: those stop; an Interactive
+            // Terminal step's session is the user's and keeps running.
+            let stopped = self.stop_sessions_of(execution, None, &snapshot);
+            self.fail_paused(
+                execution,
+                run,
+                &not_kept("the workflow no longer exists", stopped),
+            );
             return;
         };
         // A Wait's time (and a Wait for Event's timeout) counts from when
@@ -850,14 +851,6 @@ impl Agent {
 
 /// When the first Wait of `snapshot` (or a Wait for Event's timeout) is
 /// over.
-/// Whether `snapshot` waits for a terminal session.
-fn waits_for_terminal(snapshot: &deckpilot_core::graph::RunSnapshot) -> bool {
-    snapshot
-        .waiting
-        .values()
-        .any(|i| matches!(i.kind, InteractionKind::TerminalSession { .. }))
-}
-
 /// Why a paused run failed, and that the sessions it waited for stopped.
 fn not_kept(why: &str, stopped: usize) -> String {
     match stopped {

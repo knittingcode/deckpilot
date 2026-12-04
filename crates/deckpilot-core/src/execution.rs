@@ -629,13 +629,13 @@ impl<'a> ExecutionContext<'a> {
     }
 
     /// Starts and stops key effects (`docs/key-effects.md`), with the
-    /// module's [`Capability::DeckControl`]: `None` where there are none
+    /// module's [`Capability::KeyEffects`]: `None` where there are none
     /// (outside the agent). Callers resolve their targets with
     /// [`ExecutionContext::trigger_key`] first: the sink knows no run.
     pub fn key_effects(
         &self,
     ) -> Result<Option<&'a dyn crate::key_effects::KeyEffects>, CapabilityDenied> {
-        self.require(Capability::DeckControl)?;
+        self.require(Capability::KeyEffects)?;
         Ok(self.key_effects.map(|sink| sink.0))
     }
 

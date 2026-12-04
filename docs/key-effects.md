@@ -163,7 +163,10 @@ Rules:
 - **Outside a run** (a key's own action, a Multi Action step) the press is
   the owner and it is over when the action returns: only what ends by
   itself or is persistent makes sense, and a running effect is refused
-  (`effect-needs-run`) instead of vanishing at once.
+  (`effect-needs-run`) instead of vanishing at once. Each press is an owner of
+  its own that ends at once, so a persistent effect set this way ends only
+  at its timeout or by a Clear Key Effect with *Whose effects* `all` (a
+  later press is another owner and cannot clear it as "this run's").
 - **Privacy.** A value of a sensitive variable in any parameter is refused
   (`effect-sensitive-value`), and nothing of it is said. Results carry the
   instance id or a count; logs carry ids and codes, never values.
@@ -203,6 +206,13 @@ that started it without any workflow node:
   other owners on the key (a workflow's, a plugin's) are never cleared.
 - It applies to a key's own action and to a workflow action whose run a
   key started; anything else has no key to show it on, and shows nothing.
+- The thread that follows a session waits on the session's end in steps
+  of 2 s and holds the agent's sessions only during a step; it never
+  blocks the agent and is not joined. When the agent stops, its sessions
+  end (stopped) and the keys may briefly show grey or, for a session that
+  was already gone, red; effects are cleared at shutdown anyway. A program
+  that ignores being stopped keeps its thread until the agent process
+  exits.
 
 ## On devices## On devices
 

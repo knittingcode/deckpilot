@@ -50,7 +50,7 @@ function valuesFor(type: ActionType | undefined, action: ActionInstance | null) 
   return Object.fromEntries(
     (type?.parameters ?? []).map((spec) => [
       spec.key,
-      action?.parameters[spec.key] ?? initialValue(spec),
+      action?.parameters[spec.key] ?? initialValue(spec, type?.id),
     ]),
   ) as Record<string, ParameterValue>
 }
@@ -418,7 +418,7 @@ export function ActionEditor({
                 <div key={`${type.id}:${spec.key}`} className="grid gap-1">
                   <ParameterField
                     spec={spec}
-                    value={values[spec.key] ?? initialValue(spec)}
+                    value={values[spec.key] ?? initialValue(spec, type.id)}
                     projects={projects}
                     actionType={type.id}
                     targets={workflows ? { actions: candidates, workflows } : undefined}

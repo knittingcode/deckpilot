@@ -684,7 +684,14 @@ impl Agent {
         graph: Option<&deckpilot_core::graph::WorkflowGraph>,
         snapshot: &RunSnapshot,
     ) -> usize {
-        let sessions = waited_action_sessions(graph, &snapshot.waiting);
+        let sessions = match graph {
+            Some(_) => waited_action_sessions(graph, &snapshot.waiting),
+            // Without the graph, the session itself says whether a
+            // `terminal.run` action started it.
+            None => waited_sessions(&snapshot.waiting)
+                .filter(|&session| self.handle.terminals.is_action_run(session))
+                .collect(),
+        };
         for &session in &sessions {
             info!(%execution, session, "nobody waits for the run's terminal session; it is stopped");
             if let Err(error) = self.handle.terminals.stop_for_run(session) {
@@ -794,6 +801,16 @@ pub(super) fn waited_action_sessions(
                 .then_some(session)
         })
         .collect()
+}
+
+/// Every session `waiting` waits for.
+fn waited_sessions(waiting: &BTreeMap<NodeId, Interaction>) -> impl Iterator<Item = u64> + '_ {
+    waiting
+        .values()
+        .filter_map(|interaction| match interaction.kind {
+            InteractionKind::TerminalSession { session, .. } => Some(session),
+            _ => None,
+        })
 }
 
 /// The `sessionFinished` answers of `run`'s waits for terminal sessions

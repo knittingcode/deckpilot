@@ -51,4 +51,8 @@ export const CAPABILITIES: Record<
     title: "permissions:capability.credentials.title",
     description: "permissions:capability.credentials.description",
   },
+  "key-effects": {
+    title: "permissions:capability.keyEffects.title",
+    description: "permissions:capability.keyEffects.description",
+  },
 }

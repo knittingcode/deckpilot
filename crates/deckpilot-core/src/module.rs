@@ -203,6 +203,10 @@ pub enum Capability {
     /// Change what a deck shows: move between its pages and switch the
     /// active profile (see [`DeckRequest`](crate::DeckRequest)).
     DeckControl,
+    /// Show temporary effects on keys (a pulsing or flashing border),
+    /// without changing their configuration, pages or profiles
+    /// (`docs/key-effects.md`).
+    KeyEffects,
 }
 
 impl Capability {
@@ -220,6 +224,7 @@ impl Capability {
             Self::Credentials => "Use credentials stored on this computer",
             Self::VariablesRead => "Read shared variables",
             Self::DeckControl => "Change pages and profiles on the deck",
+            Self::KeyEffects => "Show temporary effects on keys",
         }
     }
 }
