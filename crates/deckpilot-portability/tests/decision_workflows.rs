@@ -208,3 +208,68 @@ fn a_version_7_file_with_a_command_imports_without_it_and_paused() {
     let text = serde_json::to_string(workflow).unwrap();
     assert!(!text.contains("/bin/sh"), "{text}");
 }
+
+/// Issue #630 for whole exports: a sensitive variable's initial value and a
+/// sensitive input's default never leave the computer; the export still
+/// imports, the values unset.
+#[test]
+fn a_whole_export_carries_no_sensitive_workflow_value() {
+    use deckpilot_core::graph::{ValueKind, WorkflowInput, WorkflowVariable};
+    // A plain workflow (no decision nodes): only the stripped value pauses
+    // its trigger on import.
+    let mut decision = Workflow::new("Sign in");
+    decision.triggers = vec![
+        serde_json::from_value(serde_json::json!({
+            "type": "event",
+            "source": "calls.meetingEnded",
+            "inputs": {"password": {"type": "fixed", "value": "s3cr3t-trigger-value"}}
+        }))
+        .unwrap(),
+    ];
+    decision.variables.push(WorkflowVariable {
+        initial: Some("s3cr3t-initial-value".into()),
+        sensitive: true,
+        ..WorkflowVariable::new("token", ValueKind::Text)
+    });
+    decision.inputs.push(WorkflowInput {
+        default: Some("s3cr3t-input-default".into()),
+        sensitive: true,
+        ..WorkflowInput::new("password", ValueKind::Text)
+    });
+    let (source, profile) = store(decision.clone(), true);
+    let payload = exported(&source);
+    let json = serde_json::to_string(&payload).unwrap();
+    assert!(!json.contains("s3cr3t"), "{json}");
+    let target = SqliteStore::open_in_memory().unwrap();
+    let options = ImportOptions {
+        mode: ImportMode::Merge,
+        profiles: payload.profiles.iter().map(|p| p.id).collect(),
+        conflicts: payload
+            .profiles
+            .iter()
+            .map(|p| (p.id, ConflictResolution::Replace))
+            .collect(),
+        ..ImportOptions::default()
+    };
+    let (changes, _) = plan(&payload, &options, &target, &modules()).unwrap();
+    target.apply_changes(&changes).unwrap();
+    let imported = target.load_profile(profile.id).unwrap().unwrap();
+    let workflow = imported.workflow(decision.id).unwrap();
+    let token = workflow
+        .variables
+        .iter()
+        .find(|v| v.key == "token")
+        .unwrap();
+    assert!(token.sensitive && token.initial.is_none());
+    let password = workflow
+        .inputs
+        .iter()
+        .find(|i| i.key == "password")
+        .unwrap();
+    assert!(password.sensitive && password.default.is_none());
+    assert!(workflow.triggers[0].inputs.is_empty());
+    assert!(
+        workflow.triggers_paused,
+        "no trigger fires without its value"
+    );
+}

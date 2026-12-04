@@ -12,17 +12,22 @@
 //! node types is left out (one a project variable names stays a
 //! reference), and so are an action node's `program`, `arguments` and
 //! `command` values — a folder path typed into a Run Command node,
-//! revisions, paused runs, answers, credentials or values of variables.
+//! revisions, paused runs, answers, credentials or values of variables —
+//! nor any value of what a workflow marks sensitive (a sensitive variable's
+//! initial value, a sensitive input's default or a trigger's fixed value
+//! for it, text typed for a sensitive variable, output or input): the file
+//! leaves the value unset and the user types it again after the import.
 //! `requires.commandsToSet` names the nodes whose command the user sets
 //! again. An import checks the format and the size, removes the same
 //! fields again (the file is untrusted), and names what is missing.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use deckpilot_core::graph::interactive::AnswerSpec;
 use deckpilot_core::graph::{Mapping, NodeKind};
-use deckpilot_core::trigger::TriggerKind;
+use deckpilot_core::trigger::{TriggerKind, TriggerValue};
 use deckpilot_core::{Profile, Workflow, WorkflowId};
 
 use crate::PortabilityError;
@@ -202,6 +207,149 @@ pub(crate) fn strip_commands(workflow: &mut Workflow) -> BTreeSet<String> {
     removed
 }
 
+/// Keys of the sensitive inputs of each of `workflows`, for the values a
+/// Sub-workflow node gives them ([`strip_sensitive_values`]).
+pub(crate) fn sensitive_inputs<'w>(
+    workflows: impl IntoIterator<Item = &'w Workflow>,
+) -> BTreeMap<WorkflowId, BTreeSet<String>> {
+    workflows
+        .into_iter()
+        .map(|workflow| {
+            let keys = workflow
+                .inputs
+                .iter()
+                .filter(|input| input.sensitive)
+                .map(|input| input.key.clone())
+                .collect();
+            (workflow.id, keys)
+        })
+        .collect()
+}
+
+/// Whether `template` has text of its own outside its `{{ … }}`
+/// placeholders (a value typed in, not only references).
+fn has_typed_text(template: &str) -> bool {
+    use deckpilot_core::variables::expression::{ExpressionPart, parse_expression};
+    // What does not parse (`{{ hunter2 }}`, an unclosed `{{`) is typed too.
+    parse_expression(template).map_or(true, |parts| {
+        parts
+            .iter()
+            .any(|part| matches!(part, ExpressionPart::Text(text) if !text.trim().is_empty()))
+    })
+}
+
+/// A value given to something sensitive, without what was typed into it:
+/// `None` when the whole mapping is typed text, else the mapping without
+/// its typed fallback (references stay).
+fn without_typed_value(mapping: &Mapping) -> Option<Mapping> {
+    match mapping {
+        Mapping::Template { template } if has_typed_text(template) => None,
+        Mapping::Template { .. } => Some(mapping.clone()),
+        Mapping::Output { reference, .. } => Some(Mapping::Output {
+            reference: reference.clone(),
+            default: None,
+        }),
+        Mapping::Variable { reference, .. } => Some(Mapping::Variable {
+            reference: reference.clone(),
+            default: None,
+        }),
+    }
+}
+
+/// Leaves out of `workflow` every value of what it marks sensitive: a
+/// sensitive variable's initial value, a sensitive input's default and the
+/// fixed value a trigger gives it, and text typed into a Set variable,
+/// Output or Sub-workflow node for a sensitive variable, output or input
+/// (`called`: the sensitive inputs of the workflows it calls), and the
+/// typed default of a sensitive text question. References stay; the user
+/// types the values again after an import. Whether anything was removed.
+pub(crate) fn strip_sensitive_values(
+    workflow: &mut Workflow,
+    called: &BTreeMap<WorkflowId, BTreeSet<String>>,
+) -> bool {
+    let original = workflow.clone();
+    let mut inputs = BTreeSet::new();
+    for input in &mut workflow.inputs {
+        if input.sensitive {
+            input.default = None;
+            inputs.insert(input.key.clone());
+        }
+    }
+    let mut variables = BTreeSet::new();
+    for variable in &mut workflow.variables {
+        if variable.sensitive {
+            variable.initial = None;
+            variables.insert(variable.key.clone());
+        }
+    }
+    let outputs: BTreeSet<String> = workflow
+        .outputs
+        .iter()
+        .filter(|output| output.sensitive)
+        .map(|output| output.key.clone())
+        .collect();
+    for trigger in &mut workflow.triggers {
+        trigger.inputs.retain(|key, value| {
+            !(inputs.contains(key) && matches!(value, TriggerValue::Fixed { .. }))
+        });
+    }
+    let strip = |values: &mut BTreeMap<String, Mapping>, sensitive: &BTreeSet<String>| {
+        let kept = std::mem::take(values)
+            .into_iter()
+            .filter_map(|(key, mapping)| {
+                if sensitive.contains(&key) {
+                    without_typed_value(&mapping).map(|mapping| (key, mapping))
+                } else {
+                    Some((key, mapping))
+                }
+            })
+            .collect();
+        *values = kept;
+    };
+    let none = BTreeSet::new();
+    if let Some(graph) = &mut workflow.graph {
+        for node in &mut graph.nodes {
+            match &mut node.kind {
+                NodeKind::SetVariable { values } => strip(values, &variables),
+                NodeKind::Output { values } => strip(values, &outputs),
+                NodeKind::Call {
+                    workflow: target,
+                    inputs: values,
+                    ..
+                } => strip(values, called.get(target).unwrap_or(&none)),
+                NodeKind::Question(question)
+                    if matches!(
+                        question.answer,
+                        AnswerSpec::Text {
+                            sensitive: true,
+                            ..
+                        }
+                    ) =>
+                {
+                    question.default = question.default.as_ref().and_then(without_typed_value);
+                }
+                _ => {}
+            }
+        }
+    }
+    *workflow != original
+}
+
+/// A profile's workflows for a whole configuration export: without Run
+/// Command programs and arguments (this computer's, like repository
+/// commands) and without values of what they mark sensitive. A workflow
+/// that lost such a value has its triggers paused, so none fires without
+/// it until the user resumes them.
+pub(crate) fn strip_for_export(workflows: &mut [Workflow]) {
+    let called = sensitive_inputs(workflows.iter());
+    for workflow in workflows {
+        strip_commands(workflow);
+        if strip_sensitive_values(workflow, &called) && !workflow.triggers.is_empty() {
+            workflow.triggers_paused = true;
+        }
+    }
+}
+
 /// Whether `workflow` has a Run Command or Interactive Terminal node.
 pub(crate) fn has_command_nodes(workflow: &Workflow) -> bool {
     workflow.graph.as_ref().is_some_and(|graph| {
@@ -300,11 +448,15 @@ pub fn export_workflow(
     let subs = sub_workflows(profile, definition);
     let all: Vec<&Workflow> = std::iter::once(definition).chain(&subs).collect();
     let mut requires = requirements(profile, &all);
-    let workflow = portable(definition, &mut requires.commands_to_set);
-    let sub_workflows = subs
-        .iter()
-        .map(|sub| portable(sub, &mut requires.commands_to_set))
-        .collect();
+    let called = sensitive_inputs(&profile.workflows);
+    let mut exported = |workflow: &Workflow| {
+        let mut workflow = portable(workflow, &mut requires.commands_to_set);
+        // An import pauses the triggers of every workflow from a file.
+        strip_sensitive_values(&mut workflow, &called);
+        workflow
+    };
+    let workflow = exported(definition);
+    let sub_workflows = subs.iter().map(&mut exported).collect();
     Ok(WorkflowFile {
         format: WORKFLOW_FILE_FORMAT,
         kind: WORKFLOW_FILE_KIND.into(),
@@ -600,6 +752,153 @@ mod tests {
             })));
         let json = serde_json::to_string(&portable(&workflow, &mut BTreeSet::new())).unwrap();
         assert!(!json.contains("/home/fixture/www"), "{json}");
+    }
+
+    /// Issue #630: values of what a workflow marks sensitive (a variable's
+    /// initial value, an input's default, a trigger's fixed value, text
+    /// typed for a sensitive variable or a called workflow's sensitive
+    /// input) are nowhere in the exported bytes; the file still imports,
+    /// the values unset, references and other values kept.
+    #[test]
+    #[allow(clippy::too_many_lines)] // One fixture, its export and its import.
+    fn workflow_file_never_carries_a_sensitive_value() {
+        use deckpilot_core::graph::{ValueKind, WorkflowInput, WorkflowVariable};
+        let mut profile = profile();
+        let mut sub = Workflow::new("Sign in");
+        sub.graph = Some(deckpilot_core::graph::WorkflowGraph::default());
+        sub.inputs.push(WorkflowInput {
+            default: Some("s3cr3t-sub-default".into()),
+            sensitive: true,
+            ..WorkflowInput::new("pin", ValueKind::Text)
+        });
+        let sub_id = sub.id;
+        let main = &mut profile.workflows[0];
+        main.variables.push(WorkflowVariable {
+            initial: Some("s3cr3t-initial-value".into()),
+            sensitive: true,
+            ..WorkflowVariable::new("token", ValueKind::Text)
+        });
+        main.variables.push(WorkflowVariable {
+            initial: Some("visible-initial".into()),
+            ..WorkflowVariable::new("note", ValueKind::Text)
+        });
+        main.inputs.push(WorkflowInput {
+            default: Some("s3cr3t-input-default".into()),
+            sensitive: true,
+            ..WorkflowInput::new("password", ValueKind::Text)
+        });
+        main.inputs.push(WorkflowInput {
+            default: Some("visible-default".into()),
+            ..WorkflowInput::new("name", ValueKind::Text)
+        });
+        main.triggers[0].inputs.insert(
+            "password".into(),
+            TriggerValue::Fixed {
+                value: "s3cr3t-trigger-value".into(),
+            },
+        );
+        main.triggers[0].inputs.insert(
+            "name".into(),
+            TriggerValue::Fixed {
+                value: "visible-trigger".into(),
+            },
+        );
+        let nodes = &mut main.graph.as_mut().unwrap().nodes;
+        nodes.push(
+            serde_json::from_value(serde_json::json!({
+                "id": "set",
+                "type": "setVariable",
+                "values": {
+                    "token": {"type": "template", "template": "s3cr3t-typed-value"},
+                    "note": {"type": "template", "template": "visible-typed"}
+                }
+            }))
+            .unwrap(),
+        );
+        nodes.push(
+            serde_json::from_value(serde_json::json!({
+                "id": "sign_in",
+                "type": "call",
+                "workflow": sub_id,
+                "inputs": {
+                    "pin": {
+                        "type": "output",
+                        "reference": {"node": "set", "output": "token"},
+                        "default": "s3cr3t-call-fallback"
+                    }
+                }
+            }))
+            .unwrap(),
+        );
+        nodes.push(
+            serde_json::from_value(serde_json::json!({
+                "id": "ask_pin",
+                "type": "question",
+                "prompt": "PIN?",
+                "answer": {"type": "text", "minLength": 0, "sensitive": true},
+                "default": {"type": "template", "template": "s3cr3t-question-default"}
+            }))
+            .unwrap(),
+        );
+        profile.workflows.push(sub);
+
+        let file = export_workflow(&profile, profile.workflows[0].id, "0.21.0").unwrap();
+        let bytes = serde_json::to_vec(&file).unwrap();
+        let text = String::from_utf8(bytes.clone()).unwrap();
+        assert!(
+            !text.contains("s3cr3t"),
+            "a sensitive value is exported: {text}"
+        );
+        for kept in [
+            "visible-initial",
+            "visible-default",
+            "visible-trigger",
+            "visible-typed",
+        ] {
+            assert!(text.contains(kept), "{kept} is missing: {text}");
+        }
+        assert_eq!(file.sub_workflows.len(), 1);
+
+        // Imported again: the values are unset, the definitions kept.
+        let read = read_workflow_file(&bytes).unwrap();
+        let import = import_workflow(read, &Profile::new("Other"), None);
+        assert_eq!(import.drafts.len(), 2);
+        let main = &import.drafts[0];
+        let token = main.variables.iter().find(|v| v.key == "token").unwrap();
+        assert!(token.sensitive && token.initial.is_none());
+        let password = main.inputs.iter().find(|i| i.key == "password").unwrap();
+        assert!(password.sensitive && password.default.is_none());
+        assert!(!main.triggers[0].inputs.contains_key("password"));
+        let pin = &import.drafts[1].inputs[0];
+        assert!(pin.sensitive && pin.default.is_none());
+        let call = main
+            .graph
+            .as_ref()
+            .unwrap()
+            .nodes
+            .iter()
+            .find(|n| n.id.as_str() == "sign_in")
+            .unwrap();
+        let NodeKind::Call { inputs, .. } = &call.kind else {
+            panic!("a call node");
+        };
+        assert!(
+            matches!(&inputs["pin"], Mapping::Output { default: None, .. }),
+            "the reference stays"
+        );
+    }
+
+    #[test]
+    fn typed_text_outside_placeholders() {
+        assert!(has_typed_text("hunter2"));
+        assert!(has_typed_text("Bearer {{ steps.a.output.b }}"));
+        assert!(has_typed_text("{{ steps.a.output.b }}x"));
+        assert!(has_typed_text("{{ unclosed"));
+        assert!(has_typed_text("{{ hunter2 }}"));
+        assert!(!has_typed_text(
+            " {{ steps.a.output.b }} {{ shared.paths.root }} "
+        ));
+        assert!(!has_typed_text(""));
     }
 
     #[test]

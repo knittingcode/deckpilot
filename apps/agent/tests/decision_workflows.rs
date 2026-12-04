@@ -1532,6 +1532,63 @@ async fn workflow_file_imports_as_a_draft_without_programs() {
     agent.shutdown().await;
 }
 
+/// Issue #630: `exportWorkflowFile` writes neither a sensitive variable's
+/// initial value nor a sensitive input's default; the file imports again
+/// as a draft with those values unset.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn workflow_file_carries_no_sensitive_value() {
+    use deckpilot_core::graph::{ValueKind, WorkflowInput, WorkflowVariable};
+    let dir = TempDir::new("deckpilot-idw-workflow-file-secrets");
+    let mut profile = Profile::new("Work");
+    let mut workflow = command_workflow("Tool", "/opt/fixture/tool", true);
+    workflow.variables.push(WorkflowVariable {
+        initial: Some("s3cr3t-initial-value".into()),
+        sensitive: true,
+        ..WorkflowVariable::new("token", ValueKind::Text)
+    });
+    workflow.inputs.push(WorkflowInput {
+        default: Some("s3cr3t-input-default".into()),
+        sensitive: true,
+        ..WorkflowInput::new("password", ValueKind::Text)
+    });
+    profile.workflows.push(workflow.clone());
+    let (paths, key_) = support::data_dir(&dir, &profile, &command_settings(true, &[]));
+    let agent = TestAgent::start_unlocked(&paths, &key_, &MockBackend::new(), None).await;
+
+    let Response::WorkflowFile { file } = agent
+        .request(Request::ExportWorkflowFile {
+            workflow: workflow.id,
+            revision: None,
+        })
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    let bytes = serde_json::to_vec(&file).unwrap();
+    assert!(
+        !String::from_utf8_lossy(&bytes).contains("s3cr3t"),
+        "{file}"
+    );
+
+    let Response::WorkflowImported { import: imported } =
+        import_file(&agent, file, None).await.unwrap()
+    else {
+        panic!()
+    };
+    let draft = agent
+        .store()
+        .workflow_revision(profile.id, imported.workflow, 0)
+        .unwrap()
+        .unwrap()
+        .definition;
+    let token = draft.variables.iter().find(|v| v.key == "token").unwrap();
+    assert!(token.sensitive && token.initial.is_none());
+    let password = draft.inputs.iter().find(|i| i.key == "password").unwrap();
+    assert!(password.sensitive && password.default.is_none());
+    agent.shutdown().await;
+}
+
 /// Scenario D with a real crash (L7): the agent process is killed (no
 /// shutdown) while the command runs; the next agent finds the checkpoint,
 /// asks about the interrupted command and never runs it again by itself.

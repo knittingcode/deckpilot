@@ -17,6 +17,17 @@ released either. 0.6.0 is the first version intended for publication.
 
 ### Security
 
+- Workflow files (Export workflow) and whole configuration exports no
+  longer contain values of what a workflow marks sensitive: a sensitive
+  variable's initial value, a sensitive input's default and the fixed value
+  a trigger gives it, and text typed for a sensitive variable, output or
+  sub-workflow input, and a sensitive text question's typed default
+  (references to earlier steps stay). After an import these values are
+  empty; type them again before running the workflow. A workflow that lost
+  such a value comes in with its triggers paused until you resume them.
+  The workflow file format (1) and the export payload are unchanged, and
+  files exported before still import (#630).
+
 - Saving a workflow draft or importing a workflow file no longer writes
   the workflow to the agent's debug log: the initial value of a sensitive
   variable and the default of a sensitive input never reach the log. Only
