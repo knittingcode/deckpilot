@@ -1260,11 +1260,15 @@ impl Executor<'_> {
             state.contexts.insert(id.clone(), (Some(passed), changes));
         }
         // A command that failed by its exit code still gives its outputs
-        // to the error path.
-        let command = self
-            .graph
-            .node(&id)
-            .is_some_and(|n| matches!(n.kind, NodeKind::Command(_) | NodeKind::Terminal(_)));
+        // to the error path, and so does an action that failed with
+        // outputs (`terminal.run` in wait mode: `status`, `exitCode`,
+        // `errorCode`), so a condition after it can branch on them.
+        let command = self.graph.node(&id).is_some_and(|n| {
+            matches!(
+                n.kind,
+                NodeKind::Command(_) | NodeKind::Terminal(_) | NodeKind::Action { .. }
+            )
+        });
         if outcome.report.status == NodeStatus::Succeeded
             || (command && !outcome.report.output.is_empty())
         {

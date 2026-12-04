@@ -647,3 +647,57 @@ fn the_session_finished_answer_keeps_its_wire_form() {
     assert_eq!(old, Answer::SessionEnded { exit_code: 2 });
     let _ = TerminalStatus::Started;
 }
+
+/// The result is usable by an existing Condition on the error path: a
+/// failed, signaled or stopped session's `status` and `exitCode` reach
+/// the nodes after it, so `status = cancelled` tells a Stop from a
+/// failure (the example graph of `docs/key-effects.md`).
+#[test]
+fn a_condition_on_the_error_path_reads_the_result() {
+    use crate::graph::Predicate;
+    use crate::graph::mapping::Reference;
+    for (answer, branch) in [
+        (ended(5, Some(3), None, false), "failure"),
+        (ended(5, None, Some("Terminated"), false), "failure"),
+        (ended(5, None, Some("Hangup"), true), "stopped"),
+    ] {
+        let mut w = fixture(None);
+        let action = w.session("wait", 5);
+        let workflow = w.f.workflow(graph(
+            vec![
+                node("start", NodeKind::Trigger),
+                super::action("run", action),
+                node("after", NodeKind::stop()),
+                node(
+                    "was_stopped",
+                    NodeKind::Condition {
+                        predicate: Predicate::Equals {
+                            reference: Reference {
+                                node: n("run"),
+                                output: "status".into(),
+                            },
+                            value: "cancelled".into(),
+                        },
+                    },
+                ),
+                node("stopped", NodeKind::stop()),
+                node("failure", NodeKind::stop()),
+            ],
+            vec![
+                edge("start", Port::Out, "run"),
+                edge("run", Port::Out, "after"),
+                edge("run", Port::Error, "was_stopped"),
+                edge("was_stopped", Port::True, "stopped"),
+                edge("was_stopped", Port::False, "failure"),
+            ],
+        ));
+        let first = w.step(workflow, None, &[]);
+        let report = w.step(workflow, Some(&paused(&first)), &[("run", answer.clone())]);
+        assert_eq!(
+            status_of(&report, branch),
+            Some(NodeStatus::Succeeded),
+            "{answer:?}: {:#?}",
+            report.nodes
+        );
+    }
+}
