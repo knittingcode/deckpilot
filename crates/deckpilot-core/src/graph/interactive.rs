@@ -643,10 +643,10 @@ pub enum InteractionKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         due_at: Option<u64>,
     },
-    /// Interactive Terminal: a terminal session of the agent runs
-    /// `program` (never its arguments here); the run continues when the
-    /// session ends (`sessionEnded`, from the agent) or the user continues
-    /// (`continue`).
+    /// Interactive Terminal, or `terminal.run` in wait mode: a terminal
+    /// session of the agent runs `program` (never its arguments here); the
+    /// run continues when the session ends (`sessionFinished`, from the
+    /// agent) or the user continues (`continue`).
     #[serde(rename_all = "camelCase")]
     TerminalSession { session: u64, program: String },
 }
@@ -732,10 +732,16 @@ pub enum Answer {
     /// (delivered by the agent).
     TimedOut,
     /// An Interactive Terminal's session ended with `exit_code`
-    /// (delivered by the agent, never a user).
+    /// (delivered by an agent before 0.22, never a user; still accepted).
     #[serde(rename_all = "camelCase")]
     SessionEnded {
         exit_code: i32,
+    },
+    /// A waited-for terminal session ended, however it ended: an exit
+    /// code, a signal, stopped, or lost (delivered by the agent, never a
+    /// user).
+    SessionFinished {
+        result: crate::terminal::TerminalResult,
     },
 }
 
@@ -1055,8 +1061,32 @@ impl Interaction {
                     "the terminal session ended",
                 ))
             }
-            (InteractionKind::TerminalSession { .. }, Answer::Continue) => Ok(accepted(
-                single("ended", "false".into()),
+            // Only the session the run waits for ends it.
+            (
+                InteractionKind::TerminalSession { session, .. },
+                Answer::SessionFinished { result },
+            ) if result.session == *session => {
+                let mut outputs = result.outputs();
+                outputs.insert("ended".to_owned(), "true".to_owned());
+                Ok(accepted(
+                    outputs,
+                    if result.status == crate::terminal::TerminalStatus::Succeeded {
+                        Port::Out
+                    } else {
+                        Port::Error
+                    },
+                    "the terminal session ended",
+                ))
+            }
+            (InteractionKind::TerminalSession { session, .. }, Answer::Continue) => Ok(accepted(
+                BTreeMap::from([
+                    ("ended".to_owned(), "false".to_owned()),
+                    ("session".to_owned(), session.to_string()),
+                    (
+                        "status".to_owned(),
+                        crate::terminal::TerminalStatus::Started.as_str().to_owned(),
+                    ),
+                ]),
                 Port::Out,
                 "continued",
             )),

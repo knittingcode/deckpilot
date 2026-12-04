@@ -1435,6 +1435,9 @@ mod project_command {
         system_start: deckpilot_core::ActionInstanceId,
         /// Runs `system_start`; started in one project, it keeps it.
         system_workflow: deckpilot_core::WorkflowId,
+        /// `system_start` with `completion: wait`, alone in a workflow:
+        /// `start → run → ok`, `run.error → failed`.
+        system_wait_workflow: deckpilot_core::WorkflowId,
         /// System program bash with `-lc` and an undefined variable.
         system_missing: deckpilot_core::ActionInstanceId,
         /// The owner's command in the Working folder
@@ -1749,6 +1752,37 @@ mod project_command {
             ],
         );
         profile.workflows.push(system_workflow);
+        let system_start_wait = first_party::instance(
+            &mut profile,
+            "terminal",
+            "run",
+            &[
+                ("program", system_program()),
+                ("arguments", template(START_ARGUMENTS)),
+                (
+                    terminal::COMPLETION,
+                    ParameterValue::Choice(terminal::COMPLETION_WAIT.into()),
+                ),
+            ],
+        );
+        let system_wait_workflow = support::graph_workflow(
+            "Start and wait",
+            support::graph(
+                &json!([
+                    {"id": "start", "type": "trigger"},
+                    {"id": "run", "type": "action", "action": system_start_wait},
+                    {"id": "ok", "type": "stop"},
+                    {"id": "failed", "type": "stop"},
+                ]),
+                &json!([
+                    {"from": "start", "to": "run"},
+                    {"from": "run", "to": "ok"},
+                    {"from": "run", "port": "error", "to": "failed"},
+                ]),
+            ),
+        );
+        let system_wait_workflow_id = system_wait_workflow.id;
+        profile.workflows.push(system_wait_workflow);
         let mut layout = DeviceLayout::new("Main", deckpilot_device::models::stream_deck_mk2().id);
         layout.pages[0].bindings.push(ControlBinding::new(
             ControlId::Key { index: 0 },
@@ -1864,6 +1898,7 @@ mod project_command {
             system,
             system_start,
             system_workflow: system_workflow_id,
+            system_wait_workflow: system_wait_workflow_id,
             system_missing,
             system_folder,
             workdir,
@@ -2601,5 +2636,472 @@ mod project_command {
         );
         printed(&mut client, id, "argv:[start][--frg]").await;
         agent.stop().await;
+    }
+
+    /// The owner's regression with wait mode: System program bash, `-lc`
+    /// and `{{ projects.current.start_command }}` (the fixture project's
+    /// harmless mock `bonprix`, never a real one), `completion: wait`. The
+    /// run waits for the supervised session without blocking the agent
+    /// (another request is answered meanwhile) and continues with its real
+    /// result once the program ends.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_project_s_start_command_can_be_waited_for() {
+        let f = fixture("terminal-start-wait");
+        let bash = system_bash();
+        f.settings_with_shells(true, &[&f.script, &bash], &[&bash]);
+        let agent = started(&f).await;
+        let mut client = app(&f).await;
+        agent
+            .ok(Request::SelectProject {
+                project: f.project("FRG"),
+            })
+            .await;
+        let execution = match agent
+            .ok(Request::StartWorkflow {
+                workflow: f.system_wait_workflow,
+            })
+            .await
+        {
+            Response::ExecutionStarted { execution } => execution.id,
+            other => panic!("unexpected {other:?}"),
+        };
+        let waiting = agent.finished(execution).await;
+        assert_eq!(
+            waiting.summary.state,
+            deckpilot_core::ExecutionState::Waiting,
+            "{waiting:#?}"
+        );
+        // Only the configuration app lists what runs wait for.
+        let Response::PendingInteractions { runs } = client
+            .request(Request::ListPendingInteractions)
+            .await
+            .unwrap()
+        else {
+            panic!()
+        };
+        let id = runs
+            .iter()
+            .find(|r| r.execution == execution)
+            .and_then(|r| {
+                r.interactions.iter().find_map(|i| match i.kind {
+                    deckpilot_core::graph::InteractionKind::TerminalSession { session, .. } => {
+                        Some(session)
+                    }
+                    _ => None,
+                })
+            })
+            .unwrap_or_else(|| panic!("{runs:#?}"));
+        assert_eq!(
+            arguments(&mut client, id).await,
+            ["-lc", "bonprix start --frg"]
+        );
+        // Never blocked: the agent answers while the program runs.
+        assert!(sessions(&mut client).await.iter().any(|s| s.id == id));
+        // The mock prints its arguments and ends after a line.
+        printed(&mut client, id, "argv:[start][--frg]").await;
+        let deadline = std::time::Instant::now() + support::TIMEOUT;
+        let record = loop {
+            let record = agent.finished(execution).await;
+            if record.summary.state != deckpilot_core::ExecutionState::Waiting {
+                break record;
+            }
+            assert!(std::time::Instant::now() < deadline, "{record:#?}");
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        };
+        assert_eq!(
+            record.summary.state,
+            deckpilot_core::ExecutionState::Succeeded,
+            "{record:#?}"
+        );
+        let node = first_party::node(&record, "run");
+        assert_eq!(node.output["status"], "succeeded", "{record:#?}");
+        assert_eq!(node.output["exitCode"], "0");
+        assert_eq!(node.output["session"], id.to_string());
+        assert!(node.output.contains_key("durationMs"));
+        assert!(
+            record.nodes.iter().any(|n| n.node.as_str() == "ok"
+                && n.status == deckpilot_core::graph::NodeStatus::Succeeded),
+            "{record:#?}"
+        );
+        agent.stop().await;
+    }
+}
+
+/// `terminal.run` with `completion: wait` in a workflow (Key Effects P1,
+/// docs/terminal.md "Execution result"): the run waits for the supervised
+/// session without blocking the agent, and continues with how it ended —
+/// for every end, a signal included. Harmless `/bin/sh` fixtures only.
+#[cfg(unix)]
+mod waited {
+    use deckpilot_core::graph::{InteractionKind, NodeReport};
+    use deckpilot_core::history::ExecutionRecord;
+    use deckpilot_core::{
+        ActionInstanceId, ActionParameters, ExecutionId, ExecutionState, ParameterValue, WorkflowId,
+    };
+    use deckpilot_ipc::interactions::PendingRun;
+    use deckpilot_modules::terminal;
+    use serde_json::json;
+
+    use super::*;
+
+    /// `/bin/sh -c script`, as a System program written in the action;
+    /// `completion` as given (absent: as saved before it existed).
+    fn sh(profile: &mut Profile, script: &str, completion: Option<&str>) -> ActionInstanceId {
+        let mut parameters = ActionParameters::new()
+            .with("program", ParameterValue::Text("/bin/sh".into()))
+            .with("arguments", ParameterValue::Text(format!("-c\n{script}")));
+        if let Some(completion) = completion {
+            parameters = parameters.with(
+                terminal::COMPLETION,
+                ParameterValue::Choice(completion.into()),
+            );
+        }
+        let instance = support::registry()
+            .create_instance(script, terminal::run_id(), &parameters)
+            .unwrap();
+        let id = instance.id;
+        profile.actions.push(instance);
+        id
+    }
+
+    /// `start → run → ok`, `run.error → failed`.
+    fn workflow(profile: &mut Profile, name: &str, action: ActionInstanceId) -> WorkflowId {
+        let workflow = support::graph_workflow(
+            name,
+            support::graph(
+                &json!([
+                    {"id": "start", "type": "trigger"},
+                    {"id": "run", "type": "action", "action": action},
+                    {"id": "ok", "type": "stop"},
+                    {"id": "failed", "type": "stop"},
+                ]),
+                &json!([
+                    {"from": "start", "to": "run"},
+                    {"from": "run", "to": "ok"},
+                    {"from": "run", "port": "error", "to": "failed"},
+                ]),
+            ),
+        );
+        let id = workflow.id;
+        profile.workflows.push(workflow);
+        id
+    }
+
+    async fn start_agent(dir: &TempDir, profile: &Profile) -> TestAgent {
+        let (paths, key) = support::data_dir(dir, profile, &[terminal_settings(true)]);
+        TestAgent::start_unlocked(&paths, &key, &MockBackend::new(), None).await
+    }
+
+    /// Waits until the run is over (not running, not waiting).
+    async fn over(agent: &TestAgent, execution: ExecutionId) -> ExecutionRecord {
+        let deadline = tokio::time::Instant::now() + TIMEOUT;
+        loop {
+            let record = agent.execution(execution).await;
+            if !matches!(
+                record.summary.state,
+                ExecutionState::Running | ExecutionState::Waiting
+            ) {
+                return record;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the run did not end: {record:#?}"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    }
+
+    /// Waits until the run waits for its terminal session; the session.
+    async fn waiting_for_session(agent: &TestAgent, execution: ExecutionId) -> u64 {
+        let deadline = tokio::time::Instant::now() + TIMEOUT;
+        loop {
+            let Response::PendingInteractions { runs } = agent
+                .request(Request::ListPendingInteractions)
+                .await
+                .unwrap()
+            else {
+                panic!()
+            };
+            let run: Option<PendingRun> = runs.into_iter().find(|r| r.execution == execution);
+            if let Some(session) = run.and_then(|run| {
+                run.interactions.iter().find_map(|i| match i.kind {
+                    InteractionKind::TerminalSession { session, .. } => Some(session),
+                    _ => None,
+                })
+            }) {
+                return session;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the run does not wait for a session: {:#?}",
+                agent.execution(execution).await
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    }
+
+    fn node<'a>(record: &'a ExecutionRecord, id: &str) -> Option<&'a NodeReport> {
+        record.nodes.iter().find(|n| n.node.as_str() == id)
+    }
+
+    fn output<'a>(record: &'a ExecutionRecord, key: &str) -> Option<&'a str> {
+        node(record, "run")?.output.get(key).map(String::as_str)
+    }
+
+    fn took(record: &ExecutionRecord, id: &str) -> bool {
+        node(record, id).is_some_and(|n| n.status == deckpilot_core::graph::NodeStatus::Succeeded)
+    }
+
+    /// Exit 0 succeeds; exit 3 fails with its code; a signal DeckPilot did
+    /// not send is `signaled` (it used to leave the run waiting); a program
+    /// that does not exist is `launchFailed`, never exit code 1. Each with
+    /// its times and duration from the session.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_waited_session_reports_how_it_ended() {
+        let dir = TempDir::new("deckpilot-terminal-wait");
+        let mut profile = Profile::new("Work");
+        let cases = [
+            ("exit 0", "ok", "succeeded", Some("0"), None, None),
+            (
+                "exit 3",
+                "failed",
+                "failed",
+                Some("3"),
+                None,
+                Some("command-exit"),
+            ),
+            (
+                "kill -TERM $$",
+                "failed",
+                "signaled",
+                None,
+                Some("Terminated"),
+                Some("terminal-signal"),
+            ),
+        ];
+        let workflows: Vec<_> = cases
+            .iter()
+            .map(|(script, ..)| {
+                let action = sh(&mut profile, script, Some(terminal::COMPLETION_WAIT));
+                workflow(&mut profile, script, action)
+            })
+            .collect();
+        let missing = {
+            let instance = support::registry()
+                .create_instance(
+                    "missing",
+                    terminal::run_id(),
+                    &ActionParameters::new()
+                        .with(
+                            "program",
+                            ParameterValue::Text("/nonexistent/deckpilot-fixture".into()),
+                        )
+                        .with(
+                            terminal::COMPLETION,
+                            ParameterValue::Choice(terminal::COMPLETION_WAIT.into()),
+                        ),
+                )
+                .unwrap();
+            let id = instance.id;
+            profile.actions.push(instance);
+            workflow(&mut profile, "missing", id)
+        };
+        let agent = start_agent(&dir, &profile).await;
+
+        for ((script, port, status, exit_code, signal, error), workflow) in
+            cases.iter().zip(&workflows)
+        {
+            let run = agent.start_workflow(*workflow).await.unwrap().id;
+            let record = over(&agent, run).await;
+            assert_eq!(
+                record.summary.state,
+                ExecutionState::Succeeded,
+                "{script}: {record:#?}"
+            );
+            assert!(took(&record, port), "{script}: {record:#?}");
+            assert_eq!(output(&record, "status"), Some(*status), "{script}");
+            assert_eq!(output(&record, "exitCode"), *exit_code, "{script}");
+            // The system's name for it (`Terminated`, `Terminated: 15`).
+            assert_eq!(
+                output(&record, "signal").map(|s| s.split(':').next().unwrap_or(s)),
+                *signal,
+                "{script}"
+            );
+            assert_eq!(output(&record, "errorCode"), *error, "{script}");
+            let started: u64 = output(&record, "startedAt").unwrap().parse().unwrap();
+            let finished: u64 = output(&record, "finishedAt").unwrap().parse().unwrap();
+            let duration: u64 = output(&record, "durationMs").unwrap().parse().unwrap();
+            assert_eq!(finished - started, duration, "{script}");
+            // The app can open the session the run waited for.
+            let session: u64 = output(&record, "session").unwrap().parse().unwrap();
+            assert!(
+                record.summary.terminal_sessions.contains(&session),
+                "{script}: {record:#?}"
+            );
+        }
+
+        let run = agent.start_workflow(missing).await.unwrap().id;
+        let record = over(&agent, run).await;
+        assert!(took(&record, "failed"), "{record:#?}");
+        assert_eq!(output(&record, "status"), Some("launchFailed"));
+        assert_eq!(output(&record, "exitCode"), None, "never exit code 1");
+        assert!(output(&record, "errorCode").is_some(), "{record:#?}");
+        agent.shutdown().await;
+    }
+
+    /// Cancelling a run that waits for its session stops the session: it
+    /// ends as stopped (`terminated`), and the run is cancelled.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cancelling_the_run_stops_the_session_it_waits_for() {
+        let dir = TempDir::new("deckpilot-terminal-wait-cancel");
+        let mut profile = Profile::new("Work");
+        let action = sh(&mut profile, "read line", Some(terminal::COMPLETION_WAIT));
+        let workflow = workflow(&mut profile, "wait", action);
+        let agent = start_agent(&dir, &profile).await;
+        let run = agent.start_workflow(workflow).await.unwrap().id;
+        let session = waiting_for_session(&agent, run).await;
+        assert_eq!(
+            agent
+                .request(Request::CancelExecution { execution: run })
+                .await
+                .unwrap(),
+            Response::Ok
+        );
+        let record = over(&agent, run).await;
+        assert_eq!(record.summary.state, ExecutionState::Cancelled);
+        let deadline = tokio::time::Instant::now() + TIMEOUT;
+        loop {
+            let Response::TerminalSessions { sessions } =
+                agent.request(Request::ListTerminals).await.unwrap()
+            else {
+                panic!()
+            };
+            let exit = sessions
+                .iter()
+                .find(|s| s.id == session)
+                .and_then(|s| s.exit.clone());
+            if let Some(exit) = exit {
+                assert!(exit.terminated, "{exit:?}");
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the session still runs"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        agent.shutdown().await;
+    }
+
+    /// Two runs wait at once, each for its own session; each continues
+    /// only with its own session's result, in the order they end.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn concurrent_waited_runs_each_get_their_own_result() {
+        let dir = TempDir::new("deckpilot-terminal-wait-both");
+        let mut profile = Profile::new("Work");
+        let first = sh(
+            &mut profile,
+            "read line; exit 4",
+            Some(terminal::COMPLETION_WAIT),
+        );
+        let second = sh(
+            &mut profile,
+            "read line; exit 0",
+            Some(terminal::COMPLETION_WAIT),
+        );
+        let first = workflow(&mut profile, "first", first);
+        let second = workflow(&mut profile, "second", second);
+        let agent = start_agent(&dir, &profile).await;
+        let a = agent.start_workflow(first).await.unwrap().id;
+        let b = agent.start_workflow(second).await.unwrap().id;
+        let session_a = waiting_for_session(&agent, a).await;
+        let session_b = waiting_for_session(&agent, b).await;
+        assert_ne!(session_a, session_b);
+
+        let mut client = agent.client().await;
+        for session in [session_b, session_a] {
+            attach(&mut client, session).await;
+            ok(
+                &mut client,
+                Request::TerminalInput {
+                    session,
+                    data: "go\r".into(),
+                },
+            )
+            .await;
+            if session == session_b {
+                let record = over(&agent, b).await;
+                assert!(took(&record, "ok"), "{record:#?}");
+                assert_eq!(output(&record, "exitCode"), Some("0"));
+                // The other run still waits for its own session.
+                assert_eq!(
+                    agent.execution(a).await.summary.state,
+                    ExecutionState::Waiting
+                );
+            }
+        }
+        let record = over(&agent, a).await;
+        assert!(took(&record, "failed"), "{record:#?}");
+        assert_eq!(output(&record, "exitCode"), Some("4"));
+        assert_eq!(
+            output(&record, "session"),
+            Some(session_a.to_string().as_str())
+        );
+        agent.shutdown().await;
+    }
+
+    /// A key never waits: the action run directly (as a key runs it) only
+    /// starts the session, `completion: wait` or not, and nothing pauses.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_key_never_waits() {
+        let dir = TempDir::new("deckpilot-terminal-key-wait");
+        let mut profile = Profile::new("Work");
+        let action = sh(&mut profile, "read line", Some(terminal::COMPLETION_WAIT));
+        let agent = start_agent(&dir, &profile).await;
+        let Response::ActionResult { result } =
+            agent.request(Request::RunAction { action }).await.unwrap()
+        else {
+            panic!()
+        };
+        assert!(result.is_success(), "{result:?}");
+        assert_eq!(result.data["status"], "started");
+        let Response::PendingInteractions { runs } = agent
+            .client()
+            .await
+            .request(Request::ListPendingInteractions)
+            .await
+            .unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(runs, Vec::new());
+        agent.shutdown().await;
+    }
+
+    /// Without `completion` (every action saved before it existed) or with
+    /// `launch`, the node only starts the session and goes on (`started`):
+    /// the run never waits.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn launch_mode_never_waits() {
+        let dir = TempDir::new("deckpilot-terminal-launch");
+        let mut profile = Profile::new("Work");
+        let old = sh(&mut profile, "read line", None);
+        let launch = sh(&mut profile, "read line", Some(terminal::COMPLETION_LAUNCH));
+        let workflows = [
+            workflow(&mut profile, "old", old),
+            workflow(&mut profile, "launch", launch),
+        ];
+        let agent = start_agent(&dir, &profile).await;
+        for workflow in workflows {
+            let run = agent.start_workflow(workflow).await.unwrap().id;
+            let record = over(&agent, run).await;
+            assert_eq!(record.summary.state, ExecutionState::Succeeded);
+            assert!(took(&record, "ok"), "{record:#?}");
+            assert_eq!(output(&record, "status"), Some("started"));
+            assert_eq!(output(&record, "exitCode"), None);
+            assert!(output(&record, "startedAt").is_some());
+            assert_eq!(output(&record, "durationMs"), None);
+        }
+        agent.shutdown().await;
     }
 }

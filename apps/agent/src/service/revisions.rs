@@ -610,10 +610,13 @@ impl Agent {
         }
     }
 
-    /// Continues the paused runs of the active profile whose Interactive
-    /// Terminal session ended, with its exit code (only DeckPilot answers
-    /// `sessionEnded`, for the session the run waits for). Called by the
-    /// agent's periodic check.
+    /// Continues the paused runs of the active profile whose terminal
+    /// session (an Interactive Terminal's, or a `terminal.run` in wait
+    /// mode) ended, with its result: for **every** end — an exit code, a
+    /// signal, stopped by the user — and for a session that is gone
+    /// (closed before its end was seen: `lost`). Only DeckPilot answers
+    /// `sessionFinished`, for the session the run waits for. Called when
+    /// sessions change and by the agent's periodic check; it never waits.
     pub(super) fn continue_ended_sessions(&mut self) {
         if self.security != SecurityState::Unlocked {
             return;
@@ -641,36 +644,46 @@ impl Agent {
             if run.phase != RunPhase::Paused || self.executions.get(run.execution).is_some() {
                 continue;
             }
-            // Closed (by the user) before its end was seen: no exit code,
-            // so the run asks (retry or mark as done).
-            if close_lost_sessions(&mut run, &sessions) {
+            let mut answers = session_answers(&run, &sessions);
+            // An Interactive Terminal's session the user stopped or closed:
+            // the run asks at once (retry or mark as done, D-L2), without
+            // running on; only `terminal.run` takes these as results.
+            if ask_for_stopped_sessions(&mut run, &mut answers) {
                 if let Some(store) = self.store.as_ref()
                     && let Err(error) = store.save_waiting_run(&run)
                 {
-                    warn!(%error, "cannot keep a run whose terminal session was closed");
+                    warn!(%error, "cannot keep a run whose terminal session was stopped");
                 }
                 self.announce_pending(Some(run.execution));
-                continue;
             }
-            let answers: BTreeMap<NodeId, Answer> = run
-                .snapshot
-                .waiting
-                .values()
-                .filter_map(|i| {
-                    let InteractionKind::TerminalSession { session, .. } = i.kind else {
-                        return None;
-                    };
-                    let exit = sessions.iter().find(|s| s.id == session)?.exit.as_ref()?;
-                    let exit_code = exit.code.and_then(|c| i32::try_from(c).ok())?;
-                    Some((i.node.clone(), Answer::SessionEnded { exit_code }))
-                })
-                .collect();
             if answers.is_empty() {
                 continue;
             }
             let execution = run.execution;
             if let Err(error) = self.continue_run(run, answers) {
                 info!(%execution, %error, "the ended session does not continue the run yet");
+            }
+        }
+    }
+
+    /// Stops the sessions `run` waits for that a `terminal.run` in wait
+    /// mode started: the run is cancelled (or expired), so nobody waits
+    /// for them any more. An Interactive Terminal's session is the user's
+    /// to stop and keeps running.
+    pub(super) fn stop_waited_sessions(&self, run: &WaitingRun) {
+        let graph = run.definition.graph.as_ref();
+        for interaction in run.snapshot.waiting.values() {
+            let InteractionKind::TerminalSession { session, .. } = interaction.kind else {
+                continue;
+            };
+            let from_action = graph
+                .and_then(|g| g.node(&interaction.node))
+                .is_some_and(|n| matches!(n.kind, deckpilot_core::graph::NodeKind::Action { .. }));
+            if from_action {
+                info!(execution = %run.execution, session, "the cancelled run's terminal session is stopped");
+                if let Err(error) = self.handle.terminals.terminate(session) {
+                    info!(session, error = %error.message, "the terminal session is already gone");
+                }
             }
         }
     }
@@ -753,21 +766,80 @@ impl Agent {
     }
 }
 
-/// Turns the waits of `run` for sessions that no longer exist, or that
-/// ended without an exit code, into questions to the user (retry or mark
-/// as done); whether any did.
+/// The `sessionFinished` answers of `run`'s waits for terminal sessions
+/// that ended (with their result, however they ended) or are gone (`lost`).
+fn session_answers(
+    run: &WaitingRun,
+    sessions: &[deckpilot_ipc::terminal::TerminalSession],
+) -> BTreeMap<NodeId, Answer> {
+    use deckpilot_core::terminal::{SessionExit, TerminalResult};
+    run.snapshot
+        .waiting
+        .values()
+        .filter_map(|i| {
+            let InteractionKind::TerminalSession { session, .. } = i.kind else {
+                return None;
+            };
+            let result = match sessions.iter().find(|s| s.id == session) {
+                None => TerminalResult::lost(session),
+                Some(found) => {
+                    let exit = found.exit.as_ref()?;
+                    TerminalResult::ended(
+                        session,
+                        found.started_at,
+                        &SessionExit {
+                            code: exit.code,
+                            signal: exit.signal.clone(),
+                            terminated: exit.terminated,
+                            ended_at: exit.ended_at,
+                        },
+                    )
+                }
+            };
+            Some((i.node.clone(), Answer::SessionFinished { result }))
+        })
+        .collect()
+}
+
+/// Turns `run`'s waits at Interactive Terminal steps whose session the
+/// user stopped or closed (`cancelled`, `lost`) into questions to the user
+/// and takes their answers out; whether any did.
+fn ask_for_stopped_sessions(run: &mut WaitingRun, answers: &mut BTreeMap<NodeId, Answer>) -> bool {
+    use deckpilot_core::terminal::TerminalStatus;
+    let graph = run.definition.graph.clone();
+    let mut asked = false;
+    answers.retain(|node, answer| {
+        let stopped = matches!(answer, Answer::SessionFinished { result }
+            if matches!(result.status, TerminalStatus::Cancelled | TerminalStatus::Lost));
+        let terminal_step = graph
+            .as_ref()
+            .and_then(|g| g.node(node))
+            .is_some_and(|n| matches!(n.kind, deckpilot_core::graph::NodeKind::Terminal(_)));
+        if !(stopped && terminal_step) {
+            return true;
+        }
+        if let Some(interaction) = run.snapshot.waiting.get_mut(node) {
+            interaction.kind = InteractionKind::Interrupted {
+                effect: deckpilot_core::graph::ActionEffect::Modifies,
+            };
+            asked = true;
+        }
+        false
+    });
+    asked
+}
+
+/// After a restart: turns the waits of `run` for sessions that no longer
+/// exist (sessions end with the agent, and their ids start again) into
+/// questions to the user (retry or mark as done); whether any did.
 fn close_lost_sessions(
     run: &mut WaitingRun,
     sessions: &[deckpilot_ipc::terminal::TerminalSession],
 ) -> bool {
     let mut lost = false;
     for interaction in run.snapshot.waiting.values_mut() {
-        // Gone, or ended without an exit code (stopped by a signal).
         if let InteractionKind::TerminalSession { session, .. } = interaction.kind
-            && sessions
-                .iter()
-                .find(|s| s.id == session)
-                .is_none_or(|s| s.exit.as_ref().is_some_and(|e| e.code.is_none()))
+            && !sessions.iter().any(|s| s.id == session)
         {
             interaction.kind = InteractionKind::Interrupted {
                 effect: deckpilot_core::graph::ActionEffect::Modifies,

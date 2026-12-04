@@ -344,7 +344,7 @@ url, states, test_mode}.rs`, `executor.rs`; reference example
 | `buildUrl` | builds a web address from a base and encoded parts | `out`, `error` | `url`; on `error`: `errorCode` |
 | `waitEvent` | waits for an event of `source` matching `match` | `out`, `timeout` | `eventId`, `source`, the matched fields, `timedOut` |
 | `transition` | moves the run's business state | `out`, `error` | `state`, `previous`; on `error`: `errorCode` |
-| `terminal` | Interactive Terminal: starts the program in a terminal session the user works in and waits until it ends or the user continues | `out`, `error` | `exitCode` (when it ended), `ended`; on `error`: `errorCode` |
+| `terminal` | Interactive Terminal: starts the program in a terminal session the user works in and waits until it ends or the user continues | `out`, `error` | `session`, `status`, `exitCode` (when the program exited), `signal`, `startedAt`, `finishedAt`, `durationMs`, `ended`; on `error`: `errorCode` |
 | `wait` without `minutes` | Wait for User: until the user continues | `out` | — |
 | `stop` with `outcome: failed` | ends the run as failed with `message` | — | — |
 
@@ -454,10 +454,16 @@ session). The agent's runner starts it with `CommandRunner::start_session`
 through the terminal's gates (sessions allowed, allow-list, denied
 classes, consent, audit; refused where sessions are not supported) and
 the run waits with a **Terminal session** interaction (`session`,
-`program`). When the session ends the agent answers `sessionEnded`
-(`exitCode`): an accepted code continues through `out`, another fails the
-node (`command-exit`). The user may also continue while it runs
-(`ended` = `false`, no `exitCode`). A test run mocks or skips it.
+`program`). When the session ends, however it ends, the agent answers
+`sessionFinished` with the session's result (`status`, `exitCode` only
+when the program exited, `signal`, times): an accepted code continues
+through `out`; another code (`command-exit`) or a signal DeckPilot did not
+send (`terminal-signal`) fails the node. A session the user stopped or
+closed makes the run ask instead (retry or mark as done). `sessionEnded` (`exitCode`), what
+agents before 0.22 sent, is still accepted. The user may also continue
+while it runs (`ended` = `false`, `status` = `started`, no `exitCode`). A
+test run mocks or skips it. `terminal.run` with `completion: wait` waits
+the same way as an action node ([terminal.md](terminal.md#execution-result-and-wait-mode)).
 
 **Build URL** takes `base` (a variable such as
 `{{ projects.current.jira_base_url }}` or a literal; `https`, or `http`

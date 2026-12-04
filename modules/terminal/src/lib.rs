@@ -46,8 +46,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use deckpilot_core::graph::{ActionEffect, NodeSpec, OutputSpec, ValueKind};
-use deckpilot_core::terminal::TerminalRun;
+use deckpilot_core::graph::{ActionEffect, NodeSpec};
+use deckpilot_core::terminal::{TerminalHandoff, TerminalRun, TerminalStatus};
 use deckpilot_core::{
     ActionHandler, ActionParameters, ActionResult, ActionType, ActionTypeId, Capability,
     ExecutionContext, FeatureModule, ModuleId, ModuleManifest, ModulePage, Os, ParameterKind,
@@ -107,6 +107,16 @@ pub const RUN: &str = "terminal.run";
 pub const PAGE_ID: &str = "terminals";
 /// Longest session title, in characters.
 pub const MAX_TITLE: usize = 80;
+/// `terminal.run`'s parameter: whether a workflow waits for the program
+/// ([`COMPLETION_WAIT`]) or only starts it ([`COMPLETION_LAUNCH`], also
+/// when the parameter is absent, as in every action saved before it
+/// existed).
+pub const COMPLETION: &str = "completion";
+/// Start the session and go on (the default).
+pub const COMPLETION_LAUNCH: &str = "launch";
+/// In a workflow, wait until the program ends; its result decides the
+/// node. A key never waits.
+pub const COMPLETION_WAIT: &str = "wait";
 
 /// Stable error codes of the module's action, besides those of
 /// `system.run-command`'s rules (`invalid-path`, `not-found`,
@@ -464,6 +474,7 @@ impl Run {
                         },
                         "Shown in Terminals; the program's name when empty.",
                     ),
+                    completion_parameter(),
                 ],
                 requires_project: false,
                 deprecated: false,
@@ -476,11 +487,7 @@ impl Run {
                 ])),
                 node: NodeSpec {
                     icon: Some("terminal".into()),
-                    outputs: vec![OutputSpec::new(
-                        "session",
-                        "Terminal session",
-                        ValueKind::Integer,
-                    )],
+                    outputs: deckpilot_core::graph::command::session_result_outputs(),
                     timeout_ms: 15_000,
                     retry_safe: false,
                     idempotent: false,
@@ -582,18 +589,88 @@ impl Run {
         let name = program
             .file_name()
             .map_or_else(|| value.clone(), |n| n.to_string_lossy().into_owned());
-        let session = context
-            .start_terminal(&TerminalRun {
+        let wait = completion(parameters)?;
+        start(
+            context,
+            &TerminalRun {
                 program,
                 args,
                 cwd,
                 title,
-            })
-            .map_err(|(code, message)| ActionResult::error(code, format!("{name}: {message}")))?;
-        Ok(
-            ActionResult::success(format!("{name} runs in terminal session {session}"))
-                .with_data("session", session.to_string()),
+            },
+            name,
+            wait,
         )
+    }
+}
+
+/// Starts the session: `started` with its id and start time, handed to
+/// the workflow to wait for when `wait`; a refusal is a launch failure,
+/// never an exit code.
+fn start(
+    context: &ExecutionContext<'_>,
+    run: &TerminalRun,
+    name: String,
+    wait: bool,
+) -> Result<ActionResult, ActionResult> {
+    let started_at = deckpilot_core::terminal::now_ms();
+    let session = context.start_terminal(run).map_err(|(code, message)| {
+        ActionResult::error(code, format!("{name}: {message}"))
+            .with_data("status", TerminalStatus::LaunchFailed.as_str())
+            .with_data("errorCode", code)
+            .with_terminal(TerminalHandoff::LaunchFailed { code: code.into() })
+    })?;
+    let result = ActionResult::success(format!("{name} runs in terminal session {session}"))
+        .with_data("session", session.to_string())
+        .with_data("status", TerminalStatus::Started.as_str())
+        .with_data("startedAt", started_at.to_string());
+    Ok(if wait {
+        result.with_terminal(TerminalHandoff::Await {
+            session,
+            program: name,
+            started_at,
+        })
+    } else {
+        result
+    })
+}
+
+/// `terminal.run`'s [`COMPLETION`] parameter: optional, no default, so an
+/// action saved without it stays as it was.
+fn completion_parameter() -> ParameterSpec {
+    parameter(
+        COMPLETION,
+        "Completion",
+        ParameterKind::Choice {
+            options: vec![COMPLETION_LAUNCH.into(), COMPLETION_WAIT.into()],
+        },
+        "launch: start the session and go on (status started). wait: in a workflow, wait \
+         until the program ends; exit code 0 succeeds, anything else (another code, a signal, \
+         Stop) takes the error path. A key never waits. Launch when empty.",
+    )
+}
+
+/// Whether the action asks to wait for the program ([`COMPLETION`]);
+/// absent is launch.
+fn completion(parameters: &ActionParameters) -> Result<bool, ActionResult> {
+    match parameters.get(COMPLETION) {
+        None => Ok(false),
+        Some(ParameterValue::Choice(choice) | ParameterValue::Text(choice)) => {
+            match choice.trim() {
+                "" | COMPLETION_LAUNCH => Ok(false),
+                COMPLETION_WAIT => Ok(true),
+                other => Err(ActionResult::error(
+                    deckpilot_module_system::codes::INVALID_ARGUMENTS,
+                    format!(
+                        "Completion is “{COMPLETION_LAUNCH}” or “{COMPLETION_WAIT}”, not “{other}”"
+                    ),
+                )),
+            }
+        }
+        Some(_) => Err(ActionResult::error(
+            deckpilot_module_system::codes::INVALID_ARGUMENTS,
+            format!("Completion is “{COMPLETION_LAUNCH}” or “{COMPLETION_WAIT}”"),
+        )),
     }
 }
 
@@ -806,8 +883,21 @@ impl ActionHandler for Run {
         parameters: &ActionParameters,
         context: &ExecutionContext<'_>,
     ) -> ActionResult {
-        self.run(parameters, context)
-            .unwrap_or_else(|failure| failure)
+        // Whatever refused it, no session started: a launch failure with
+        // its code, never an exit code.
+        self.run(parameters, context).unwrap_or_else(|failure| {
+            if failure.terminal.is_some() {
+                return failure;
+            }
+            let code = failure
+                .code
+                .clone()
+                .unwrap_or_else(|| deckpilot_core::terminal::codes::START_FAILED.to_owned());
+            failure
+                .with_data("status", TerminalStatus::LaunchFailed.as_str())
+                .with_data("errorCode", code.clone())
+                .with_terminal(TerminalHandoff::LaunchFailed { code })
+        })
     }
 }
 
@@ -1765,6 +1855,135 @@ bonprix start fr --allow-local-cert",
         assert_eq!(
             result.code.as_deref(),
             Some(deckpilot_core::terminal::codes::UNAVAILABLE)
+        );
+    }
+
+    /// Launch mode, also when `completion` is absent (every action saved
+    /// before it existed): `started`, nothing to wait for. Wait mode hands
+    /// the workflow the session; a value that is neither is refused before
+    /// anything starts.
+    #[test]
+    fn completion_is_launch_unless_the_action_asks_to_wait() {
+        let p = programs();
+        let profile = Profile::new("Work");
+        let machine = machine(&p.bonprix.to_string_lossy());
+        let launcher = Recorded::default();
+        let literal = from("arguments", Provenance::Literal);
+        let context = ExecutionContext::new(&profile, None, &machine)
+            .with_terminals(&launcher)
+            .with_provenance(&literal);
+        for completion in [None, Some(COMPLETION_LAUNCH)] {
+            let mut parameters = bound("start");
+            if let Some(value) = completion {
+                parameters = parameters.with(COMPLETION, ParameterValue::Choice(value.into()));
+            }
+            let started = Run::new(true).execute(&parameters, &context);
+            assert!(started.is_success(), "{started:?}");
+            assert_eq!(started.data["status"], "started");
+            assert!(started.data["startedAt"].parse::<u64>().unwrap() > 0);
+            assert!(!started.data.contains_key("exitCode"));
+            assert_eq!(started.terminal, None, "{completion:?}");
+        }
+        let waited = Run::new(true).execute(
+            &bound("start").with(COMPLETION, ParameterValue::Choice(COMPLETION_WAIT.into())),
+            &context,
+        );
+        assert!(waited.is_success(), "{waited:?}");
+        let Some(TerminalHandoff::Await {
+            session,
+            program,
+            started_at,
+        }) = waited.terminal.as_deref()
+        else {
+            panic!("{waited:?}")
+        };
+        assert_eq!((*session, program.as_str()), (3, "bonprix"));
+        assert_eq!(waited.data["startedAt"], started_at.to_string());
+        let refused = Run::new(true).execute(
+            &bound("start").with(COMPLETION, ParameterValue::Choice("forever".into())),
+            &context,
+        );
+        assert_eq!(refused.code.as_deref(), Some("invalid-arguments"));
+        // Refused before anything started: a launch failure too.
+        assert_eq!(refused.data["status"], "launchFailed");
+        assert_eq!(refused.data["errorCode"], "invalid-arguments");
+        assert_eq!(launcher.runs().len(), 3, "nothing more started");
+    }
+
+    /// A session that does not start is `launchFailed` with the launcher's
+    /// code, never an exit code (in either mode).
+    #[test]
+    fn a_launch_failure_is_never_an_exit_code() {
+        #[derive(Debug)]
+        struct Refusing;
+        impl TerminalLauncher for Refusing {
+            fn start(&self, _: &TerminalRun) -> Result<u64, (&'static str, String)> {
+                Err((
+                    deckpilot_core::terminal::codes::START_FAILED,
+                    "no such program".into(),
+                ))
+            }
+        }
+        let p = programs();
+        let profile = Profile::new("Work");
+        let machine = machine(&p.bonprix.to_string_lossy());
+        let literal = from("arguments", Provenance::Literal);
+        let context = ExecutionContext::new(&profile, None, &machine)
+            .with_terminals(&Refusing)
+            .with_provenance(&literal);
+        for completion in [COMPLETION_LAUNCH, COMPLETION_WAIT] {
+            let failed = Run::new(true).execute(
+                &bound("start").with(COMPLETION, ParameterValue::Choice(completion.into())),
+                &context,
+            );
+            assert!(!failed.is_success());
+            assert_eq!(
+                failed.code.as_deref(),
+                Some(deckpilot_core::terminal::codes::START_FAILED)
+            );
+            assert_eq!(failed.data["status"], "launchFailed");
+            assert!(!failed.data.contains_key("exitCode"), "{failed:?}");
+            assert_eq!(
+                failed.terminal.as_deref(),
+                Some(&TerminalHandoff::LaunchFailed {
+                    code: deckpilot_core::terminal::codes::START_FAILED.into()
+                })
+            );
+        }
+    }
+
+    /// The parameter is new and optional: an action saved without it is
+    /// valid as it was.
+    #[test]
+    fn an_action_saved_without_completion_is_unchanged() {
+        let run = Run::new(true);
+        let definition = run.definition();
+        let spec = definition
+            .parameters
+            .iter()
+            .find(|p| p.key == COMPLETION)
+            .unwrap();
+        assert!(!spec.required && spec.default.is_none());
+        let saved = bound("start");
+        assert_eq!(definition.missing(&saved), Vec::<String>::new());
+        let outputs: Vec<_> = definition
+            .node
+            .outputs
+            .iter()
+            .map(|o| o.key.as_str())
+            .collect();
+        assert_eq!(
+            outputs,
+            [
+                "session",
+                "status",
+                "exitCode",
+                "signal",
+                "startedAt",
+                "finishedAt",
+                "durationMs",
+                "errorCode"
+            ]
         );
     }
 }

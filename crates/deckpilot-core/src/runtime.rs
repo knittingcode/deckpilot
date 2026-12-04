@@ -1032,6 +1032,7 @@ impl Engine {
         };
         let nested_services = RunServices {
             test: nested_invocation.test.as_ref(),
+            nested: true,
             ..services
         };
         // Nested workflows report their progress as part of the Loop or
