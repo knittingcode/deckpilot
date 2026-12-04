@@ -851,6 +851,16 @@
             "justification": { "$ref": "#/$defs/justification" }
           },
           "additionalProperties": false
+        },
+        {
+          "description": "Plugin API 1.15 (engines.pluginApi ^1.15), every publisher. Temporary effects DeckPilot draws on keys (a pulsing, flashing or steady border; keyEffect.set and keyEffect.clear), on the keys the scope reaches: trigger, the key that started the run (low); layout, every key of its device and layout (medium); devices, any key by a key id a workflow hands the plugin (high). The plugin describes the effect; it never sends pixels, never reaches a device and never changes the key's stored configuration. Its effects end with the run that set them, and all of them when the plugin stops.",
+          "properties": {
+            "kind": { "const": "keyEffects" },
+            "scope": { "enum": ["trigger", "layout", "devices"] },
+            "justification": { "$ref": "#/$defs/justification" }
+          },
+          "required": ["scope"],
+          "additionalProperties": false
         }
       ]
     },

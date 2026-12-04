@@ -386,6 +386,7 @@ pub(crate) fn check(manifest: &Manifest) -> Checker {
     api_level_features(&mut c, manifest);
     view_context_api_level(&mut c, manifest);
     dialogs_api_level(&mut c, manifest);
+    key_effects_api_level(&mut c, manifest);
     editor_navigation(&mut c, manifest);
     action_titles(&mut c, manifest);
     action_contexts::check(&mut c, manifest);
@@ -719,6 +720,7 @@ fn permissions(c: &mut Checker, m: &Manifest) {
             // Plugin API 1.14: checked in `scripts.rs`.
             Permission::Notifications { routing: None, .. }
             | Permission::Dialogs { .. }
+            | Permission::KeyEffects { .. }
             | Permission::Scripts { .. } => {}
         }
     }
@@ -1431,6 +1433,30 @@ fn dialogs_api_level(c: &mut Checker, m: &Manifest) {
                 format!(
                     "needs plugin API {DIALOGS_API}: set engines.pluginApi to \
                      `^{DIALOGS_API}` (it is `{required}`)"
+                ),
+            );
+        }
+    }
+}
+
+/// A `keyEffects` permission needs `engines.pluginApi` of
+/// [`KEY_EFFECTS_API`](crate::KEY_EFFECTS_API) or later: an agent below it
+/// does not carry the operations out, and reports the plugin as
+/// incompatible.
+fn key_effects_api_level(c: &mut Checker, m: &Manifest) {
+    let level = crate::KEY_EFFECTS_API;
+    let required = m.engines.plugin_api;
+    if required.minimum >= level {
+        return;
+    }
+    for (index, permission) in m.permissions.iter().enumerate() {
+        if permission.kind() == PermissionKind::KeyEffects {
+            c.error(
+                format!("permissions[{index}]"),
+                IssueCode::Conflict,
+                format!(
+                    "needs plugin API {level}: set engines.pluginApi to `^{level}` (it is \
+                     `{required}`)"
                 ),
             );
         }

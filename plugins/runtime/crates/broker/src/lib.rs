@@ -153,6 +153,10 @@ pub enum DenyReason {
     /// Plugin API 1.14: the user turned the connection off
     /// (`connection-disabled`).
     ConnectionDisabled,
+    /// Plugin API 1.15: the `keyEffects` grant's scope does not reach the
+    /// target (`effect-target-not-permitted`): a key other than the
+    /// trigger under `trigger`.
+    EffectTargetNotPermitted,
     /// Plugin API 1.14: a request on a connection was redirected off its
     /// origin or path prefix (`redirect-refused`). A provider API has no
     /// legitimate cross-origin redirect, so the request ends there; the
@@ -230,6 +234,9 @@ impl fmt::Display for DenyReason {
             Self::ConnectionDisabled => {
                 f.write_str("connection-disabled: the connection is turned off in DeckPilot")
             }
+            Self::EffectTargetNotPermitted => f.write_str(
+                "effect-target-not-permitted: the plugin's key effects may not reach this key",
+            ),
             Self::RedirectRefused => f.write_str(
                 "redirect-refused: the server redirected the request away from the connection's \
                  address",
@@ -410,6 +417,20 @@ pub enum Allowed {
     /// answers the confirmed outcome.
     CallControl {
         action: deckpilot_plugin_abi::calls::CallAction,
+    },
+    /// `keyEffect.set` (plugin API 1.15): granted `keyEffects` with a
+    /// scope that reaches the kind of target. The executor resolves the
+    /// target against the invocation's trigger key, checks `scope` once
+    /// more against the key it names, every bound of the effect, and the
+    /// plugin's limits and rate.
+    KeyEffectSet {
+        request: deckpilot_plugin_abi::key_effects::KeyEffectSet,
+        scope: deckpilot_plugin_abi::key_effects::KeyEffectsScope,
+    },
+    /// `keyEffect.clear` (plugin API 1.15): the plugin's own effects only.
+    KeyEffectClear {
+        request: deckpilot_plugin_abi::key_effects::KeyEffectClear,
+        scope: deckpilot_plugin_abi::key_effects::KeyEffectsScope,
     },
     /// One of the plugin's own translation keys (plugin API 1.6): the
     /// executor resolves it against the locale files of the plugin the
@@ -1203,6 +1224,41 @@ impl Session {
             CapabilityRequest::CallState(_) | CapabilityRequest::CallControl(_) => {
                 (self.decide_calls(&grants, request, context), None)
             }
+            // Plugin API 1.15: the grant's scope must reach the kind of
+            // target; the executor checks the key itself, the effect's
+            // bounds and the plugin's limits and rate (one place, shared
+            // with DeckPilot's own Set Key Effect).
+            CapabilityRequest::KeyEffectSet(set) => (
+                match grants.key_effects {
+                    None => Decision::Deny(DenyReason::NotGranted),
+                    Some(scope) if !scope.covers(set.target.needs()) => {
+                        Decision::Deny(DenyReason::EffectTargetNotPermitted)
+                    }
+                    Some(scope) => Decision::Allow(Allowed::KeyEffectSet {
+                        request: set.clone(),
+                        scope,
+                    }),
+                },
+                None,
+            ),
+            CapabilityRequest::KeyEffectClear(clear) => (
+                match grants.key_effects {
+                    None => Decision::Deny(DenyReason::NotGranted),
+                    Some(scope)
+                        if clear
+                            .target
+                            .as_ref()
+                            .is_some_and(|target| !scope.covers(target.needs())) =>
+                    {
+                        Decision::Deny(DenyReason::EffectTargetNotPermitted)
+                    }
+                    Some(scope) => Decision::Allow(Allowed::KeyEffectClear {
+                        request: clear.clone(),
+                        scope,
+                    }),
+                },
+                None,
+            ),
             // Own variables (design §5.2): always granted, rate limited.
             CapabilityRequest::VariablesPublish(_) | CapabilityRequest::VariablesClear(_) => {
                 if !b.take(&self.plugin, RateClass::Variables) {

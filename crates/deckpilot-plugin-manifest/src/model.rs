@@ -400,6 +400,16 @@ pub enum Permission {
         control: Option<bool>,
         justification: String,
     },
+    /// Plugin API 1.15 (`docs/key-effects.md`): temporary effects
+    /// DeckPilot draws on keys (`keyEffect.set`, `keyEffect.clear`), on
+    /// the keys `scope` reaches: the key that started the run (`trigger`,
+    /// low), every key of its device and layout (`layout`, medium) or any
+    /// key (`devices`, high). Never pixels, never a device, never the
+    /// key's stored configuration. Every publisher.
+    KeyEffects {
+        scope: crate::key_effects::KeyEffectsScope,
+        justification: String,
+    },
     /// Plugin API 1.14, first-party bundled plugins only (connections):
     /// the plugin may be offered connections of the listed
     /// `contributes.connectionTypes`, each one created, consented to and
@@ -679,6 +689,7 @@ pub enum PermissionKind {
     Scripts,
     Connections,
     Calls,
+    KeyEffects,
 }
 
 impl PermissionKind {
@@ -702,6 +713,7 @@ impl PermissionKind {
             Self::Scripts => "scripts",
             Self::Connections => "connections",
             Self::Calls => "calls",
+            Self::KeyEffects => "keyEffects",
         }
     }
 
@@ -742,6 +754,7 @@ impl Permission {
             Self::Scripts { .. } => PermissionKind::Scripts,
             Self::Connections { .. } => PermissionKind::Connections,
             Self::Calls { .. } => PermissionKind::Calls,
+            Self::KeyEffects { .. } => PermissionKind::KeyEffects,
         }
     }
 
@@ -770,6 +783,7 @@ impl Permission {
             | Self::Scripts { justification, .. }
             | Self::Connections { justification, .. }
             | Self::Calls { justification, .. }
+            | Self::KeyEffects { justification, .. }
             | Self::Dialogs { justification }
             | Self::HostViews { justification } => justification,
         }
@@ -793,6 +807,7 @@ impl Permission {
             | Self::Scripts { justification, .. }
             | Self::Connections { justification, .. }
             | Self::Calls { justification, .. }
+            | Self::KeyEffects { justification, .. }
             | Self::Dialogs { justification }
             | Self::HostViews { justification } => justification,
         }

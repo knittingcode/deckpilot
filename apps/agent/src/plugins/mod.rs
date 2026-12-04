@@ -408,6 +408,7 @@ impl PluginRuntime {
         notifier: std::sync::Arc<dyn deckpilot_core::notify::Notifier>,
         changed: std::sync::Arc<dyn Fn() + Send + Sync>,
         commands: tokio::sync::mpsc::UnboundedSender<crate::service::Command>,
+        key_effects: Option<crate::effects::KeyEffectsHandle>,
     ) -> Self {
         #[cfg(feature = "plugins")]
         {
@@ -429,6 +430,9 @@ impl PluginRuntime {
                         scripts: Some(std::sync::Arc::new(
                             crate::service::plugin_scripts::AgentScripts::new(commands),
                         )),
+                        key_effects: key_effects.map(|handle| {
+                            executor::key_effects::PluginKeyEffects::start(handle, events)
+                        }),
                     },
                     changed,
                 )
@@ -445,6 +449,7 @@ impl PluginRuntime {
                 notifier,
                 changed,
                 commands,
+                key_effects,
             );
             Self { settings }
         }

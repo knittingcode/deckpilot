@@ -13,7 +13,7 @@ import {
 } from "./model"
 import { PluginError } from "./api"
 import { describeHost, grantOfInfo, grantsByTier, grantsOf } from "./permissions"
-import type { AvailablePlugin, MarketplaceSnapshot } from "./types"
+import type { AvailablePlugin, ManifestPermission, MarketplaceSnapshot } from "./types"
 
 describe("runtime availability", () => {
   it("tells the runtime states apart", () => {
@@ -204,6 +204,46 @@ describe("permissions", () => {
         scope: { type: "storage", quotaKb: 512 },
       }).title,
     ).toBe("Store up to 512 KB of its own data")
+  })
+
+  it("tiers key effects by the keys they reach", () => {
+    const tiers = (["trigger", "layout", "devices"] as const).map((scope) => {
+      const [grant] = grantsOf([{ kind: "keyEffects", scope, justification: "Shows a run." }])
+      return [grant?.key, grant?.tier]
+    })
+    expect(tiers).toEqual([
+      ["keyEffects", "low"],
+      ["keyEffects", "medium"],
+      ["keyEffects", "high"],
+    ])
+    const installed = grantOfInfo({
+      key: "keyEffects",
+      kind: "keyEffects",
+      tier: "medium",
+      status: "granted",
+      scope: { type: "keyEffects", scope: "layout" },
+    })
+    expect(installed.title).toBe("Stream Deck: show effects on keys of the same layout")
+    // A missing or unknown scope fails closed: high tier, any key.
+    for (const scope of [undefined, "everything"]) {
+      const grant = grantOfInfo({
+        key: "keyEffects",
+        kind: "keyEffects",
+        tier: "high",
+        status: "notGranted",
+        scope: scope === undefined ? { type: "keyEffects" } : { type: "keyEffects", scope },
+      })
+      expect(grant.title).toBe("Stream Deck: show effects on any key of any device")
+    }
+    const [unknown] = grantsOf([
+      {
+        kind: "keyEffects",
+        scope: "everything",
+        justification: "?",
+      } as unknown as ManifestPermission,
+    ])
+    expect(unknown?.tier).toBe("high")
+    expect(installed.detail).toContain("never changes what the keys are set up to show")
   })
 
   it("says that pages open only in actions the user starts", () => {

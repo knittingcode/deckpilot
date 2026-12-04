@@ -453,6 +453,43 @@ fn an_ended_owner_keeps_only_completion_and_persistent_effects() {
     );
 }
 
+/// A plugin's ended owner (its invocation or run is over, or the plugin
+/// stopped) sets nothing, not even an effect that would outlive it.
+#[test]
+fn an_ended_plugin_owner_sets_nothing() {
+    let f = Fixture::new();
+    let mut registry = EffectRegistry::default();
+    let owner = EffectOwner::Plugin {
+        plugin: "acme.effects".into(),
+        execution: Some(ExecutionId::new()),
+    };
+    registry.begin(&owner, None);
+    registry
+        .set(running(&owner), Some(&f.key(0)), ms(0))
+        .unwrap();
+    registry.end_plugin("acme.effects", ms(10));
+    assert!(registry.is_empty());
+    let persistent = EffectRequest {
+        lifetime: Lifetime::Persistent {
+            timeout_ms: 3_600_000,
+        },
+        ..running(&owner)
+    };
+    for late in [persistent, succeeded(&owner), running(&owner)] {
+        assert_eq!(
+            registry.set(late, Some(&f.key(1)), ms(20)),
+            Err(EffectRefusal::OwnerEnded)
+        );
+    }
+    assert!(registry.is_empty());
+    // A new start of the same owner (the plugin runs again in that run)
+    // may set effects again.
+    registry.begin(&owner, None);
+    registry
+        .set(succeeded(&owner), Some(&f.key(1)), ms(30))
+        .unwrap();
+}
+
 #[test]
 fn an_owner_that_ended_with_nothing_left_still_cannot_set_scoped_effects() {
     let f = Fixture::new();

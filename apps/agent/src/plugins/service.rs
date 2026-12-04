@@ -112,8 +112,12 @@ const INVALID_PARAMETERS: &str = "invalid-parameters";
 /// `connections.rs`), with `internal` actions, `records` outputs and
 /// parameter `options` (first-party bundled plugins only, not privileged
 /// usages) and the `javascript` language of a `code` parameter.
+/// 1.15 adds key effects (the `keyEffects` permission, `keyEffect.set` and
+/// `keyEffect.clear`; `executor/key_effects.rs`; `docs/key-effects.md`),
+/// for every publisher, and is the level's single place on the host side
+/// ([`deckpilot_plugin_manifest::KEY_EFFECTS_API`]).
 /// A plugin whose manifest asks for a higher minor is `incompatible`.
-const PLUGIN_API: ApiLevel = ApiLevel::new(1, 14);
+const PLUGIN_API: ApiLevel = deckpilot_plugin_manifest::KEY_EFFECTS_API;
 /// Longest any invocation may take, whatever the manifest says.
 const MAX_INVOCATION: Duration = Duration::from_secs(600);
 /// Where the registry's verified state is kept (outside `plugins/`,
@@ -1728,6 +1732,11 @@ impl PluginService {
         if let Some(lane) = self.lanes.remove(id.as_str()) {
             lane.stop();
         }
+        // Every key effect it set ends, persistent ones too (plugin API
+        // 1.15).
+        if let Some(effects) = &self.events.key_effects {
+            effects.plugin_stopped(id.as_str());
+        }
         let dropped = self.values.forget(id.as_str());
         self.announce_dropped(id.as_str(), &dropped);
     }
@@ -3081,6 +3090,12 @@ impl PluginService {
             self.events.scripts.clone(),
         );
         let bound = connections::bound(&declaration, &params);
+        // Plugin API 1.15: a run from the app has no trigger key.
+        let executor = self.attach_key_effects(
+            executor,
+            &record,
+            super::executor::key_effects::EffectContext::default(),
+        );
         // Plugin API 1.14: `records` outputs, checked against their schemas.
         let records = record
             .active()
@@ -3188,6 +3203,8 @@ impl PluginService {
         // Bound to the connections its parameters name (plugin API 1.14),
         // before resource handles join the parameters.
         let bound = connections::bound(&declaration, &params);
+        // Plugin API 1.15: the run's trigger key, captured by the engine.
+        let executor = self.attach_key_effects(executor, &record, resources.effects.clone());
         let (executor, handles) =
             executor.with_resources(record.id.as_str(), &version, resource_kinds, resources);
         let executor = super::executor::scripts::attach(
@@ -3225,6 +3242,33 @@ impl PluginService {
                 reply: Reply::Action(done),
             }),
             Err(e) => done(Err(LaneError::Refused(e))),
+        }
+    }
+
+    /// Gives an invocation of `record` the agent's key effects (plugin API
+    /// 1.15) when its manifest asks for them. Nothing is registered here:
+    /// the lane starts the invocation's owner when it runs it, and the
+    /// executor ends it when it is dropped, however the invocation ended
+    /// (`executor/key_effects.rs`). Other plugins' invocations leave the
+    /// effects alone; their `keyEffect.*` is refused by the broker anyway.
+    fn attach_key_effects(
+        &self,
+        executor: Executor,
+        record: &PluginRecord,
+        context: super::executor::key_effects::EffectContext,
+    ) -> Executor {
+        let asks = record.active().is_some_and(|active| {
+            active
+                .manifest
+                .permissions
+                .iter()
+                .any(|p| p.kind() == deckpilot_plugin_manifest::PermissionKind::KeyEffects)
+        });
+        match &self.events.key_effects {
+            Some(effects) if asks => {
+                executor.with_key_effects(Some(effects.clone()), record.id.as_str(), context)
+            }
+            _ => executor,
         }
     }
 

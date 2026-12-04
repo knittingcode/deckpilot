@@ -8,7 +8,7 @@ restart starts with none, and every key shows its own image.
 This page describes the engine (model, timing, ownership, device
 rendering), effect profiles, the app's previews and device mirror, the
 actions that set and clear effects, and Run in terminal's automatic
-feedback. The plugin API builds on it and is documented with it.
+feedback; the plugin API is in [Plugins](#plugins) below.
 
 ## Effects
 
@@ -120,6 +120,16 @@ The core module **Key Effects** (`modules/key-effects`) has two actions,
 for workflow nodes, keys, gestures and Multi Action steps. Their forms are
 generated from their parameters, in the action editor and in the workflow
 builder.
+
+Built-in modules reach the effects through the **module capability
+`key-effects`** (*Show temporary effects on keys*), which the Key Effects
+and Terminal modules declare and `ExecutionContext::key_effects` checks.
+It is not the **plugin permission `keyEffects`** of plugin API 1.15
+([Plugins](#plugins)), which a plugin's manifest declares with a scope
+and the user grants; plugins never receive the module capability, and
+built-in modules never need the permission. Neither is the IPC
+capability `keyEffects` (protocol 28) an app uses to know the agent has
+effect profiles.
 
 **Set Key Effect** (`key-effects.set`):
 
@@ -365,3 +375,29 @@ device (`watchKeyEffects`) and lays each key's effect over that key,
 playing from the effect's `elapsedMs`, so the editor shows what the
 device's keys show. The settings page bounds every field with the engine's
 limits (`key_effect_limits`) and says what is out of range.
+
+## Plugins
+
+Plugins describe effects through plugin API 1.15: the `keyEffects`
+permission with a `scope` (`trigger`, `layout` or `devices`) and the
+operations `keyEffect.set` and `keyEffect.clear`
+([SDK: key effects](marketplace/sdk/key-effects.md)). A plugin's effects
+are owned by the plugin in its workflow run (`Plugin { plugin, execution }`);
+outside a run each invocation has an owner id of its own, begun when the
+invocation starts running:
+
+- the agent resolves `trigger` and `layoutKey` from the run's own trigger
+  key and checks every key against the scope again;
+- the agent fills in a one-hour end for a pulse or a steady border that has
+  none;
+- the plugin's limits and rate (the table above) apply, and a plugin is
+  refused on a full key rather than evicting;
+- the effects end when the run ends (outside a run, when the invocation
+  ends, however it ends), and all of them, persistent ones included, when
+  the plugin's host is gone after an invocation (the supervisor's own
+  rule: a crash, a trap, a timeout, a host stopped to cancel it) or the
+  plugin stops, is disabled, updated or uninstalled; an
+  ended plugin owner sets no effect at all afterwards
+  (`apps/agent/src/plugins/executor/key_effects.rs`).
+
+A plugin never reaches a device and never sends pixels.

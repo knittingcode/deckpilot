@@ -251,6 +251,20 @@ pub enum CapabilityRequest {
     /// `deckpilot.calls` only.
     #[serde(rename = "call.control")]
     CallControl(crate::calls::CallControl),
+    /// Starts a temporary effect on a key, which DeckPilot draws
+    /// ([`KeyEffectSet`](crate::key_effects::KeyEffectSet),
+    /// [`KeyEffectSetReply`](crate::key_effects::KeyEffectSetReply);
+    /// plugin API 1.15). Needs `keyEffects` with a scope that reaches the
+    /// target. Never pixels, never a device. Added compatibly within
+    /// ABI 1: an older host or agent refuses the unknown op.
+    #[serde(rename = "keyEffect.set")]
+    KeyEffectSet(crate::key_effects::KeyEffectSet),
+    /// Stops the plugin's own effects
+    /// ([`KeyEffectClear`](crate::key_effects::KeyEffectClear),
+    /// [`KeyEffectClearReply`](crate::key_effects::KeyEffectClearReply);
+    /// plugin API 1.15). Needs `keyEffects`.
+    #[serde(rename = "keyEffect.clear")]
+    KeyEffectClear(crate::key_effects::KeyEffectClear),
 }
 
 /// The `ok` value of `time.now`. Unknown fields are **ignored** (host to
@@ -883,6 +897,8 @@ impl CapabilityRequest {
             Self::TimeSleep(_) => "time.sleep",
             Self::CallState(_) => "call.state",
             Self::CallControl(_) => "call.control",
+            Self::KeyEffectSet(_) => "keyEffect.set",
+            Self::KeyEffectClear(_) => "keyEffect.clear",
         }
     }
 
@@ -1026,6 +1042,8 @@ impl CapabilityRequest {
             Self::ConnectionGet(c) => c.validate()?,
             Self::ConnectionReportStatus(r) => r.validate()?,
             Self::TimeSleep(t) => t.validate()?,
+            Self::KeyEffectSet(k) => k.validate()?,
+            Self::KeyEffectClear(k) => k.validate()?,
         }
         Ok(())
     }
