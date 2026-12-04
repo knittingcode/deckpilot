@@ -471,6 +471,91 @@ async fn a_malformed_workflow_file_is_refused_without_its_content() {
     agent.shutdown().await;
 }
 
+/// A request the agent cannot read is refused with where and what kind of
+/// problem it has, never with a part of it (#636): serde's own message
+/// repeats the values it refuses, and a request may hold a secret. The
+/// reply must not repeat it. The agent does not log a refused request
+/// today (server.rs answers it without logging); the log check guards
+/// against logging it in the future.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_malformed_request_is_refused_without_its_content() {
+    use deckpilot_ipc::framing::{read_message, write_message};
+    use deckpilot_ipc::{ClientMessage, PROTOCOL_VERSION, ServerMessage, SharedStream};
+    use tokio::io::AsyncWriteExt;
+
+    let profile = Profile::new("Work");
+    let dir = TempDir::new("deckpilot-malformed-request");
+    let (paths, key) = support::data_dir(&dir, &profile, &[]);
+    let mock = MockBackend::new();
+    let agent = TestAgent::start_unlocked(&paths, &key, &mock, None).await;
+
+    let stream = SharedStream::new(agent.paths.endpoint().connect().await.unwrap());
+    let mut reader = tokio::io::BufReader::new(stream.clone());
+    let mut writer = stream;
+    write_message(
+        &mut writer,
+        &ClientMessage::Hello {
+            protocol: PROTOCOL_VERSION,
+            token: deckpilot_ipc::token::read(&agent.paths.token_file).unwrap(),
+            client: ClientKind::Desktop,
+        },
+    )
+    .await
+    .unwrap();
+    let welcome = read_message::<_, ServerMessage>(&mut reader).await.unwrap();
+    assert!(
+        matches!(welcome, Some(ServerMessage::Welcome { .. })),
+        "{welcome:?}"
+    );
+
+    for line in [
+        // Not JSON.
+        r#"{"type": "request", "id": 1, "request": {"type": "getStatus", "x": marker-hunter2}}"#,
+        // A request that does not exist.
+        r#"{"type": "request", "id": 2, "request": {"type": "marker-hunter2"}}"#,
+        // A value of the wrong type.
+        r#"{"type": "request", "id": 3, "request": {"type": "setPluginSettings", "plugin": "p", "values": "token=marker-hunter2"}}"#,
+        r#"{"type": "request", "id": 4, "request": {"type": "setActiveProfile", "profile": "marker-hunter2"}}"#,
+        // Not a message at all.
+        r#"{"type": "marker-hunter2"}"#,
+    ] {
+        writer.write_all(line.as_bytes()).await.unwrap();
+        writer.write_all(b"\n").await.unwrap();
+        writer.flush().await.unwrap();
+        let reply = read_message::<_, ServerMessage>(&mut reader).await.unwrap();
+        let Some(ServerMessage::Error { error, .. }) = reply else {
+            panic!("{line} was not refused: {reply:?}");
+        };
+        assert_eq!(error.code, ErrorCode::InvalidRequest, "{line}");
+        let shown = format!("{error:?}");
+        assert!(
+            !shown.contains("hunter2"),
+            "the reply repeats the request: {shown}"
+        );
+        assert!(
+            error.message.starts_with("malformed message: ")
+                || error.message.starts_with("invalid request: "),
+            "the reply says what was refused: {}",
+            error.message
+        );
+    }
+    // The connection still serves requests. A request from this test is
+    // logged, so the capture is known to work: the check below would see a
+    // refused request should it ever be logged.
+    let _ = agent
+        .request(Request::ListWorkflowRevisions {
+            workflow: deckpilot_core::WorkflowId::new(),
+        })
+        .await;
+    wait_logged(&["istWorkflowRevisions"]).await;
+    let log = support::agent_log::test_log();
+    assert!(
+        !log.contains("hunter2"),
+        "a malformed request was logged:\n{log}"
+    );
+    agent.shutdown().await;
+}
+
 /// Plugin settings (one declared `sensitive` holds a token) and an
 /// action's parameters (a header, say) reach the plugin, never the agent's
 /// log. The agent answers both requests in its plugin worker, which logs

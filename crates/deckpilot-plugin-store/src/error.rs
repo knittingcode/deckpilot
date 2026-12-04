@@ -149,6 +149,31 @@ impl StoreError {
         Self::InvalidRecord(message.to_string())
     }
 
+    /// A stored record that does not parse: the kind of problem and where,
+    /// never the record itself (serde's own message repeats the values it
+    /// refuses, and a record may hold plugin data or credentials).
+    ///
+    /// Its own words, close to `deckpilot_core::JsonProblem`'s: this crate
+    /// stays off the app's core crates.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "for `map_err(StoreError::json)`"
+    )]
+    pub(crate) fn json(error: serde_json::Error) -> Self {
+        use serde_json::error::Category;
+        let kind = match error.classify() {
+            Category::Syntax => "it is not valid JSON",
+            Category::Data => "a field is missing or not allowed, or a value has the wrong type",
+            Category::Eof => "it ends too early",
+            Category::Io => "it could not be read",
+        };
+        Self::InvalidRecord(if error.line() > 0 {
+            format!("{kind} (line {}, column {})", error.line(), error.column())
+        } else {
+            kind.to_owned()
+        })
+    }
+
     /// Whether this is an injected crash (nothing may clean up after it).
     pub fn is_crash(&self) -> bool {
         matches!(self, Self::Crashed { .. })
@@ -160,4 +185,29 @@ fn list(keys: &[GrantKey]) -> String {
         .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A stored record that does not parse is refused without its content.
+    #[test]
+    fn an_invalid_record_is_reported_without_its_content() {
+        for text in [
+            r#"{"token": "hunter2"}"#,
+            r#""hunter2""#,
+            r#"{"token": hunter2}"#,
+            r#"["hunter2""#,
+        ] {
+            let error = serde_json::from_str::<Vec<u32>>(text).unwrap_err();
+            let error = StoreError::json(error);
+            for shown in [error.to_string(), format!("{error:?}")] {
+                assert!(!shown.contains("hunter2"), "{shown}");
+                assert!(
+                    shown.contains("a stored record is invalid") || shown.contains("InvalidRecord")
+                );
+            }
+        }
+    }
 }

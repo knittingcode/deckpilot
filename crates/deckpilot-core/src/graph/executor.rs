@@ -2430,13 +2430,15 @@ impl Executor<'_> {
                 ParameterKind::Integer { .. } => ParameterValue::Integer(
                     text.trim()
                         .parse()
-                        .map_err(|_| format!("`{key}` expects a whole number, got “{text}”"))?,
+                        // The mapped value is never repeated: it may be
+                        // sensitive.
+                        .map_err(|_| format!("`{key}` expects a whole number"))?,
                 ),
                 ParameterKind::Boolean => match text.trim() {
                     "true" => ParameterValue::Boolean(true),
                     "false" => ParameterValue::Boolean(false),
                     _ => {
-                        return Err(format!("`{key}` expects true or false, got “{text}”").into());
+                        return Err(format!("`{key}` expects true or false").into());
                     }
                 },
                 ParameterKind::Choice { .. } => ParameterValue::Choice(text),
@@ -2446,7 +2448,7 @@ impl Executor<'_> {
                         .projects
                         .iter()
                         .find(|p| p.key.as_str() == text.trim())
-                        .ok_or_else(|| format!("this profile has no project “{text}”"))?;
+                        .ok_or_else(|| format!("`{key}` names no project of this profile"))?;
                     ParameterValue::Project(project.id)
                 }
                 ParameterKind::Resource { .. } => {

@@ -662,11 +662,13 @@ async fn handle_message(
     let id = value.get("id").and_then(serde_json::Value::as_u64);
     let message = match serde_json::from_value::<ClientMessage>(value) {
         Ok(message) => message,
+        // Where and what kind of problem, never serde's own message: it
+        // repeats the values it refuses, and a request may hold secrets.
         Err(e) => {
             return error(
                 id,
                 ErrorCode::InvalidRequest,
-                format!("invalid request: {e}"),
+                format!("invalid request: {}", deckpilot_core::JsonProblem::from(&e)),
             );
         }
     };

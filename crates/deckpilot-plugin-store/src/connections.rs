@@ -521,7 +521,7 @@ impl RawRow {
             origin: self.origin,
             path_prefix: self.path_prefix,
             web_origin: self.web_origin,
-            methods: serde_json::from_str(&self.methods).map_err(StoreError::record)?,
+            methods: serde_json::from_str(&self.methods).map_err(StoreError::json)?,
             private_network: self.private_network,
             enabled: self.enabled,
             // A status a later build wrote: shown as untested.
@@ -531,7 +531,7 @@ impl RawRow {
                 .capabilities
                 .map(|c| serde_json::from_str(&c))
                 .transpose()
-                .map_err(StoreError::record)?,
+                .map_err(StoreError::json)?,
             account_label: self.account_label,
             is_default: self.is_default,
             legacy_source: self.legacy_source,

@@ -590,8 +590,15 @@ fn paths_and_urls_are_checked() {
         "https://user:pw@registry.example/",
         "https://registry.example/?a=1",
         "registry.example",
+        "http://user:hunter2@registry.example/",
+        "hunter2",
     ] {
-        assert!(https_base(bad, "url").is_err(), "{bad}");
+        // The URL is never repeated (#636): it may carry a password.
+        let error = https_base(bad, "url").unwrap_err();
+        assert!(
+            !error.contains(bad) && !error.contains("hunter2"),
+            "{error}"
+        );
     }
     assert_eq!(
         https_base("https://registry.example/sub", "url")

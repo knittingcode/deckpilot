@@ -575,7 +575,7 @@ mod tests {
             (serde_json::json!({"name": 5}), "`name` expects text"),
             (
                 serde_json::json!({"name": "Ada", "style": "shouting"}),
-                "`shouting` is not one of plain, excited",
+                "the value is not one of plain, excited",
             ),
             (
                 serde_json::json!({"name": "A".repeat(65)}),

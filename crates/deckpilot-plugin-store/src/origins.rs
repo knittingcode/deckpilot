@@ -230,10 +230,10 @@ pub(crate) fn load(conn: &Connection, id: &PluginId) -> Result<Vec<StoredUserOri
                         setting,
                         origin,
                         path_prefix,
-                        methods: serde_json::from_str(&methods).map_err(StoreError::record)?,
+                        methods: serde_json::from_str(&methods).map_err(StoreError::json)?,
                         private_network,
                         credentials: serde_json::from_str(&credentials)
-                            .map_err(StoreError::record)?,
+                            .map_err(StoreError::json)?,
                     },
                     decided_by: by,
                     decided_at: at,

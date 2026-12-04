@@ -530,6 +530,16 @@ fn the_bundled_ids_are_those_of_the_release_bundle() {
             manifest["id"].as_str().unwrap().to_owned()
         })
         .collect();
+    // An official plugin whose first signed release is not bundled yet is
+    // listed before bundled.json can name it, and only until then.
+    for ahead in OFFICIAL_AHEAD_OF_BUNDLE {
+        assert!(
+            !ids.iter().any(|id| id == ahead),
+            "{ahead} is in bundled.json: remove it from OFFICIAL_AHEAD_OF_BUNDLE"
+        );
+        assert!(BUNDLED_PLUGIN_IDS.contains(ahead), "{ahead}");
+        ids.push((*ahead).to_owned());
+    }
     ids.sort();
     let mut listed: Vec<String> = BUNDLED_PLUGIN_IDS.iter().map(|s| (*s).to_owned()).collect();
     listed.sort();

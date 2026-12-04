@@ -258,6 +258,16 @@ pub struct MigrationRecord {
     pub applied_at: i64,
 }
 
+/// What [`SqliteStore::apply_changes`] stored where it can differ from the
+/// plan the changes were made from.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AppliedChanges {
+    /// The key effect profiles added (by the name each is stored under)
+    /// and kept. Another window can take a name between the plan and the
+    /// write, so an import reports these names, not the planned ones.
+    pub effect_profiles: crate::key_effect_profiles::ImportedProfiles,
+}
+
 /// Changes applied together in one transaction, e.g. by an import.
 #[derive(Debug, Default)]
 pub struct ConfigChanges {
@@ -783,8 +793,9 @@ impl SqliteStore {
         crate::executions::clear(&self.connection, profile, workflow)
     }
 
-    /// Applies `changes` in one transaction: everything or nothing.
-    pub fn apply_changes(&self, changes: &ConfigChanges) -> Result<()> {
+    /// Applies `changes` in one transaction: everything or nothing. Returns
+    /// what was stored where it can differ from the plan.
+    pub fn apply_changes(&self, changes: &ConfigChanges) -> Result<AppliedChanges> {
         let tx = rusqlite::Transaction::new_unchecked(
             &self.connection,
             rusqlite::TransactionBehavior::Immediate,
@@ -844,9 +855,10 @@ impl SqliteStore {
         for (profile, script) in &changes.scripts {
             crate::scripts::put_untrusted(&tx, *profile, script)?;
         }
-        crate::key_effect_profiles::add_imported(&tx, &changes.effect_profiles)?;
+        let effect_profiles =
+            crate::key_effect_profiles::add_imported(&tx, &changes.effect_profiles)?;
         tx.commit()?;
-        Ok(())
+        Ok(AppliedChanges { effect_profiles })
     }
 }
 
@@ -1657,9 +1669,7 @@ pub(crate) fn projects_of(connection: &Connection, profile: ProfileId) -> Result
         let own = variables.remove(&id).unwrap_or_default();
         projects.push(Project {
             id: parse_id(&id)?,
-            key: ProjectKey::new(key).map_err(|error| {
-                StorageError::Document(serde::de::Error::custom(error.to_string()))
-            })?,
+            key: ProjectKey::new(key).map_err(|_| StorageError::invalid_document())?,
             name,
             resources: serde_json::from_str(&resources)?,
             repositories: serde_json::from_str(&repositories)?,
@@ -2310,6 +2320,34 @@ impl ConfigStore for SqliteStore {
 #[cfg(test)]
 mod tests {
     use super::{EMPTY_PLACES, MIGRATIONS, empty_place_in, empty_place_passed};
+
+    /// A stored document that does not read is reported with where and
+    /// what kind of problem it has, never with its content (#636).
+    #[test]
+    fn an_invalid_document_is_reported_without_its_content() {
+        for document in [
+            r#"{"id": "hunter2", "name": "Work"}"#,
+            r#"{"name": hunter2}"#,
+            r#""token=hunter2""#,
+            r#"{"name": "hunter2"#,
+        ] {
+            let error = super::decode::<deckpilot_core::Profile>(super::DOCUMENT_VERSION, document)
+                .unwrap_err();
+            assert!(
+                matches!(error, crate::StorageError::Document(_)),
+                "{error:?}"
+            );
+            for shown in [error.to_string(), format!("{error:?}")] {
+                assert!(!shown.contains("hunter2"), "{shown}");
+            }
+            assert!(
+                error
+                    .to_string()
+                    .starts_with("stored document is invalid: "),
+                "{error}"
+            );
+        }
+    }
 
     #[test]
     fn a_database_on_disk_is_never_upgraded_past_an_empty_place() {

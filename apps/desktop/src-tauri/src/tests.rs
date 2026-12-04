@@ -4824,7 +4824,7 @@ fn invalid_plugin_actions_are_refused_when_saved_like_built_in_ones() {
         ),
         (
             json!({ "name": name, "style": { "type": "choice", "value": "loud" } }),
-            "invalid parameters: parameter `style`: `loud` is not one of plain, fancy",
+            "invalid parameters: parameter `style`: the value is not one of plain, fancy",
         ),
         (
             json!({ "name": name, "tags": { "type": "text", "value": "a\nb\nc" } }),

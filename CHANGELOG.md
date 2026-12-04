@@ -131,6 +131,18 @@ remove those uses before going back.
 
 ### Fixed
 
+- An import's summary now names each added key effect profile as it was
+  stored. If another window took the planned name (`Deploy (2)`) between
+  the preview and the import, the summary said `Deploy (2)` while the
+  profile was stored as `Deploy (3)`. Saving a profile also reports the
+  update time it stored, and the profile list reads the configuration
+  once to find where every profile is used, instead of three times per
+  profile (#649).
+
+- `cargo test -p deckpilot-plugin-registry` without features builds again:
+  the Calls plugin's end-to-end test needs the `publish` feature and now
+  declares it, like the crate's other publishing tests (#652).
+
 - `{{ system.device.current.id }}` is now the pressed key's device in a
   workflow started from a key; it had no value there.
 
@@ -192,6 +204,19 @@ remove those uses before going back.
   missing, unknown or wrongly typed field) and, where known, its line and
   column, never with a part of the file: the previous message could repeat
   a value from the file, which may be a secret (#632).
+
+- Error messages no longer repeat what was sent or stored, which may be a
+  secret: a request the agent cannot read, a stored document or plugin
+  record that does not read, and a JSON body of an HTTP request say what
+  kind of problem they have and, where known, its line and column. An
+  invalid plugin origin setting, the plugin registry URL and an HTTP
+  request's URL are refused without the address; a `Name: value` header,
+  a query parameter or a row of name/value pairs is named by its line
+  number, also when its name looks like a secret; a credential or script
+  parameter that is not a name, a choice that is not offered (the allowed
+  ones are still listed), and a mapped workflow value that is not a
+  number, true/false or a project key, are refused without the value. Error codes and the shape of
+  replies are unchanged (#636).
 
 - The publisher ids `terminal` and `deck`, the ids of two built-in
   modules, are now reserved like the others: a plugin manifest or registry

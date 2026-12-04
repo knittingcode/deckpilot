@@ -566,6 +566,12 @@ format is versioned by its prefix and may change.
   lower-case ids, at most 256 bytes), so one key has one id and one id
   names one key: a serial with a real `/` (`a%2Fb`) and one with the
   characters `%2F` (`a%252Fb`) can never be confused.
+- **Limit.** The agent writes an id for every key, but one over 256 bytes
+  is not read back. The other parts of the longest id leave 141 bytes for
+  the escaped serial (each escaped UTF-8 byte takes three); hardware
+  serials are a dozen ASCII characters, so every supported device fits.
+  A key whose id does not fit still starts its workflows; only Set and
+  Clear Key Effect and plugin targets refuse its id.
 - **Compatibility.** For every device whose model has no `#` and whose
   serial has no control character (every device DeckPilot supports), the
   text is byte for byte what #638 introduced, so an id kept in a workflow

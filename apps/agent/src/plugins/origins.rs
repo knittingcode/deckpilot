@@ -146,7 +146,9 @@ pub fn normalize(manifest: &Manifest, values: &mut BTreeMap<String, Value>) -> R
                 values.insert(slot.setting.clone(), Value::String(origin.to_string()));
             }
             Ok(None) => {}
-            Err(problem) => return Err(format!("{label}: `{text}` {problem}")),
+            // What was entered is not repeated: a URL may carry a token or
+            // a password.
+            Err(problem) => return Err(format!("{label}: the value {problem}")),
         }
     }
     Ok(())
@@ -465,8 +467,17 @@ mod tests {
             "https://localhost",
             "https://127.0.0.1",
             "ghe.example.com",
+            "https://u:hunter2@ghe.example.com",
+            "http://ghe.example.com/?token=hunter2",
+            "hunter2",
         ] {
-            assert!(normalize(&m, &mut saved(bad)).is_err(), "{bad}");
+            // What was entered is never repeated (#636).
+            let error = normalize(&m, &mut saved(bad)).unwrap_err();
+            assert!(
+                !error.contains(bad) && !error.contains("hunter2"),
+                "{error}"
+            );
+            assert!(error.starts_with("API URL: the value "), "{error}");
         }
         // A slot without a path or a private network.
         let plain = manifest(serde_json::json!({"setting": "apiUrl"}));

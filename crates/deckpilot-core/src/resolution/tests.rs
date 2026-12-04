@@ -532,7 +532,8 @@ fn type_mismatches_and_constraints_fail_before_the_handler() {
         Some(0),
     );
     assert!(result.message.starts_with("invalid configuration:"));
-    assert!(result.message.contains("`shop team` is not one of a, b"));
+    // The value itself is not repeated (#636).
+    assert!(result.message.contains("the value is not one of a, b"));
 }
 
 #[test]
@@ -582,7 +583,11 @@ fn sensitive_values_are_redacted_from_results_and_progress() {
     );
     assert!(!result.is_success());
     assert!(!result.message.contains("s3cr3t"), "{}", result.message);
-    assert!(result.message.contains("[redacted]"));
+    assert!(
+        result.message.contains("the value is not one of"),
+        "{}",
+        result.message
+    );
 }
 
 /// `projects.token`, a sensitive module variable.

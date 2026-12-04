@@ -23,6 +23,17 @@
 //! unescaped form of its own; that form was never released and is not
 //! read).
 //!
+//! **Ids [`parse_key_id`] refuses.** [`key_id`] writes an id for every
+//! key, but two can never be read back: one with an empty model (no
+//! catalog model has one) and one longer than [`MAX_KEY_ID`] bytes. The
+//! fixed parts of the longest id (the longest catalog model, two UUIDs,
+//! `touchZone-255`) leave 141 bytes for the escaped serial; a hardware
+//! serial is far shorter (a Stream Deck's has 12 ASCII characters), and a
+//! character that is escaped takes three bytes per UTF-8 byte. A run
+//! started from such a key still runs; only Set and Clear Key Effect and
+//! plugin targets cannot name the key (they refuse the id). The tests
+//! check every catalog model against that budget.
+//!
 //! [`KeyRef`]: crate::key_effects::KeyRef
 
 use std::fmt::Write as _;
@@ -39,7 +50,9 @@ pub const KEY_ID_PREFIX: &str = "dk1:";
 /// same length (`deckpilot_plugin_abi::key_effects::MAX_KEY_ID`).
 pub const MAX_KEY_ID: usize = 256;
 
-/// The id of the key `anchor` names.
+/// The id of the key `anchor` names. [`parse_key_id`] reads it back,
+/// except for an empty model or an id over [`MAX_KEY_ID`] bytes (see the
+/// module documentation).
 pub fn key_id(anchor: &KeyAnchor) -> String {
     let mut out = String::from(KEY_ID_PREFIX);
     escape(&mut out, anchor.device.model.as_str(), Part::Model);
@@ -298,5 +311,168 @@ mod tests {
         for text in &refused {
             assert_eq!(parse_key_id(text), None, "{text:?}");
         }
+    }
+
+    /// The serial budget the module documentation states: for every
+    /// catalog model, an id of its longest control with a 141-byte serial
+    /// is read back, and one byte more is refused. So every real key
+    /// (serials are a few ASCII characters) has an id that is read back.
+    #[test]
+    fn every_catalog_model_leaves_room_for_the_serial() {
+        let catalog = deckpilot_device::ModelCatalog::builtin();
+        let mut longest_model = 0;
+        for model in catalog.iter() {
+            assert_ne!(model.id.as_str(), "", "a catalog model has an id");
+            let fixed = |serial: &str| {
+                let mut a = anchor(serial, ControlId::TouchZone { index: 255 });
+                a.device.model = model.id.clone();
+                a
+            };
+            let base = key_id(&fixed(""));
+            longest_model = longest_model.max(base.len());
+            let room = MAX_KEY_ID - base.len();
+            assert!(room >= 141, "{}: {room} bytes", model.id.as_str());
+            let fits = fixed(&"S".repeat(room));
+            assert_eq!(parse_key_id(&key_id(&fits)), Some(fits.clone()));
+            let over = fixed(&"S".repeat(room + 1));
+            assert_eq!(parse_key_id(&key_id(&over)), None, "over the limit");
+            // A realistic serial, escaped characters included.
+            let real = fixed("CL12K1A00042%/#");
+            assert_eq!(parse_key_id(&key_id(&real)), Some(real.clone()));
+        }
+        assert_eq!(MAX_KEY_ID - longest_model, 141, "the documented budget");
+    }
+
+    /// The other id `key_id` writes but does not read back: an empty model
+    /// (no catalog model has one).
+    #[test]
+    fn an_empty_model_is_written_but_refused() {
+        let mut a = anchor("S", ControlId::Key { index: 1 });
+        a.device.model = DeviceModelId::new("");
+        assert!(key_id(&a).starts_with("dk1:#S/"));
+        assert_eq!(parse_key_id(&key_id(&a)), None);
+    }
+
+    /// A seeded, reproducible generator (SplitMix64): the property test
+    /// below needs no dependency and fails the same way every run.
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^ (z >> 31)
+        }
+
+        fn below(&mut self, n: usize) -> usize {
+            usize::try_from(self.next() % n as u64).unwrap()
+        }
+
+        fn pick<T: Copy>(&mut self, items: &[T]) -> T {
+            items[self.below(items.len())]
+        }
+
+        fn text(&mut self, max: usize, alphabet: &[char]) -> String {
+            (0..self.below(max + 1))
+                .map(|_| self.pick(alphabet))
+                .collect()
+        }
+
+        fn uuid(&mut self) -> String {
+            let bytes = (u128::from(self.next()) << 64) | u128::from(self.next());
+            uuid::Uuid::from_u128(bytes).to_string()
+        }
+    }
+
+    /// What ids are made of: the separators, the escape character, control
+    /// characters, case-sensitive hex digits, non-ASCII text.
+    const ALPHABET: [char; 24] = [
+        'a', 'Z', '0', '9', 'F', 'f', '-', '.', '%', '/', '#', ':', ' ', '\t', '\n', '\u{0}',
+        '\u{7f}', '\u{85}', '\u{200b}', '\u{202e}', 'ż', '゚', '🎛', '+',
+    ];
+
+    fn random_anchor(rng: &mut Rng) -> KeyAnchor {
+        let mut model = rng.text(24, &ALPHABET);
+        if model.is_empty() {
+            model.push('m');
+        }
+        let control = match rng.below(3) {
+            0 => ControlId::Key {
+                index: u16::try_from(rng.below(65_536)).unwrap(),
+            },
+            1 => ControlId::Encoder {
+                index: u8::try_from(rng.below(256)).unwrap(),
+            },
+            _ => ControlId::TouchZone {
+                index: u8::try_from(rng.below(256)).unwrap(),
+            },
+        };
+        KeyAnchor {
+            device: DeviceId {
+                model: DeviceModelId::new(model),
+                serial: rng.text(24, &ALPHABET),
+            },
+            layout: rng.uuid().parse().unwrap(),
+            page: rng.uuid().parse().unwrap(),
+            control,
+        }
+    }
+
+    /// `text` with one random edit: a character replaced, inserted or
+    /// removed, or an ASCII letter's case flipped.
+    fn mutate(rng: &mut Rng, text: &str) -> String {
+        let mut chars: Vec<char> = text.chars().collect();
+        let at = rng.below(chars.len() + 1);
+        match rng.below(4) {
+            0 if at < chars.len() => chars[at] = rng.pick(&ALPHABET),
+            1 if at < chars.len() => {
+                chars.remove(at);
+            }
+            2 if at < chars.len() => {
+                let c = chars[at];
+                chars[at] = if c.is_ascii_lowercase() {
+                    c.to_ascii_uppercase()
+                } else {
+                    c.to_ascii_lowercase()
+                };
+            }
+            _ => chars.insert(at, rng.pick(&ALPHABET)),
+        }
+        chars.into_iter().collect()
+    }
+
+    /// Random keys round-trip, and a mutated id is accepted only when
+    /// `key_id` writes exactly that text for the key it is read as: no
+    /// text names a key under a second spelling.
+    #[test]
+    fn random_keys_round_trip_and_mutations_are_canonical() {
+        let mut rng = Rng(0x00DE_C4B1_1075_EED5);
+        let mut accepted_mutations = 0;
+        // Failure messages name the case number only: the seed is fixed, so
+        // the case can be reproduced without printing generated values.
+        for case in 0..20_000 {
+            let anchor = random_anchor(&mut rng);
+            let id = key_id(&anchor);
+            assert!(!id.chars().any(char::is_control), "case {case}");
+            assert_eq!(id.matches('/').count(), 3, "case {case}");
+            if id.len() <= MAX_KEY_ID {
+                assert!(parse_key_id(&id).as_ref() == Some(&anchor), "case {case}");
+            } else {
+                assert!(parse_key_id(&id).is_none(), "case {case}");
+            }
+            let mut text = id;
+            for _ in 0..3 {
+                text = mutate(&mut rng, &text);
+                if let Some(read) = parse_key_id(&text) {
+                    assert!(key_id(&read) == text, "case {case}: a second spelling");
+                    accepted_mutations += 1;
+                }
+            }
+        }
+        // Some edits keep a valid id (a serial character changed), so the
+        // canonical check above was exercised.
+        assert!(accepted_mutations > 100, "{accepted_mutations}");
     }
 }
