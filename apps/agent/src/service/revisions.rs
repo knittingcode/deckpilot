@@ -236,6 +236,11 @@ impl Agent {
                 PortabilityError::NotAnArchive => {
                     invalid("this is not a DeckPilot workflow file".into())
                 }
+                // Where and what kind of problem only, never the file's
+                // text (it may hold secrets).
+                PortabilityError::Json(problem) => {
+                    invalid(format!("the workflow file cannot be read: {problem}"))
+                }
                 other => invalid(format!("the workflow file cannot be read: {other}")),
             })?;
         let profile = self
