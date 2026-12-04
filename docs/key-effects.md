@@ -157,7 +157,10 @@ Rules:
 
 - **No invented target.** In a run no key started (a schedule, an event,
   the app's Run) `trigger` and `layoutKey` fail with `no-trigger-key`; no
-  other key is picked. A key id that is not one is refused (when the
+  other key is picked. A key id is the one format of
+  [variables §2.10](variables.md#210-trigger-context) (`dk1:…`, the text of
+  `workflow.trigger.key.id`), read only in that exact spelling; the agent
+  has no other key text. A key id that is not one is refused (when the
   action is saved, unless it comes from a variable; then when it runs).
 - **Execution-scoped by default.** The effects a workflow run sets belong
   to it (`EffectOwner::Execution`): the agent starts the owner when the run

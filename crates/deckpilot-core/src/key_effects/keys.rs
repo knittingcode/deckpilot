@@ -19,20 +19,13 @@ pub fn trigger_anchor(trigger: Option<&TriggerContext>) -> Option<KeyAnchor> {
     trigger.and_then(|t| t.key.as_ref()).map(anchor_of)
 }
 
-/// The key `text` names: a key id as `workflow.trigger.key.id` gives it
-/// ([`TriggerKey::key_id`]), or a [`KeyRef`]'s text. Anything else is
-/// refused (`effect-invalid`), never guessed.
+/// The key `text` (surrounding white space aside) names: a key id
+/// ([`crate::key_id`]), such as a run's `workflow.trigger.key.id`.
+/// Anything else is refused (`effect-invalid`), never guessed.
 pub fn parse_key(text: &str) -> Result<KeyAnchor, EffectRefusal> {
-    let text = text.trim();
-    if let Some((device, layout, page, control)) = TriggerKey::parse_key_id(text) {
-        return Ok(KeyAnchor {
-            device,
-            layout,
-            page,
-            control,
-        });
-    }
-    text.parse::<KeyRef>().map(|key| key.anchor().clone())
+    text.trim()
+        .parse::<KeyRef>()
+        .map(|key| key.anchor().clone())
 }
 
 #[cfg(test)]
@@ -65,16 +58,12 @@ mod tests {
         ] {
             let key = key(control);
             assert_eq!(parse_key(&key.key_id()).unwrap(), anchor_of(&key));
-            // A KeyRef's own text too.
-            let plain = TriggerKey {
-                device: DeviceId {
-                    model: DeviceModelId::new("elgato-mk2"),
-                    serial: "S1".into(),
-                },
-                ..key.clone()
-            };
-            let anchor = anchor_of(&plain);
-            assert_eq!(parse_key(&anchor.key_ref().to_string()).unwrap(), anchor);
+            assert_eq!(
+                parse_key(&format!(" {}\n", key.key_id())).unwrap(),
+                anchor_of(&key)
+            );
+            // The registry's text is the same id.
+            assert_eq!(anchor_of(&key).key_ref().to_string(), key.key_id());
         }
     }
 
@@ -83,6 +72,13 @@ mod tests {
         for text in ["", "key 3", "dk1:", "dk1:a#b/x/y/key-1", "{{ x }}"] {
             assert_eq!(parse_key(text), Err(EffectRefusal::InvalidTarget), "{text}");
         }
+        // The unescaped form the effects registry once wrote (never
+        // released) is not read: its `/` and `touch` are refused.
+        let k = key(ControlId::TouchZone { index: 1 });
+        let unescaped = format!("dk1:{}/{}/{}/touch-1", k.device, k.layout, k.page);
+        assert_eq!(parse_key(&unescaped), Err(EffectRefusal::InvalidTarget));
+        let touch = k.key_id().replace("/touchZone-1", "/touch-1");
+        assert_eq!(parse_key(&touch), Err(EffectRefusal::InvalidTarget));
     }
 
     #[test]

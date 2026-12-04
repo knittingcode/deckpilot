@@ -528,8 +528,8 @@ is missing (`noValue`) there.
   (`Runtime::capture_trigger`). The run keeps that capture: a later page,
   layout or profile change never moves it to another key.
 - **The actual key.** The same position on two devices is two keys: the id
-  names the device. Users never copy it; actions read it back
-  (`TriggerKey::parse_key_id`).
+  names the device. Users never copy it; actions and the agent read it back
+  with the one parser (`deckpilot_core::key_id::parse_key_id`).
 - **Everything a press starts.** An action the key runs in place, a
   plugin's action that runs detached, a workflow, a Random Action's pick and
   a Multi Action Switch's state all keep the press's capture.
@@ -548,10 +548,32 @@ is missing (`noValue`) there.
   workflows).
 - **Privacy.** Ids only: never an input, an output or a value.
 
-**The key's id.** `dk1:<device>/<layout>/<page>/<kind>-<index>`: `<device>`
-is `<model>#<serial>` with `%` and `/` written `%25` and `%2F`, `<layout>`
-and `<page>` are ids, `<kind>` is `key`, `encoder` or `touchZone`. It is
-opaque: the format is versioned by its prefix and may change.
+**The key's id.** `dk1:<model>#<serial>/<layout>/<page>/<kind>-<index>`:
+`<model>` and `<serial>` are the device's, with `%`, `/` and control
+characters written `%XX` (each UTF-8 byte, upper-case hex; `%25`, `%2F`),
+and in the model also `#` (`%23`), so the first `#` ends the model; a
+serial may contain `#`. `<layout>` and `<page>` are ids, `<kind>` is `key`,
+`encoder` or `touchZone`, `<index>` its decimal index. It is opaque: the
+format is versioned by its prefix and may change.
+
+- **One format, one parser** (`deckpilot_core::key_id`, #647). The same
+  text is what `workflow.trigger.key.id` gives, what Set and Clear Key
+  Effect take as a Key id, what a plugin names in `{"key": "<id>"}`, and
+  what the effects registry writes for a key. Nothing else reads or writes
+  key ids.
+- **Canonical.** An id is read only in the exact spelling the agent writes
+  (no lower-case or needless escapes, no bare `%`, no leading zeros,
+  lower-case ids, at most 256 bytes), so one key has one id and one id
+  names one key: a serial with a real `/` (`a%2Fb`) and one with the
+  characters `%2F` (`a%252Fb`) can never be confused.
+- **Compatibility.** For every device whose model has no `#` and whose
+  serial has no control character (every device DeckPilot supports), the
+  text is byte for byte what #638 introduced, so an id kept in a workflow
+  parameter, a variable or an export reads back unchanged. The effects
+  registry's own unescaped form (`touch` for a touch zone) was never
+  released or exposed (not in IPC, the plugin ABI or anything stored) and
+  is not read: it is refused like any other text. A paused run keeps its
+  trigger as structured fields (`WaitingMeta.trigger`), never as this text.
 
 **Compatibility (protocol 28).** A client of protocol 27 or older cannot
 parse these references: its catalogs leave them out, a preview of one is

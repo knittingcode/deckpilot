@@ -306,84 +306,18 @@ pub struct TriggerKey {
     pub gesture: Option<TriggerGesture>,
 }
 
-/// The prefix of a key's id ([`TriggerKey::key_id`]), versioned so the
-/// format can change without misreading older ids.
-pub const KEY_ID_PREFIX: &str = "dk1:";
-
 impl TriggerKey {
-    /// The key's opaque id (`workflow.trigger.key.id`):
-    /// `dk1:<device>/<layout>/<page>/<control-kind>-<index>`, where
-    /// `<device>` is `<model>#<serial>` with `%` and `/` escaped as `%25`
-    /// and `%2F`, and `<control-kind>` is `key`, `encoder` or `touchZone`.
-    /// Users never write it: actions read it back with
-    /// [`TriggerKey::parse_key_id`].
+    /// The key's id (`workflow.trigger.key.id`), in the one format
+    /// [`crate::key_id`] defines; read back with
+    /// [`crate::key_id::parse_key_id`].
     pub fn key_id(&self) -> String {
-        let device = self
-            .device
-            .to_string()
-            .replace('%', "%25")
-            .replace('/', "%2F");
-        let (kind, index) = control_parts(self.control);
-        format!(
-            "{KEY_ID_PREFIX}{device}/{}/{}/{kind}-{index}",
-            self.layout, self.page
-        )
-    }
-
-    /// The device, layout, page and control a [`TriggerKey::key_id`]
-    /// names; `None` for any other text.
-    pub fn parse_key_id(
-        text: &str,
-    ) -> Option<(
-        deckpilot_device::DeviceId,
-        crate::LayoutId,
-        crate::PageId,
-        deckpilot_device::ControlId,
-    )> {
-        let rest = text.strip_prefix(KEY_ID_PREFIX)?;
-        let mut parts = rest.split('/');
-        let (device, layout, page, control) =
-            (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
-        if parts.next().is_some() {
-            return None;
-        }
-        let device = device.replace("%2F", "/").replace("%25", "%");
-        let (model, serial) = device.split_once('#')?;
-        if model.is_empty() {
-            return None;
-        }
-        let device = deckpilot_device::DeviceId {
-            model: deckpilot_device::DeviceModelId::new(model),
-            serial: serial.to_owned(),
-        };
-        let (kind, index) = control.split_once('-')?;
-        let control = match kind {
-            "key" => deckpilot_device::ControlId::Key {
-                index: index.parse().ok()?,
-            },
-            "encoder" => deckpilot_device::ControlId::Encoder {
-                index: index.parse().ok()?,
-            },
-            "touchZone" => deckpilot_device::ControlId::TouchZone {
-                index: index.parse().ok()?,
-            },
-            _ => return None,
-        };
-        Some((device, layout.parse().ok()?, page.parse().ok()?, control))
+        crate::key_id::key_id(&crate::key_effects::anchor_of(self))
     }
 
     /// The control's index among the controls of its kind
     /// (`workflow.trigger.key.index`).
     pub fn index(&self) -> u16 {
-        control_parts(self.control).1
-    }
-}
-
-fn control_parts(control: deckpilot_device::ControlId) -> (&'static str, u16) {
-    match control {
-        deckpilot_device::ControlId::Key { index } => ("key", index),
-        deckpilot_device::ControlId::Encoder { index } => ("encoder", u16::from(index)),
-        deckpilot_device::ControlId::TouchZone { index } => ("touchZone", u16::from(index)),
+        crate::key_id::control_parts(self.control).1
     }
 }
 
