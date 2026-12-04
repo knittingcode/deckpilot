@@ -557,13 +557,14 @@ opaque: the format is versioned by its prefix and may change.
 parse these references: its catalogs leave them out, a preview of one is
 `invalid` as it was, and `noTriggerKey` is `noValue`
 (`Response::for_protocol`). After a downgrade to 0.21 or older, a
-configuration that uses them in a **template** (`{{ … }}` in text) still
-loads, and the step fails there as with any unknown reference. A
-**whole-value mapping** (`{"type": "variable"}`, what the workflow editor
-writes when a reference is picked for a whole parameter) is a typed
-reference the older grammar rejects: such a profile cannot be loaded by
-0.21 or older, and their importers refuse a workflow file or export that
-holds one (as for `workflow.state` and `workflow.revision` before 0.19).
+configuration that uses them only inside a **template** (`{{ … }}` in
+text) still loads, and the step fails there as with any unknown reference.
+Every other use is a typed reference the older grammar rejects: a
+whole-value mapping (`{"type": "variable"}`), a condition side (Compare,
+Is empty) and a decision's options source. A profile holding one cannot be
+loaded by 0.21 or older, and their importers refuse a workflow file or
+export that holds one (as for `workflow.state` and `workflow.revision`
+before 0.19).
 
 ## 3. Variables in key titles
 
