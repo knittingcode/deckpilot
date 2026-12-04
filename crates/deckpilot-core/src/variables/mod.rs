@@ -54,8 +54,9 @@ pub use registry::{
 pub use resolution::{
     DeviceContext, ExecutionDependencies, MissingReason, PROJECT_VARIABLES_PROTOCOL, PreviewItem,
     ProjectResolver, ProjectSource, ReferenceError, ReferencePreview, ReferenceProblem,
-    ReferenceStatus, Resolution, ResolutionContext, ResolutionPhase, ResourceResolver, ValueSource,
-    VariableResolver, bind, current_descriptor, preview, preview_reference, select_value,
+    ReferenceStatus, Resolution, ResolutionContext, ResolutionPhase, ResourceResolver,
+    TRIGGER_CONTEXT_PROTOCOL, ValueSource, VariableResolver, bind, current_descriptor, preview,
+    preview_reference, select_value,
 };
 pub use shape::{
     Filesystem, FolderProbe, MapEntry, MapValue, Member, MemberPath, MemberTarget, MemberValue,

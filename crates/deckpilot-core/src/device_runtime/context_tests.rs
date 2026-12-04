@@ -217,6 +217,7 @@ fn a_random_pick_runs_as_a_key_and_a_detached_action_keeps_its_context() {
             &device(),
             BindingTarget::action(s.ids[PICKED]),
             crate::RunOrigin::Gesture,
+            None,
         )
         .unwrap();
     assert!(
@@ -244,6 +245,7 @@ fn a_random_pick_runs_as_a_key_and_a_detached_action_keeps_its_context() {
             Some(from),
             crate::RunOrigin::Key,
             context,
+            None,
         )
         .unwrap();
     assert!(run.run().unwrap().is_success());
@@ -252,7 +254,7 @@ fn a_random_pick_runs_as_a_key_and_a_detached_action_keeps_its_context() {
     // From the app (`runAction`): no context.
     let run = s
         .runtime
-        .detached_action(action, None, None, crate::RunOrigin::App, None)
+        .detached_action(action, None, None, crate::RunOrigin::App, None, None)
         .unwrap();
     assert!(run.run().unwrap().is_success());
     assert_eq!(s.recorder.contexts(), Vec::new());

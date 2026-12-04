@@ -4,6 +4,7 @@
 //! Shared by the agent (device images) and the configuration app
 //! (previews), so both draw exactly the same.
 
+pub mod effects;
 mod face;
 mod gradient;
 pub mod icons;
@@ -13,6 +14,7 @@ mod marquee;
 mod text;
 mod vector;
 
+pub use effects::{compose, effect_frames};
 pub use face::labels::{Canvas, LabelBox, label_layout, label_layout_for};
 pub use face::{
     FrameCache, KeyColors, TextReport, background_preview, key_colors, marquee, render, render_for,

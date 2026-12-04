@@ -100,6 +100,15 @@ fn the_core_owns_only_genuine_system_variables() {
             "workflow.id",
             "workflow.revision",
             "workflow.state",
+            "workflow.trigger.device.id",
+            "workflow.trigger.device.model",
+            "workflow.trigger.gesture",
+            "workflow.trigger.key.id",
+            "workflow.trigger.key.index",
+            "workflow.trigger.layout.id",
+            "workflow.trigger.page.id",
+            "workflow.trigger.profile.id",
+            "workflow.trigger.type",
         ]
     );
     for variable in registry.variables() {
@@ -831,4 +840,37 @@ fn moved_module_variables_resolve_as_the_plugins() {
         resolve(&plugin_only, "projects.current.other", &profile),
         unavailable("projects")
     );
+}
+
+/// The catalog's search reads labels and descriptions: a trigger variable
+/// is found by "trigger" and never by another feature's words, such as
+/// the work session's.
+#[test]
+fn trigger_variables_are_found_by_their_own_words_only() {
+    use crate::variables::{CatalogFilter, ResolutionContext};
+    let registry = VariableRegistry::new();
+    let catalog = registry.catalog(&ResolutionContext::preview(crate::ProfileId::new()), false);
+    let search = |query: &str| -> Vec<String> {
+        let filter = CatalogFilter {
+            query: query.into(),
+            include_unavailable: true,
+            ..CatalogFilter::default()
+        };
+        catalog
+            .iter()
+            .filter(|entry| filter.matches(entry))
+            .map(|entry| entry.reference.to_string())
+            .collect()
+    };
+    let found = search("trigger");
+    assert_eq!(found.len(), SystemVariable::TRIGGER.len(), "{found:?}");
+    for query in ["work session", "session", "project"] {
+        assert!(
+            search(query)
+                .iter()
+                .all(|r| !r.starts_with("workflow.trigger.")),
+            "{query}: {:?}",
+            search(query)
+        );
+    }
 }

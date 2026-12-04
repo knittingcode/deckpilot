@@ -139,6 +139,7 @@ impl Agent {
                     }),
                     purpose: None,
                     test: Some((definition, test.mode)),
+                    trigger: None,
                 };
                 let execution =
                     self.start_execution_with(test.workflow, ExecutionTrigger::Test, launch)?;
@@ -487,6 +488,7 @@ impl Agent {
             snapshot,
             meta: WaitingMeta {
                 origin: Some(run.origin),
+                trigger: Some(run.trigger.clone()),
             },
             due_at: None,
             created_at: existing.as_ref().map_or(now, |e| e.created_at),

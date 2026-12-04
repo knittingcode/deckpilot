@@ -28,7 +28,7 @@ use std::collections::BTreeMap;
 use deckpilot_core::{
     ActionInstanceId, ActionResult, BindingTarget, ButtonState, DeckRequest, ExecutionId,
     ExecutionState, ExecutionSummary, ExecutionTrigger, PageId, ProfileId, RunOrigin,
-    RuntimeOutcome,
+    RuntimeOutcome, TriggerContext,
 };
 use deckpilot_device::{ControlId, DeviceId};
 use deckpilot_modules::deck::{self, random::Candidate, switch::SwitchState};
@@ -76,6 +76,14 @@ pub(super) fn take_switch(result: &mut ActionResult) -> Option<bool> {
     };
     result.request = None;
     Some(advance_on_failure)
+}
+
+/// Who started a switch's workflow: the app, or a key's input as `origin`
+/// with what it captured.
+#[derive(Clone, Copy)]
+enum Started<'a> {
+    App,
+    Key(RunOrigin, &'a TriggerContext),
 }
 
 fn target(state: &SwitchState) -> BindingTarget {
@@ -138,16 +146,23 @@ impl Agent {
     }
 
     /// Runs the current state of the switch `action`: for the key `at`
-    /// (device, control, origin and the page the binding is on) as that
-    /// key's own binding would, or, with none, as from the app.
+    /// (device, control, origin, the page the binding is on and what the
+    /// key's input captured) as that key's own binding would, or, with
+    /// none, as from the app.
     pub(super) fn run_switch(
         &mut self,
-        at: Option<(&DeviceId, ControlId, RunOrigin, Option<PageId>)>,
+        at: Option<(
+            &DeviceId,
+            ControlId,
+            RunOrigin,
+            Option<PageId>,
+            &TriggerContext,
+        )>,
         action: ActionInstanceId,
         advance_on_failure: bool,
     ) {
         let key = match at {
-            Some((_, control, _, page)) => self.switch_key(page, Some(control), action),
+            Some((_, control, _, page, _)) => self.switch_key(page, Some(control), action),
             None => self.switch_key(None, None, action),
         };
         let Some((key, (states, index))) = key.and_then(|k| Some((k, self.switch_states(k)?)))
@@ -155,12 +170,14 @@ impl Agent {
             return;
         };
         let state = &states[index];
-        let Some((device, control, origin, _)) = at else {
+        let Some((device, control, origin, _, trigger)) = at else {
             self.run_switch_from_app(key, index, state, advance_on_failure);
             return;
         };
         let shown = self.runtime.current_page(device);
-        let outcome = self.runtime.run_picked(device, target(state), origin);
+        let outcome = self
+            .runtime
+            .run_picked(device, target(state), origin, Some(trigger));
         match &outcome {
             Ok(RuntimeOutcome::Action { result, .. }) => {
                 if result.is_success() || advance_on_failure {
@@ -174,7 +191,7 @@ impl Agent {
                     key,
                     index,
                     workflow,
-                    super::gestures::workflow_trigger(origin),
+                    Started::Key(origin, trigger),
                     advance_on_failure,
                 ) {
                     self.workflow_not_started(device, shown, control, workflow, &error);
@@ -189,7 +206,7 @@ impl Agent {
             Err(_) if advance_on_failure => self.advance_switch(key, index),
             Err(_) => {}
         }
-        self.handle_outcome(device, control, origin, shown, outcome);
+        self.handle_outcome(device, control, origin, shown, trigger, outcome);
     }
 
     fn run_switch_from_app(
@@ -205,7 +222,7 @@ impl Agent {
                     key,
                     index,
                     workflow,
-                    ExecutionTrigger::App,
+                    Started::App,
                     advance_on_failure,
                 );
             }
@@ -233,10 +250,14 @@ impl Agent {
         key: SwitchKey,
         index: usize,
         workflow: deckpilot_core::WorkflowId,
-        trigger: ExecutionTrigger,
+        started: Started<'_>,
         advance_on_failure: bool,
     ) -> Option<deckpilot_ipc::IpcError> {
-        match self.start_execution(workflow, trigger) {
+        let started = match started {
+            Started::App => self.start_execution(workflow, ExecutionTrigger::App),
+            Started::Key(origin, trigger) => self.start_key_execution(workflow, origin, trigger),
+        };
+        match started {
             Ok(_) if advance_on_failure => self.advance_switch(key, index),
             Ok(execution) => {
                 self.switches.pending.insert(execution.id, (key, index));

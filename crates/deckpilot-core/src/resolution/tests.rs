@@ -1540,3 +1540,280 @@ fn line_breaks_never_reach_a_one_per_line_parameter() {
     let result = f.run(message(reference("shared.team.lines")), Some(0));
     assert_ne!(result.code.as_deref(), Some("reference-type"), "{result:?}");
 }
+
+fn trigger_key(serial: &str, control: deckpilot_device::ControlId) -> crate::TriggerKey {
+    crate::TriggerKey {
+        device: DeviceId {
+            model: DeviceModelId::new("elgato.streamdeck-mk2"),
+            serial: serial.into(),
+        },
+        control,
+        profile: crate::ProfileId::new(),
+        layout: crate::LayoutId::new(),
+        page: crate::PageId::new(),
+        gesture: Some(crate::TriggerGesture::LongPress),
+    }
+}
+
+const TRIGGER_TEMPLATE: &str = "{{ workflow.trigger.type }}|{{ workflow.trigger.gesture }}|\
+{{ workflow.trigger.key.id }}|{{ workflow.trigger.key.index }}|\
+{{ workflow.trigger.device.id }}|{{ workflow.trigger.device.model }}|\
+{{ workflow.trigger.page.id }}|{{ workflow.trigger.layout.id }}|\
+{{ workflow.trigger.profile.id }}|{{ system.device.current.id }}";
+
+fn expected(trigger: &crate::TriggerContext) -> String {
+    let key = trigger.key.as_ref().unwrap();
+    format!(
+        "{}|longPress|{}|{}|{}|elgato.streamdeck-mk2|{}|{}|{}|{}",
+        trigger.kind.as_str(),
+        key.key_id(),
+        key.index(),
+        key.device,
+        key.page,
+        key.layout,
+        key.profile,
+        key.device,
+    )
+}
+
+/// A key's action reads the key that ran it, captured at the press; an
+/// action the app ran reads that the app started it, and a key field is
+/// missing there, failing before the handler.
+#[test]
+fn a_key_action_reads_its_trigger_and_other_runs_say_what_started_them() {
+    let mut f = Fixture::new();
+    let engine = f.engine(None);
+    let mut context = ActiveProjectContext::new(&f.profile);
+    let id = f.add(ActionParameters::new().with("args", template(TRIGGER_TEMPLATE)));
+    let mut key = trigger_key("A1", deckpilot_device::ControlId::Key { index: 7 });
+    key.profile = f.profile.id;
+    let trigger = crate::TriggerContext::from_key(crate::RunOrigin::Gesture, key);
+    let invocation = Invocation::default()
+        .with_origin(crate::RunOrigin::Gesture)
+        .with_trigger(Some(trigger.clone()));
+    let result = engine
+        .run_action_from(&f.profile, &f.machine, &mut context, id, &invocation)
+        .unwrap();
+    assert_eq!(result.data["args"], expected(&trigger));
+    assert!(result.data["args"].starts_with("gesture|longPress|dk1:"));
+
+    // From the app: the type, and no key.
+    let kind = f.add(message(template("{{ workflow.trigger.type }}")));
+    let app = Invocation::default().with_origin(crate::RunOrigin::App);
+    let result = engine
+        .run_action_from(&f.profile, &f.machine, &mut context, kind, &app)
+        .unwrap();
+    assert_eq!(result.message, "app");
+    let key_id = f.add(message(template("{{ workflow.trigger.key.id }}")));
+    let result = engine
+        .run_action_from(&f.profile, &f.machine, &mut context, key_id, &app)
+        .unwrap();
+    assert!(!result.is_success());
+    assert_eq!(result.code.as_deref(), Some("reference-missing"));
+    assert_eq!(
+        result.message,
+        "parameter `message`: {{ workflow.trigger.key.id }} has no value \
+         (no device's control started the run)"
+    );
+    // Nobody said what started it: no type either.
+    let result = engine
+        .run_action_from(
+            &f.profile,
+            &f.machine,
+            &mut context,
+            kind,
+            &Invocation::default(),
+        )
+        .unwrap();
+    assert_eq!(result.code.as_deref(), Some("reference-missing"));
+}
+
+fn graph_of(nodes: &serde_json::Value, edges: &serde_json::Value) -> crate::graph::WorkflowGraph {
+    serde_json::from_value(serde_json::json!({"version": 2, "nodes": nodes, "edges": edges}))
+        .unwrap()
+}
+
+/// A workflow run reads its trigger in its actions' parameters, its
+/// mappings and the workflows it calls; a scheduled run says so, and a
+/// node that needs a key field fails before its action runs.
+#[test]
+fn a_run_and_its_sub_workflows_share_the_trigger_captured_at_the_start() {
+    use crate::graph::{ValueKind, WorkflowOutput, WorkflowVariable};
+    let mut f = Fixture::new();
+    let probe = f.add(ActionParameters::new().with("args", template(TRIGGER_TEMPLATE)));
+    let mut sub = Workflow::new("Sub");
+    sub.graph = Some(graph_of(
+        &serde_json::json!([
+            {"id": "start", "type": "trigger"},
+            {"id": "out", "type": "output", "values": {
+                "key": {"type": "template", "template": "{{ workflow.trigger.key.id }}"},
+            }},
+        ]),
+        &serde_json::json!([{"from": "start", "to": "out"}]),
+    ));
+    sub.outputs = vec![WorkflowOutput::new("key", ValueKind::Text)];
+    let mut main = Workflow::new("Main");
+    main.graph = Some(graph_of(
+        &serde_json::json!([
+            {"id": "start", "type": "trigger"},
+            {"id": "probe", "type": "action", "action": probe},
+            {"id": "remember", "type": "setVariable", "values": {
+                "page": {"type": "template", "template": "{{ workflow.trigger.page.id }}"},
+            }},
+            {"id": "call", "type": "call", "workflow": sub.id},
+        ]),
+        &serde_json::json!([
+            {"from": "start", "to": "probe"},
+            {"from": "probe", "to": "remember"},
+            {"from": "remember", "to": "call"},
+        ]),
+    ));
+    main.variables = vec![WorkflowVariable::new("page", ValueKind::Text)];
+    let main_id = main.id;
+    f.profile.workflows.extend([sub, main]);
+    let engine = f.engine(None);
+    let mut key = trigger_key("B2", deckpilot_device::ControlId::Key { index: 3 });
+    key.profile = f.profile.id;
+    let trigger = crate::TriggerContext::from_key(crate::RunOrigin::Gesture, key.clone());
+    let run = |invocation: &Invocation| {
+        let mut context = ActiveProjectContext::new(&f.profile);
+        engine
+            .execute_workflow_as(
+                &f.profile,
+                &f.machine,
+                &mut context,
+                main_id,
+                &BTreeMap::new(),
+                invocation,
+                &CancellationToken::new(),
+                &|_| {},
+            )
+            .unwrap()
+    };
+    let report = run(&Invocation::default()
+        .with_execution(Some(crate::ExecutionId::new()))
+        .with_origin(crate::RunOrigin::Workflow {
+            cause: crate::WorkflowCause::User,
+        })
+        .with_trigger(Some(trigger.clone())));
+    let node = |report: &crate::graph::GraphReport, id: &str| {
+        report
+            .nodes
+            .iter()
+            .find(|n| n.node.as_str() == id)
+            .unwrap_or_else(|| panic!("no {id} in {report:#?}"))
+            .clone()
+    };
+    assert_eq!(node(&report, "probe").output["args"], expected(&trigger));
+    assert_eq!(
+        node(&report, "probe").output["device"],
+        key.device.to_string(),
+        "system.device.current.id is the key's device"
+    );
+    assert_eq!(
+        node(&report, "remember").output["page"],
+        key.page.to_string()
+    );
+    assert_eq!(node(&report, "call").output["key"], key.key_id());
+
+    // A scheduled run: its type, and the node that needs a key fails
+    // before its action runs.
+    let report = run(&Invocation::default()
+        .with_execution(Some(crate::ExecutionId::new()))
+        .with_trigger(Some(crate::TriggerContext::of(
+            crate::ExecutionTrigger::Schedule,
+        ))));
+    let probe = node(&report, "probe");
+    assert_eq!(probe.status, crate::graph::NodeStatus::Failed);
+    assert!(
+        probe
+            .error
+            .as_ref()
+            .is_some_and(|e| e.message.contains("no device's control started the run")),
+        "{probe:#?}"
+    );
+}
+
+#[test]
+fn key_ids_name_one_key_and_read_back() {
+    let a = trigger_key("SAME/1%", deckpilot_device::ControlId::Key { index: 4 });
+    let b = crate::TriggerKey {
+        device: DeviceId {
+            serial: "OTHER#2".into(),
+            ..a.device.clone()
+        },
+        ..a.clone()
+    };
+    // Identical positions on two devices are two keys.
+    assert_ne!(a.key_id(), b.key_id());
+    for key in [&a, &b] {
+        let (device, layout, page, control) =
+            crate::TriggerKey::parse_key_id(&key.key_id()).unwrap();
+        assert_eq!(
+            (device, layout, page, control),
+            (key.device.clone(), key.layout, key.page, key.control)
+        );
+    }
+    let dial = crate::TriggerKey {
+        control: deckpilot_device::ControlId::Encoder { index: 2 },
+        ..a.clone()
+    };
+    assert!(dial.key_id().ends_with("/encoder-2"));
+    assert_eq!(
+        crate::TriggerKey::parse_key_id(&dial.key_id()).unwrap().3,
+        dial.control
+    );
+    for bad in [
+        "",
+        "dk2:a#b/x/y/key-1",
+        "dk1:a#b",
+        "dk1:nohash/00000000-0000-0000-0000-000000000000/00000000-0000-0000-0000-000000000000/key-1",
+        "dk1:a#b/not-a-uuid/00000000-0000-0000-0000-000000000000/key-1",
+        "dk1:a#b/00000000-0000-0000-0000-000000000000/00000000-0000-0000-0000-000000000000/knob-1",
+        "dk1:a#b/00000000-0000-0000-0000-000000000000/00000000-0000-0000-0000-000000000000/key-1/x",
+    ] {
+        assert!(crate::TriggerKey::parse_key_id(bad).is_none(), "{bad}");
+    }
+}
+
+/// The trigger is stored with a paused run: it reads back the same, and
+/// a kind or gesture a newer version wrote reads as `other`.
+#[test]
+fn a_trigger_context_round_trips_as_json() {
+    let trigger = crate::TriggerContext::from_key(
+        crate::RunOrigin::Key,
+        trigger_key("A1", deckpilot_device::ControlId::Key { index: 0 }),
+    );
+    let json = serde_json::to_value(&trigger).unwrap();
+    assert_eq!(json["type"], "key");
+    assert_eq!(json["key"]["gesture"], "longPress");
+    assert_eq!(
+        serde_json::from_value::<crate::TriggerContext>(json).unwrap(),
+        trigger
+    );
+    let scheduled = crate::TriggerContext::of(crate::ExecutionTrigger::Schedule);
+    assert_eq!(
+        serde_json::to_value(&scheduled).unwrap(),
+        serde_json::json!({"type": "schedule"})
+    );
+    let newer: crate::TriggerContext =
+        serde_json::from_value(serde_json::json!({"type": "voice"})).unwrap();
+    assert_eq!(newer.kind, crate::TriggerType::Other);
+}
+
+#[test]
+fn trigger_variables_are_runtime_only_in_previews() {
+    let f = Fixture::new();
+    let context = ResolutionContext::preview(f.profile.id);
+    for variable in SystemVariable::TRIGGER {
+        assert!(variable.runtime_only());
+        assert_eq!(
+            crate::resolution::trigger_value(variable, &context),
+            Resolution::UnavailableUntilRuntime
+        );
+        assert_eq!(
+            VariableRef::parse(variable.path()).unwrap(),
+            VariableRef::System(variable)
+        );
+    }
+}

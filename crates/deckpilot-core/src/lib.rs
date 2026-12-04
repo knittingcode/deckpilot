@@ -29,6 +29,7 @@ pub mod history;
 pub mod i18n;
 pub mod id;
 pub mod ide;
+pub mod key_effects;
 pub mod launch;
 pub mod layout;
 pub mod module;
@@ -110,7 +111,8 @@ pub use editor_navigation::{
 };
 pub use execution::{
     ActionResult, ActionStatus, CapabilityDenied, ContextEffect, DeckRequest, ExecutionContext,
-    ExecutionControl, ProfileTarget, Progress, RunOrigin, RunSummary, WorkflowCause,
+    ExecutionControl, KEY_ID_PREFIX, ProfileTarget, Progress, RunOrigin, RunSummary,
+    TriggerContext, TriggerGesture, TriggerKey, TriggerType, WorkflowCause,
 };
 pub use face::{
     FaceLabel, FaceStyle, KeyFace, LabelMarker, PageLabel, render_label, render_page_label,

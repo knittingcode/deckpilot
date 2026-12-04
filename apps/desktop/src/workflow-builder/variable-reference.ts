@@ -38,6 +38,15 @@ const SYSTEM_LABEL = translatedLabels({
   "system.platform": "workflows:variables.system.platform",
   "workflow.id": "workflows:variables.system.workflowId",
   "workflow.execution.id": "workflows:variables.system.executionId",
+  "workflow.trigger.type": "workflows:variables.system.triggerType",
+  "workflow.trigger.gesture": "workflows:variables.system.triggerGesture",
+  "workflow.trigger.key.id": "workflows:variables.system.triggerKeyId",
+  "workflow.trigger.key.index": "workflows:variables.system.triggerKeyIndex",
+  "workflow.trigger.device.id": "workflows:variables.system.triggerDeviceId",
+  "workflow.trigger.device.model": "workflows:variables.system.triggerDeviceModel",
+  "workflow.trigger.page.id": "workflows:variables.system.triggerPageId",
+  "workflow.trigger.layout.id": "workflows:variables.system.triggerLayoutId",
+  "workflow.trigger.profile.id": "workflows:variables.system.triggerProfileId",
 })
 
 const SYSTEM_TYPE: Record<keyof typeof SYSTEM_LABEL, VariableType> = {
@@ -50,6 +59,15 @@ const SYSTEM_TYPE: Record<keyof typeof SYSTEM_LABEL, VariableType> = {
   "system.platform": { type: "string" },
   "workflow.id": { type: "string" },
   "workflow.execution.id": { type: "string" },
+  "workflow.trigger.type": { type: "string" },
+  "workflow.trigger.gesture": { type: "string" },
+  "workflow.trigger.key.id": { type: "string" },
+  "workflow.trigger.key.index": { type: "integer" },
+  "workflow.trigger.device.id": { type: "string" },
+  "workflow.trigger.device.model": { type: "string" },
+  "workflow.trigger.page.id": { type: "string" },
+  "workflow.trigger.layout.id": { type: "string" },
+  "workflow.trigger.profile.id": { type: "profileId" },
 }
 
 /** The read-only variables of a run and their types. */

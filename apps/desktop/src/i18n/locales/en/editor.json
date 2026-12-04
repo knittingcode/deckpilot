@@ -713,6 +713,7 @@
       "noDefaultRepository": "The project has several repositories and none is the default.",
       "requiredWithoutValue": "The project variable is required, and the project has no value.",
       "invalidValue": "The project's value does not fit the project variable.",
+      "noTriggerKey": "No device's key started this run.",
       "unknownProjectVariable": "No project variable “{{key}}” is defined. Define it in Projects › Variables."
     },
     "status": {

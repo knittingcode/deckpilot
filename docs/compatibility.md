@@ -26,7 +26,7 @@ page says what happens then and how it is tested.
 | Release 0.19.1 | 0.19.1 | 26 | 20 |
 | Release 0.20.0 | 0.20.0 | 26 | 20 |
 | Release 0.21.0 | 0.21.0 | 27 | 21 |
-| Current main | see `Cargo.toml` | 27 | 21 |
+| Current main | see `Cargo.toml` | 28 | 21 |
 
 Besides these, 0.10.0 provides plugin API 1.9 (0.9.0 provides 1.4): the
 permissions `tools`, `resources`, `projectContext` and `hostViews`, an
@@ -225,6 +225,42 @@ upgrade).
   refuses it with "the export uses format version 9" instead of failing on
   the rules. Every other export keeps its version (8 and older still
   import).
+
+Unreleased (main): the **workflow trigger context**
+([variables.md §2.10](variables.md#210-trigger-context)) raises the IPC
+protocol to **28**, with no schema, export payload, workflow file or plugin
+API change.
+
+- **IPC protocol 28** (capability `triggerContext`): catalogs list the
+  runtime-only core variables `workflow.trigger.type`, `….gesture`,
+  `….key.id`, `….key.index`, `….device.id`, `….device.model`,
+  `….page.id`, `….layout.id` and `….profile.id`, and a reference may be
+  missing with the new reason `noTriggerKey`. No request or event is added.
+  A client of protocol 27 (a 0.21 app) cannot parse those references (its
+  `VariableRef` grammar is closed), so a catalog sent to it leaves them out
+  and still decodes, a preview of one is `invalid` as 0.21's agent answered,
+  and `noTriggerKey` is `noValue` (`Response::for_protocol`; tested in
+  `the_trigger_context_needs_protocol_28`).
+- **Paused runs** store what started them in `WaitingMeta.trigger` (the
+  JSON `meta` column, no migration). A row a 0.21 agent wrote has none and
+  continues with the kind its record says, without a key; a value this
+  version cannot read is treated as absent, never as a reason to lose the
+  run; a 0.21 agent reading a newer row ignores the field.
+- **Configurations** that use the new references only inside a `{{ … }}`
+  template load in 0.21, where the reference does not parse and the step
+  fails as with any unknown reference. Every other use is a typed
+  `VariableRef` that 0.21's grammar rejects: an action's whole-value
+  parameter (`ParameterValue::Reference`, `{"type": "reference"}`), a
+  whole-value variable mapping (`{"type": "variable"}`), a condition side (`Operand::Reference` in
+  Compare or Is empty) and a decision's options source
+  (`ChoiceSource::Variable`). A profile holding one cannot be loaded by
+  0.21 or older after a downgrade, and their importers refuse a workflow
+  file or export that holds one, although the payload version is
+  unchanged (the same holds for `workflow.state` and `workflow.revision`
+  in releases before 0.19). Nothing is rewritten.
+- **Behaviour change**: `system.device.current.id` now has a value in a
+  workflow a key started (the key's device); before, a step that needed it
+  failed as missing.
 
 Current main adds the `terminal.run` parameter `completion` (`launch` or
 `wait`, [terminal.md](terminal.md#execution-result-and-wait-mode)) and new
@@ -1174,7 +1210,7 @@ main's next schema change. A schema older than the baseline's fails.
   `keyLabels` (17), `structuredVariables` (18), `calls` (19),
   `pluginConnections` (20), `deviceStates` (21), `trayStatus` (22),
   `terminal` (23), `interactiveWorkflows` (24), `decisionWorkflows` (26),
-  `workSessionConfirmation` (27). Agents
+  `workSessionConfirmation` (27), `triggerContext` (28). Agents
   from protocol 6
   also list them in `welcome`; the client never credits an agent with more
   than its protocol has.

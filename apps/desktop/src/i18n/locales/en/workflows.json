@@ -847,7 +847,16 @@
       "deviceId": "Device that started the run",
       "platform": "Operating system",
       "workflowId": "This workflow",
-      "executionId": "This run"
+      "executionId": "This run",
+      "triggerType": "What started this run",
+      "triggerGesture": "Gesture that started this run",
+      "triggerKeyId": "Key that started this run",
+      "triggerKeyIndex": "Index of the key that started this run",
+      "triggerDeviceId": "Device whose key started this run",
+      "triggerDeviceModel": "Model of the device whose key started this run",
+      "triggerPageId": "Page of the key that started this run",
+      "triggerLayoutId": "Layout of the key that started this run",
+      "triggerProfileId": "Profile active when the key was pressed"
     },
     "problem": {
       "empty": "Enter a reference, e.g. shared.paths.root",

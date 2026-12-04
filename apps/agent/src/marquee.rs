@@ -3,7 +3,8 @@
 //! The service decides which keys scroll: those of the page a connected
 //! device shows whose title is a marquee title wider than the key
 //! ([`deckpilot_render::marquee`] at the device's key size). It hands that
-//! list to the device's [`Animator`], one thread per device, which renders
+//! list, with the keys that show a key effect (`animation.rs`), to the
+//! device's [`Animator`], one thread per device, which renders
 //! the frames at the device's own key size and sends only frames that
 //! differ from the last one sent (a pause is one frame), at most
 //! [`MARQUEE_FPS`] a second per key. It never touches the service task, so
@@ -18,16 +19,18 @@
 //! list is made again.
 //!
 //! [`MarqueeScheduler`] is the timing without the thread, driven by an
-//! injectable clock in tests.
+//! injectable clock in tests; it is the [`AnimationScheduler`] with
+//! scrolling titles only.
 
-use std::collections::BTreeMap;
-use std::sync::{Arc, mpsc};
-use std::thread::JoinHandle;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use deckpilot_core::{DefaultAppearance, KeyFace};
 use deckpilot_device::{ControlId, Frame};
-use deckpilot_render::{Icons, Marquee};
+use deckpilot_render::Icons;
+
+use crate::animation::{AnimatedKey, AnimationScheduler};
+pub use crate::animation::{Animator, FrameSink};
 
 /// Most frames a second of one scrolling key on a device.
 pub const MARQUEE_FPS: u32 = deckpilot_render::MARQUEE_FPS;
@@ -53,18 +56,6 @@ pub struct ScrollingKey {
     pub look: DefaultAppearance,
 }
 
-#[derive(Debug)]
-struct Animation {
-    key: ScrollingKey,
-    marquee: Marquee,
-    /// When it started, on the scheduler's clock.
-    started: Duration,
-    /// When its next frame is due.
-    due: Duration,
-    /// The offset last sent, if it was sent.
-    shown: Option<u32>,
-}
-
 /// What the scheduler did, for tests and the cost measurement.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct MarqueeStats {
@@ -74,13 +65,11 @@ pub struct MarqueeStats {
     pub unchanged: usize,
 }
 
-/// The frames of scrolling keys, as a pure function of the time.
+/// The frames of scrolling keys, as a pure function of the time: the
+/// [`AnimationScheduler`] with titles only.
 #[derive(Debug)]
 pub struct MarqueeScheduler {
-    animations: BTreeMap<ControlId, Animation>,
-    icons: Icons,
-    fps: u32,
-    stats: MarqueeStats,
+    animations: AnimationScheduler,
 }
 
 impl Default for MarqueeScheduler {
@@ -92,10 +81,11 @@ impl Default for MarqueeScheduler {
 impl MarqueeScheduler {
     pub fn new(fps: u32) -> Self {
         Self {
-            animations: BTreeMap::new(),
-            icons: Icons::default(),
-            fps: fps.max(1),
-            stats: MarqueeStats::default(),
+            animations: AnimationScheduler::new(
+                fps,
+                crate::animation::EFFECT_INTERVAL_MS,
+                crate::animation::DEVICE_WRITE_BUDGET,
+            ),
         }
     }
 
@@ -104,28 +94,11 @@ impl MarqueeScheduler {
     /// its place in the cycle; every key's current frame is sent again
     /// (frames of the list before may have been dropped).
     pub fn set(&mut self, keys: Vec<ScrollingKey>, icons: Icons, now: Duration) {
-        let mut previous = std::mem::take(&mut self.animations);
-        for key in keys {
-            let Some(marquee) = deckpilot_render::marquee(&key.face, key.width, key.height, &icons)
-            else {
-                continue;
-            };
-            let started = previous
-                .remove(&key.control)
-                .filter(|old| old.key == key && old.marquee == marquee)
-                .map_or(now, |old| old.started);
-            self.animations.insert(
-                key.control,
-                Animation {
-                    key,
-                    marquee,
-                    started,
-                    due: now,
-                    shown: None,
-                },
-            );
-        }
-        self.icons = icons;
+        self.animations.set(
+            keys.into_iter().map(AnimatedKey::from).collect(),
+            icons,
+            now,
+        );
     }
 
     /// Stops every animation.
@@ -139,12 +112,12 @@ impl MarqueeScheduler {
 
     /// The controls animated, in order.
     pub fn controls(&self) -> Vec<ControlId> {
-        self.animations.keys().copied().collect()
+        self.animations.controls()
     }
 
     /// When the next frame is due; `None` when nothing scrolls.
     pub fn next_due(&self) -> Option<Duration> {
-        self.animations.values().map(|a| a.due).min()
+        self.animations.next_due()
     }
 
     /// The frames due at `now` that differ from the ones sent: each key at
@@ -153,125 +126,14 @@ impl MarqueeScheduler {
     /// offset changes next, at most [`MarqueeScheduler::new`]'s frames a
     /// second.
     pub fn due(&mut self, now: Duration) -> Vec<(ControlId, Frame)> {
-        let mut frames = Vec::new();
-        for animation in self.animations.values_mut() {
-            if animation.due > now {
-                continue;
-            }
-            let elapsed = now.saturating_sub(animation.started);
-            let offset = animation.marquee.offset_at(elapsed);
-            if animation.shown == Some(offset) {
-                self.stats.unchanged += 1;
-            } else {
-                let key = &animation.key;
-                #[expect(
-                    clippy::cast_precision_loss,
-                    reason = "offsets are a few hundred pixels"
-                )]
-                let frame = deckpilot_render::render_scrolled(
-                    &key.face,
-                    key.width,
-                    key.height,
-                    &self.icons,
-                    &key.look,
-                    offset as f32,
-                );
-                frames.push((key.control, frame));
-                animation.shown = Some(offset);
-                self.stats.frames += 1;
-            }
-            animation.due = animation.started
-                + deckpilot_render::next_frame(&animation.marquee, elapsed, self.fps);
-        }
-        frames
+        self.animations.due(now)
     }
 
     pub fn stats(&self) -> MarqueeStats {
-        self.stats
-    }
-}
-
-/// Where an animator sends its frames: the device's I/O thread, with the
-/// epoch they were made in.
-pub type FrameSink = Box<dyn Fn(u64, Vec<(ControlId, Frame)>) + Send>;
-
-enum Message {
-    Set {
-        keys: Vec<ScrollingKey>,
-        icons: Icons,
-        epoch: u64,
-    },
-}
-
-/// The scrolling keys of one device, on a thread of its own: it sleeps
-/// until the next frame is due (or a new list arrives), and not at all
-/// while nothing scrolls.
-pub struct Animator {
-    messages: Option<mpsc::Sender<Message>>,
-    thread: Option<JoinHandle<()>>,
-}
-
-impl std::fmt::Debug for Animator {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Animator").finish_non_exhaustive()
-    }
-}
-
-impl Animator {
-    pub fn spawn(name: &str, sink: FrameSink, clock: MarqueeClock) -> std::io::Result<Self> {
-        let (messages, inbox) = mpsc::channel();
-        let thread = std::thread::Builder::new()
-            .name(format!("marquee-{name}"))
-            .spawn(move || run(&inbox, &sink, &clock))?;
-        Ok(Self {
-            messages: Some(messages),
-            thread: Some(thread),
-        })
-    }
-
-    /// Animates `keys` from now on, their frames tagged with `epoch`.
-    pub fn set(&self, keys: Vec<ScrollingKey>, icons: Icons, epoch: u64) {
-        if let Some(messages) = &self.messages {
-            let _ = messages.send(Message::Set { keys, icons, epoch });
-        }
-    }
-}
-
-impl Drop for Animator {
-    /// Stops the thread: it ends after the frame it may be rendering.
-    fn drop(&mut self) {
-        self.messages = None;
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
-    }
-}
-
-fn run(inbox: &mpsc::Receiver<Message>, sink: &FrameSink, clock: &MarqueeClock) {
-    let mut scheduler = MarqueeScheduler::default();
-    let mut epoch = 0;
-    loop {
-        let message = match scheduler.next_due() {
-            None => inbox
-                .recv()
-                .map_err(|_| mpsc::RecvTimeoutError::Disconnected),
-            Some(due) => inbox.recv_timeout(due.saturating_sub(clock())),
-        };
-        match message {
-            Ok(Message::Set {
-                keys,
-                icons,
-                epoch: next,
-            }) => {
-                epoch = next;
-                scheduler.set(keys, icons, clock());
-            }
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Err(mpsc::RecvTimeoutError::Disconnected) => return,
-        }
-        let frames = scheduler.due(clock());
-        if !frames.is_empty() {
-            sink(epoch, frames);
+        let stats = self.animations.stats();
+        MarqueeStats {
+            frames: stats.frames,
+            unchanged: stats.unchanged,
         }
     }
 }
@@ -496,7 +358,7 @@ mod tests {
             monotonic_clock(),
         )
         .unwrap();
-        animator.set(vec![scrolling(3, LONG, 72)], Icons::default(), 7);
+        animator.set(vec![scrolling(3, LONG, 72).into()], Icons::default(), 7);
         let deadline = Instant::now() + Duration::from_secs(10);
         while received.lock().unwrap().len() < 3 {
             assert!(Instant::now() < deadline, "no frames");

@@ -741,6 +741,7 @@
       "noDefaultRepository": "Projekt ma kilka repozytoriów i żadne nie jest domyślne.",
       "requiredWithoutValue": "Zmienna projektu jest wymagana, a projekt nie ma wartości.",
       "invalidValue": "Wartość projektu nie pasuje do zmiennej projektu.",
+      "noTriggerKey": "Tego uruchomienia nie rozpoczął klawisz urządzenia.",
       "unknownProjectVariable": "Nie zdefiniowano zmiennej projektu „{{key}}”. Zdefiniuj ją w sekcji Projekty › Zmienne."
     },
     "status": {

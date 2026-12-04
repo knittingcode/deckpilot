@@ -132,6 +132,280 @@ impl RunOrigin {
     }
 }
 
+/// What kind of thing started a run, as its references read it
+/// (`workflow.trigger.type`, `docs/variables.md`). Unlike [`RunOrigin`],
+/// which says whether the user asked, this says how the run was started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TriggerType {
+    /// A press or release of a device's control (a raw edge).
+    Key,
+    /// A recognized gesture (click, double click, long press) on a control.
+    Gesture,
+    /// A press the configuration app simulated on a device's control.
+    Simulated,
+    /// The configuration app (Run, the Action Library).
+    App,
+    /// One of the workflow's schedules.
+    Schedule,
+    /// A lifecycle event (the agent started, a device connected…).
+    Lifecycle,
+    /// An event trigger (`calls.callEnded`, …).
+    Event,
+    /// A work session's start or end-verification workflow.
+    WorkSession,
+    /// A test run from the editor.
+    Test,
+    /// Something else, or a kind this version does not know.
+    #[serde(other)]
+    Other,
+}
+
+impl TriggerType {
+    /// The value of `workflow.trigger.type`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Key => "key",
+            Self::Gesture => "gesture",
+            Self::Simulated => "simulated",
+            Self::App => "app",
+            Self::Schedule => "schedule",
+            Self::Lifecycle => "lifecycle",
+            Self::Event => "event",
+            Self::WorkSession => "workSession",
+            Self::Test => "test",
+            Self::Other => "other",
+        }
+    }
+
+    /// The kind of a run recorded with `trigger`, when no control started
+    /// it. A run recorded as started by a device without a captured key
+    /// is a `key` run without key fields.
+    pub fn of(trigger: crate::ExecutionTrigger) -> Self {
+        use crate::ExecutionTrigger as T;
+        match trigger {
+            T::App => Self::App,
+            T::Device => Self::Key,
+            T::Schedule => Self::Schedule,
+            T::Lifecycle => Self::Lifecycle,
+            T::WorkSession => Self::WorkSession,
+            T::Simulated => Self::Simulated,
+            T::Event => Self::Event,
+            T::Test => Self::Test,
+            T::Other => Self::Other,
+        }
+    }
+
+    /// The kind of a run started by `origin`; a workflow node inherits
+    /// what started its run (its cause).
+    pub fn of_origin(origin: RunOrigin) -> Self {
+        match origin {
+            RunOrigin::Key => Self::Key,
+            RunOrigin::Gesture => Self::Gesture,
+            RunOrigin::App => Self::App,
+            RunOrigin::Test => Self::Test,
+            RunOrigin::Simulated => Self::Simulated,
+            RunOrigin::Workflow { cause } => match cause {
+                WorkflowCause::User => Self::App,
+                WorkflowCause::Schedule => Self::Schedule,
+                WorkflowCause::Event => Self::Event,
+                WorkflowCause::Startup => Self::Lifecycle,
+                WorkflowCause::WorkSession => Self::WorkSession,
+                WorkflowCause::Simulated => Self::Simulated,
+                WorkflowCause::Other => Self::Other,
+            },
+        }
+    }
+}
+
+/// Which input of the triggering control started the run
+/// (`workflow.trigger.gesture`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TriggerGesture {
+    /// A raw press edge.
+    Press,
+    /// A raw release edge.
+    Release,
+    Click,
+    DoubleClick,
+    LongPress,
+}
+
+impl TriggerGesture {
+    /// The value of `workflow.trigger.gesture`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Press => "press",
+            Self::Release => "release",
+            Self::Click => "click",
+            Self::DoubleClick => "doubleClick",
+            Self::LongPress => "longPress",
+        }
+    }
+
+    /// The gesture of a raw input: a press or a release; none for a
+    /// rotation or a touch.
+    pub fn of_input(input: deckpilot_device::ControlInput) -> Option<Self> {
+        match input {
+            deckpilot_device::ControlInput::Press => Some(Self::Press),
+            deckpilot_device::ControlInput::Release => Some(Self::Release),
+            _ => None,
+        }
+    }
+}
+
+impl From<crate::gesture::Gesture> for TriggerGesture {
+    fn from(gesture: crate::gesture::Gesture) -> Self {
+        match gesture {
+            crate::gesture::Gesture::Click => Self::Click,
+            crate::gesture::Gesture::DoubleClick => Self::DoubleClick,
+            crate::gesture::Gesture::LongPress => Self::LongPress,
+        }
+    }
+}
+
+/// The control that started a run, and where it was, captured when its
+/// input was dispatched and never resolved again: a later page, layout or
+/// profile change does not move it to another key, and identical
+/// positions on two devices are two different keys.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TriggerKey {
+    pub device: deckpilot_device::DeviceId,
+    pub control: deckpilot_device::ControlId,
+    pub profile: crate::ProfileId,
+    pub layout: crate::LayoutId,
+    pub page: crate::PageId,
+    /// The input: a raw edge or a gesture; none for a rotation or a touch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gesture: Option<TriggerGesture>,
+}
+
+/// The prefix of a key's id ([`TriggerKey::key_id`]), versioned so the
+/// format can change without misreading older ids.
+pub const KEY_ID_PREFIX: &str = "dk1:";
+
+impl TriggerKey {
+    /// The key's opaque id (`workflow.trigger.key.id`):
+    /// `dk1:<device>/<layout>/<page>/<control-kind>-<index>`, where
+    /// `<device>` is `<model>#<serial>` with `%` and `/` escaped as `%25`
+    /// and `%2F`, and `<control-kind>` is `key`, `encoder` or `touchZone`.
+    /// Users never write it: actions read it back with
+    /// [`TriggerKey::parse_key_id`].
+    pub fn key_id(&self) -> String {
+        let device = self
+            .device
+            .to_string()
+            .replace('%', "%25")
+            .replace('/', "%2F");
+        let (kind, index) = control_parts(self.control);
+        format!(
+            "{KEY_ID_PREFIX}{device}/{}/{}/{kind}-{index}",
+            self.layout, self.page
+        )
+    }
+
+    /// The device, layout, page and control a [`TriggerKey::key_id`]
+    /// names; `None` for any other text.
+    pub fn parse_key_id(
+        text: &str,
+    ) -> Option<(
+        deckpilot_device::DeviceId,
+        crate::LayoutId,
+        crate::PageId,
+        deckpilot_device::ControlId,
+    )> {
+        let rest = text.strip_prefix(KEY_ID_PREFIX)?;
+        let mut parts = rest.split('/');
+        let (device, layout, page, control) =
+            (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+        if parts.next().is_some() {
+            return None;
+        }
+        let device = device.replace("%2F", "/").replace("%25", "%");
+        let (model, serial) = device.split_once('#')?;
+        if model.is_empty() {
+            return None;
+        }
+        let device = deckpilot_device::DeviceId {
+            model: deckpilot_device::DeviceModelId::new(model),
+            serial: serial.to_owned(),
+        };
+        let (kind, index) = control.split_once('-')?;
+        let control = match kind {
+            "key" => deckpilot_device::ControlId::Key {
+                index: index.parse().ok()?,
+            },
+            "encoder" => deckpilot_device::ControlId::Encoder {
+                index: index.parse().ok()?,
+            },
+            "touchZone" => deckpilot_device::ControlId::TouchZone {
+                index: index.parse().ok()?,
+            },
+            _ => return None,
+        };
+        Some((device, layout.parse().ok()?, page.parse().ok()?, control))
+    }
+
+    /// The control's index among the controls of its kind
+    /// (`workflow.trigger.key.index`).
+    pub fn index(&self) -> u16 {
+        control_parts(self.control).1
+    }
+}
+
+fn control_parts(control: deckpilot_device::ControlId) -> (&'static str, u16) {
+    match control {
+        deckpilot_device::ControlId::Key { index } => ("key", index),
+        deckpilot_device::ControlId::Encoder { index } => ("encoder", u16::from(index)),
+        deckpilot_device::ControlId::TouchZone { index } => ("touchZone", u16::from(index)),
+    }
+}
+
+/// What started a run (`workflow.trigger.…`, `docs/variables.md`): its
+/// kind, and for a run a device's control started, that control and where
+/// it was. Captured once, when the input is dispatched or the run starts,
+/// and frozen for the run: its sub-workflows inherit it, a paused run
+/// keeps it across a restart, and concurrent runs each have their own.
+/// Ids only: never an input, an output or a value.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TriggerContext {
+    #[serde(rename = "type")]
+    pub kind: TriggerType,
+    /// The control, for a run a device's control started; `None` for every
+    /// other run, whose key fields are then missing (`noTriggerKey`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<TriggerKey>,
+}
+
+impl TriggerContext {
+    /// A run no control started: of `kind`, without key fields.
+    pub fn without_key(kind: TriggerType) -> Self {
+        Self { kind, key: None }
+    }
+
+    /// A run recorded with `trigger`, without a captured control.
+    pub fn of(trigger: crate::ExecutionTrigger) -> Self {
+        Self::without_key(TriggerType::of(trigger))
+    }
+
+    /// A run `key`'s input started, as `origin` (a key's raw edge, a
+    /// gesture, a simulated press).
+    pub fn from_key(origin: RunOrigin, key: TriggerKey) -> Self {
+        Self {
+            kind: TriggerType::of_origin(origin),
+            key: Some(key),
+        }
+    }
+
+    /// The device of the triggering control, if a control started the run.
+    pub fn device(&self) -> Option<&deckpilot_device::DeviceId> {
+        self.key.as_ref().map(|key| &key.device)
+    }
+}
+
 /// How the workflow run an action belongs to is going, for actions that
 /// report on it. Node ids and counts only: no messages or outputs.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -294,6 +568,14 @@ impl<'a> ExecutionContext<'a> {
             .device
             .clone()
             .or_else(|| dependencies.device.current_device())
+    }
+
+    /// What started the run the action belongs to (`workflow.trigger.…`),
+    /// with the triggering control when a device's control started it;
+    /// `None` when the caller did not say.
+    pub fn trigger(&self) -> Option<&'a TriggerContext> {
+        self.dependencies
+            .and_then(|(_, context)| context.trigger.as_ref())
     }
 
     /// The application's active project of the action's profile, which may
