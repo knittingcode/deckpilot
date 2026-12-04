@@ -36,19 +36,30 @@ OLD_TAG=${1:-$(cat "$ROOT/tools/release-pipeline/compat-baseline")}
 WORK=${2:-$(mktemp -d "${TMPDIR:-/tmp}/deckpilot-compat.XXXXXX")}
 
 # protocol_of <revision>: the IPC protocol its agent speaks, from its
-# PROTOCOL_VERSION (a number, or the name of another constant there).
+# PROTOCOL_VERSION: a number, or the name of another constant, possibly
+# by path (`crate::work_session::X` in 0.21.0, `X` set from
+# `deckpilot_core::variables::X` in 0.22.0), followed through the
+# revision's crates/ a few steps at most.
 protocol_of() {
-  local source value
+  local source value name
   source=$(git -C "$ROOT" show "$1:crates/deckpilot-ipc/src/protocol.rs") || return 1
-  value=$(sed -n 's/^pub const PROTOCOL_VERSION: u32 = \([A-Z0-9_]*\);.*/\1/p' <<<"$source")
-  case "$value" in
-    '' | *[!0-9]*) [ -n "$value" ] && value=$(sed -n "s/^pub const $value: u32 = \([0-9]*\);.*/\1/p" <<<"$source") ;;
-  esac
+  value=$(sed -n 's/^pub const PROTOCOL_VERSION: u32 = \([A-Za-z0-9_:]*\);.*/\1/p' <<<"$source")
+  for _ in 1 2 3 4; do
+    case "$value" in
+      '') return 1 ;;
+      *[!0-9]*)
+        name=${value##*::}
+        value=$(git -C "$ROOT" grep -h -E "^pub const $name: u32 = [A-Za-z0-9_:]+;" "$1" -- crates \
+          | head -1 | sed -n "s/^pub const $name: u32 = \([A-Za-z0-9_:]*\);.*/\1/p")
+        ;;
+      *) break ;;
+    esac
+  done
   case "$value" in '' | *[!0-9]*) return 1 ;; esac
   echo "$value"
 }
 # The protocol the old agent speaks (4: 0.5.0-2; 10: 0.6.0 to 0.8.1;
-# 16: 0.10.0 to 0.13.0; 17: 0.14.0 and 0.15.0; 22: 0.16.0).
+# 16: 0.10.0 to 0.13.0; 17: 0.14.0 and 0.15.0; 22: 0.16.0; 27: 0.21.0).
 if [ -z "${OLD_PROTOCOL:-}" ]; then
   OLD_PROTOCOL=$(protocol_of "$OLD_TAG") || {
     printf 'cannot read the protocol of %s; set OLD_PROTOCOL\n' "$OLD_TAG" >&2

@@ -40,7 +40,7 @@
 # --registry-tool names a deckpilot-registry binary (default: built with
 # cargo, feature publish, only when an artifact is listed). The host the
 # artifact is checked for: --app-version (default: the workspace version),
-# --plugin-api (default 1.14, the agent's), --platform (default: this one).
+# --plugin-api (default 1.15, the agent's), --platform (default: this one).
 #
 # Reproducible on one platform, like plugins/examples/build.sh: the pinned
 # toolchain (rust-toolchain.toml), the locked plugins/runtime workspace,
@@ -74,7 +74,7 @@ fetch_only=false
 registry_tool=""
 app_version=""
 # The plugin API the agent hosts (PLUGIN_API, apps/agent/src/plugins/service.rs).
-plugin_api="1.14"
+plugin_api="1.15"
 platform=""
 test_keys=""
 

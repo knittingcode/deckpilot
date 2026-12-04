@@ -69,7 +69,7 @@ download), `--fetch-only` (download and check size and sha256, then stop),
 with `cargo build -p deckpilot-plugin-registry --features publish` when an
 artifact is listed), `--app-version V`, `--plugin-api MAJOR.MINOR` and
 `--platform macos|linux|windows` (the host the artifact is checked for;
-defaults: the workspace version, 1.14 (the agent's `PLUGIN_API`), this platform). Tests only:
+defaults: the workspace version, 1.15 (the agent's `PLUGIN_API`), this platform). Tests only:
 `--test-only-publisher-keys FILE` with `DECKPILOT_TEST_ONLY_PUBLISHER_KEYS=1`
 (see below). Besides `<out>/bundled/`, an artifact build writes
 `<out>/artifacts-audit.jsonl`, one `release verify` record per artifact,
