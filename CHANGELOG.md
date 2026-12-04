@@ -16,9 +16,15 @@ released either. 0.6.0 is the first version intended for publication.
 ## [Unreleased]
 
 **Before you upgrade.** The app and the agent speak IPC protocol 28 (the
-trigger context below). An older app connected to this agent does not list
-the new `workflow.trigger.…` variables; nothing else it receives changes.
-The database schema, the export payload and the plugin API are unchanged.
+trigger context and key effect profiles below). An older app connected to
+this agent does not list the new `workflow.trigger.…` variables and shows
+no effect profiles; nothing else it receives changes. The configuration
+database goes from schema 21 to 22 after its encrypted backup
+(`backups/deckpilot-schema21-*.db`): one new, empty table for key effect
+profiles, nothing rewritten. A 0.21 agent refuses the upgraded database and
+changes nothing; the way back is restoring that backup. An export that
+carries your key effect profiles is export payload 10, which 0.21 refuses;
+every other export keeps its version. The plugin API is unchanged.
 A profile that uses one of the new variables outside a `{{ … }}`
 template (as a whole action parameter, or in a workflow's mapping,
 condition or decision options source) cannot be read by 0.21 or older;
@@ -26,6 +32,24 @@ remove those uses before going back.
 
 ### Added
 
+- **Key effect profiles** (Settings › Key effects): a profile says how a
+  key looks while a command runs (*Running*) and how it ended
+  (*Succeeded*, *Failed*, *Cancelled*): a pulsing, flashing or solid
+  border, with its colour, opacity, speed, number of flashes, thickness and
+  corner radius. The built-in *Terminal status* (a yellow pulse, five green
+  or red flashes, two grey ones) cannot be changed; duplicate it, or create
+  your own, then rename, edit or delete it. A profile something uses cannot
+  be deleted, and the page lists where it is used. Every state has a live
+  preview drawn with the device's own timing and compositor; with reduced
+  motion it shows one still frame. Values are bounded as the engine bounds
+  them, and an effect for how a command ended must end by itself. Profiles
+  are kept by the agent (start it to manage them), never stored with the
+  effects themselves, and an edit applies to the next run. The Layout
+  Designer shows the effects the device's keys show over the same keys,
+  from the same timing. Exports carry the profiles the exported
+  configuration uses (every one in an export of everything); an import adds
+  those it does not have and keeps a local one with the same id
+  (docs/key-effects.md, "Effect profiles").
 - Workflows know what started them: `{{ workflow.trigger.type }}` (`key`,
   `gesture`, `simulated`, `app`, `schedule`, `lifecycle`, `event`,
   `workSession`, `test` or `other`) and, for a run a key started, the key

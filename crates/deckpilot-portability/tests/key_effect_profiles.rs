@@ -138,7 +138,7 @@ fn without_custom_profiles_the_export_keeps_its_version() {
     store.save_profile(&profile).unwrap();
     let payload = exported(&store, Some(&profile));
     assert!(payload.version < PAYLOAD_VERSION_WITH_WORKDAY_RULES);
-    assert!(payload.effect_profiles.is_empty());
+    assert_eq!(payload.effect_profiles.len(), 0);
     let json = serde_json::to_string(&payload).unwrap();
     assert!(!json.contains("keyEffectProfiles"), "{json}");
 }
@@ -177,7 +177,7 @@ fn a_local_profile_with_the_same_id_is_kept() {
     };
     target.save_effect_profile(&local, None).unwrap();
     let summary = import(&target, &payload);
-    assert!(summary.effect_profiles.is_empty());
+    assert_eq!(summary.effect_profiles.len(), 0);
     assert_eq!(summary.kept_effect_profiles, ["Deploy"]);
     assert_eq!(target.effect_profile(&used.id).unwrap(), Some(local));
 }
@@ -250,7 +250,7 @@ fn a_version_9_export_imports_unchanged() {
     let payload: Payload = serde_json::from_str(&json).unwrap();
     let target = SqliteStore::open_in_memory().unwrap();
     let summary = import(&target, &payload);
-    assert!(summary.effect_profiles.is_empty());
+    assert_eq!(summary.effect_profiles.len(), 0);
     assert_eq!(
         target.load_profile(profile.id).unwrap().unwrap().actions,
         profile.actions

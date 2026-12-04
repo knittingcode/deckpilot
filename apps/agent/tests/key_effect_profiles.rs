@@ -201,7 +201,7 @@ async fn a_watched_page_gets_its_key_effects_and_every_change() {
         .watch_key_effects(device.clone(), layout, home)
         .await
         .unwrap();
-    assert!(now.is_empty());
+    assert_eq!(now.len(), 0);
 
     let anchor = KeyAnchor {
         device: device.clone(),
@@ -261,7 +261,7 @@ async fn a_watched_page_gets_its_key_effects_and_every_change() {
         .await
         .unwrap()
         .unwrap();
-    assert!(update.effects.is_empty());
+    assert_eq!(update.effects.len(), 0);
 
     // Only the configuration app mirrors a device.
     let mut other = AgentClient::connect(&paths, ClientKind::Other)

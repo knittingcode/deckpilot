@@ -57,7 +57,8 @@ pub struct KeyStatesEvent {
     pub update: KeyStatesUpdate,
 }
 
-/// The running watch, if any.
+/// The running watch, if any (also the key effects mirror's,
+/// `key_effects.rs`).
 #[derive(Debug, Default)]
 pub struct KeyStateWatch {
     inner: Mutex<WatchState>,
@@ -71,7 +72,7 @@ struct WatchState {
 
 impl KeyStateWatch {
     /// Ends the running watch and returns the number of the next one.
-    fn replace(&self) -> u64 {
+    pub(crate) fn replace(&self) -> u64 {
         let mut state = self
             .inner
             .lock()
@@ -83,7 +84,7 @@ impl KeyStateWatch {
         state.number
     }
 
-    fn start(&self, number: u64, task: tauri::async_runtime::JoinHandle<()>) {
+    pub(crate) fn start(&self, number: u64, task: tauri::async_runtime::JoinHandle<()>) {
         let mut state = self
             .inner
             .lock()

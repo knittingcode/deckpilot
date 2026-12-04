@@ -413,6 +413,7 @@ mod tests {
 
     #[test]
     fn states_map_to_layers_and_terminal_statuses() {
+        use TerminalStatus as T;
         assert_eq!(EffectState::Running.layer(), EffectLayer::Activity);
         for state in [
             EffectState::Succeeded,
@@ -421,7 +422,6 @@ mod tests {
         ] {
             assert_eq!(state.layer(), EffectLayer::Completion);
         }
-        use TerminalStatus as T;
         assert_eq!(EffectState::of_terminal(T::Started), EffectState::Running);
         assert_eq!(
             EffectState::of_terminal(T::Succeeded),

@@ -1928,9 +1928,6 @@ impl Agent {
                 ErrorCode::InvalidRequest,
                 "key effects are watched per connection",
             )),
-            request @ (Request::ListEffectProfiles
-            | Request::SaveEffectProfile { .. }
-            | Request::DeleteEffectProfile { .. }) => self.effect_profile_request(request),
             Request::SetLocale { locale } => {
                 self.set_locale(locale);
                 Ok(Response::Ok)
@@ -2035,6 +2032,9 @@ impl Agent {
             | Request::GetRunTranscript { .. }
             | Request::ExportWorkflowFile { .. }
             | Request::ImportWorkflowFile { .. }) => self.decision_request(request),
+            request @ (Request::ListEffectProfiles
+            | Request::SaveEffectProfile { .. }
+            | Request::DeleteEffectProfile { .. }) => self.effect_profile_request(request),
             Request::RefreshDevices => {
                 self.refresh_devices();
                 Ok(Response::Ok)
@@ -2136,9 +2136,6 @@ impl Agent {
             | Request::SubscribePluginEvents { .. }
             | Request::WatchKeyStates { .. }
             | Request::WatchKeyEffects { .. }
-            | Request::ListEffectProfiles
-            | Request::SaveEffectProfile { .. }
-            | Request::DeleteEffectProfile { .. }
             | Request::AnswerPluginDialog { .. }
             | Request::SetLocale { .. }
             | Request::Shutdown

@@ -601,29 +601,8 @@ pub fn export(
             library.layouts.push(stored.layout);
         }
     }
-    // Scripts as they are, without their trust or grants (machine-local,
-    // `script_trust`), which this never reads.
-    let mut scripts = Vec::new();
-    for profile in &selected {
-        for stored in store.scripts(profile.id)? {
-            scripts.push(ExportedScript {
-                profile: profile.id,
-                script: deckpilot_core::script::Script {
-                    revision: 1,
-                    ..stored.script
-                },
-            });
-        }
-    }
-    // The user's effect profiles the exported configuration uses; all of
-    // them in an export of everything. Built-in ones are never exported.
-    let custom_ids = store.effect_profile_ids()?;
-    let effect_ids = if profiles.is_none() {
-        custom_ids
-    } else {
-        referenced_effect_profiles(&selected, &library, &custom_ids)?
-    };
-    let effect_profiles = store.effect_profiles_with_ids(&effect_ids)?;
+    let scripts = export_scripts(store, &selected)?;
+    let effect_profiles = export_effect_profiles(store, profiles.is_none(), &selected, &library)?;
     Ok(Payload {
         variables,
         version: payload_version(
@@ -648,6 +627,44 @@ pub fn export(
             AppSettings::default()
         },
     })
+}
+
+/// The scripts of `profiles` as they are, without their trust or grants
+/// (machine-local, `script_trust`), which this never reads.
+fn export_scripts(
+    store: &SqliteStore,
+    profiles: &[Profile],
+) -> Result<Vec<ExportedScript>, PortabilityError> {
+    let mut scripts = Vec::new();
+    for profile in profiles {
+        for stored in store.scripts(profile.id)? {
+            scripts.push(ExportedScript {
+                profile: profile.id,
+                script: deckpilot_core::script::Script {
+                    revision: 1,
+                    ..stored.script
+                },
+            });
+        }
+    }
+    Ok(scripts)
+}
+
+/// The user's effect profiles the exported configuration uses; all of them
+/// in an export of everything. Built-in ones are never exported.
+fn export_effect_profiles(
+    store: &SqliteStore,
+    everything: bool,
+    profiles: &[Profile],
+    library: &LibraryExport,
+) -> Result<Vec<EffectProfile>, PortabilityError> {
+    let custom_ids = store.effect_profile_ids()?;
+    let ids = if everything {
+        custom_ids
+    } else {
+        referenced_effect_profiles(profiles, library, &custom_ids)?
+    };
+    Ok(store.effect_profiles_with_ids(&ids)?)
 }
 
 /// Encrypts a payload into archive bytes.

@@ -26,7 +26,7 @@ page says what happens then and how it is tested.
 | Release 0.19.1 | 0.19.1 | 26 | 20 |
 | Release 0.20.0 | 0.20.0 | 26 | 20 |
 | Release 0.21.0 | 0.21.0 | 27 | 21 |
-| Current main | see `Cargo.toml` | 28 | 21 |
+| Current main | see `Cargo.toml` | 28 | 22 |
 
 Besides these, 0.10.0 provides plugin API 1.9 (0.9.0 provides 1.4): the
 permissions `tools`, `resources`, `projectContext` and `hostViews`, an
@@ -261,6 +261,46 @@ API change.
 - **Behaviour change**: `system.device.current.id` now has a value in a
   workflow a key started (the key's device); before, a step that needed it
   failed as missing.
+
+Unreleased (main): **key effect profiles**
+([key-effects.md](key-effects.md#effect-profiles)) take database schema
+**22** and export payload **10**, and extend protocol **28** (no release
+shipped 28) with the capability `keyEffects`. The plugin API is unchanged.
+
+- **Schema 22** (`key_effect_profiles::SCHEMA`): one new, empty table
+  `key_effect_profiles` (id, name, the effects as JSON, revision, times).
+  Additive: nothing is rewritten. The upgrade runs after the encrypted
+  backup like every migration; a 0.21 agent refuses the upgraded database
+  with `UnsupportedSchema` and changes nothing, and the way back is
+  restoring that backup (it has no profiles; actions that name a custom
+  profile then show no effect, since a missing profile resolves to none).
+  Tested from a schema 21 store (`a_schema_21_store_upgrades_to_22`) and
+  on every fixture of `upgrade_tests.rs` (the table is added, empty).
+  Built-in profiles (`builtin:terminal-status`) are never stored.
+- **Export payload 10**: an export whose configuration uses one of the
+  user's profiles (an action's `keyFeedback`, a workflow's key effect
+  action) carries it in `keyEffectProfiles`; an export of everything
+  carries all of them. 0.21 reads at most 9 and refuses the file ("the
+  export uses format version 10") instead of importing actions that name
+  profiles it does not have. Every other export keeps its version, and
+  exports of version 9 and older import unchanged
+  (`crates/deckpilot-portability/tests/key_effect_profiles.rs`). An import
+  validates every profile with the engine's bounds, adds those whose id no
+  profile here has (`Name (2)` … when the name is taken) and keeps a local
+  one with the same id.
+- **IPC protocol 28, capability `keyEffects`**
+  (`crates/deckpilot-ipc/src/key_effects.rs`): `listEffectProfiles`,
+  `saveEffectProfile{profile, expectedRevision}`, `deleteEffectProfile{id}`
+  (reasons `effectProfile.<code>`: `nameTaken`, `revision`, `inUse`,
+  `builtin`, `limit`, `unknown`, `invalidEffect`, …) and
+  `watchKeyEffects{device, layout, page}` (desktop clients only) with
+  `keyEffects` messages to the connection that watches. A client of
+  protocol 27 never sends the requests (refused locally,
+  `ClientError::Unsupported`, and by the agent from such a connection) and
+  never receives the message; everything it receives decodes as before
+  (`key_effects_need_protocol_28`, agent test
+  `profiles_are_managed_through_the_agent`). The 0.21 app shows no Key
+  effects page and no effects in the editor.
 
 Current main adds the `terminal.run` parameter `completion` (`launch` or
 `wait`, [terminal.md](terminal.md#execution-result-and-wait-mode)) and new
@@ -1210,7 +1250,8 @@ main's next schema change. A schema older than the baseline's fails.
   `keyLabels` (17), `structuredVariables` (18), `calls` (19),
   `pluginConnections` (20), `deviceStates` (21), `trayStatus` (22),
   `terminal` (23), `interactiveWorkflows` (24), `decisionWorkflows` (26),
-  `workSessionConfirmation` (27), `triggerContext` (28). Agents
+  `workSessionConfirmation` (27), `triggerContext` and `keyEffects` (28).
+  Agents
   from protocol 6
   also list them in `welcome`; the client never credits an agent with more
   than its protocol has.
@@ -1283,6 +1324,7 @@ with schema 7 and have not been recorded again for protocol 9 and schema 9.
 | protocol 22 app or agent with a protocol 23 peer (terminal sessions) | agent test `only_the_configuration_app_of_protocol_23_uses_terminals` (`tests/terminal.rs`); IPC test `terminal_sessions_need_protocol_23` (`protocol.rs`) | the client does not send the terminal requests below protocol 23 and refuses them locally; the agent refuses them from an older connection and from clients that are not the configuration app; no `terminal` message or `terminalsChanged` reaches an older connection; everything else works as before |
 | protocol 23 app or agent with a protocol 24 peer (interactive workflows) | IPC test `interactive_workflows_need_protocol_24` (`protocol.rs`); agent test `answers_are_checked_runs_can_be_cancelled_and_only_the_app_may_answer` (`tests/interactive_workflows.rs`) | the client does not send the interaction requests below protocol 24; the agent refuses them from an older connection and from clients that are not the configuration app; no `pendingInteractionsChanged` reaches an older connection; a paused run reads as `running` |
 | protocol 26 app or agent with a protocol 27 peer (the Workday confirmation window) | IPC test `a_protocol_26_agent_is_never_sent_a_confirmation_window_setting` (`tests/peers.rs`); IPC unit test `work_session_confirmation_is_protocol_27` (`protocol.rs`); agent test `settings_are_checked_saved_and_read_back` (`tests/work_session_ipc.rs`: a save without the new fields keeps them); Tauri test `a_window_setting_an_older_agent_cannot_store_is_explained`; frontend `keeps the approval lifetime with an agent that has no confirmation window` | the client never sends a confirmation window setting to a protocol 26 agent (refused locally, nothing sent) and the agent refuses one from such a connection; an older client receives settings and the snapshot without the new fields, and its saves keep them; the app shows the approval lifetime with an older agent; everything else works as before |
+| protocol 27 app or agent with a protocol 28 peer (trigger context, key effects) | IPC tests `the_trigger_context_needs_protocol_28` (`protocol.rs`) and `key_effects_need_protocol_28` (`key_effects.rs`); agent test `profiles_are_managed_through_the_agent` (`tests/key_effect_profiles.rs`); Tauri test `refusals_keep_their_reason` | an older client's catalogs leave the trigger variables out; the client never sends the key effects requests below protocol 28 and the agent refuses them from an older connection; no `keyEffects` message reaches a connection that did not watch; the app says the agent must be restarted (`effectsAgentTooOld`); everything else works as before |
 | agent temporarily unavailable | desktop tests (`stopped` state), connect timeouts (`deckpilot-ipc`) | stopped state; no request hangs |
 | agent restarted during a running workflow | agent test `runs_of_a_stopped_agent_are_recorded_as_interrupted` | run recorded as interrupted; history kept |
 | agent version changed while the app stays open | bridge reconnect (negotiates again); simulated peers per version | covered by the same negotiation; not tested end to end with a running app window |

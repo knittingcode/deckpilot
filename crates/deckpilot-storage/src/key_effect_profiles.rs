@@ -728,7 +728,7 @@ mod tests {
         .unwrap();
         tx.commit().unwrap();
         assert_eq!(added, ["build (2)"]);
-        assert!(skipped.is_empty());
+        assert_eq!(skipped.len(), 0);
         assert_eq!(store.effect_profile(&local.id).unwrap().unwrap(), local);
         assert_eq!(
             store.effect_profile(&other.id).unwrap().unwrap().name,
