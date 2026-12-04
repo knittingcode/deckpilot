@@ -41,6 +41,7 @@ pub const RESERVED_PUBLISHERS: &[&str] = &[
     "user",
     // Built-in modules.
     "general",
+    "deck",
     "projects",
     "git",
     "docker",
@@ -52,6 +53,7 @@ pub const RESERVED_PUBLISHERS: &[&str] = &[
     "jira",
     "workspace",
     "work-session",
+    "terminal",
 ];
 
 /// Why a plugin or publisher id was refused.

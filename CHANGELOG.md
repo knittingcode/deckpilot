@@ -182,6 +182,12 @@ remove those uses before going back.
   column, never with a part of the file: the previous message could repeat
   a value from the file, which may be a secret (#632).
 
+- The publisher ids `terminal` and `deck`, the ids of two built-in
+  modules, are now reserved like the others: a plugin manifest or registry
+  publisher that uses them is refused, so no plugin can pass itself off as
+  a built-in module. No published plugin used them. A test now checks that
+  every built-in module id stays reserved (#648).
+
 ## [0.21.0] - 2026-12-03
 
 **Before you upgrade.** The configuration database goes from schema 20 to
