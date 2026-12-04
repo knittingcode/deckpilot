@@ -39,10 +39,35 @@ remove those uses before going back.
   In a run no key started, a key field has no value and the step that
   needs it fails before it does anything (`docs/variables.md` §2.10).
 
+- **Run in terminal can wait for the program in a workflow.** The new
+  *Completion* setting is `launch` (start the session and go on, as
+  before) or `wait`: the workflow waits for the session without blocking
+  DeckPilot and continues with the program's real result. Exit code 0 goes
+  on; another exit code, a signal, *Terminate* in Terminals, a program
+  that could not start, or a session that ended unseen takes the error
+  path. Actions saved before have no Completion and keep starting the
+  session only; a key never waits. Run in terminal and the Interactive
+  Terminal step now give `status` (`started`, `succeeded`, `failed`,
+  `cancelled`, `signaled`, `launchFailed`, `lost`), `exitCode` only when
+  the program exited by itself, `signal`, `startedAt`, `finishedAt` and
+  `durationMs`, so a Condition can branch on them. A program that could
+  not start is `launchFailed` with its error code, never exit code 1.
+  Cancelling a run that waits for its Run in terminal session stops that
+  session. An action saved with Completion is refused by 0.21.0 and older
+  (docs/terminal.md, "Execution result and wait mode";
+  docs/compatibility.md).
+
 ### Fixed
 
 - `{{ system.device.current.id }}` is now the pressed key's device in a
   workflow started from a key; it had no value there.
+
+- A workflow waiting at an Interactive Terminal step whose program was
+  ended by a signal it did not get from you (a crash, an external `kill`)
+  no longer waits for you: the step now fails with `terminal-signal` and
+  the run takes its error path. Such runs used to ask to retry or mark the
+  step as done. A session you stop or close yourself still makes the run
+  ask, as before.
 
 ### Security
 

@@ -111,6 +111,10 @@ impl Agent {
                 *due = Some(now + u64::from(*minutes) * 60_000);
             }
         }
+        let waits_for_session = snapshot
+            .waiting
+            .values()
+            .any(|i| matches!(i.kind, InteractionKind::TerminalSession { .. }));
         let event_source = snapshot.waiting.values().find_map(|i| match &i.kind {
             InteractionKind::Event { source, .. } => Some(source.clone()),
             _ => None,
@@ -185,6 +189,11 @@ impl Agent {
         self.execution_left_folder(execution);
         self.calls_execution_finished(execution, summary.state);
         self.after_change();
+        // A session that ended before the run paused for it continues the
+        // run now, not at the next periodic check.
+        if waits_for_session {
+            self.continue_ended_sessions();
+        }
     }
 
     /// Tells the user that a workflow waits for them: in the app's status
@@ -374,7 +383,10 @@ impl Agent {
         // an event) is never an answer the app sends.
         if matches!(
             answer,
-            Answer::SessionEnded { .. } | Answer::TimedOut | Answer::Event { .. }
+            Answer::SessionEnded { .. }
+                | Answer::SessionFinished { .. }
+                | Answer::TimedOut
+                | Answer::Event { .. }
         ) {
             return Err(IpcError::new(
                 ErrorCode::InvalidRequest,
@@ -483,6 +495,9 @@ impl Agent {
             });
         record.end(ExecutionState::Cancelled, "cancelled", now);
         info!(%execution, "a paused workflow run was cancelled");
+        // Nobody waits for its `terminal.run` session any more: it stops
+        // (and ends as `cancelled`).
+        self.stop_waited_sessions(&run);
         self.forget_waiting_run(execution);
         self.persist_execution(&record);
         let _ = self.handle.events.send(AgentEvent::ExecutionFinished {
@@ -572,6 +587,7 @@ impl Agent {
             };
             record.end(ExecutionState::Cancelled, EXPIRED, now);
             info!(execution = %run.execution, "a paused workflow run expired");
+            self.stop_waited_sessions(&run);
             self.forget_waiting_run(run.execution);
             self.persist_execution(&record);
             let _ = self.handle.events.send(AgentEvent::ExecutionFinished {

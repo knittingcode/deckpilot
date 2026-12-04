@@ -262,6 +262,22 @@ API change.
   workflow a key started (the key's device); before, a step that needed it
   failed as missing.
 
+Current main adds the `terminal.run` parameter `completion` (`launch` or
+`wait`, [terminal.md](terminal.md#execution-result-and-wait-mode)) and new
+outputs, with no protocol, schema or format change. An action saved
+without the parameter, as every action before, loads and runs unchanged
+(launch). **0.21.0 and older refuse an action that has the parameter**:
+parameter validation refuses an unknown parameter, so after a downgrade,
+or in an export imported into an older version, such an action is reported
+as invalid and runs nothing. The editor writes the parameter only when
+`wait` is chosen (`launch` means the same as no parameter and is never
+written), so an action saved in the new version without wait stays
+readable by older versions.
+Paused runs: the agent now answers a waiting terminal session with
+`sessionFinished`; a stored paused run carries no answer, so the run
+snapshot (version 3) is unchanged, and `sessionEnded` from an older agent
+is still accepted. Neither answer is accepted from the app.
+
 0.17.0 also adds, without a protocol or schema change, the plugin runtime
 feature `bundledCatalog` (like `storefront`, gated by the feature, not by a
 protocol). `listBundledPlugins` lists every plugin the agent pins with its

@@ -50,6 +50,35 @@ describe("buildParameters", () => {
   })
 })
 
+describe("buildParameters with an action type", () => {
+  const completion: ParameterSpec = {
+    key: "completion",
+    label: "Completion",
+    kind: { type: "choice", options: ["launch", "wait"] },
+    required: false,
+  }
+
+  it("never writes Run in terminal's Completion when it means the same as absent", () => {
+    // An action saved here stays readable by 0.21.0 and older.
+    expect(
+      buildParameters([completion], { completion: initialValue(completion) }, "terminal.run"),
+    ).toEqual({})
+    expect(
+      buildParameters(
+        [completion],
+        { completion: { type: "choice", value: "wait" } },
+        "terminal.run",
+      ),
+    ).toEqual({ completion: { type: "choice", value: "wait" } })
+  })
+
+  it("keeps the same value for other action types", () => {
+    expect(buildParameters([completion], { completion: initialValue(completion) })).toEqual({
+      completion: { type: "choice", value: "launch" },
+    })
+  })
+})
+
 describe("describeValue", () => {
   it("formats resource references", () => {
     expect(describeValue({ type: "resource", value: { type: "fixed", key: "shop.repo" } })).toBe(

@@ -47,20 +47,43 @@ function isEmpty(value: ParameterValue): boolean {
 }
 
 /**
+ * Values that mean exactly what the parameter's absence means, by action
+ * type: they are never written, so an action saved here stays readable by
+ * older versions, which refuse a parameter they do not know
+ * (docs/compatibility.md). Run in terminal's Completion is `launch` when
+ * absent.
+ */
+const IMPLICIT: Partial<Record<string, Record<string, string>>> = {
+  "terminal.run": { completion: "launch" },
+}
+
+/**
  * Builds the parameter map sent to the backend. Empty values are left out:
  * an optional one so that its default applies, a required one so that the
  * action is saved as a draft that needs configuration
  * (`lib/action-completeness.ts`). A blank project or choice would be
- * refused as invalid, an absent one is simply missing.
+ * refused as invalid, an absent one is simply missing. With `actionType`,
+ * a value that means the same as leaving it out ({@link IMPLICIT}) is left
+ * out too.
  */
 export function buildParameters(
   specs: ParameterSpec[],
   values: Record<string, ParameterValue>,
+  actionType?: string,
 ): ActionParameters {
+  const implicit = actionType ? IMPLICIT[actionType] : undefined
   const result: ActionParameters = {}
   for (const spec of specs) {
     const value = values[spec.key]
     if (!value || isEmpty(value)) continue
+    if (
+      !spec.required &&
+      value.type === "choice" &&
+      implicit?.[spec.key] !== undefined &&
+      implicit[spec.key] === value.value
+    ) {
+      continue
+    }
     result[spec.key] = value
   }
   return result

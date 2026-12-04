@@ -319,6 +319,14 @@ impl CommandRunner for WorkflowCommands {
             }
         }
     }
+
+    /// A run cancelled as its `terminal.run` session started: nobody will
+    /// wait for the session, so it stops.
+    fn stop_session(&self, session: u64) {
+        if let Err(error) = self.terminals.terminate(session) {
+            tracing::info!(session, error = %error.message, "the terminal session is already gone");
+        }
+    }
 }
 
 /// Runs the program: no shell, minimal environment, bounded output and
