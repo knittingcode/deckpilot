@@ -95,7 +95,8 @@ struct Setup {
 }
 
 /// Keys of the shared layout: 0 Report (press), 1 Slow one, 2 Slow two,
-/// 3 opens the second page, 4 Report (long press), 5 Ask.
+/// 3 opens the second page, 4 Report (long press), 5 Ask, 6 a Multi
+/// Action Switch and 7 a Random Action, each starting Report.
 fn setup() -> Setup {
     let registry = support::registry();
     let mut profile = Profile::new("Work");
@@ -124,6 +125,33 @@ fn setup() -> Setup {
         log_id,
     );
     let ids = (report.id, slow_one.id, slow_two.id, ask.id);
+    // A Multi Action Switch (two states, both Report) and a Random Action
+    // whose only candidate is Report.
+    let switch = registry
+        .create_instance(
+            "Switch",
+            deckpilot_modules::deck::multi_switch_id(),
+            &deckpilot_core::ActionParameters::new().with(
+                deckpilot_modules::deck::switch::STATES,
+                deckpilot_core::ParameterValue::Text(format!(
+                    "workflow:{0} | Report | dot\nworkflow:{0} | Again | dot",
+                    ids.0
+                )),
+            ),
+        )
+        .unwrap();
+    let random = registry
+        .create_instance(
+            "Random",
+            deckpilot_modules::deck::random_id(),
+            &deckpilot_core::ActionParameters::new().with(
+                deckpilot_modules::deck::random::CANDIDATES,
+                deckpilot_core::ParameterValue::Text(format!("workflow:{}", ids.0)),
+            ),
+        )
+        .unwrap();
+    let (switch_id, random_id) = (switch.id, random.id);
+    profile.actions.extend([switch, random]);
     profile.workflows.extend([report, slow_one, slow_two, ask]);
     let mut layout = DeviceLayout::new("Main", models::stream_deck_mk2().id);
     let second = LayoutPage::new("Second");
@@ -141,6 +169,8 @@ fn setup() -> Setup {
         ),
         starts(4, Trigger::LongPress, ids.0),
         starts(5, Trigger::Press, ids.3),
+        ControlBinding::new(key(6), Trigger::Press, BindingTarget::action(switch_id)),
+        ControlBinding::new(key(7), Trigger::Press, BindingTarget::action(random_id)),
     ];
     let (home, second_id) = (layout.home_page, second.id);
     layout.pages.push(second);
@@ -312,6 +342,15 @@ async fn each_run_knows_the_key_that_started_it() {
         "nothing ran after it: {record:#?}"
     );
 
+    // A Multi Action Switch's state and a Random Action's pick run as the
+    // key's own binding: with the key that was pressed.
+    tap(&agent, &a, 6);
+    let switched = read(&run(&agent, s.report, 5).await);
+    assert_eq!(switched, expected(&s, &a, 6, TriggerGesture::Press, s.home));
+    tap(&agent, &b, 7);
+    let picked = read(&run(&agent, s.report, 6).await);
+    assert_eq!(picked, expected(&s, &b, 7, TriggerGesture::Press, s.home));
+
     // Two runs from two keys of two devices at once; while they run,
     // device A turns its page. Each keeps its own key and the page it was
     // pressed on.
@@ -371,6 +410,19 @@ async fn a_paused_run_keeps_its_key_across_a_restart() {
     let agent = TestAgent::start_unlocked(&paths, &db_key, &mock, None).await;
     connected(&agent, &b).await;
     tap(&agent, &b, 3);
+    let deadline = tokio::time::Instant::now() + TIMEOUT;
+    while agent
+        .status()
+        .await
+        .devices
+        .iter()
+        .find(|d| d.id == b)
+        .and_then(|d| d.page_id)
+        != Some(s.second)
+    {
+        assert!(tokio::time::Instant::now() < deadline, "B did not turn");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     let response = agent
         .request(Request::AnswerInteraction {
             execution: paused.summary.id,

@@ -19,6 +19,8 @@ released either. 0.6.0 is the first version intended for publication.
 trigger context below). An older app connected to this agent does not list
 the new `workflow.trigger.…` variables; nothing else it receives changes.
 The database schema, the export payload and the plugin API are unchanged.
+A workflow that maps one of the new variables to a whole parameter
+cannot be read by 0.21 or older; remove that mapping before going back.
 
 ### Added
 

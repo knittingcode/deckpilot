@@ -544,7 +544,8 @@ is missing (`noValue`) there.
   fails with `reference-missing` before it does anything ("no device's
   control started the run"), like any other missing variable.
 - **`system.device.current.id`** is the triggering key's device in a run a
-  key started (it was empty in key-started workflows before 0.22).
+  key started (in 0.21 and older it had no value in key-started
+  workflows).
 - **Privacy.** Ids only: never an input, an output or a value.
 
 **The key's id.** `dk1:<device>/<layout>/<page>/<kind>-<index>`: `<device>`
@@ -555,9 +556,14 @@ opaque: the format is versioned by its prefix and may change.
 **Compatibility (protocol 28).** A client of protocol 27 or older cannot
 parse these references: its catalogs leave them out, a preview of one is
 `invalid` as it was, and `noTriggerKey` is `noValue`
-(`Response::for_protocol`). A configuration that uses them still loads in
-an older version, where the reference does not parse and the action fails
-as with any unknown reference.
+(`Response::for_protocol`). After a downgrade to 0.21 or older, a
+configuration that uses them in a **template** (`{{ … }}` in text) still
+loads, and the step fails there as with any unknown reference. A
+**whole-value mapping** (`{"type": "variable"}`, what the workflow editor
+writes when a reference is picked for a whole parameter) is a typed
+reference the older grammar rejects: such a profile cannot be loaded by
+0.21 or older, and their importers refuse a workflow file or export that
+holds one (as for `workflow.state` and `workflow.revision` before 0.19).
 
 ## 3. Variables in key titles
 

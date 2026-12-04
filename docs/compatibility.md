@@ -246,9 +246,15 @@ API change.
   continues with the kind its record says, without a key; a value this
   version cannot read is treated as absent, never as a reason to lose the
   run; a 0.21 agent reading a newer row ignores the field.
-- **Configurations** that use the new references load in 0.21, where the
-  reference does not parse and the step fails as with any unknown
-  reference; nothing is rewritten.
+- **Configurations** that use the new references in a template load in
+  0.21, where the reference does not parse and the step fails as with any
+  unknown reference. A whole-value variable mapping
+  (`{"type": "variable", "reference": "workflow.trigger.…"}`) is a typed
+  `VariableRef` that 0.21's grammar rejects: a profile holding one cannot
+  be loaded by 0.21 or older after a downgrade, and their importers refuse
+  a workflow file or export that holds one, although the payload version
+  is unchanged (the same holds for `workflow.state` and `workflow.revision`
+  in releases before 0.19). Nothing is rewritten.
 - **Behaviour change**: `system.device.current.id` now has a value in a
   workflow a key started (the key's device); before, a step that needed it
   failed as missing.

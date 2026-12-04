@@ -45,6 +45,7 @@ fn key(index: u16) -> ControlId {
 struct Setup {
     runtime: Runtime,
     seen: Arc<Mutex<Vec<Option<TriggerContext>>>>,
+    probe: ActionInstanceId,
     profile: ProfileId,
     layout: LayoutId,
     home: PageId,
@@ -96,7 +97,8 @@ fn setup() -> Setup {
     let instance = registry
         .create_instance("Trigger", id, &ActionParameters::new())
         .unwrap();
-    let probe = BindingTarget::action(instance.id);
+    let probe_id = instance.id;
+    let probe = BindingTarget::action(probe_id);
     let mut profile = Profile::new("Work");
     profile.actions.push(instance);
     let mut layout = DeviceLayout::new("Keys", DeviceModelId::new(models::STREAM_DECK_MK2_ID));
@@ -136,6 +138,7 @@ fn setup() -> Setup {
     Setup {
         runtime,
         seen,
+        probe: probe_id,
         profile: profile_id,
         layout: layout_id,
         home,
@@ -219,4 +222,39 @@ fn a_captured_trigger_stays_where_the_key_was() {
         .runtime
         .capture_trigger(&device("A1"), key(0), None, RunOrigin::Gesture);
     assert_eq!(none, TriggerContext::without_key(TriggerType::Gesture));
+}
+
+/// A Random Action's pick, a Multi Action Switch's state (both run through
+/// `run_picked`) and a plugin's detached action keep the capture of the
+/// press that started them.
+#[test]
+fn picks_and_detached_actions_keep_the_press_capture() {
+    let mut s = setup();
+    let captured = s.runtime.capture_trigger(
+        &device("B2"),
+        key(6),
+        Some(TriggerGesture::DoubleClick),
+        RunOrigin::Gesture,
+    );
+    s.runtime
+        .run_picked(
+            &device("B2"),
+            BindingTarget::action(s.probe),
+            RunOrigin::Gesture,
+            Some(&captured),
+        )
+        .unwrap();
+    let run = s
+        .runtime
+        .detached_action(
+            s.probe,
+            None,
+            Some(device("B2")),
+            RunOrigin::Gesture,
+            Some(ActionContext::Key),
+            Some(captured.clone()),
+        )
+        .unwrap();
+    assert!(run.run().unwrap().is_success());
+    assert_eq!(s.taken(), [Some(captured.clone()), Some(captured)]);
 }
