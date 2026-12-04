@@ -446,7 +446,47 @@ fn an_ended_owner_keeps_only_completion_and_persistent_effects() {
     assert_eq!(registry.on(&f.key(2)), [kept]);
     registry.prune(ms(10_000));
     assert!(registry.is_empty());
-    assert_eq!(registry.owners(), 0, "the ended owner is forgotten");
+    assert_eq!(registry.owners(), 1, "the ended owner is remembered");
+    assert_eq!(
+        registry.set(running(&owner), Some(&f.key(3)), ms(20_000)),
+        Err(EffectRefusal::OwnerEnded)
+    );
+}
+
+#[test]
+fn an_owner_that_ended_with_nothing_left_still_cannot_set_scoped_effects() {
+    let f = Fixture::new();
+    let mut registry = EffectRegistry::default();
+    let (stale, newer) = (run(), run());
+    registry.begin(&stale, None);
+    registry.begin(&newer, None);
+    registry
+        .set(running(&stale), Some(&f.key(0)), ms(0))
+        .unwrap();
+    registry.end(&stale, ms(10));
+    assert!(registry.is_empty());
+    // A late set (an end/set race) is refused, not begun again as the
+    // newest owner…
+    assert_eq!(
+        registry.set(running(&stale), Some(&f.key(3)), ms(20)),
+        Err(EffectRefusal::OwnerEnded)
+    );
+    assert!(registry.is_empty());
+    // …and its late completion still ranks by when it started.
+    let (newer_result, _) = registry
+        .set(failed(&newer), Some(&f.key(0)), ms(30))
+        .unwrap();
+    registry
+        .set(succeeded(&stale), Some(&f.key(0)), ms(40))
+        .unwrap();
+    assert_eq!(top_instance(&registry, &f, 0, ms(50)), Some(newer_result));
+    // Many ended runs: remembered, but bounded.
+    for at in 0..3_000 {
+        let owner = run();
+        registry.begin(&owner, None);
+        registry.end(&owner, ms(100 + at));
+    }
+    assert!(registry.owners() <= 1024, "{}", registry.owners());
 }
 
 #[test]
@@ -661,7 +701,7 @@ fn finished_effects_are_forgotten_and_owners_do_not_accumulate() {
     }
     // At most the flashes still running (1.2 s at 10 ms apart) remain.
     assert!(registry.len() <= 4, "{}", registry.len());
-    assert!(registry.owners() <= 4, "{}", registry.owners());
+    assert!(registry.owners() <= 1024, "{}", registry.owners());
     // Runs that never end are bounded too.
     for _ in 0..2_000 {
         registry.begin(&run(), None);

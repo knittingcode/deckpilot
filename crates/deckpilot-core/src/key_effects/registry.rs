@@ -769,35 +769,30 @@ impl EffectRegistry {
         devices
     }
 
-    /// Owners without effects that ended are forgotten; past
-    /// [`MAX_OWNERS`], the oldest without effects too.
+    /// Owners are remembered at most [`MAX_OWNERS`]: past it, those
+    /// without effects are forgotten, ended ones first, oldest first. An
+    /// ended owner is kept as long as possible (a tombstone), so a late
+    /// `set` of a scoped effect is still refused (`effect-owner-ended`)
+    /// rather than begun again as the newest owner.
     fn forget_owners(&mut self) {
+        if self.owners.len() <= MAX_OWNERS {
+            return;
+        }
         let holding: BTreeSet<&EffectOwner> = self
             .instances
             .values()
             .map(|instance| &instance.owner)
             .collect();
-        let idle: Vec<EffectOwner> = self
+        let mut idle: Vec<(bool, u64, EffectOwner)> = self
             .owners
             .iter()
-            .filter(|(owner, state)| state.ended && !holding.contains(owner))
-            .map(|(owner, _)| owner.clone())
+            .filter(|(owner, _)| !holding.contains(owner))
+            .map(|(owner, state)| (!state.ended, state.seq, owner.clone()))
             .collect();
-        for owner in idle {
+        idle.sort();
+        let excess = self.owners.len() - MAX_OWNERS;
+        for (_, _, owner) in idle.into_iter().take(excess) {
             self.owners.remove(&owner);
-        }
-        if self.owners.len() > MAX_OWNERS {
-            let mut idle: Vec<(u64, EffectOwner)> = self
-                .owners
-                .iter()
-                .filter(|(owner, _)| !holding.contains(owner))
-                .map(|(owner, state)| (state.seq, owner.clone()))
-                .collect();
-            idle.sort();
-            let excess = self.owners.len() - MAX_OWNERS;
-            for (_, owner) in idle.into_iter().take(excess) {
-                self.owners.remove(&owner);
-            }
         }
     }
 
