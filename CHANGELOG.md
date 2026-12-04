@@ -131,6 +131,10 @@ remove those uses before going back.
 
 ### Fixed
 
+- `cargo test -p deckpilot-plugin-registry` without features builds again:
+  the Calls plugin's end-to-end test needs the `publish` feature and now
+  declares it, like the crate's other publishing tests (#652).
+
 - `{{ system.device.current.id }}` is now the pressed key's device in a
   workflow started from a key; it had no value there.
 
