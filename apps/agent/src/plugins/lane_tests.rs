@@ -1,9 +1,12 @@
 //! The lane's part in plugin key effects (plugin API 1.15): it begins an
 //! invocation's owner when it starts it, the invocation's end ends it, and
 //! a host that failed ends every effect of the plugin. Driven through the
-//! real lane and supervisor with a scripted stand-in host that speaks the
-//! host protocol (no wasm guest), so a lane that stopped making these calls
-//! fails here.
+//! real lane and supervisor with a stand-in host that speaks the host
+//! protocol (no wasm guest), so a lane that stopped making these calls
+//! fails here. The stand-in is a small std-only Rust program compiled once
+//! per test run with `rustc` and put next to the test binary, so the
+//! supervisor spawns it as it spawns the real host, in a Windows
+//! AppContainer too (an interpreter could not run there).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
@@ -31,46 +34,130 @@ use crate::effects::{KeyEffectsHandle, SharedEffects};
 
 const PLUGIN: &str = "acme.effects";
 
-/// A host that reports a full sandbox, loads anything, and answers each
-/// invocation by asking for `keyEffect.set` with the arguments in argv[2]
-/// (JSON). It answers with the effect's id; with `crash` in argv[1] it
-/// exits instead, as a trapping guest's host does.
-const FAKE_HOST: &str = r#"
-import json, struct, sys
-mode, args = sys.argv[1], json.loads(sys.argv[2])
-def read():
-    head = sys.stdin.buffer.read(4)
-    if len(head) < 4:
-        sys.exit(0)
-    return json.loads(sys.stdin.buffer.read(struct.unpack(">I", head)[0]))
-def write(message):
-    body = json.dumps(message).encode()
-    sys.stdout.buffer.write(struct.pack(">I", len(body)) + body)
-    sys.stdout.buffer.flush()
-write({"type": "ready", "protocol": 1, "hostVersion": "fake", "engine": "none",
-       "sandbox": {"mechanism": "fake", "enforcement": "full", "notes": []}})
-while True:
-    message = read()
-    if message["type"] == "load":
-        write({"type": "loaded", "abiVersion": 1})
-    elif message["type"] == "invoke":
-        invocation = message["invocationId"]
-        write({"type": "call", "invocationId": invocation, "callId": 1,
-               "request": {"op": "keyEffect.set", "args": args}})
-        reply = read()
-        if mode == "crash":
-            sys.exit(9)
-        answer = reply["result"].get("ok", {}).get("instance") or json.dumps(reply["result"])
-        write({"type": "result", "invocationId": invocation,
-               "outcome": {"status": "ok", "message": answer}})
-    else:
-        sys.exit(0)
-"#;
+/// The stand-in host's source: it reports a full sandbox, loads anything,
+/// and answers each invocation by asking for `keyEffect.set` (a scoped
+/// pulse; with `crash` in argv[1], a persistent one). It answers with the
+/// effect's id, or, with `crash`, exits instead, as a trapping guest's
+/// host does. The supervisor writes compact JSON, read here by key.
+const FAKE_HOST: &str = r###"
+use std::io::{Read, Write};
+
+const PULSE: &str = r##"{"type":"pulse","color":"#facc15","minOpacity":18,"maxOpacity":100,"cycleMs":1400,"thickness":4,"radius":8}"##;
+
+fn read(input: &mut impl Read) -> Option<String> {
+    let mut head = [0u8; 4];
+    input.read_exact(&mut head).ok()?;
+    let mut body = vec![0; u32::from_be_bytes(head) as usize];
+    input.read_exact(&mut body).ok()?;
+    String::from_utf8(body).ok()
+}
+
+fn write(output: &mut impl Write, message: &str) {
+    output.write_all(&(message.len() as u32).to_be_bytes()).unwrap();
+    output.write_all(message.as_bytes()).unwrap();
+    output.flush().unwrap();
+}
+
+fn text<'a>(message: &'a str, key: &str) -> Option<&'a str> {
+    let key = format!("\"{key}\":\"");
+    let at = message.find(&key)? + key.len();
+    let end = message[at..].find('"')?;
+    Some(&message[at..at + end])
+}
+
+fn number(message: &str, key: &str) -> Option<u64> {
+    let key = format!("\"{key}\":");
+    let at = message.find(&key)? + key.len();
+    message[at..].chars().take_while(char::is_ascii_digit).collect::<String>().parse().ok()
+}
+
+fn main() {
+    let crash = std::env::args().nth(1).as_deref() == Some("crash");
+    let args = if crash {
+        format!(r#"{{"effect":{PULSE},"persistentTimeoutMs":3600000}}"#)
+    } else {
+        format!(r#"{{"effect":{PULSE}}}"#)
+    };
+    let (mut input, mut output) = (std::io::stdin().lock(), std::io::stdout().lock());
+    write(&mut output, r#"{"type":"ready","protocol":1,"hostVersion":"fake","engine":"none","sandbox":{"mechanism":"fake","enforcement":"full","notes":[]}}"#);
+    while let Some(message) = read(&mut input) {
+        match text(&message, "type") {
+            Some("load") => write(&mut output, r#"{"type":"loaded","abiVersion":1}"#),
+            Some("invoke") => {
+                let invocation = number(&message, "invocationId").unwrap_or(0);
+                write(&mut output, &format!(r#"{{"type":"call","invocationId":{invocation},"callId":1,"request":{{"op":"keyEffect.set","args":{args}}}}}"#));
+                let reply = read(&mut input).unwrap_or_default();
+                if crash {
+                    std::process::exit(9);
+                }
+                let answer = text(&reply, "instance").map_or_else(|| reply.replace('"', "'"), str::to_owned);
+                write(&mut output, &format!(r#"{{"type":"result","invocationId":{invocation},"outcome":{{"status":"ok","message":"{answer}"}}}}"#));
+            }
+            _ => std::process::exit(0),
+        }
+    }
+}
+"###;
+
+/// The stand-in host, compiled once per test run next to the test binary
+/// (where the real host runs from in CI); `None` without `rustc`.
+fn fake_host() -> Option<&'static std::path::Path> {
+    static HOST: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
+    HOST.get_or_init(|| {
+        use sha2::Digest as _;
+        let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
+        // One build per source: named by its digest, reused, and put in
+        // place by a rename so parallel test runs never see half of it.
+        let digest = sha2::Sha256::digest(FAKE_HOST.as_bytes());
+        let hex: String = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
+        let name = format!("deckpilot-lane-test-host-{hex}");
+        let program = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+        if program.is_file() {
+            return Some(program);
+        }
+        let tag = std::process::id();
+        let source = dir.join(format!("{name}-{tag}.rs"));
+        let building = dir.join(format!("{name}-{tag}{}", std::env::consts::EXE_SUFFIX));
+        std::fs::write(&source, FAKE_HOST).ok()?;
+        let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+        let built = std::process::Command::new(rustc)
+            .args(["--edition", "2021", "-o"])
+            .arg(&building)
+            .arg(&source)
+            .status();
+        let _ = std::fs::remove_file(&source);
+        // No `rustc` to run: skipped (or failed in CI, `have_host`). A
+        // stand-in that does not compile is a bug of this test.
+        let built = built.ok()?;
+        assert!(built.success(), "the stand-in host does not compile");
+        if std::fs::rename(&building, &program).is_err() && !program.is_file() {
+            return None;
+        }
+        let _ = std::fs::remove_file(&building);
+        Some(program)
+    })
+    .as_deref()
+}
+
+/// Whether the stand-in host is there. Without `rustc` a local run skips
+/// these tests (saying so); in CI (`CI` set) it fails instead, so the
+/// lane's wiring is never left untested unnoticed.
+fn have_host() -> bool {
+    if fake_host().is_some() {
+        return true;
+    }
+    assert!(
+        std::env::var_os("CI").is_none(),
+        "the stand-in host could not be compiled (rustc) in CI"
+    );
+    eprintln!("skipped: the stand-in host could not be compiled (no rustc)");
+    false
+}
 
 struct Agent {
     effects: SharedEffects,
     plugin_effects: Arc<PluginKeyEffects>,
-    _commands: tokio::sync::mpsc::UnboundedReceiver<crate::service::Command>,
+    commands: std::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<crate::service::Command>>,
 }
 
 impl Agent {
@@ -82,12 +169,20 @@ impl Agent {
         Self {
             plugin_effects: PluginKeyEffects::new(KeyEffectsHandle::new(effects.clone(), tx)),
             effects,
-            _commands: rx,
+            commands: std::sync::Mutex::new(rx),
         }
     }
 
     fn effects(&self) -> usize {
         self.effects.lock().registry.len()
+    }
+
+    /// How many times the effects changed so far (a set, an end).
+    fn changes(&self) -> usize {
+        let mut commands = self.commands.lock().unwrap();
+        std::iter::from_fn(|| commands.try_recv().ok())
+            .filter(|c| matches!(c, crate::service::Command::KeyEffectsChanged(_)))
+            .count()
     }
 
     fn owners(&self) -> usize {
@@ -122,8 +217,8 @@ fn trigger() -> KeyAnchor {
 }
 
 /// A lane of a plugin granted `keyEffects` (`trigger`), whose host is the
-/// stand-in in `mode`, asking for `args`.
-fn lane(mode: &str, args: &serde_json::Value) -> (Lane, Broker) {
+/// stand-in in `mode`.
+fn lane(mode: &str) -> (Lane, Broker) {
     let broker = Broker::new(
         Arc::new(MemoryAudit::new(100)),
         Arc::new(SystemClock::default()),
@@ -137,11 +232,7 @@ fn lane(mode: &str, args: &serde_json::Value) -> (Lane, Broker) {
                 .unwrap(),
         )
         .unwrap();
-    let command = HostCommand::new(python().expect("a Python interpreter"))
-        .arg("-c")
-        .arg(FAKE_HOST)
-        .arg(mode)
-        .arg(args.to_string());
+    let command = HostCommand::new(fake_host().expect("the stand-in host")).arg(mode);
     let mut config = HostConfig::new(command, Arc::from(&b"\0asm\x01\0\0\0"[..]));
     config.require_sandbox = false;
     config.shutdown_grace = Duration::from_millis(200);
@@ -197,47 +288,16 @@ fn job(broker: &Broker, agent: &Agent) -> (Job, mpsc::Receiver<Result<ActionOutc
     (job, rx)
 }
 
-/// Whether the stand-in host can run. Without Python a local run skips
-/// these tests (saying so); in CI (`CI` set) it fails instead, so the lane's
-/// wiring is never left untested unnoticed.
-fn have_python() -> bool {
-    if python().is_some() {
-        return true;
-    }
-    assert!(
-        std::env::var_os("CI").is_none(),
-        "no Python (python3 or python) for the stand-in host in CI"
-    );
-    eprintln!("skipped: no Python for the stand-in host");
-    false
-}
-
-/// The stand-in host's interpreter: `python3` (Linux, macOS) or `python`
-/// (Windows runners).
-fn python() -> Option<&'static str> {
-    ["python3", "python"].into_iter().find(|name| {
-        std::process::Command::new(name)
-            .arg("--version")
-            .output()
-            .is_ok_and(|out| out.status.success())
-    })
-}
-
-fn pulse() -> serde_json::Value {
-    serde_json::json!({"type": "pulse", "color": "#facc15", "minOpacity": 18, "maxOpacity": 100,
-                       "cycleMs": 1400, "thickness": 4, "radius": 8})
-}
-
 /// The owner begins when the lane starts the invocation (nothing while it
 /// is queued), the effect is set under it, and it ends when the invocation
 /// finishes: the scoped pulse is gone.
 #[test]
 fn the_lane_begins_and_ends_an_invocations_owner() {
-    if !have_python() {
+    if !have_host() {
         return;
     }
     let agent = Agent::new();
-    let (lane, broker) = lane("answer", &serde_json::json!({"effect": pulse()}));
+    let (lane, broker) = lane("answer");
     // Attached to the invocation, not yet given to the lane: nothing is
     // registered until the lane starts it.
     let (job, answer) = job(&broker, &agent);
@@ -272,12 +332,11 @@ fn the_lane_begins_and_ends_an_invocations_owner() {
 /// plugin, a persistent one included.
 #[test]
 fn a_host_that_fails_ends_the_plugins_effects() {
-    if !have_python() {
+    if !have_host() {
         return;
     }
     let agent = Agent::new();
-    let args = serde_json::json!({"effect": pulse(), "persistentTimeoutMs": 3_600_000});
-    let (lane, broker) = lane("crash", &args);
+    let (lane, broker) = lane("crash");
     let (job, answer) = job(&broker, &agent);
     lane.submit(job);
     let result = answer.recv_timeout(Duration::from_secs(10)).unwrap();
@@ -285,12 +344,11 @@ fn a_host_that_fails_ends_the_plugins_effects() {
         matches!(result, Err(LaneError::Supervisor(_))),
         "{result:?}"
     );
-    assert_eq!(
-        agent.owners(),
-        1,
-        "the effect was set under the begun owner"
-    );
+    assert_eq!(agent.owners(), 1, "the lane began the invocation's owner");
     agent.settle(0);
+    // The persistent effect was set (one change), then ended by the host's
+    // failure (another): a host that never ran would show neither.
+    assert_eq!(agent.changes(), 2, "set, then ended by the failure");
     lane.stop();
 }
 
