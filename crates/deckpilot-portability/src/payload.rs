@@ -491,11 +491,7 @@ pub fn export(
         }
         if let Some(mut profile) = store.load_profile(summary.id)? {
             portable_projects(&mut profile);
-            // Run Command programs and arguments are this computer's
-            // (like repository commands): never exported.
-            for workflow in &mut profile.workflows {
-                crate::workflow_file::strip_commands(workflow);
-            }
+            crate::workflow_file::strip_for_export(&mut profile.workflows);
             selected.push(profile);
         }
     }
