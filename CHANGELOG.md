@@ -15,10 +15,20 @@ released either. 0.6.0 is the first version intended for publication.
 
 ## [Unreleased]
 
-**Before you upgrade.** The app and the agent speak IPC protocol 28 (the
-trigger context below). An older app connected to this agent does not list
-the new `workflow.trigger.…` variables; nothing else it receives changes.
-The database schema, the export payload and the plugin API are unchanged.
+**Before you upgrade.** The app and the agent speak IPC protocol 28, with
+two capabilities: `triggerContext` (the trigger context below) and
+`keyEffects` (key effect profiles and the editor's device mirror). An
+older app connected to
+this agent does not list the new `workflow.trigger.…` variables and shows
+no effect profiles; nothing else it receives changes. The configuration
+database goes from schema 21 to 22 after its encrypted backup
+(`backups/deckpilot-schema21-*.db`): one new, empty table for key effect
+profiles, nothing rewritten. A 0.21 agent refuses the upgraded database and
+changes nothing; the way back is restoring that backup. An export that
+carries your key effect profiles is export payload 10, which 0.21 refuses;
+every other export keeps its version. The agent provides plugin API
+1.15 (key effects for plugins, below); a plugin that needs it is reported
+incompatible by 0.21 and not offered there.
 A profile that uses one of the new variables outside a `{{ … }}`
 template (as a whole action parameter, or in a workflow's mapping,
 condition or decision options source) cannot be read by 0.21 or older;
@@ -26,6 +36,34 @@ remove those uses before going back.
 
 ### Added
 
+- **Key effects for plugins** (plugin API 1.15): a plugin can describe a
+  temporary pulsing, flashing or steady border on a key with the new
+  `keyEffects` permission, whose scope says which keys it reaches: the key
+  that started the run (low), the keys of its layout (medium) or any key
+  (high). DeckPilot draws the effect and restores the key; the plugin never
+  sends pixels or reaches a device. Each plugin holds at most 8 effects and
+  sets or clears at most 5 a second; its effects end with its run, and all
+  of them when it crashes or stops. The SDK has `KeyEffect` builders and
+  `Context::set_key_effect` / `clear_key_effects`
+  ([docs/marketplace/sdk/key-effects.md](docs/marketplace/sdk/key-effects.md)).
+- **Key effect profiles** (Settings › Key effects): a profile says how a
+  key looks while a command runs (*Running*) and how it ended
+  (*Succeeded*, *Failed*, *Cancelled*): a pulsing, flashing or solid
+  border, with its colour, opacity, speed, number of flashes, thickness and
+  corner radius. The built-in *Terminal status* (a yellow pulse, five green
+  or red flashes, two grey ones) cannot be changed; duplicate it, or create
+  your own, then rename, edit or delete it. A profile something uses cannot
+  be deleted, and the page lists where it is used. Every state has a live
+  preview drawn with the device's own timing and compositor; with reduced
+  motion it shows one still frame. Values are bounded as the engine bounds
+  them, and an effect for how a command ended must end by itself. Profiles
+  are kept by the agent (start it to manage them), never stored with the
+  effects themselves, and an edit applies to the next run. The Layout
+  Designer shows the effects the device's keys show over the same keys,
+  from the same timing. Exports carry the profiles the exported
+  configuration uses (every one in an export of everything); an import adds
+  those it does not have and keeps a local one with the same id
+  (docs/key-effects.md, "Effect profiles").
 - Workflows know what started them: `{{ workflow.trigger.type }}` (`key`,
   `gesture`, `simulated`, `app`, `schedule`, `lifecycle`, `event`,
   `workSession`, `test` or `other`) and, for a run a key started, the key
@@ -61,6 +99,22 @@ remove those uses before going back.
 
 - `{{ system.device.current.id }}` is now the pressed key's device in a
   workflow started from a key; it had no value there.
+
+- A workflow's "node succeeded" condition (and "previous step
+  succeeded/failed" in a workflow made of steps) now follows the node's
+  result. A Run Command or Interactive Terminal node that failed by its
+  exit code used to count as succeeded, because it kept its outputs for
+  the error path. A paused run resumed after a restart decides the same
+  way, from the results it stored, including runs paused before this
+  change.
+
+- A failed action node now gives the nodes on its error path (or after
+  it, with *Continue*) the outputs DeckPilot set for it: `errorCode`
+  (`declined`, a launch failure's code, …) and, for Run in terminal,
+  `status`, `exitCode` and the session's other results, so a Condition
+  can branch on them. Conditions that read these on that path could
+  previously never see a value. An action's own data from a failed
+  attempt is still never passed on.
 
 - A workflow waiting at an Interactive Terminal step whose program was
   ended by a signal it did not get from you (a crash, an external `kill`)

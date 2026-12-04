@@ -63,7 +63,7 @@ const V0_8_1: Fixture = Fixture {
 };
 const FIXTURES: [Fixture; 4] = [V0_5_0, V0_6_0, SCHEMA_8, V0_8_1];
 /// The schema this build upgrades to.
-const CURRENT: u32 = 21;
+const CURRENT: u32 = 22;
 /// The tables schema 10 adds (shared layouts). `device_layouts` starts
 /// empty; the others hold what the profile documents held.
 const SCHEMA_10_TABLES: [&str; 9] = [
@@ -361,6 +361,8 @@ fn every_row_is_kept(fixture: Fixture) {
     // Migration 20: workflow revisions (revision 1 of each workflow) and
     // remembered event occurrences (empty).
     expected.extend(["workflow_revisions", "workflow_trigger_events"]);
+    // Migration 22: key effect profiles, empty.
+    expected.insert("key_effect_profiles");
     if fixture.version < 9 {
         expected.extend(SCHEMA_9_TABLES);
     }

@@ -8,12 +8,15 @@
 //! - [`spec`]: what an effect looks like, with bounded parameters;
 //! - [`timing`]: what it shows at a moment, as a function of the time
 //!   since it started;
+//! - [`profile`]: named sets of effects for the states of a run
+//!   (running, succeeded, failed, cancelled), built-in or the user's;
 //! - [`registry`]: which effect shows on which key, by owner, layer and
 //!   order, within limits, with the time injected.
 //!
 //! Drawing (`deckpilot_render::effects`) and the device's animation thread
 //! (the agent) are elsewhere. Effects are never stored.
 
+pub mod profile;
 pub mod registry;
 pub mod spec;
 pub mod timing;
@@ -21,6 +24,10 @@ pub mod timing;
 #[cfg(test)]
 mod registry_tests;
 
+pub use profile::{
+    EffectProfile, EffectProfileEntry, EffectProfileId, EffectState, ProfileError, TERMINAL_STATUS,
+    builtin, builtin_profiles,
+};
 pub use registry::{
     Changed, ClearScope, EffectInstanceId, EffectLayer, EffectLimits, EffectOwner, EffectRefusal,
     EffectRegistry, EffectRequest, EffectTarget, KeyAnchor, KeyEffects, KeyRef, Lifetime,
