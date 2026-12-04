@@ -165,6 +165,56 @@ fn an_import_adds_the_profiles_and_the_actions_keep_their_look() {
     assert!(target.delete_effect_profile(&used.id).is_err());
 }
 
+/// The summary names a profile as it is stored: a taken name gets ` (2)`.
+#[test]
+fn the_summary_names_a_renamed_profile_as_stored() {
+    let (store, profile, used, _) = source();
+    let payload = exported(&store, Some(&profile));
+    let target = SqliteStore::open_in_memory().unwrap();
+    target.save_effect_profile(&custom("deploy"), None).unwrap();
+    let summary = import(&target, &payload);
+    assert_eq!(summary.effect_profiles, ["Deploy (2)"]);
+    assert_eq!(
+        target.effect_profile(&used.id).unwrap().unwrap().name,
+        "Deploy (2)"
+    );
+}
+
+/// An import whose new profiles do not fit is refused before anything is
+/// written: no imported action names a profile that was not added.
+#[test]
+fn an_import_over_the_profile_limit_is_refused_whole() {
+    use deckpilot_core::key_effects::profile::MAX_CUSTOM_PROFILES;
+    let (store, profile, used, _) = source();
+    let payload = exported(&store, Some(&profile));
+    let target = SqliteStore::open_in_memory().unwrap();
+    for n in 0..MAX_CUSTOM_PROFILES {
+        target
+            .save_effect_profile(&custom(&format!("Local {n}")), None)
+            .unwrap();
+    }
+    validate(&payload, &ModelCatalog::builtin()).unwrap();
+    let options = ImportOptions {
+        mode: ImportMode::Merge,
+        profiles: payload.profiles.iter().map(|p| p.id).collect(),
+        ..ImportOptions::default()
+    };
+    let error = plan(&payload, &options, &target, &modules()).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("the import adds 1 effect profile(s), but only 0 more can be kept"),
+        "{error}"
+    );
+    assert!(matches!(
+        error,
+        PortabilityError::Storage(deckpilot_storage::StorageError::EffectProfile(ref e))
+            if e.code() == "limit"
+    ));
+    assert_eq!(target.effect_profile(&used.id).unwrap(), None);
+    assert_eq!(target.load_profile(profile.id).unwrap(), None);
+}
+
 #[test]
 fn a_local_profile_with_the_same_id_is_kept() {
     let (store, profile, used, _) = source();

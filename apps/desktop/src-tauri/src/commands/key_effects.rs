@@ -264,13 +264,27 @@ fn data_url(png: Option<Vec<u8>>) -> CommandResult<String> {
 /// default): over a sample key, or with `overlay` only the border, to lay
 /// over a key image. The same timing (`timeline`, the device's 100 ms pulse
 /// interval) and drawing (`compose`) as the device; at most
-/// [`deckpilot_render::effect_preview::MAX_PREVIEW_MS`] of it.
+/// [`deckpilot_render::effect_preview::MAX_PREVIEW_MS`] of it. Drawn on a
+/// blocking thread: never on the main thread, and never holding up the
+/// async runtime (a slow pulse is up to 100 composed and encoded frames).
 #[tauri::command]
-pub fn preview_key_effect(
+pub async fn preview_key_effect(
     spec: EffectSpec,
     key_pixels: Option<u32>,
     overlay: Option<bool>,
 ) -> CommandResult<KeyEffectPreview> {
+    tauri::async_runtime::spawn_blocking(move || draw_preview(&spec, key_pixels, overlay))
+        .await
+        .map_err(|_| CommandError::invalid("keyImageEncoding", "the preview could not be drawn"))?
+}
+
+/// The frames of [`preview_key_effect`].
+fn draw_preview(
+    spec: &EffectSpec,
+    key_pixels: Option<u32>,
+    overlay: Option<bool>,
+) -> CommandResult<KeyEffectPreview> {
+    let spec = *spec;
     if let Err(error) = spec.validate() {
         return Err(CommandError::invalid_with(
             "effectProfileInvalid",
@@ -460,7 +474,7 @@ mod tests {
     #[test]
     fn previews_are_the_device_s_frames() {
         let flash = EffectSpec::flash(deckpilot_core::key_effects::SUCCESS_GREEN, 5);
-        let preview = preview_key_effect(flash, Some(72), None).unwrap();
+        let preview = draw_preview(&flash, Some(72), None).unwrap();
         assert!(!preview.looping);
         assert_eq!(preview.duration_ms, Some(1_200));
         // 5 on, 5 off, the end.
@@ -471,7 +485,7 @@ mod tests {
                 .starts_with("data:image/png;base64,")
         );
         let pulse = EffectSpec::pulse(deckpilot_core::key_effects::RUNNING_YELLOW);
-        let preview = preview_key_effect(pulse, Some(4_000), Some(true)).unwrap();
+        let preview = draw_preview(&pulse, Some(4_000), Some(true)).unwrap();
         assert!(preview.looping);
         let shown: u64 = preview.frames.iter().map(|f| f.duration_ms).sum();
         assert_eq!(shown, 1_400, "one cycle");
@@ -481,6 +495,6 @@ mod tests {
         );
         // Out of the engine's bounds: refused.
         let bad = EffectSpec::flash(deckpilot_core::key_effects::SUCCESS_GREEN, 11);
-        assert!(preview_key_effect(bad, None, None).is_err());
+        assert!(draw_preview(&bad, None, None).is_err());
     }
 }

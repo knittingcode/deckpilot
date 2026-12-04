@@ -287,7 +287,8 @@ shipped 28) with the capability `keyEffects`. The plugin API is unchanged.
   (`crates/deckpilot-portability/tests/key_effect_profiles.rs`). An import
   validates every profile with the engine's bounds, adds those whose id no
   profile here has (`Name (2)` … when the name is taken) and keeps a local
-  one with the same id.
+  one with the same id; one whose new profiles would not fit (100 at most)
+  is refused before anything is written.
 - **IPC protocol 28, capability `keyEffects`**
   (`crates/deckpilot-ipc/src/key_effects.rs`): `listEffectProfiles`,
   `saveEffectProfile{profile, expectedRevision}`, `deleteEffectProfile{id}`

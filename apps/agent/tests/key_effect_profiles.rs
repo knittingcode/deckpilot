@@ -22,7 +22,9 @@ use deckpilot_core::{
 use deckpilot_device::mock::MockBackend;
 use deckpilot_device::{ConnectionState, ControlId, models};
 use deckpilot_ipc::key_effects::EffectLayerName;
-use deckpilot_ipc::{AgentClient, ClientError, ClientKind, ErrorCode, Request, Response};
+use deckpilot_ipc::{
+    AgentClient, ClientError, ClientKind, ErrorCode, Request, Response, ServerMessage,
+};
 use deckpilot_modules::general;
 use support::{TIMEOUT, TempDir, TestAgent};
 
@@ -182,7 +184,57 @@ async fn profiles_are_managed_through_the_agent() {
         old.request(Request::ListEffectProfiles).await,
         Err(ClientError::Unsupported { needs: 28, .. })
     ));
+    // Sent anyway on a protocol 27 connection, the agent refuses each one
+    // before it is handled.
+    for request in [
+        Request::ListEffectProfiles,
+        Request::SaveEffectProfile {
+            profile: Box::new(custom("Sneaked in")),
+            expected_revision: None,
+        },
+        Request::DeleteEffectProfile {
+            id: EffectProfileId::new_custom(),
+        },
+    ] {
+        let name = request.name();
+        match on_protocol_27(&paths, request).await {
+            ServerMessage::Error { error, .. } => {
+                assert_eq!(error.code, ErrorCode::Unsupported, "{name}: {error:?}");
+                assert!(
+                    error.message.contains("needs protocol 28"),
+                    "{name}: {error:?}"
+                );
+            }
+            other => panic!("{name}: {other:?}"),
+        }
+    }
+    assert_eq!(list(&agent).await.len(), 1, "nothing was saved");
     agent.shutdown().await;
+}
+
+/// Sends `request` on a raw protocol 27 connection, past the client's own
+/// check, and returns the agent's answer.
+async fn on_protocol_27(paths: &deckpilot_ipc::AgentPaths, request: Request) -> ServerMessage {
+    use deckpilot_ipc::framing::{read_message, write_message};
+    use deckpilot_ipc::{ClientMessage, SharedStream, token};
+    let stream = SharedStream::new(paths.endpoint().connect().await.unwrap());
+    let mut reader = tokio::io::BufReader::new(stream.clone());
+    let mut writer = stream;
+    let hello = ClientMessage::Hello {
+        protocol: 27,
+        token: token::read(&paths.token_file).unwrap(),
+        client: ClientKind::Desktop,
+    };
+    write_message(&mut writer, &hello).await.unwrap();
+    let welcome: ServerMessage = read_message(&mut reader).await.unwrap().unwrap();
+    assert!(
+        matches!(welcome, ServerMessage::Welcome { protocol: 28, .. }),
+        "{welcome:?}"
+    );
+    write_message(&mut writer, &ClientMessage::Request { id: 1, request })
+        .await
+        .unwrap();
+    read_message(&mut reader).await.unwrap().unwrap()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -267,6 +319,13 @@ async fn a_watched_page_gets_its_key_effects_and_every_change() {
     let mut other = AgentClient::connect(&paths, ClientKind::Other)
         .await
         .unwrap();
-    assert!(other.watch_key_effects(device, layout, home).await.is_err());
+    let refused = other
+        .watch_key_effects(device, layout, home)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&refused, ClientError::Agent(e) if e.code == ErrorCode::Unauthorized),
+        "{refused:?}"
+    );
     agent.shutdown().await;
 }

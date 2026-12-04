@@ -194,7 +194,11 @@ started, or ended unseen shows *failed* (`EffectState::of_terminal`).
   configuration uses, or all of them in an export of everything; built-in
   ones never. An import validates each, adds those whose id no profile here
   has (`Name (2)` … for a taken name) and keeps a local profile with the
-  same id as it is. An export without user profiles keeps its version.
+  same id as it is. An import whose new profiles would take the database
+  past 100 is refused (`limit`) before anything is written, so no imported
+  action names a profile that was not added; its summary names each added
+  profile as it is stored. An export without user profiles keeps its
+  version.
 
 ### IPC (protocol 28, capability `keyEffects`)
 

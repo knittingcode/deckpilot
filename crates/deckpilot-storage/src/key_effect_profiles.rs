@@ -102,6 +102,13 @@ pub enum EffectProfileError {
     NameTaken,
     #[error("at most {MAX_CUSTOM_PROFILES} effect profiles can be kept")]
     Limit,
+    /// An import would add more profiles than there is room for; nothing
+    /// was written.
+    #[error(
+        "the import adds {new} effect profile(s), but only {room} more can be kept \
+         (at most {MAX_CUSTOM_PROFILES}); delete some first"
+    )]
+    ImportLimit { new: usize, room: usize },
     #[error("the effect profile is used in {0} place(s); remove those uses first")]
     InUse(u32, Vec<EffectProfileUse>),
 }
@@ -115,7 +122,7 @@ impl EffectProfileError {
             Self::Builtin => "builtin",
             Self::Revision(_) => "revision",
             Self::NameTaken => "nameTaken",
-            Self::Limit => "limit",
+            Self::Limit | Self::ImportLimit { .. } => "limit",
             Self::InUse(..) => "inUse",
         }
     }
@@ -331,55 +338,102 @@ fn listed(
     }
 }
 
-/// `name` made unique among the profiles here: `Name (2)`, `Name (3)`, …
-/// within the length limit.
-fn unique_name(connection: &Connection, name: &str, id: &EffectProfileId) -> Result<String> {
+/// `name` made unique among the profiles here and `also` (names given
+/// earlier in the same import): `Name (2)`, `Name (3)`, … within the length
+/// limit.
+fn unique_name(
+    connection: &Connection,
+    name: &str,
+    id: &EffectProfileId,
+    also: &[String],
+) -> Result<String> {
     let name = name.trim();
-    if !name_taken(connection, name, id)? {
+    let taken = |candidate: &str| -> Result<bool> {
+        Ok(also.iter().any(|other| same_name(other, candidate))
+            || name_taken(connection, candidate, id)?)
+    };
+    if !taken(name)? {
         return Ok(name.to_owned());
     }
-    for n in 2..=MAX_CUSTOM_PROFILES + builtin_profiles().len() + 1 {
+    for n in 2..=MAX_CUSTOM_PROFILES * 2 + builtin_profiles().len() + 1 {
         let suffix = format!(" ({n})");
         let room = MAX_PROFILE_NAME.saturating_sub(suffix.chars().count());
         let candidate: String = name.chars().take(room).collect::<String>() + &suffix;
-        if !name_taken(connection, &candidate, id)? {
+        if !taken(&candidate)? {
             return Ok(candidate);
         }
     }
     Err(refused(EffectProfileError::NameTaken))
 }
 
-/// Adds the imported `profiles` whose id no profile here has (one in the
-/// transaction of an import), renamed `Name (2)` … when the name is taken.
-/// Built-in ids and local profiles are left as they are. Returns the names
-/// of those added and of those skipped because the limit was reached.
-pub(crate) fn add_imported(
+/// What an import does with its effect profiles here.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ImportedProfiles {
+    /// Added, each with the name it is stored under (`Name (2)` … when the
+    /// export's name is taken).
+    pub added: Vec<EffectProfile>,
+    /// Kept as they are here (a profile has the id), by the export's name.
+    pub kept: Vec<String>,
+}
+
+/// What adding the imported `profiles` does, without writing anything:
+/// built-in ids are left out, a profile whose id exists here is kept, a
+/// new one gets a name no other profile has. Refused (`limit`) when the
+/// new ones do not fit, so an import never leaves actions naming a profile
+/// that was not added.
+fn resolve_imported(
     connection: &Connection,
     profiles: &[EffectProfile],
-) -> Result<(Vec<String>, Vec<String>)> {
-    let mut added = Vec::new();
-    let mut skipped = Vec::new();
+) -> Result<ImportedProfiles> {
+    let mut resolved = ImportedProfiles::default();
+    let mut names: Vec<String> = Vec::new();
     for profile in profiles {
         profile.validate().map_err(refused)?;
-        if profile.id.is_builtin() || stored(connection, &profile.id)?.is_some() {
+        if profile.id.is_builtin() || resolved.added.iter().any(|p| p.id == profile.id) {
             continue;
         }
-        if count(connection)? >= MAX_CUSTOM_PROFILES {
-            skipped.push(profile.name.trim().to_owned());
+        if stored(connection, &profile.id)?.is_some() {
+            resolved.kept.push(profile.name.trim().to_owned());
             continue;
         }
-        let name = unique_name(connection, &profile.name, &profile.id)?;
-        let saved = EffectProfile {
+        let name = unique_name(connection, &profile.name, &profile.id, &names)?;
+        names.push(name.clone());
+        resolved.added.push(EffectProfile {
             name,
             ..profile.clone()
-        };
-        write(connection, &saved, 1, true)?;
-        added.push(saved.name);
+        });
     }
-    Ok((added, skipped))
+    let room = MAX_CUSTOM_PROFILES.saturating_sub(count(connection)?);
+    if resolved.added.len() > room {
+        return Err(refused(EffectProfileError::ImportLimit {
+            new: resolved.added.len(),
+            room,
+        }));
+    }
+    Ok(resolved)
+}
+
+/// Adds the imported `profiles` (in the transaction of an import) as
+/// [`resolve_imported`] decides; refused, writing nothing, when they do not
+/// fit.
+pub(crate) fn add_imported(connection: &Connection, profiles: &[EffectProfile]) -> Result<()> {
+    for profile in resolve_imported(connection, profiles)?.added {
+        write(connection, &profile, 1, true)?;
+    }
+    Ok(())
 }
 
 impl SqliteStore {
+    /// What importing `profiles` would do here (the names they would be
+    /// stored under, those kept), without writing; refused (`limit`) when
+    /// they do not fit. The import's summary is made from it.
+    pub fn plan_effect_profile_import(
+        &self,
+        profiles: &[EffectProfile],
+    ) -> Result<ImportedProfiles> {
+        resolve_imported(self.connection(), profiles)
+    }
+
     /// Every profile: the built-in ones first, then the user's by name,
     /// each with where it is used.
     pub fn effect_profiles(&self) -> Result<Vec<StoredEffectProfile>> {
@@ -663,6 +717,97 @@ mod tests {
         }
     }
 
+    /// A key's own parameters (a layout) and a workflow's step overrides
+    /// are uses too; a use elsewhere in a profile's configuration is named
+    /// by the profile.
+    #[test]
+    fn layouts_and_workflows_are_uses() {
+        use deckpilot_core::{
+            BindingTarget, ControlBinding, DeviceLayout, OnFailure, Trigger, Workflow,
+        };
+        let store = SqliteStore::open_in_memory().unwrap();
+        let (keyed, stepped, other) = (custom("Keyed"), custom("Stepped"), custom("Other"));
+        for profile in [&keyed, &stepped, &other] {
+            store.save_effect_profile(profile, None).unwrap();
+        }
+        let mut profile = Profile::new("Work");
+        let action = feedback_action("Run", &EffectProfileId::terminal_status());
+        let overrides = |id: &EffectProfileId| {
+            ActionParameters::new()
+                .with("keyFeedback", ParameterValue::Text(id.as_str().to_owned()))
+        };
+        let mut layout = DeviceLayout::new("Main", deckpilot_device::models::stream_deck_mk2().id);
+        layout.pages[0].bindings.push(ControlBinding::new(
+            deckpilot_device::ControlId::Key { index: 0 },
+            Trigger::Press,
+            BindingTarget::Action {
+                action: action.id,
+                overrides: overrides(&keyed.id),
+            },
+        ));
+        profile.layouts.push(layout);
+        let mut workflow = Workflow::new("Release").step(action.id, OnFailure::Stop);
+        workflow.steps[0].overrides = overrides(&stepped.id);
+        profile.workflows.push(workflow);
+        profile.actions.push(action);
+        store.save_profile(&profile).unwrap();
+        let listed = store.effect_profiles().unwrap();
+        let uses = |id: &EffectProfileId| {
+            listed
+                .iter()
+                .find(|p| p.profile.id == *id)
+                .unwrap()
+                .uses
+                .clone()
+        };
+        assert_eq!(
+            uses(&keyed.id),
+            [EffectProfileUse {
+                kind: UseKind::Layout,
+                name: "Main".into(),
+                profile: None,
+            }]
+        );
+        assert_eq!(
+            uses(&stepped.id),
+            [EffectProfileUse {
+                kind: UseKind::Workflow,
+                name: "Release".into(),
+                profile: Some("Work".into()),
+            }]
+        );
+        assert_eq!(uses(&other.id), []);
+        for id in [&keyed.id, &stepped.id] {
+            assert_eq!(code(store.delete_effect_profile(id).unwrap_err()), "inUse");
+        }
+        // Named somewhere else in the profile's document: the profile.
+        let elsewhere = store
+            .connection()
+            .query_row("SELECT document FROM profiles", [], |r| {
+                r.get::<_, String>(0)
+            })
+            .unwrap()
+            .replacen('{', &format!("{{\"note\":\"{}\",", other.id), 1);
+        store
+            .connection()
+            .execute("UPDATE profiles SET document = ?1", [&elsewhere])
+            .unwrap();
+        assert_eq!(
+            store
+                .effect_profiles()
+                .unwrap()
+                .into_iter()
+                .find(|p| p.profile.id == other.id)
+                .unwrap()
+                .uses,
+            [EffectProfileUse {
+                kind: UseKind::Workflow,
+                name: String::new(),
+                profile: Some("Work".into()),
+            }]
+        );
+    }
+
     #[test]
     fn a_used_profile_is_not_deleted_and_lists_its_uses() {
         let store = SqliteStore::open_in_memory().unwrap();
@@ -716,23 +861,41 @@ mod tests {
             ..local.clone()
         };
         let other = custom("build");
-        let tx = store.write_transaction().unwrap();
-        let (added, skipped) = add_imported(
-            &tx,
-            &[
+        let planned = store
+            .plan_effect_profile_import(&[
                 changed_elsewhere,
                 EffectProfile::terminal_status(),
                 other.clone(),
-            ],
-        )
-        .unwrap();
+            ])
+            .unwrap();
+        // The name it is stored under, not the export's.
+        assert_eq!(
+            planned
+                .added
+                .iter()
+                .map(|p| p.name.as_str())
+                .collect::<Vec<_>>(),
+            ["build (2)"]
+        );
+        assert_eq!(planned.kept, ["Build, changed"]);
+        let tx = store.write_transaction().unwrap();
+        add_imported(&tx, &[planned.added[0].clone(), other.clone()]).unwrap();
         tx.commit().unwrap();
-        assert_eq!(added, ["build (2)"]);
-        assert_eq!(skipped.len(), 0);
         assert_eq!(store.effect_profile(&local.id).unwrap().unwrap(), local);
         assert_eq!(
             store.effect_profile(&other.id).unwrap().unwrap().name,
             "build (2)"
+        );
+        // Two new ones with one name in one import get names of their own.
+        let (a, b) = (custom("Deploy"), custom("deploy"));
+        let planned = store.plan_effect_profile_import(&[a, b]).unwrap();
+        assert_eq!(
+            planned
+                .added
+                .iter()
+                .map(|p| p.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Deploy", "deploy (2)"]
         );
         // An invalid one fails the import.
         let mut bad = custom("Bad");
@@ -740,6 +903,53 @@ mod tests {
         bad.failed = Some(EffectSpec::solid(FAILURE_RED));
         let tx = store.write_transaction().unwrap();
         assert!(add_imported(&tx, &[bad]).is_err());
+    }
+
+    /// An import whose new profiles do not fit is refused before anything
+    /// is written, so no imported action names a profile that is missing.
+    #[test]
+    fn an_import_that_does_not_fit_is_refused_whole() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        for n in 0..MAX_CUSTOM_PROFILES - 1 {
+            store
+                .save_effect_profile(&custom(&format!("P{n}")), None)
+                .unwrap();
+        }
+        let (one, two) = (custom("One"), custom("Two"));
+        // One fits.
+        assert_eq!(
+            store
+                .plan_effect_profile_import(std::slice::from_ref(&one))
+                .unwrap()
+                .added
+                .len(),
+            1
+        );
+        let refused = store
+            .plan_effect_profile_import(&[one.clone(), two.clone()])
+            .unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            "the import adds 2 effect profile(s), but only 1 more can be kept (at most 100); \
+             delete some first"
+        );
+        assert_eq!(code(refused), "limit");
+        let tx = store.write_transaction().unwrap();
+        assert_eq!(
+            code(add_imported(&tx, &[one.clone(), two]).unwrap_err()),
+            "limit"
+        );
+        drop(tx);
+        assert_eq!(store.effect_profile(&one.id).unwrap(), None);
+        // Profiles already here take no room.
+        let local = store.effect_profiles().unwrap()[1].profile.clone();
+        assert_eq!(
+            store
+                .plan_effect_profile_import(&[local.clone(), one])
+                .unwrap()
+                .kept,
+            [local.name]
+        );
     }
 
     /// A schema 21 store (0.21) upgrades to 22: the new table is added,
@@ -782,7 +992,13 @@ mod tests {
         let store = SqliteStore::open_in_memory().unwrap();
         let long = "x".repeat(MAX_PROFILE_NAME);
         store.save_effect_profile(&custom(&long), None).unwrap();
-        let name = unique_name(store.connection(), &long, &EffectProfileId::new_custom()).unwrap();
+        let name = unique_name(
+            store.connection(),
+            &long,
+            &EffectProfileId::new_custom(),
+            &[],
+        )
+        .unwrap();
         assert_eq!(name.chars().count(), MAX_PROFILE_NAME);
         assert!(name.ends_with(" (2)"));
     }

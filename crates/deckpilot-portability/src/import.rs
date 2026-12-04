@@ -1239,23 +1239,23 @@ fn plan_scripts(
 }
 
 /// The key effect profiles of the export: those whose id no profile here
-/// has are added (a taken name gets ` (2)` …, when written); a local
-/// profile with the same id is kept as it is, so the imported actions
-/// show the local look.
+/// has are added (a taken name gets ` (2)` …); a local profile with the
+/// same id is kept as it is, so the imported actions show the local look.
+/// An import whose new profiles do not fit is refused (`limit`).
 fn plan_effect_profiles(
     payload: &Payload,
     store: &SqliteStore,
     changes: &mut ConfigChanges,
     summary: &mut ImportSummary,
 ) -> Result<(), PortabilityError> {
-    for profile in &payload.effect_profiles {
-        if store.effect_profile(&profile.id)?.is_some() {
-            summary.kept_effect_profiles.push(profile.name.clone());
-        } else {
-            summary.effect_profiles.push(profile.name.clone());
-        }
-        changes.effect_profiles.push(profile.clone());
-    }
+    // Refused here, before anything is written, when the new ones do not
+    // fit; the summary names each as it will be stored.
+    let planned = store.plan_effect_profile_import(&payload.effect_profiles)?;
+    summary
+        .effect_profiles
+        .extend(planned.added.iter().map(|p| p.name.clone()));
+    summary.kept_effect_profiles = planned.kept;
+    changes.effect_profiles.clone_from(&payload.effect_profiles);
     Ok(())
 }
 
