@@ -430,7 +430,8 @@ pub fn apply_import<R: tauri::Runtime>(
             import::plan(applying.payload(), &options, &store, &modules)?
         };
         pending.injected(ApplyStep::BeforeCommit)?;
-        store.apply_changes(&changes)?;
+        // The summary names what was stored, not what was planned.
+        let summary = summary.applied(&store.apply_changes(&changes)?);
         applying.committed();
         let states = pending
             .injected(ApplyStep::AfterCommit)
