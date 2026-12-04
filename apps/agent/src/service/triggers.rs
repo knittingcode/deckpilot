@@ -47,6 +47,9 @@ pub(crate) struct Launch {
         deckpilot_core::Workflow,
         deckpilot_core::graph::test_mode::TestMode,
     )>,
+    /// What started it, captured at the press of a key that started it
+    /// (`workflow.trigger.…`); `None`: the trigger's kind, without a key.
+    pub trigger: Option<deckpilot_core::TriggerContext>,
 }
 
 /// What the agent's lifecycle looked like when last observed.
@@ -326,6 +329,7 @@ impl Agent {
             detail: Some(detail.clone()),
             purpose: None,
             test: None,
+            trigger: None,
         };
         match self.start_execution_with(workflow, kind, launch) {
             Ok(_) => info!(workflow = %name, %detail, "workflow started by its trigger"),

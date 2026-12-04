@@ -71,6 +71,10 @@ pub struct ResolutionContext {
     /// The workflow revision the run started on (`workflow.revision`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revision: Option<u32>,
+    /// What started the run (`workflow.trigger.…`); only a run sets it,
+    /// and it never crosses the wire: a client's preview has none.
+    #[serde(skip)]
+    pub trigger: Option<crate::TriggerContext>,
 }
 
 impl ResolutionContext {
@@ -86,6 +90,7 @@ impl ResolutionContext {
             phase: ResolutionPhase::Preview,
             business_state: None,
             revision: None,
+            trigger: None,
         }
     }
 
@@ -169,11 +174,20 @@ pub enum MissingReason {
     /// longer fits the variable's type or validation (since protocol 25;
     /// older clients receive `noValue`).
     InvalidValue,
+    /// A `workflow.trigger.…` key field in a run no device's control
+    /// started (a schedule, an event, the app) (since protocol 28; older
+    /// clients receive `noValue`).
+    NoTriggerKey,
 }
 
 /// The protocol of project variables: the `argv` type and the reasons
 /// `requiredWithoutValue` and `invalidValue`.
 pub const PROJECT_VARIABLES_PROTOCOL: u32 = 25;
+
+/// The protocol of the trigger context: the `workflow.trigger.…` variables
+/// and the reason `noTriggerKey`. Older clients cannot read those
+/// references, so their catalogs never list them.
+pub const TRIGGER_CONTEXT_PROTOCOL: u32 = 28;
 
 impl MissingReason {
     pub fn describe(self) -> &'static str {
@@ -191,6 +205,7 @@ impl MissingReason {
             Self::NoDefaultRepository => "the project has no default repository",
             Self::RequiredWithoutValue => "it is required, and the project has no value",
             Self::InvalidValue => "the project's value does not fit the variable",
+            Self::NoTriggerKey => "no device's control started the run",
         }
     }
 
@@ -208,6 +223,7 @@ impl MissingReason {
             {
                 Self::NoValue
             }
+            Self::NoTriggerKey if protocol < TRIGGER_CONTEXT_PROTOCOL => Self::NoValue,
             other => other,
         }
     }
@@ -450,7 +466,8 @@ impl ReferenceStatus {
     /// structured value is redacted JSON, and the reasons of structured
     /// variables are the nearest older ones.
     /// Before protocol 25, an `argv` value is its items as a JSON array
-    /// and the reasons of project variables are `noValue`.
+    /// and the reasons of project variables are `noValue`; before 28,
+    /// `noTriggerKey` is `noValue`.
     #[must_use]
     pub fn for_protocol(self, protocol: u32) -> Self {
         let this = if protocol < PROJECT_VARIABLES_PROTOCOL {
@@ -475,7 +492,12 @@ impl ReferenceStatus {
                 other => other,
             }
         } else {
-            self
+            match self {
+                Self::Missing { reason } => Self::Missing {
+                    reason: reason.for_protocol(protocol),
+                },
+                other => other,
+            }
         };
         if protocol >= 18 {
             return this;

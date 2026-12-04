@@ -283,7 +283,19 @@ use crate::{connections, plugins};
 /// app) keeps what is stored. An older client receives the settings and
 /// the snapshot without the new fields ([`Response::for_protocol`],
 /// [`AgentEvent::for_protocol`]). No request or event is added.
-pub const PROTOCOL_VERSION: u32 = crate::work_session::WORK_SESSION_CONFIRMATION_PROTOCOL;
+///
+/// Version 28: the trigger context (capability `triggerContext`,
+/// `docs/variables.md`): catalogs list the runtime-only
+/// `workflow.trigger.…` variables (what started a run, and the key that
+/// did), and a reference may be missing because no device's control
+/// started the run (`noTriggerKey`). A client of protocol 27 or older
+/// cannot parse those references: its catalogs leave them out, a preview
+/// of one is `invalid` as before, and the reason is `noValue`
+/// ([`Response::for_protocol`]). No request or event is added.
+pub const PROTOCOL_VERSION: u32 = TRIGGER_CONTEXT_PROTOCOL;
+
+/// The protocol of the trigger context ([`Capability::TriggerContext`]).
+pub const TRIGGER_CONTEXT_PROTOCOL: u32 = deckpilot_core::variables::TRIGGER_CONTEXT_PROTOCOL;
 
 /// The protocol of Calls ([`Capability::Calls`]).
 pub const CALLS_PROTOCOL: u32 = 19;
@@ -523,10 +535,14 @@ pub enum Capability {
     /// those settings as unavailable. Protocol
     /// [`crate::work_session::WORK_SESSION_CONFIRMATION_PROTOCOL`].
     WorkSessionConfirmation,
+    /// The trigger context: the `workflow.trigger.…` variables and the
+    /// reason `noTriggerKey`. Without it the app neither lists nor offers
+    /// those variables. Protocol [`TRIGGER_CONTEXT_PROTOCOL`].
+    TriggerContext,
 }
 
 impl Capability {
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 28] = [
         Self::Workflows,
         Self::PrepareForUpdate,
         Self::ModuleNamespaces,
@@ -554,6 +570,7 @@ impl Capability {
         Self::InteractiveWorkflows,
         Self::DecisionWorkflows,
         Self::WorkSessionConfirmation,
+        Self::TriggerContext,
     ];
 
     /// The protocol that introduced the capability.
@@ -586,6 +603,7 @@ impl Capability {
             Self::WorkSessionConfirmation => {
                 crate::work_session::WORK_SESSION_CONFIRMATION_PROTOCOL
             }
+            Self::TriggerContext => TRIGGER_CONTEXT_PROTOCOL,
         }
     }
 
@@ -2127,6 +2145,9 @@ impl Response {
     /// variable registry (before protocol 9).
     #[must_use]
     pub fn for_protocol(mut self, protocol: u32) -> Self {
+        if protocol < TRIGGER_CONTEXT_PROTOCOL {
+            self = self.without_trigger_context(protocol);
+        }
         if protocol < crate::work_session::WORK_SESSION_CONFIRMATION_PROTOCOL {
             self = self.without_confirmation_window();
         }
@@ -2197,6 +2218,57 @@ impl Response {
             _ => {}
         }
         self
+    }
+
+    /// Nothing of the trigger context for a client before protocol 28: it
+    /// cannot parse a `workflow.trigger.…` reference, so catalogs leave
+    /// those variables out and a preview of one is `invalid`, as it was
+    /// before; `noTriggerKey` is `noValue`.
+    fn without_trigger_context(self, protocol: u32) -> Self {
+        use deckpilot_core::variables::{UnresolvedReason, VariableRef};
+        let is_trigger = |reference: &VariableRef| matches!(reference, VariableRef::System(variable) if variable.is_trigger());
+        match self {
+            Self::Variables { entries } => Self::Variables {
+                entries: entries
+                    .into_iter()
+                    .filter(|entry| !is_trigger(&entry.reference))
+                    .collect(),
+            },
+            Self::ReferencePreviews { previews } => Self::ReferencePreviews {
+                previews: previews
+                    .into_iter()
+                    .map(|preview| {
+                        if VariableRef::parse(&preview.reference).is_ok_and(|r| is_trigger(&r)) {
+                            ReferencePreview {
+                                status: ReferenceStatus::Invalid {
+                                    message: deckpilot_core::variables::ExpressionError::Invalid(
+                                        preview.reference.trim().to_owned(),
+                                    )
+                                    .to_string(),
+                                },
+                                ..preview
+                            }
+                        } else {
+                            ReferencePreview {
+                                status: preview.status.for_protocol(protocol),
+                                ..preview
+                            }
+                        }
+                    })
+                    .collect(),
+            },
+            Self::DisplayTemplates { mut texts } => {
+                for text in &mut texts {
+                    for unresolved in &mut text.display.unresolved {
+                        if let UnresolvedReason::Missing { missing } = &mut unresolved.reason {
+                            *missing = missing.for_protocol(protocol);
+                        }
+                    }
+                }
+                Self::DisplayTemplates { texts }
+            }
+            other => other,
+        }
     }
 
     /// The work session answers as a client before protocol 27 knows them:
@@ -3980,7 +4052,7 @@ mod tests {
             serde_json::to_value(Capability::VariableRegistry).unwrap(),
             "variableRegistry"
         );
-        assert_eq!(PROTOCOL_VERSION, 27);
+        assert_eq!(PROTOCOL_VERSION, 28);
         let projects = deckpilot_core::ModuleId::new("projects").unwrap();
         let legacy = CatalogEntry {
             reference: VariableRef::System(SystemVariable::ProjectCurrentKey),
@@ -5438,7 +5510,6 @@ mod tests {
             CompletedSession, ConfirmationWindow, CountFrom, VerifyGesture, WorkSessionSnapshot,
             WorkSessionState,
         };
-        assert_eq!(PROTOCOL_VERSION, 27);
         assert_eq!(Capability::WorkSessionConfirmation.since_protocol(), 27);
         assert!(!Capability::of_protocol(26).contains(&Capability::WorkSessionConfirmation));
         assert!(Capability::of_protocol(27).contains(&Capability::WorkSessionConfirmation));
@@ -5524,5 +5595,98 @@ mod tests {
             panic!("save");
         };
         assert!(!settings.has_confirmation_settings());
+    }
+
+    /// Protocol 28: a client of 27 or older cannot parse the
+    /// `workflow.trigger.…` references, so its catalog leaves them out (and
+    /// still decodes), a preview of one is `invalid` as before, and the
+    /// reason `noTriggerKey` is `noValue`; a client of 28 gets everything.
+    #[test]
+    fn the_trigger_context_needs_protocol_28() {
+        use deckpilot_core::variables::{
+            CatalogEntry, MissingReason, ReferenceAvailability, ReferencePreview, ReferenceStatus,
+            SystemVariable, VariableGroup, VariableRef, VariableType,
+        };
+        assert_eq!(PROTOCOL_VERSION, 28);
+        assert_eq!(Capability::TriggerContext.since_protocol(), 28);
+        assert!(!Capability::of_protocol(27).contains(&Capability::TriggerContext));
+        assert!(Capability::of_protocol(28).contains(&Capability::TriggerContext));
+        assert_eq!(
+            serde_json::to_value(Capability::TriggerContext).unwrap(),
+            "triggerContext"
+        );
+        let entry = |variable: SystemVariable| CatalogEntry {
+            reference: VariableRef::System(variable),
+            label: variable.path().into(),
+            description: String::new(),
+            group: VariableGroup::Workflow,
+            value_type: VariableType::String,
+            scope: None,
+            module: None,
+            sensitive: false,
+            dynamic: true,
+            availability: ReferenceAvailability::RuntimeOnly,
+            owner: None,
+            read_only: true,
+            deprecated: None,
+            declared_scope: None,
+            members: Vec::new(),
+            map_keys: Vec::new(),
+            members_only: false,
+            member_of: None,
+        };
+        let catalog = Response::Variables {
+            entries: [SystemVariable::WorkflowExecutionId]
+                .into_iter()
+                .chain(SystemVariable::TRIGGER)
+                .map(entry)
+                .collect(),
+        };
+        let Response::Variables { entries } = catalog.clone().for_protocol(28) else {
+            panic!()
+        };
+        assert_eq!(entries.len(), 1 + SystemVariable::TRIGGER.len());
+        let old = catalog.for_protocol(27);
+        let Response::Variables { entries } = &old else {
+            panic!()
+        };
+        assert_eq!(
+            entries
+                .iter()
+                .map(|e| e.reference.to_string())
+                .collect::<Vec<_>>(),
+            ["workflow.execution.id"]
+        );
+        let wire = serde_json::to_string(&old).unwrap();
+        assert!(!wire.contains("workflow.trigger"), "{wire}");
+
+        let previews = Response::ReferencePreviews {
+            previews: vec![
+                ReferencePreview {
+                    reference: " workflow.trigger.key.id ".into(),
+                    status: ReferenceStatus::UnavailableUntilRuntime,
+                },
+                ReferencePreview {
+                    reference: "shared.team.name".into(),
+                    status: ReferenceStatus::Missing {
+                        reason: MissingReason::NoTriggerKey,
+                    },
+                },
+            ],
+        };
+        assert_eq!(previews.clone().for_protocol(28), previews);
+        let Response::ReferencePreviews { previews: old } = previews.for_protocol(27) else {
+            panic!()
+        };
+        assert!(
+            matches!(&old[0].status, ReferenceStatus::Invalid { message } if message.contains("workflow.trigger.key.id")),
+            "{old:?}"
+        );
+        assert_eq!(
+            old[1].status,
+            ReferenceStatus::Missing {
+                reason: MissingReason::NoValue
+            }
+        );
     }
 }

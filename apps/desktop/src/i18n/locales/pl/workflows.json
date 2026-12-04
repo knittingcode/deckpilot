@@ -881,7 +881,16 @@
       "deviceId": "Urządzenie, które rozpoczęło uruchomienie",
       "platform": "System operacyjny",
       "workflowId": "Ten przepływ pracy",
-      "executionId": "To uruchomienie"
+      "executionId": "To uruchomienie",
+      "triggerType": "Co rozpoczęło to uruchomienie",
+      "triggerGesture": "Gest, który rozpoczął to uruchomienie",
+      "triggerKeyId": "Klawisz, który rozpoczął to uruchomienie",
+      "triggerKeyIndex": "Indeks klawisza, który rozpoczął to uruchomienie",
+      "triggerDeviceId": "Urządzenie, którego klawisz rozpoczął to uruchomienie",
+      "triggerDeviceModel": "Model urządzenia, którego klawisz rozpoczął to uruchomienie",
+      "triggerPageId": "Strona klawisza, który rozpoczął to uruchomienie",
+      "triggerLayoutId": "Układ klawisza, który rozpoczął to uruchomienie",
+      "triggerProfileId": "Profil aktywny w chwili naciśnięcia klawisza"
     },
     "problem": {
       "empty": "Wprowadź odwołanie, np. shared.paths.root",

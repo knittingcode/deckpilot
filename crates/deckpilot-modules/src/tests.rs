@@ -244,6 +244,37 @@ fn legacy_ids_of_removed_builtins_are_unavailable_with_a_reason() {
     assert_eq!(work.actions, stored.actions);
 }
 
+/// The built-in variables in registry order, with their owning module.
+fn builtin_variable_owners() -> Vec<(String, Option<String>)> {
+    let module = |id: &str, owner: &str| (id.to_owned(), Some(owner.to_owned()));
+    let core = |id: &str| (id.to_owned(), None);
+    vec![
+        core("system.device.current.id"),
+        core("system.platform"),
+        core("system.profile.current.id"),
+        core("system.profile.current.name"),
+        module("workSession.canFinish", "work-session"),
+        module("workSession.elapsedSeconds", "work-session"),
+        module("workSession.id", "work-session"),
+        module("workSession.projectId", "work-session"),
+        module("workSession.startedAt", "work-session"),
+        module("workSession.state", "work-session"),
+        core("workflow.execution.id"),
+        core("workflow.id"),
+        core("workflow.revision"),
+        core("workflow.state"),
+        core("workflow.trigger.device.id"),
+        core("workflow.trigger.device.model"),
+        core("workflow.trigger.gesture"),
+        core("workflow.trigger.key.id"),
+        core("workflow.trigger.key.index"),
+        core("workflow.trigger.layout.id"),
+        core("workflow.trigger.page.id"),
+        core("workflow.trigger.profile.id"),
+        core("workflow.trigger.type"),
+    ]
+}
+
 /// Who owns which variable among the built-in modules, and that every
 /// legacy id resolves as the canonical id its owner declares.
 #[test]
@@ -263,27 +294,7 @@ fn builtin_variables_have_explicit_owners() {
             )
         })
         .collect();
-    let module = |id: &str, owner: &str| (id.to_owned(), Some(owner.to_owned()));
-    let core = |id: &str| (id.to_owned(), None);
-    assert_eq!(
-        owners,
-        [
-            core("system.device.current.id"),
-            core("system.platform"),
-            core("system.profile.current.id"),
-            core("system.profile.current.name"),
-            module("workSession.canFinish", "work-session"),
-            module("workSession.elapsedSeconds", "work-session"),
-            module("workSession.id", "work-session"),
-            module("workSession.projectId", "work-session"),
-            module("workSession.startedAt", "work-session"),
-            module("workSession.state", "work-session"),
-            core("workflow.execution.id"),
-            core("workflow.id"),
-            core("workflow.revision"),
-            core("workflow.state"),
-        ]
-    );
+    assert_eq!(owners, builtin_variable_owners());
     for alias in ALIASES {
         // `projects.current.*` are the Projects plugin's now
         // (`MODULE_VARIABLE_ALIASES`): declared once it is registered.

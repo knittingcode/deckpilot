@@ -1628,6 +1628,7 @@ impl Agent {
                     None,
                     deckpilot_core::RunOrigin::App,
                     None,
+                    None,
                     Some(reply),
                 );
                 Flow::Continue
@@ -2571,7 +2572,9 @@ impl Agent {
 
     /// Runs a detached action (a plugin's) on a thread of its own and
     /// reports it when it finished: never on the service task, which keeps
-    /// serving devices and IPC meanwhile.
+    /// serving devices and IPC meanwhile. `trigger`: what a key's input
+    /// captured (`workflow.trigger.…`).
+    #[allow(clippy::too_many_arguments)]
     fn run_detached(
         &mut self,
         action: ActionInstanceId,
@@ -2579,11 +2582,12 @@ impl Agent {
         device: Option<DeviceId>,
         origin: deckpilot_core::RunOrigin,
         context: Option<deckpilot_core::ActionContext>,
+        trigger: Option<deckpilot_core::TriggerContext>,
         reply: Option<oneshot::Sender<Result<Response, IpcError>>>,
     ) {
         let run = match self
             .runtime
-            .detached_action(action, overrides, device, origin, context)
+            .detached_action(action, overrides, device, origin, context, trigger)
         {
             Ok(run) => run,
             Err(error) => {

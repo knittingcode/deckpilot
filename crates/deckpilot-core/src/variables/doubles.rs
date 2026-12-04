@@ -196,6 +196,8 @@ impl MemoryVariables {
             | SystemVariable::WorkSessionElapsedSeconds
             | SystemVariable::WorkSessionProjectId
             | SystemVariable::WorkSessionCanFinish => Resolution::Missing(MissingReason::NoValue),
+            trigger if trigger.is_trigger() => crate::resolution::trigger_value(trigger, context),
+            _ => Resolution::Missing(MissingReason::UnknownVariable),
         }
     }
 }

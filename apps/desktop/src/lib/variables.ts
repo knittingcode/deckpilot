@@ -154,6 +154,15 @@ const SYSTEM_PATHS = [
   "workflow.execution.id",
   "workflow.state",
   "workflow.revision",
+  "workflow.trigger.type",
+  "workflow.trigger.gesture",
+  "workflow.trigger.key.id",
+  "workflow.trigger.key.index",
+  "workflow.trigger.device.id",
+  "workflow.trigger.device.model",
+  "workflow.trigger.page.id",
+  "workflow.trigger.layout.id",
+  "workflow.trigger.profile.id",
   "system.work.session.id",
   "system.work.session.state",
   "system.work.session.startedAt",
@@ -547,6 +556,7 @@ const MISSING: Record<MissingReason, TranslationKey> = {
   noDefaultRepository: "editor:variableText.missing.noDefaultRepository",
   requiredWithoutValue: "editor:variableText.missing.requiredWithoutValue",
   invalidValue: "editor:variableText.missing.invalidValue",
+  noTriggerKey: "editor:variableText.missing.noTriggerKey",
 }
 
 /** The key of a project variable `reference` names (`projects.current.<key>`), if it does. */

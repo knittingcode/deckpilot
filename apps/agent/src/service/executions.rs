@@ -93,6 +93,9 @@ pub(super) struct Running {
     /// The project data it started with (decision OD-5), stored with it
     /// when it pauses so it continues with the same values.
     pub(super) captured: Option<deckpilot_core::graph::CapturedContext>,
+    /// What started it (`workflow.trigger.…`), frozen for the run and
+    /// stored with it when it pauses.
+    pub(super) trigger: deckpilot_core::TriggerContext,
 }
 
 #[derive(Default)]
@@ -250,9 +253,16 @@ impl Agent {
             .flatten();
         record.summary.revision = revision;
         record.summary.test = test.is_some();
+        // What started it, frozen for the run: the key a press captured,
+        // else the trigger's kind without a key.
+        let started_by = launch
+            .trigger
+            .take()
+            .unwrap_or_else(|| deckpilot_core::TriggerContext::of(trigger));
         let extras = RunExtras {
             revision,
             test: test.map(|(_, mode)| mode),
+            trigger: Some(started_by.clone()),
         };
         // What its actions see as the run's origin (plugins: `run.context`,
         // and whether `url.open` may open a page).
@@ -311,6 +321,7 @@ impl Agent {
                 purpose,
                 origin,
                 captured: Some(captured),
+                trigger: started_by,
             },
         ));
         // Started from a key of a folder: the folder waits for the whole
@@ -915,12 +926,15 @@ fn started_terminal(profile: &Profile, report: &deckpilot_core::graph::NodeRepor
         .flatten()
 }
 
-/// What a run carries besides its definition: the revision it started on
-/// and a test run's mocks.
+/// What a run carries besides its definition: the revision it started on,
+/// a test run's mocks and what started it.
 #[derive(Debug, Clone, Default)]
 pub(super) struct RunExtras {
     pub(super) revision: Option<u32>,
     pub(super) test: Option<deckpilot_core::graph::test_mode::TestMode>,
+    /// `workflow.trigger.…`; a key's device is also the run's device
+    /// (`system.device.current.id`).
+    pub(super) trigger: Option<deckpilot_core::TriggerContext>,
 }
 
 /// Runs a workflow on its own thread and reports back through `commands`.
@@ -951,10 +965,12 @@ pub(super) fn spawn_run(
             // A panicking action must not leave the run open forever.
             let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| {
                 // References of its actions see this run's id
-                // (`workflow.execution.id`).
+                // (`workflow.execution.id`) and what started it
+                // (`workflow.trigger.…`, the key's device).
                 let mut invocation = deckpilot_core::resolution::Invocation::default()
                     .with_execution(Some(id))
-                    .with_origin(origin);
+                    .with_origin(origin)
+                    .with_trigger(extras.trigger);
                 invocation.revision = extras.revision;
                 invocation.test = extras.test;
                 match &start {

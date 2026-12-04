@@ -623,7 +623,7 @@ impl Engine {
         let definition = profile
             .workflow(workflow)
             .ok_or(EngineError::UnknownWorkflow(workflow))?;
-        let invocation = invocation.clone().with_workflow(workflow);
+        let invocation = invocation.clone().with_workflow(workflow).settled();
         if definition.graph.is_some() {
             let inputs = workflow_inputs(definition, inputs)?;
             // Mappings resolve through the same resolver as the actions'
@@ -694,7 +694,7 @@ impl Engine {
                 "the workflow has no graph".into(),
             ));
         }
-        let mut invocation = invocation.clone().with_workflow(workflow);
+        let mut invocation = invocation.clone().with_workflow(workflow).settled();
         // A test run continues only with its own test settings, from the
         // caller that keeps it (it is never continued after the agent
         // restarted: its nodes that act are not journalled); a run that
@@ -960,6 +960,7 @@ impl Engine {
                 context: None,
                 revision: None,
                 test: None,
+                trigger: services.trigger.cloned(),
             },
             None,
         )
@@ -1135,6 +1136,7 @@ impl Engine {
             effects: self.effects.as_deref(),
             test: invocation.test.as_ref(),
             revision: invocation.revision,
+            trigger: invocation.trigger.as_ref(),
             ..RunServices::default()
         }
     }

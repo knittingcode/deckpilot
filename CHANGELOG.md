@@ -15,7 +15,29 @@ released either. 0.6.0 is the first version intended for publication.
 
 ## [Unreleased]
 
+**Before you upgrade.** The app and the agent speak IPC protocol 28 (the
+trigger context below). An older app connected to this agent does not list
+the new `workflow.trigger.…` variables; nothing else it receives changes.
+The database schema, the export payload and the plugin API are unchanged.
+A profile that uses one of the new variables outside a `{{ … }}`
+template (as a whole action parameter, or in a workflow's mapping,
+condition or decision options source) cannot be read by 0.21 or older;
+remove those uses before going back.
+
 ### Added
+
+- Workflows know what started them: `{{ workflow.trigger.type }}` (`key`,
+  `gesture`, `simulated`, `app`, `schedule`, `lifecycle`, `event`,
+  `workSession`, `test` or `other`) and, for a run a key started, the key
+  that did: `workflow.trigger.key.id`, `….key.index`, `….gesture` (`press`,
+  `release`, `click`, `doubleClick`, `longPress`), `….device.id`,
+  `….device.model`, `….page.id`, `….layout.id` and `….profile.id`. They
+  are captured at the press, so a page or layout change during the run does
+  not move them, the same key on two devices is two keys, concurrent runs
+  each keep their own, sub-workflows inherit them, and a paused run keeps
+  them across an agent restart. Actions a key runs directly see them too.
+  In a run no key started, a key field has no value and the step that
+  needs it fails before it does anything (`docs/variables.md` §2.10).
 
 - **Run in terminal can wait for the program in a workflow.** The new
   *Completion* setting is `launch` (start the session and go on, as
@@ -36,6 +58,9 @@ released either. 0.6.0 is the first version intended for publication.
   docs/compatibility.md).
 
 ### Fixed
+
+- `{{ system.device.current.id }}` is now the pressed key's device in a
+  workflow started from a key; it had no value there.
 
 - A workflow waiting at an Interactive Terminal step whose program was
   ended by a signal it did not get from you (a crash, an external `kill`)

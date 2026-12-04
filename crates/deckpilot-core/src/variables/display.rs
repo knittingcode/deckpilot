@@ -271,6 +271,7 @@ pub fn display_safe(
             SystemVariable::WorkflowExecutionId
             | SystemVariable::WorkflowState
             | SystemVariable::WorkflowRevision => Err(UnresolvedReason::RuntimeOnly),
+            trigger if trigger.is_trigger() => Err(UnresolvedReason::RuntimeOnly),
             _ => Err(UnresolvedReason::NotDisplayable),
         },
         // Ids are never text for people, whoever provides them.

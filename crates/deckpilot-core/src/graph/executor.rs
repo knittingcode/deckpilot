@@ -112,6 +112,9 @@ pub struct RunServices<'a> {
     pub test: Option<&'a super::test_mode::TestMode>,
     /// The workflow revision the run started on.
     pub revision: Option<u32>,
+    /// What started the run (`workflow.trigger.…`), shared by the
+    /// sub-workflows it calls.
+    pub trigger: Option<&'a crate::TriggerContext>,
     /// The run is a workflow inside another (Loop, Sub-workflow): it
     /// cannot pause, so a `terminal.run` in wait mode cannot wait there
     /// (`terminal-wait-unavailable`).
@@ -2267,6 +2270,7 @@ impl Executor<'_> {
         let base = ResolutionContext {
             business_state: self.business_state(),
             revision: self.services.revision,
+            trigger: self.services.trigger.cloned(),
             ..ResolutionContext::preview(self.profile.id)
                 .with_project(context.project_id(), ProjectSource::Execution)
                 .with_device(self.services.device.cloned())

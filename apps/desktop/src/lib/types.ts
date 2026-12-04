@@ -2194,6 +2194,11 @@ export type AgentCapability =
    * snapshot's `counting`, `confirmation`, `completed` and `waiting`.
    */
   | "workSessionConfirmation"
+  /**
+   * The trigger context (protocol 28): the runtime-only
+   * `workflow.trigger.…` variables and the reason `noTriggerKey`.
+   */
+  | "triggerContext"
 
 /**
  * Calls as the agent reports it (protocol 19, `deckpilot_ipc::calls`):
@@ -2810,6 +2815,8 @@ export type MissingReason =
   | "invalidValue"
   /** Protocol 18: several repositories and none is the default. */
   | "noDefaultRepository"
+  /** Protocol 28: a `workflow.trigger.…` key field in a run no key started. */
+  | "noTriggerKey"
 
 /** What the agent's resolver reports for one reference. */
 export type ReferenceStatus =

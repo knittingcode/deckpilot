@@ -1531,6 +1531,11 @@ pub fn core_declarations() -> Vec<VariableDeclaration> {
                     DeclaredScope::Workflow,
                     Some(Requirement::Workflow),
                 ),
+                trigger if trigger.is_trigger() => (
+                    trigger_name(trigger),
+                    DeclaredScope::Execution,
+                    Some(Requirement::Execution),
+                ),
                 _ => (
                     "Run id",
                     DeclaredScope::Execution,
@@ -1546,6 +1551,22 @@ pub fn core_declarations() -> Vec<VariableDeclaration> {
             }
         })
         .collect()
+}
+
+/// The name the picker shows for a `workflow.trigger.…` variable.
+fn trigger_name(variable: SystemVariable) -> &'static str {
+    match variable {
+        SystemVariable::TriggerType => "Trigger type",
+        SystemVariable::TriggerGesture => "Trigger gesture",
+        SystemVariable::TriggerKeyId => "Trigger key",
+        SystemVariable::TriggerKeyIndex => "Trigger key index",
+        SystemVariable::TriggerDeviceId => "Trigger device",
+        SystemVariable::TriggerDeviceModel => "Trigger device model",
+        SystemVariable::TriggerPageId => "Trigger page",
+        SystemVariable::TriggerLayoutId => "Trigger layout",
+        SystemVariable::TriggerProfileId => "Trigger profile",
+        _ => "Trigger",
+    }
 }
 
 /// Resolves the core's variables from the context.

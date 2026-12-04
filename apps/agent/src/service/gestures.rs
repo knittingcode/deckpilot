@@ -27,6 +27,12 @@
 //!   joins, ends or cancels a sequence of the device's physical keys; its
 //!   gestures are dispatched here like any other, as
 //!   [`RunOrigin::Simulated`].
+//! - **Trigger context.** Each dispatched input captures its key (device,
+//!   control, profile, layout, page, edge or gesture) once, before its
+//!   binding runs ([`deckpilot_core::Runtime::capture_trigger`]). What
+//!   the binding starts keeps that capture: an action in place, a plugin's
+//!   detached action, a workflow and its sub-workflows, a Random Action's
+//!   pick and a Multi Action Switch's state (`workflow.trigger.…`).
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -35,7 +41,9 @@ use deckpilot_core::gesture::{
     BoundGestures, GestureCancel, GestureEngine, GestureFired, GestureOutput, GestureTimings,
     KeyContext,
 };
-use deckpilot_core::{ExecutionTrigger, PageId, RunOrigin, RuntimeOutcome, Trigger};
+use deckpilot_core::{
+    ExecutionTrigger, PageId, RunOrigin, RuntimeOutcome, Trigger, TriggerContext, TriggerGesture,
+};
 use deckpilot_device::{ControlId, ControlInput, DeviceEvent, DeviceId};
 use deckpilot_ipc::SecurityState;
 use tracing::{debug, warn};
@@ -296,20 +304,28 @@ impl Agent {
             input,
         };
         let shown = self.runtime.current_page(device);
+        // The same capture the runtime makes for an action it runs in place.
+        let trigger =
+            self.runtime
+                .capture_trigger(device, control, TriggerGesture::of_input(input), origin);
         let outcome = self.runtime.handle_event_as(&event, origin);
-        self.handle_outcome(device, control, origin, shown, outcome);
+        self.handle_outcome(device, control, origin, shown, &trigger, outcome);
     }
 
     /// What a binding did, from a raw edge or a gesture: report an action
     /// (after applying what it asked of the agent), start a workflow in the
     /// background, and drop the device's pending gestures when the page it
-    /// shows is no longer `shown`, the page the binding was on.
+    /// shows is no longer `shown`, the page the binding was on. `trigger`:
+    /// what the input captured before its binding ran, which everything it
+    /// starts keeps.
+    #[allow(clippy::too_many_lines)] // One dispatch: every outcome of a binding.
     pub(super) fn handle_outcome(
         &mut self,
         device: &DeviceId,
         control: ControlId,
         origin: RunOrigin,
         shown: Option<PageId>,
+        trigger: &TriggerContext,
         outcome: Result<RuntimeOutcome, deckpilot_core::EngineError>,
     ) {
         // An action that turned the page, or a folder that closed after
@@ -346,7 +362,7 @@ impl Agent {
                 self.report_action_as(action, name, &result);
                 if let Some(advance_on_failure) = switch {
                     self.run_switch(
-                        Some((device, control, origin, shown)),
+                        Some((device, control, origin, shown, trigger)),
                         action,
                         advance_on_failure,
                     );
@@ -354,8 +370,10 @@ impl Agent {
                 }
                 if let Some(target) = picked {
                     let shown = self.runtime.current_page(device);
-                    let outcome = self.runtime.run_picked(device, target, origin);
-                    self.handle_outcome(device, control, origin, shown, outcome);
+                    let outcome = self
+                        .runtime
+                        .run_picked(device, target, origin, Some(trigger));
+                    self.handle_outcome(device, control, origin, shown, trigger, outcome);
                     return;
                 }
             }
@@ -367,14 +385,22 @@ impl Agent {
                 device,
                 context,
             }) => {
-                self.run_detached(action, Some(overrides), Some(device), origin, context, None);
+                self.run_detached(
+                    action,
+                    Some(overrides),
+                    Some(device),
+                    origin,
+                    context,
+                    Some(trigger.clone()),
+                    None,
+                );
                 return;
             }
             // Refused starts are told to the user (missing, another
             // profile's, the Workflows plugin off, invalid, inputs needed,
             // running, the limit), not only logged.
             Ok(RuntimeOutcome::WorkflowRequested { workflow }) => {
-                if let Err(error) = self.start_execution(workflow, workflow_trigger(origin)) {
+                if let Err(error) = self.start_key_execution(workflow, origin, trigger) {
                     self.workflow_not_started(device, shown, control, workflow, &error);
                 }
             }
@@ -446,6 +472,13 @@ impl Agent {
         if let Some(hooks) = &self.gestures.hooks {
             hooks.fired(fired);
         }
+        // The same capture the runtime makes for an action it runs in place.
+        let trigger = self.runtime.capture_trigger(
+            &fired.device,
+            fired.control,
+            Some(fired.gesture.into()),
+            origin,
+        );
         let outcome =
             self.runtime
                 .dispatch_gesture_as(&fired.device, fired.control, fired.gesture, origin);
@@ -456,8 +489,33 @@ impl Agent {
             self.run_stateful(fired, binding, *gesture);
             return true;
         }
-        self.handle_outcome(&fired.device, fired.control, origin, fired.page, outcome);
+        self.handle_outcome(
+            &fired.device,
+            fired.control,
+            origin,
+            fired.page,
+            &trigger,
+            outcome,
+        );
         true
+    }
+
+    /// Starts `workflow` for a key's input, as `origin`, with what the
+    /// input captured (`workflow.trigger.…`).
+    pub(super) fn start_key_execution(
+        &mut self,
+        workflow: deckpilot_core::WorkflowId,
+        origin: RunOrigin,
+        trigger: &TriggerContext,
+    ) -> Result<deckpilot_core::ExecutionSummary, deckpilot_ipc::IpcError> {
+        self.start_execution_with(
+            workflow,
+            workflow_trigger(origin),
+            super::triggers::Launch {
+                trigger: Some(trigger.clone()),
+                ..super::triggers::Launch::default()
+            },
+        )
     }
 }
 

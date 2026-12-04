@@ -10,7 +10,7 @@ import {
   serializeTemplate,
   variableProblems,
 } from "./mapping"
-import { assignable, referenceSyntaxProblem } from "./variable-reference"
+import { assignable, referenceSyntaxProblem, referenceType } from "./variable-reference"
 
 const text: ParameterKind = { type: "text", multiline: false }
 const integer: ParameterKind = { type: "integer" }
@@ -28,6 +28,7 @@ describe("variable references", () => {
       " shared.a.b.c.d ",
       "system.project.current.key",
       "workflow.execution.id",
+      "workflow.trigger.key.id",
       "steps.git.output.branch",
     ]) {
       expect(referenceSyntaxProblem(ok), ok).toBeNull()
@@ -38,6 +39,7 @@ describe("variable references", () => {
       "shared.Paths.root",
       "shared.system.x",
       "system.nothing",
+      "workflow.trigger.key",
       "env.HOME",
       "steps.git.branch",
     ]) {
@@ -49,6 +51,7 @@ describe("variable references", () => {
     expect(assignable({ type: "projectId" }, project)).toBe(true)
     expect(assignable({ type: "projectId" }, integer)).toBe(false)
     expect(assignable({ type: "integer" }, integer)).toBe(true)
+    expect(referenceType("workflow.trigger.key.index")).toEqual({ type: "integer" })
     expect(assignable({ type: "string" }, text)).toBe(true)
     expect(assignable({ type: "secretRef" }, text)).toBe(false)
     expect(assignable({ type: "secretRef" }, { type: "credential" })).toBe(true)
