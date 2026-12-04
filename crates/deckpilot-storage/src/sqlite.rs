@@ -258,6 +258,16 @@ pub struct MigrationRecord {
     pub applied_at: i64,
 }
 
+/// What [`SqliteStore::apply_changes`] stored where it can differ from the
+/// plan the changes were made from.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AppliedChanges {
+    /// The key effect profiles added (by the name each is stored under)
+    /// and kept. Another window can take a name between the plan and the
+    /// write, so an import reports these names, not the planned ones.
+    pub effect_profiles: crate::key_effect_profiles::ImportedProfiles,
+}
+
 /// Changes applied together in one transaction, e.g. by an import.
 #[derive(Debug, Default)]
 pub struct ConfigChanges {
@@ -783,8 +793,9 @@ impl SqliteStore {
         crate::executions::clear(&self.connection, profile, workflow)
     }
 
-    /// Applies `changes` in one transaction: everything or nothing.
-    pub fn apply_changes(&self, changes: &ConfigChanges) -> Result<()> {
+    /// Applies `changes` in one transaction: everything or nothing. Returns
+    /// what was stored where it can differ from the plan.
+    pub fn apply_changes(&self, changes: &ConfigChanges) -> Result<AppliedChanges> {
         let tx = rusqlite::Transaction::new_unchecked(
             &self.connection,
             rusqlite::TransactionBehavior::Immediate,
@@ -844,9 +855,10 @@ impl SqliteStore {
         for (profile, script) in &changes.scripts {
             crate::scripts::put_untrusted(&tx, *profile, script)?;
         }
-        crate::key_effect_profiles::add_imported(&tx, &changes.effect_profiles)?;
+        let effect_profiles =
+            crate::key_effect_profiles::add_imported(&tx, &changes.effect_profiles)?;
         tx.commit()?;
-        Ok(())
+        Ok(AppliedChanges { effect_profiles })
     }
 }
 

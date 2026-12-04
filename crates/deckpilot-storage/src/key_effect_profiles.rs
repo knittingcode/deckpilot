@@ -217,12 +217,15 @@ fn count(connection: &Connection) -> Result<usize> {
     Ok(usize::try_from(count).unwrap_or(usize::MAX))
 }
 
+/// Stores `profile` at `revision`; returns the time it recorded as
+/// `updated_at`, so a caller reports the stored value, not a second clock
+/// read.
 fn write(
     connection: &Connection,
     profile: &EffectProfile,
     revision: u32,
     created: bool,
-) -> Result<()> {
+) -> Result<i64> {
     let states = serde_json::to_string(&States::of(profile))?;
     let stamp = now();
     if created {
@@ -238,7 +241,7 @@ fn write(
             params![profile.id.as_str(), profile.name, states, revision, stamp],
         )?;
     }
-    Ok(())
+    Ok(stamp)
 }
 
 /// Whether the JSON `document` names `id` as a whole string value.
@@ -251,69 +254,114 @@ fn mentions(document: &str, quoted: &str) -> bool {
 /// actions) of every DeckPilot profile. The id is a UUID, so a match is
 /// the profile itself.
 fn uses(connection: &Connection, id: &EffectProfileId) -> Result<Vec<EffectProfileUse>> {
-    // As a JSON string: `"<id>"`.
-    let quoted = serde_json::to_string(id.as_str())?;
-    let mut found = Vec::new();
-    let mut statement = connection.prepare(
-        "SELECT document FROM library_actions WHERE instr(document, ?1) > 0 ORDER BY id",
-    )?;
-    for document in statement.query_map([&quoted], |r| r.get::<_, String>(0))? {
+    Ok(uses_of_all(connection, std::slice::from_ref(id))?
+        .pop()
+        .unwrap_or_default())
+}
+
+/// [`uses`] of each of `ids`, in the same order, reading every action,
+/// layout and profile document once for all of them (a listing would
+/// otherwise scan the documents three times per effect profile).
+fn uses_of_all(
+    connection: &Connection,
+    ids: &[EffectProfileId],
+) -> Result<Vec<Vec<EffectProfileUse>>> {
+    // Each id as a JSON string: `"<id>"`.
+    let quoted: Vec<String> = ids
+        .iter()
+        .map(|id| serde_json::to_string(id.as_str()))
+        .collect::<serde_json::Result<_>>()?;
+    let mut found: Vec<Vec<EffectProfileUse>> = vec![Vec::new(); ids.len()];
+    if ids.is_empty() {
+        return Ok(found);
+    }
+    let named = |document: &str| -> Vec<usize> {
+        quoted
+            .iter()
+            .enumerate()
+            .filter(|(_, quoted)| mentions(document, quoted))
+            .map(|(i, _)| i)
+            .collect()
+    };
+
+    let mut statement = connection.prepare("SELECT document FROM library_actions ORDER BY id")?;
+    for document in statement.query_map([], |r| r.get::<_, String>(0))? {
         let document = document?;
+        let matched = named(&document);
+        if matched.is_empty() {
+            continue;
+        }
         let name = serde_json::from_str::<serde_json::Value>(&document)
             .ok()
             .and_then(|value| value.get("name")?.as_str().map(str::to_owned))
             .unwrap_or_default();
-        found.push(EffectProfileUse {
-            kind: UseKind::Action,
-            name,
-            profile: None,
-        });
+        for i in matched {
+            found[i].push(EffectProfileUse {
+                kind: UseKind::Action,
+                name: name.clone(),
+                profile: None,
+            });
+        }
     }
-    let mut statement = connection.prepare(
-        "SELECT name FROM layouts WHERE instr(document, ?1) > 0 ORDER BY name COLLATE NOCASE",
-    )?;
-    for name in statement.query_map([&quoted], |r| r.get::<_, String>(0))? {
-        found.push(EffectProfileUse {
-            kind: UseKind::Layout,
-            name: name?,
-            profile: None,
-        });
+
+    let mut statement =
+        connection.prepare("SELECT name, document FROM layouts ORDER BY name COLLATE NOCASE")?;
+    for row in statement.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+        let (name, document) = row?;
+        for i in named(&document) {
+            found[i].push(EffectProfileUse {
+                kind: UseKind::Layout,
+                name: name.clone(),
+                profile: None,
+            });
+        }
     }
-    let mut statement = connection.prepare(
-        "SELECT name, document FROM profiles WHERE instr(document, ?1) > 0
-         ORDER BY name COLLATE NOCASE",
-    )?;
+
+    let mut statement =
+        connection.prepare("SELECT name, document FROM profiles ORDER BY name COLLATE NOCASE")?;
     let rows: Vec<(String, String)> = statement
-        .query_map([&quoted], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
     for (profile, document) in rows {
+        let matched = named(&document);
+        if matched.is_empty() {
+            continue;
+        }
         let value: serde_json::Value = serde_json::from_str(&document)?;
-        let workflows = value
+        let workflows: Vec<(String, String)> = value
             .get("workflows")
             .and_then(serde_json::Value::as_array)
             .map(Vec::as_slice)
-            .unwrap_or_default();
-        let before = found.len();
-        for workflow in workflows {
-            if mentions(&workflow.to_string(), &quoted) {
-                found.push(EffectProfileUse {
+            .unwrap_or_default()
+            .iter()
+            .map(|workflow| {
+                let name = workflow
+                    .get("name")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+                (name, workflow.to_string())
+            })
+            .collect();
+        for i in matched {
+            let before = found[i].len();
+            for (name, workflow) in &workflows {
+                if mentions(workflow, &quoted[i]) {
+                    found[i].push(EffectProfileUse {
+                        kind: UseKind::Workflow,
+                        name: name.clone(),
+                        profile: Some(profile.clone()),
+                    });
+                }
+            }
+            if found[i].len() == before {
+                // Somewhere else in the profile's own configuration.
+                found[i].push(EffectProfileUse {
                     kind: UseKind::Workflow,
-                    name: workflow
-                        .get("name")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or_default()
-                        .to_owned(),
+                    name: String::new(),
                     profile: Some(profile.clone()),
                 });
             }
-        }
-        if found.len() == before {
-            // Somewhere else in the profile's own configuration.
-            found.push(EffectProfileUse {
-                kind: UseKind::Workflow,
-                name: String::new(),
-                profile: Some(profile),
-            });
         }
     }
     Ok(found)
@@ -414,13 +462,18 @@ fn resolve_imported(
 }
 
 /// Adds the imported `profiles` (in the transaction of an import) as
-/// [`resolve_imported`] decides; refused, writing nothing, when they do not
-/// fit.
-pub(crate) fn add_imported(connection: &Connection, profiles: &[EffectProfile]) -> Result<()> {
-    for profile in resolve_imported(connection, profiles)?.added {
-        write(connection, &profile, 1, true)?;
+/// [`resolve_imported`] decides, and returns what it stored: the names may
+/// differ from an earlier plan's when another window took a name in
+/// between. Refused, writing nothing, when they do not fit.
+pub(crate) fn add_imported(
+    connection: &Connection,
+    profiles: &[EffectProfile],
+) -> Result<ImportedProfiles> {
+    let resolved = resolve_imported(connection, profiles)?;
+    for profile in &resolved.added {
+        write(connection, profile, 1, true)?;
     }
-    Ok(())
+    Ok(resolved)
 }
 
 impl SqliteStore {
@@ -438,14 +491,27 @@ impl SqliteStore {
     /// each with where it is used.
     pub fn effect_profiles(&self) -> Result<Vec<StoredEffectProfile>> {
         let connection = self.connection();
-        let mut all = Vec::new();
-        for profile in builtin_profiles() {
-            let found = uses(connection, &profile.id)?;
-            all.push(listed(profile, true, 0, None, found));
+        let builtin = builtin_profiles();
+        let stored = stored_rows(connection)?;
+        let ids: Vec<EffectProfileId> = builtin
+            .iter()
+            .map(|profile| profile.id.clone())
+            .chain(stored.iter().map(|(profile, ..)| profile.id.clone()))
+            .collect();
+        let mut found = uses_of_all(connection, &ids)?.into_iter();
+        let mut all = Vec::with_capacity(ids.len());
+        for profile in builtin {
+            all.push(listed(
+                profile,
+                true,
+                0,
+                None,
+                found.next().unwrap_or_default(),
+            ));
         }
-        for (profile, revision, updated_at) in stored_rows(connection)? {
-            let found = uses(connection, &profile.id)?;
-            all.push(listed(profile, false, revision, Some(updated_at), found));
+        for (profile, revision, updated_at) in stored {
+            let uses = found.next().unwrap_or_default();
+            all.push(listed(profile, false, revision, Some(updated_at), uses));
         }
         Ok(all)
     }
@@ -493,10 +559,10 @@ impl SqliteStore {
         if name_taken(&tx, &saved.name, &saved.id)? {
             return Err(refused(EffectProfileError::NameTaken));
         }
-        write(&tx, &saved, revision, current.is_none())?;
+        let updated_at = write(&tx, &saved, revision, current.is_none())?;
         let found = uses(&tx, &saved.id)?;
         tx.commit()?;
-        Ok(listed(saved, false, revision, Some(now()), found))
+        Ok(listed(saved, false, revision, Some(updated_at), found))
     }
 
     /// Deletes custom profile `id` when nothing uses it; refused with the
@@ -806,6 +872,45 @@ mod tests {
                 profile: Some("Work".into()),
             }]
         );
+        // The listing reads every document once for all profiles; each
+        // profile's uses are what its own check (delete) finds.
+        let listed = store.effect_profiles().unwrap();
+        assert_eq!(listed.len(), 4);
+        for entry in &listed {
+            assert_eq!(
+                entry.uses,
+                super::uses(store.connection(), &entry.profile.id).unwrap(),
+                "{}",
+                entry.profile.name
+            );
+        }
+        assert!(!listed[0].uses.is_empty(), "the built-in one is used");
+        assert_eq!(uses_of_all(store.connection(), &[]).unwrap().len(), 0);
+    }
+
+    /// A save reports the `updated_at` it stored, not a later clock read.
+    #[test]
+    fn a_save_reports_the_stored_update_time() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let profile = custom("Timed");
+        let created = store.save_effect_profile(&profile, None).unwrap();
+        let stored_at = |store: &SqliteStore| -> i64 {
+            store
+                .connection()
+                .query_row(
+                    "SELECT updated_at FROM key_effect_profiles WHERE id = ?1",
+                    [profile.id.as_str()],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        assert_eq!(created.updated_at, Some(stored_at(&store)));
+        let changed = store
+            .save_effect_profile(&created.profile, Some(created.revision))
+            .unwrap();
+        assert_eq!(changed.updated_at, Some(stored_at(&store)));
+        let listed = store.effect_profiles().unwrap();
+        assert_eq!(listed[1].updated_at, changed.updated_at);
     }
 
     #[test]

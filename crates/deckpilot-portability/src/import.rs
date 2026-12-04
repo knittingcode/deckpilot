@@ -1064,6 +1064,20 @@ pub struct ImportSummary {
     pub kept_effect_profiles: Vec<String>,
 }
 
+impl ImportSummary {
+    /// The summary of [`plan`] corrected to what
+    /// [`SqliteStore::apply_changes`] stored: the effect profiles under
+    /// the names they were written with, which differ from the planned
+    /// ones when another window took a name in between.
+    #[must_use]
+    pub fn applied(mut self, applied: &deckpilot_storage::AppliedChanges) -> Self {
+        let stored = &applied.effect_profiles;
+        self.effect_profiles = stored.added.iter().map(|p| p.name.clone()).collect();
+        self.kept_effect_profiles.clone_from(&stored.kept);
+        self
+    }
+}
+
 /// How the layouts, actions and icons of an import relate to the shared
 /// records here, decided once per identifier for the whole import, so a
 /// layout two imported profiles share stays shared.

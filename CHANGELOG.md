@@ -131,6 +131,14 @@ remove those uses before going back.
 
 ### Fixed
 
+- An import's summary now names each added key effect profile as it was
+  stored. If another window took the planned name (`Deploy (2)`) between
+  the preview and the import, the summary said `Deploy (2)` while the
+  profile was stored as `Deploy (3)`. Saving a profile also reports the
+  update time it stored, and the profile list reads the configuration
+  once to find where every profile is used, instead of three times per
+  profile (#649).
+
 - `{{ system.device.current.id }}` is now the pressed key's device in a
   workflow started from a key; it had no value there.
 
