@@ -17,6 +17,7 @@ pub(crate) mod calls;
 mod credentials;
 pub(crate) mod diagnostics;
 mod icons;
+pub(crate) mod key_effects;
 mod key_labels;
 pub(crate) mod key_states;
 mod layouts;
@@ -180,6 +181,12 @@ pub fn handler<R: tauri::Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + 
         layouts::preview_layout,
         layouts::preview_marquee,
         key_states::watch_key_states,
+        key_effects::list_effect_profiles,
+        key_effects::save_effect_profile,
+        key_effects::delete_effect_profile,
+        key_effects::key_effect_limits,
+        key_effects::preview_key_effect,
+        key_effects::watch_key_effects,
         live_preview::live_preview_begin,
         live_preview::live_preview_update,
         live_preview::live_preview_end,

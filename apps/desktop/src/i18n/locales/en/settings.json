@@ -83,6 +83,10 @@
     "connections": {
       "title": "Connections",
       "description": "Servers plugins connect to, such as GitHub and GitLab, and their tokens."
+    },
+    "keyEffects": {
+      "title": "Key effects",
+      "description": "Effect profiles: how keys look while a command runs and when it ends."
     }
   },
   "language": {
@@ -569,7 +573,123 @@
       "setUp": "Set up these resources on this computer",
       "usedBy": "— used by {{profiles}}",
       "unboundCloses": "Imported without an application, so they close nothing yet: {{actions}}. Choose their application in the editor to use them.",
-      "scripts": "Imported untrusted, so they do not run yet: {{scripts}}. Review and trust them on the Scripts page to use them."
+      "scripts": "Imported untrusted, so they do not run yet: {{scripts}}. Review and trust them on the Scripts page to use them.",
+      "effectProfiles": "Key effect profiles added: {{names}}.",
+      "keptEffectProfiles": "Key effect profiles already here, kept as they are: {{names}}."
+    }
+  },
+  "keyEffects": {
+    "profiles": {
+      "title": "Effect profiles",
+      "description": "How a key looks while a command runs and when it ends. Run in terminal shows one on the key that started it; the look of the key itself never changes.",
+      "list": "Effect profiles",
+      "new": "New profile",
+      "builtin": "Built-in",
+      "usedBy_one": "Used in {{count}} place",
+      "usedBy_other": "Used in {{count}} places",
+      "unused": "Not used",
+      "noEffect": "No effect",
+      "view": "View",
+      "edit": "Edit",
+      "duplicate": "Duplicate",
+      "rename": "Rename",
+      "delete": "Delete",
+      "inUse": "It is used, so it cannot be deleted: {{uses}}.",
+      "more": "Actions for {{name}}",
+      "duplicated": "“{{name}}” created",
+      "deleted": "“{{name}}” deleted",
+      "duplicateFailed": "The profile could not be duplicated",
+      "loadFailed": "The effect profiles could not be loaded",
+      "use": {
+        "action": "action “{{name}}”",
+        "layout": "layout “{{name}}”",
+        "workflow": "workflow “{{name}}” of {{profile}}",
+        "profile": "a workflow of {{profile}}"
+      }
+    },
+    "newName": "New profile",
+    "copySuffix": " (copy)",
+    "copySuffixNumbered": " (copy {{n}})",
+    "rename": {
+      "title": "Rename “{{name}}”",
+      "name": "Name",
+      "save": "Rename",
+      "failed": "The profile could not be renamed"
+    },
+    "delete": {
+      "title": "Delete “{{name}}”?",
+      "description": "Nothing uses it, so no key changes.",
+      "failed": "The profile could not be deleted"
+    },
+    "editor": {
+      "back": "Back to effect profiles",
+      "name": "Name",
+      "builtinNote": "Built-in profiles cannot be changed. Duplicate it to make one of your own.",
+      "duplicateToChange": "Duplicate to change",
+      "save": "Save",
+      "saved": "“{{name}}” saved",
+      "saveFailed": "The profile could not be saved",
+      "cancel": "Cancel",
+      "unsaved": "Unsaved changes",
+      "needsEffect": "Choose an effect for at least one state.",
+      "show": "Show an effect",
+      "kind": "Effect",
+      "color": "Colour"
+    },
+    "states": {
+      "running": {
+        "title": "Running",
+        "description": "While the command runs. It stays until the command ends."
+      },
+      "succeeded": {
+        "title": "Succeeded",
+        "description": "The command ended with an accepted exit code."
+      },
+      "failed": {
+        "title": "Failed",
+        "description": "Another exit code, a signal, a command that could not start, or an end DeckPilot did not see."
+      },
+      "cancelled": {
+        "title": "Cancelled",
+        "description": "Someone stopped the command."
+      }
+    },
+    "kinds": {
+      "pulse": "Pulse",
+      "flash": "Flash",
+      "solid": "Solid border"
+    },
+    "params": {
+      "minOpacity": "Lowest opacity (%)",
+      "maxOpacity": "Highest opacity (%)",
+      "cycleMs": "One pulse (ms)",
+      "thickness": "Thickness",
+      "radius": "Corner radius",
+      "easing": "Movement",
+      "easingSine": "Smooth",
+      "easingTriangle": "Even",
+      "timeoutMs": "Ends after (ms)",
+      "count": "Flashes",
+      "onMs": "On (ms)",
+      "offMs": "Off (ms)",
+      "restore": "Afterwards",
+      "restoreKey": "The key’s own look",
+      "restoreHold": "Keep the border",
+      "holdMs": "Keep for (ms)",
+      "durationMs": "Ends after (ms)",
+      "ends": "Ends by itself",
+      "unitsNote": "Thickness and corner radius are in pixels of a 72-pixel key; larger keys scale them."
+    },
+    "problems": {
+      "range": "{{parameter}} must be {{min}}–{{max}}.",
+      "opacityOrder": "The lowest opacity must not be above the highest.",
+      "flashTooLong": "All flashes together last at most {{max}} ms.",
+      "mustEnd": "How a command ended must end by itself: set when it ends.",
+      "color": "Choose a colour."
+    },
+    "preview": {
+      "label": "Preview: {{state}}, {{kind}}",
+      "reducedMotion": "Still frame (reduced motion)"
     }
   }
 }

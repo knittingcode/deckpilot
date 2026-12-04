@@ -28,6 +28,7 @@ fn released_stores_get_an_empty_managed_layouts_table() {
         );
         assert_eq!(rows.len(), 0, "{fixture:?}: no layout is adopted");
         let added = [
+            "key_effect_profiles",
             "managed_layouts",
             "project_variable_values",
             "project_variables",
@@ -46,7 +47,7 @@ fn released_stores_get_an_empty_managed_layouts_table() {
             expected,
             "{fixture:?}: the managed layouts and the scripts tables added"
         );
-        for table in ["script_trust", "scripts"] {
+        for table in ["key_effect_profiles", "script_trust", "scripts"] {
             assert!(upgraded.tables[table].1.is_empty(), "{fixture:?}: {table}");
         }
         // The layouts, their actions and the profiles are as they were.

@@ -184,6 +184,12 @@ pub enum MissingReason {
 /// `requiredWithoutValue` and `invalidValue`.
 pub const PROJECT_VARIABLES_PROTOCOL: u32 = 25;
 
+/// The protocol of decision workflows: the grammar revision 3 spellings
+/// `workflow.state`, `workflow.revision` and `workflow.vars.<key>`. Older
+/// clients cannot read those references, so their catalogs never list
+/// them.
+pub const DECISION_WORKFLOWS_PROTOCOL: u32 = 26;
+
 /// The protocol of the trigger context: the `workflow.trigger.…` variables
 /// and the reason `noTriggerKey`. Older clients cannot read those
 /// references, so their catalogs never list them.

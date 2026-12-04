@@ -14,6 +14,7 @@ import {
   ScrollText,
   Server,
   ShieldCheck,
+  Sparkles,
   UserRound,
   Variable,
   type LucideIcon,
@@ -184,6 +185,29 @@ const CORE_PAGES: PageDefinition[] = [
       "long press",
     ],
     view: view(() => import("./pages/devices").then((m) => ({ default: m.DevicesSettings }))),
+  },
+  {
+    id: "key-effects",
+    title: "settings:pages.keyEffects.title",
+    description: "settings:pages.keyEffects.description",
+    category: "hardware",
+    icon: Sparkles,
+    keywords: [
+      "key effects",
+      "effect profile",
+      "pulse",
+      "flash",
+      "border",
+      "terminal",
+      "feedback",
+      "running",
+      "efekty",
+    ],
+    view: view(() =>
+      import("./key-effects/key-effects-settings").then((m) => ({
+        default: m.KeyEffectsSettings,
+      })),
+    ),
   },
   {
     id: "agent",

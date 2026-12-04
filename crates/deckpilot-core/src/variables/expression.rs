@@ -138,6 +138,20 @@ impl SystemVariable {
         Self::TRIGGER.contains(&self)
     }
 
+    /// The first IPC protocol whose clients can parse this variable's
+    /// reference: 28 for the `workflow.trigger.…` variables, 26 for
+    /// `workflow.state` and `workflow.revision` (grammar revision 3), 8
+    /// for the work session's and 7 (shared variables and references) for
+    /// the rest. A catalog for an older client leaves it out.
+    pub fn since_protocol(self) -> u32 {
+        match self {
+            trigger if trigger.is_trigger() => super::TRIGGER_CONTEXT_PROTOCOL,
+            Self::WorkflowState | Self::WorkflowRevision => super::DECISION_WORKFLOWS_PROTOCOL,
+            work if work.work_session().is_some() => 8,
+            _ => 7,
+        }
+    }
+
     /// The work session variable this is, if it is one.
     pub fn work_session(self) -> Option<WorkSessionVariable> {
         Some(match self {

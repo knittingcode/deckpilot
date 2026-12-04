@@ -125,6 +125,10 @@ const MIGRATIONS: &[&str] = &[
     // three settings columns with defaults (5 s window, counted from the
     // press, long press to verify). Additive: no session is rewritten.
     crate::work_sessions::SCHEMA_21,
+    // Schema 22: key effect profiles (`key_effect_profiles.rs`), the user's
+    // named sets of effects for running, succeeded, failed and cancelled.
+    // Additive: a new, empty table.
+    crate::key_effect_profiles::SCHEMA,
 ];
 
 /// A release build does not compile while a migration place is held
@@ -289,6 +293,10 @@ pub struct ConfigChanges {
     /// Scripts to create or replace, after the profiles: never trusted,
     /// whatever their source, and with no grants (`scripts::put_untrusted`).
     pub scripts: Vec<(ProfileId, deckpilot_core::script::Script)>,
+    /// Key effect profiles to add when no profile has their id (named
+    /// `Name (2)` … when the name is taken); a local one is kept as it is
+    /// (`key_effect_profiles::add_imported`).
+    pub effect_profiles: Vec<deckpilot_core::key_effects::EffectProfile>,
 }
 
 impl SqliteStore {
@@ -836,6 +844,7 @@ impl SqliteStore {
         for (profile, script) in &changes.scripts {
             crate::scripts::put_untrusted(&tx, *profile, script)?;
         }
+        crate::key_effect_profiles::add_imported(&tx, &changes.effect_profiles)?;
         tx.commit()?;
         Ok(())
     }
