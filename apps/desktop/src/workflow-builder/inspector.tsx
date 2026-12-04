@@ -13,7 +13,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Trans, useTranslation } from "@/i18n"
-import { initialValue } from "@/lib/parameters"
+import { initialValue, isUnset } from "@/lib/parameters"
 import type {
   ErrorPolicy,
   GraphIssue,
@@ -458,11 +458,18 @@ function ActionEditor({ graph, node, lookup, projects, values, onChange }: Inspe
                     value={node.overrides?.[parameter.key] ?? initialValue(parameter)}
                     projects={projects}
                     onChange={(value) => {
-                      onChange((n) =>
-                        n.type === "action"
-                          ? { ...n, overrides: { ...n.overrides, [parameter.key]: value } }
-                          : n,
-                      )
+                      // Emptied: no fixed value; the action's own applies.
+                      onChange((n) => {
+                        if (n.type !== "action") return n
+                        const overrides = Object.fromEntries(
+                          Object.entries(n.overrides ?? {}).filter(
+                            ([key]) => key !== parameter.key,
+                          ),
+                        )
+                        return isUnset(parameter, value)
+                          ? { ...n, overrides }
+                          : { ...n, overrides: { ...overrides, [parameter.key]: value } }
+                      })
                     }}
                   />
                 )}

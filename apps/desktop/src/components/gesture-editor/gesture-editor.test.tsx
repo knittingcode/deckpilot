@@ -93,6 +93,12 @@ const logType: ActionType = {
       kind: { type: "lines", itemLabel: "Argument" },
       required: false,
     },
+    {
+      key: "repeat",
+      label: "Repeat",
+      kind: { type: "integer", min: 1, max: 10 },
+      required: false,
+    },
   ],
 }
 
@@ -906,6 +912,27 @@ describe("gesture action editor", () => {
     })
     // The other page's overrides are untouched.
     expect(saved.pages[1]).toEqual(layout.pages[1])
+  })
+
+  it("treats an emptied number as no override, never as an empty value", async () => {
+    const user = renderEditor()
+    await openEditor(user, "Key 2", "Single press")
+    await user.click(screen.getByRole("checkbox", { name: "Override “Repeat”" }))
+    const repeat = screen.getByRole("spinbutton", { name: /^Repeat/ })
+    await user.clear(repeat)
+    expect(screen.getByRole("checkbox", { name: "Override “Repeat”" })).not.toBeChecked()
+    expect(screen.queryByRole("spinbutton", { name: /^Repeat/ })).toBeNull()
+    // Saved with another override: Repeat is not among them.
+    await user.click(screen.getByRole("checkbox", { name: "Override “Level”" }))
+    const saved = await editorSave(user)
+    const click = saved.pages[0]?.bindings.find(
+      (b) => b.control.index === 1 && b.trigger.type === "click",
+    )
+    expect(click?.target).toEqual({
+      type: "action",
+      action: "shop",
+      overrides: { message: teamName, level: { type: "choice", value: "info" } },
+    })
   })
 
   it("edits a list parameter: adds, reorders and removes items", async () => {

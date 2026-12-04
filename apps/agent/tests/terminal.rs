@@ -3093,6 +3093,65 @@ mod waited {
         agent.shutdown().await;
     }
 
+    /// A run waits for its `terminal.run` session, and the user deletes
+    /// the workflow meanwhile: the paused run keeps its own definition, so
+    /// its session is neither orphaned nor lost; when the paused run is then
+    /// cancelled, DeckPilot stops that session.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_paused_run_whose_workflow_was_deleted_stops_its_session() {
+        let dir = TempDir::new("deckpilot-terminal-wait-deleted");
+        let mut profile = Profile::new("Work");
+        let action = sh(&mut profile, "read line", Some(terminal::COMPLETION_WAIT));
+        let workflow = workflow(&mut profile, "wait", action);
+        let agent = start_agent(&dir, &profile).await;
+        let run = agent.start_workflow(workflow).await.unwrap().id;
+        let session = waiting_for_session(&agent, run).await;
+
+        agent
+            .edit_profile(profile.id, |p| p.workflows.retain(|w| w.id != workflow))
+            .await;
+        // Still waiting for its session after the reload.
+        assert_eq!(waiting_for_session(&agent, run).await, session);
+        assert_eq!(
+            agent.execution(run).await.summary.state,
+            ExecutionState::Waiting
+        );
+
+        assert_eq!(
+            agent
+                .request(Request::CancelExecution { execution: run })
+                .await
+                .unwrap(),
+            Response::Ok
+        );
+        assert_eq!(
+            over(&agent, run).await.summary.state,
+            ExecutionState::Cancelled
+        );
+        let deadline = tokio::time::Instant::now() + TIMEOUT;
+        loop {
+            let Response::TerminalSessions { sessions } =
+                agent.request(Request::ListTerminals).await.unwrap()
+            else {
+                panic!()
+            };
+            if let Some(exit) = sessions
+                .iter()
+                .find(|s| s.id == session)
+                .and_then(|s| s.exit.clone())
+            {
+                assert!(exit.terminated, "{exit:?}");
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the session still runs"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        agent.shutdown().await;
+    }
+
     /// Two runs wait at once, each for its own session; each continues
     /// only with its own session's result, in the order they end.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

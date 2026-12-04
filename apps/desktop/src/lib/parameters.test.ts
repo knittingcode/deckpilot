@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { buildParameters, describeValue, initialValue } from "./parameters"
+import { buildParameters, describeValue, initialValue, isUnset } from "./parameters"
 import type { ParameterSpec } from "./types"
 
 const text: ParameterSpec = {
@@ -108,5 +108,28 @@ describe("references", () => {
     expect(buildParameters([text, optionalText], values)).toEqual({
       message: { type: "template", value: "{{ system.project.current.key }}" },
     })
+  })
+})
+
+describe("isUnset", () => {
+  const number: ParameterSpec = {
+    key: "repeat",
+    label: "Repeat",
+    kind: { type: "integer", min: 1 },
+    required: false,
+  }
+  const choice: ParameterSpec = {
+    key: "layer",
+    label: "Layer",
+    kind: { type: "choice", options: ["status", "activity"] },
+    required: false,
+  }
+
+  it("is an emptied optional number or an optional choice on Default", () => {
+    expect(isUnset(number, { type: "text", value: "" })).toBe(true)
+    expect(isUnset(number, { type: "integer", value: 1 })).toBe(false)
+    expect(isUnset(choice, { type: "choice", value: "" })).toBe(true)
+    expect(isUnset(choice, { type: "choice", value: "status" })).toBe(false)
+    expect(isUnset({ ...number, required: true }, { type: "text", value: "" })).toBe(false)
   })
 })

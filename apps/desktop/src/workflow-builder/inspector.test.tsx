@@ -180,3 +180,57 @@ describe("condition inspector without the Projects plugin", () => {
     expect(screen.getByRole("option", { name: "The active project is" })).toBeTruthy()
   })
 })
+
+describe("an action node's fixed value", () => {
+  afterEach(cleanup)
+
+  it("is no fixed value once an optional number is emptied", async () => {
+    const user = userEvent.setup()
+    const node: GraphNode = {
+      id: "say",
+      type: "action",
+      action: "a-log",
+      policy: DEFAULT_POLICY,
+      overrides: { repeat: { type: "integer", value: 3 } },
+      position: at,
+    }
+    const changes: GraphNode[] = []
+    render(
+      <NodeInspector
+        graph={graphWith(node)}
+        node={node}
+        issues={[]}
+        lookup={{
+          ...lookup,
+          actions: [{ id: "a-log", name: "Say hello", actionType: "general.log", parameters: {} }],
+          types: [
+            {
+              id: "general.log",
+              name: "Log message",
+              description: "",
+              category: "General",
+              requiresProject: false,
+              parameters: [
+                {
+                  key: "repeat",
+                  label: "Repeat",
+                  kind: { type: "integer", min: 1, max: 10 },
+                  required: false,
+                },
+              ],
+            },
+          ],
+        }}
+        projects={[]}
+        loopTargets={[]}
+        onChange={(change) => {
+          changes.push(change(node))
+        }}
+        onDelete={() => undefined}
+      />,
+    )
+    await user.clear(screen.getByDisplayValue("3"))
+    const last = changes.at(-1)
+    expect(last?.type === "action" ? last.overrides : null).toEqual({})
+  })
+})

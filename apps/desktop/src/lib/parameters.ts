@@ -20,6 +20,18 @@ export function startsUnset(actionType: string | undefined): boolean {
 export const UNSET_NUMBER: ParameterValue = { type: "text", value: "" }
 
 /**
+ * Whether `value` is an optional field left unset: an emptied number, or
+ * an optional choice back on Default. The main editor leaves it out of the
+ * action (`buildParameters`); an override editor treats it as no override.
+ */
+export function isUnset(spec: ParameterSpec, value: ParameterValue): boolean {
+  if (spec.required) return false
+  if (spec.kind.type === "integer") return value.type === "text" && value.value === ""
+  if (spec.kind.type === "choice") return value.type === "choice" && value.value === ""
+  return false
+}
+
+/**
  * Initial form value for a parameter: its declared default, or an empty value of the right type.
  * With `actionType`, an optional number or choice of a type that {@link startsUnset} is empty.
  */

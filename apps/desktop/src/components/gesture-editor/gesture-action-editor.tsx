@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { useTranslation } from "@/i18n"
 import { controlKey, controlLabel, targetLabel } from "@/lib/layout-model"
-import { initialValue } from "@/lib/parameters"
+import { initialValue, isUnset } from "@/lib/parameters"
 import type {
   ActionType,
   ControlBinding,
@@ -270,7 +270,14 @@ export function GestureActionEditor(props: GestureActionEditorProps) {
                           targets={{ actions: profile.actions, workflows: profile.workflows }}
                           idPrefix={`${base}-parameter`}
                           onChange={(next) => {
-                            setOverrides(setOverride(overrides, spec.key, next))
+                            // Emptied, or back on Default: no override.
+                            setOverrides(
+                              setOverride(
+                                overrides,
+                                spec.key,
+                                isUnset(spec, next) ? undefined : next,
+                              ),
+                            )
                           }}
                         />
                       )}

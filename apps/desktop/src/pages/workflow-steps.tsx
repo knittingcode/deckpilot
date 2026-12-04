@@ -60,7 +60,7 @@ import { useActionModules, useAppContext } from "@/lib/app-context"
 import { unavailableText } from "@/components/missing-action-text"
 import { PROJECTS_PLUGIN, useIsPluginActive } from "@/lib/plugin-features"
 import { ActionIcon } from "@/components/action-icon"
-import { initialValue } from "@/lib/parameters"
+import { initialValue, isUnset } from "@/lib/parameters"
 import type {
   ActionInstance,
   ActionType,
@@ -717,7 +717,14 @@ function SortableStep({
                       value={override}
                       projects={view.profile.projects}
                       onChange={(value) => {
-                        onChange({ overrides: setOverride(step.overrides, spec.key, value) })
+                        // Emptied: no override.
+                        onChange({
+                          overrides: setOverride(
+                            step.overrides,
+                            spec.key,
+                            isUnset(spec, value) ? undefined : value,
+                          ),
+                        })
                       }}
                     />
                   )}
