@@ -212,6 +212,9 @@ jobs:
           path: ${{ runner.temp }}/smoke/out
           if-no-files-found: ignore
           retention-days: 14
+          # A re-run replaces the earlier attempt's artifact of this name
+          # (best effort; the Report job picks the newest one regardless).
+          overwrite: true
 
   windows:
     name: Windows (MSI, NSIS)
@@ -331,6 +334,9 @@ jobs:
           path: ${{ runner.temp }}/smoke/out
           if-no-files-found: ignore
           retention-days: 14
+          # A re-run replaces the earlier attempt's artifact of this name
+          # (best effort; the Report job picks the newest one regardless).
+          overwrite: true
 
   macos:
     name: macOS ${{ matrix.arch }} (${{ matrix.os }})
@@ -396,6 +402,9 @@ jobs:
           path: ${{ runner.temp }}/smoke/out
           if-no-files-found: ignore
           retention-days: 14
+          # A re-run replaces the earlier attempt's artifact of this name
+          # (best effort; the Report job picks the newest one regardless).
+          overwrite: true
 
   # What the hosted macOS runner grants a job's processes: Accessibility
   # (TCC), screen recording, reading another app's AX tree. Reads only;
@@ -429,6 +438,9 @@ jobs:
           path: ${{ runner.temp }}/smoke/out
           if-no-files-found: ignore
           retention-days: 14
+          # A re-run replaces the earlier attempt's artifact of this name
+          # (best effort; the Report job picks the newest one regardless).
+          overwrite: true
 
   update:
     name: Update path (latest.json, signatures, continuity)
@@ -475,6 +487,9 @@ jobs:
           path: ${{ runner.temp }}/smoke/out
           if-no-files-found: ignore
           retention-days: 14
+          # A re-run replaces the earlier attempt's artifact of this name
+          # (best effort; the Report job picks the newest one regardless).
+          overwrite: true
 
   report:
     name: Report
@@ -484,6 +499,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      actions: read
     env:
       TAG: ${{ needs.resolve.outputs.tag }}
       SMOKE_PLATFORM: all
@@ -491,10 +507,36 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: release-smoke-*
-          path: ${{ runner.temp }}/smoke/all
+      # The newest artifact of each name. After a partial re-run (`gh run
+      # rerun --failed`) the run holds an artifact per attempt under the
+      # same name, and actions/download-artifact keeps the one with the
+      # highest ID, which is not always the newest: run 47233440999 read
+      # attempt 1's failed macOS x64 results although attempt 2 passed.
+      # Picked by creation time instead and downloaded over the REST API.
+      - name: Download the newest results of each job
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          all="$RUNNER_TEMP/smoke/all"
+          zips="$RUNNER_TEMP/smoke/zips"
+          mkdir -p "$all" "$zips"
+          gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/artifacts?per_page=100" \
+            --jq '.artifacts[] | select(.expired | not) | select(.name | startswith("release-smoke-")) | [.name, .created_at, .id] | @tsv' \
+            | LC_ALL=C sort -t $'\t' -k1,1 -k2,2 -k3,3n > "$zips/all.tsv"
+          echo "Artifacts of this run (name, created, ID):"
+          cat "$zips/all.tsv"
+          # Sorted by name, then creation time (ISO 8601, UTC), then ID: the
+          # last line of each name is its newest artifact.
+          awk -F '\t' '{ last[$1] = $0 } END { for (n in last) print last[n] }' "$zips/all.tsv" | LC_ALL=C sort > "$zips/selected.tsv"
+          while IFS=$'\t' read -r name created id; do
+            [[ "$id" =~ ^[0-9]+$ && "$name" =~ ^release-smoke-[A-Za-z0-9._-]+$ ]] || { echo "::error::unexpected artifact '$name' ($id)"; exit 1; }
+            echo "Using $name (ID $id, created $created)"
+            gh api "repos/$REPO/actions/artifacts/$id/zip" > "$zips/$id.zip"
+            mkdir -p "$all/$name"
+            unzip -q -o "$zips/$id.zip" -d "$all/$name"
+          done < "$zips/selected.tsv"
       - name: All platforms
         run: |
           export SMOKE_OUT="$RUNNER_TEMP/smoke/out"
