@@ -391,6 +391,14 @@ impl Session {
     }
 }
 
+/// Who stops a session (what the log says; the exit is `terminated`
+/// either way).
+#[derive(Debug, Clone, Copy)]
+enum StoppedBy {
+    User,
+    DeckPilot,
+}
+
 /// Every session of the agent.
 pub(crate) struct Terminals {
     sessions: Mutex<BTreeMap<u64, Arc<Session>>>,
@@ -961,10 +969,10 @@ impl Terminals {
     }
 
     /// Waits up to `timeout` for session `id` to end: its exit, or `None`
-    /// while it still runs. For a caller that runs a program to its end in
-    /// a session (Scripts' interactive runs, in the design); the app
-    /// learns of exits from `terminal` messages instead.
-    #[allow(dead_code)] // The host side of a seam no plugin API level offers yet.
+    /// while it still runs. For a caller that follows a program to its end
+    /// off the service task (a session's key feedback,
+    /// [`crate::effects::follow_session`]); the app learns of exits from
+    /// `terminal` messages instead.
     pub(crate) fn wait_exit(
         &self,
         id: u64,
@@ -1070,10 +1078,27 @@ impl Terminals {
         );
     }
 
+    /// The user stops session `id` (Terminals › Stop).
     pub(crate) fn terminate(&self, id: u64) -> Result<(), IpcError> {
+        self.stop(id, StoppedBy::User)
+    }
+
+    /// DeckPilot stops session `id`: the run that waited for it was
+    /// cancelled, expired or could not be kept, so nobody waits for it.
+    pub(crate) fn stop_for_run(&self, id: u64) -> Result<(), IpcError> {
+        self.stop(id, StoppedBy::DeckPilot)
+    }
+
+    fn stop(&self, id: u64, by: StoppedBy) -> Result<(), IpcError> {
         let session = self.session(id)?;
         if session.running() {
-            info!(session = id, "terminal session stopped by the user");
+            match by {
+                StoppedBy::User => info!(session = id, "terminal session stopped by the user"),
+                StoppedBy::DeckPilot => info!(
+                    session = id,
+                    "terminal session stopped by DeckPilot: nobody waits for it any more"
+                ),
+            }
             self.audit_session(Event::Terminated, &session);
             session.terminate();
         }
@@ -1121,9 +1146,14 @@ impl Terminals {
     }
 }
 
-/// Starts the sessions of `terminal.run` actions (keys, workflows).
+/// Starts the sessions of `terminal.run` actions (keys, workflows), and
+/// shows a session's state on the key that started it when the action asks
+/// (`keyFeedback`, [`crate::effects::follow_session`]).
 #[derive(Debug)]
-pub(crate) struct ActionLauncher(pub Arc<Terminals>);
+pub(crate) struct ActionLauncher {
+    pub(crate) terminals: Arc<Terminals>,
+    pub(crate) effects: crate::effects::KeyEffectsHandle,
+}
 
 impl deckpilot_core::terminal::TerminalLauncher for ActionLauncher {
     fn start(
@@ -1138,10 +1168,20 @@ impl deckpilot_core::terminal::TerminalLauncher for ActionLauncher {
             size: TerminalSize::default(),
             title: run.title.clone(),
         };
-        self.0
+        let session = self
+            .terminals
             .start(&start, TerminalOrigin::Action)
             .map(|session| session.id)
-            .map_err(|error| (deckpilot_core::terminal::codes::START_FAILED, error.message))
+            .map_err(|error| (deckpilot_core::terminal::codes::START_FAILED, error.message))?;
+        if let Some(feedback) = &run.feedback {
+            crate::effects::follow_session(
+                &self.effects,
+                Arc::downgrade(&self.terminals),
+                session,
+                feedback,
+            );
+        }
+        Ok(session)
     }
 }
 

@@ -348,6 +348,7 @@ fn module_settings_follow_the_portability_contract() {
         [
             "deck",
             "http",
+            "key-effects",
             "notifications",
             "system",
             "terminal",
@@ -365,7 +366,7 @@ fn module_settings_follow_the_portability_contract() {
     assert_eq!(system.config.boolean("allowCommands"), Some(false));
     // One state per imported module of the list above.
     assert_eq!(stored.len(), summary.modules.len());
-    assert_eq!(stored.len(), 6);
+    assert_eq!(stored.len(), 7);
 }
 
 #[test]

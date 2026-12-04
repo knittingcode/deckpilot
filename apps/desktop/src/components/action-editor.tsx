@@ -44,6 +44,7 @@ import type {
 } from "@/lib/types"
 import { TERMINAL_RUN } from "@/modules/terminal/program-modes"
 import { TerminalRunPreview } from "@/modules/terminal/run-preview"
+import { KEY_FEEDBACK, KeyFeedbackSection } from "@/modules/terminal/key-feedback"
 
 function valuesFor(type: ActionType | undefined, action: ActionInstance | null) {
   return Object.fromEntries(
@@ -410,26 +411,44 @@ export function ActionEditor({
             {missing.length > 0 && (
               <NeedsConfiguration name={name || type.name} className="w-fit" />
             )}
-            {type.parameters.map((spec) => (
-              <div key={`${type.id}:${spec.key}`} className="grid gap-1">
-                <ParameterField
-                  spec={spec}
-                  value={values[spec.key] ?? initialValue(spec)}
-                  projects={projects}
-                  actionType={type.id}
-                  targets={workflows ? { actions: candidates, workflows } : undefined}
-                  idPrefix={`editor-${action?.id ?? "new"}`}
-                  error={
-                    missing.includes(spec.key) ? t("actions:completeness.fieldRequired") : undefined
-                  }
-                  onChange={(next) => {
-                    setValues((current) => ({ ...current, [spec.key]: next }))
-                  }}
-                />
-              </div>
-            ))}
+            {type.parameters
+              // Run in terminal's key feedback has a section of its own.
+              .filter((spec) => !(type.id === TERMINAL_RUN && spec.key === KEY_FEEDBACK))
+              .map((spec) => (
+                <div key={`${type.id}:${spec.key}`} className="grid gap-1">
+                  <ParameterField
+                    spec={spec}
+                    value={values[spec.key] ?? initialValue(spec)}
+                    projects={projects}
+                    actionType={type.id}
+                    targets={workflows ? { actions: candidates, workflows } : undefined}
+                    idPrefix={`editor-${action?.id ?? "new"}`}
+                    error={
+                      missing.includes(spec.key)
+                        ? t("actions:completeness.fieldRequired")
+                        : undefined
+                    }
+                    onChange={(next) => {
+                      setValues((current) => ({ ...current, [spec.key]: next }))
+                    }}
+                  />
+                </div>
+              ))}
             {type.id === TERMINAL_RUN && <TerminalRunPreview values={values} />}
           </div>
+          {type.id === TERMINAL_RUN &&
+            type.parameters.some((spec) => spec.key === KEY_FEEDBACK) && (
+              <>
+                <Separator />
+                <KeyFeedbackSection
+                  value={values[KEY_FEEDBACK]}
+                  idPrefix={`editor-${action?.id ?? "new"}`}
+                  onChange={(next) => {
+                    setValues((current) => ({ ...current, [KEY_FEEDBACK]: next }))
+                  }}
+                />
+              </>
+            )}
         </>
       )}
 

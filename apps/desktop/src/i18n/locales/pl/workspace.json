@@ -1090,6 +1090,21 @@
           "description": "Folder, w którym program startuje. Gdy pusty, Twój folder domowy; nieistniejący folder zatrzymuje uruchomienie."
         }
       }
+    },
+    "keyFeedback": {
+      "title": "Wygląd klawisza podczas wykonywania",
+      "description": "Wygląd klawisza zmienia się tylko w trakcie działania programu i zaraz potem; jego konfiguracja pozostaje bez zmian.",
+      "show": "Pokaż stan na klawiszu, który go uruchomił",
+      "profile": "Profil wyglądu klawisza",
+      "builtin": "Stan terminala (wbudowany)",
+      "states": {
+        "running": "Działa: pulsująca żółta ramka",
+        "succeeded": "Sukces (kod wyjścia 0): 5 szybkich zielonych błysków",
+        "failed": "Błąd (inny kod wyjścia, awaria, nie uruchomił się): 5 szybkich czerwonych błysków",
+        "cancelled": "Zatrzymany: 2 szare błyski"
+      },
+      "restore": "Potem klawisz znów wygląda jak zwykle.",
+      "keyOnly": "Tylko klawisz albo przepływ pracy uruchomiony klawiszem ma klawisz, na którym można to pokazać; uruchomiony inaczej program działa bez tego."
     }
   }
 }

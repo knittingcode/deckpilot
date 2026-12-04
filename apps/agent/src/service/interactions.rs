@@ -87,7 +87,14 @@ impl Agent {
         };
         let workflow = run.record.summary.workflow;
         let Some(definition) = run.profile.workflow(workflow).cloned() else {
-            self.fail_paused(execution, run, "the workflow no longer exists");
+            // Which waits are `terminal.run`'s is not known without it: a
+            // session it waits for keeps running, and the user is told.
+            let message = if waits_for_terminal(&snapshot) {
+                "the workflow no longer exists; its terminal session keeps running in Terminals"
+            } else {
+                "the workflow no longer exists"
+            };
+            self.fail_paused(execution, run, message);
             return;
         };
         // A Wait's time (and a Wait for Event's timeout) counts from when
@@ -124,10 +131,16 @@ impl Agent {
         // What the run started with goes with it (snapshot version 2).
         snapshot.captured.clone_from(&run.captured);
         let Some(store) = self.store.as_ref() else {
+            // Nobody would continue the run: the `terminal.run` session it
+            // waits for stops, never left running unobserved.
+            let stopped = self.stop_sessions_of(execution, definition.graph.as_ref(), &snapshot);
             self.fail_paused(
                 execution,
                 run,
-                "the database is locked; the paused run could not be kept",
+                &not_kept(
+                    "the database is locked; the paused run could not be kept",
+                    stopped,
+                ),
             );
             return;
         };
@@ -155,7 +168,16 @@ impl Agent {
         };
         if let Err(error) = store.save_waiting_run(&waiting) {
             warn!(%error, "cannot store a paused workflow run");
-            self.fail_paused(execution, run, "the paused run could not be stored");
+            let stopped = self.stop_sessions_of(
+                execution,
+                waiting.definition.graph.as_ref(),
+                &waiting.snapshot,
+            );
+            self.fail_paused(
+                execution,
+                run,
+                &not_kept("the paused run could not be stored", stopped),
+            );
             return;
         }
         let nodes = report
@@ -240,6 +262,21 @@ impl Agent {
         self.after_change();
     }
 
+    /// `execution` of `workflow` starts or continues: what its actions
+    /// set on keys ranks from now, and Clear Key Effect's `workflow` scope
+    /// finds it.
+    pub(super) fn begin_run_effects(
+        &self,
+        execution: ExecutionId,
+        workflow: deckpilot_core::WorkflowId,
+    ) {
+        deckpilot_core::key_effects::KeyEffects::begin(
+            &self.handle.key_effects(),
+            &deckpilot_core::key_effects::EffectOwner::Execution(execution),
+            Some(workflow),
+        );
+    }
+
     /// Whether `execution` has a stored paused state.
     pub(super) fn has_waiting_run(&self, execution: ExecutionId) -> bool {
         self.store
@@ -248,8 +285,14 @@ impl Agent {
             .is_some()
     }
 
-    /// The run ended: its paused state, if any, is deleted.
+    /// The run ended (finished, failed, cancelled, expired): its paused
+    /// state, if any, is deleted, and its key effects end (results run out
+    /// their own time; persistent ones stay until cleared or timed out).
     pub(super) fn forget_waiting_run(&mut self, execution: ExecutionId) {
+        deckpilot_core::key_effects::KeyEffects::end(
+            &self.handle.key_effects(),
+            &deckpilot_core::key_effects::EffectOwner::Execution(execution),
+        );
         // Its consent questions too (cancelled, failed or finished).
         self.handle
             .terminals
@@ -752,6 +795,9 @@ impl Agent {
             test: run.snapshot.test.clone().map(|t| t.mode),
             trigger: Some(trigger.clone()),
         };
+        // Its key effects rank as the run's (kept while it was paused; none
+        // after a restart).
+        self.begin_run_effects(execution, workflow);
         spawn_run(
             execution,
             workflow,
@@ -804,6 +850,23 @@ impl Agent {
 
 /// When the first Wait of `snapshot` (or a Wait for Event's timeout) is
 /// over.
+/// Whether `snapshot` waits for a terminal session.
+fn waits_for_terminal(snapshot: &deckpilot_core::graph::RunSnapshot) -> bool {
+    snapshot
+        .waiting
+        .values()
+        .any(|i| matches!(i.kind, InteractionKind::TerminalSession { .. }))
+}
+
+/// Why a paused run failed, and that the sessions it waited for stopped.
+fn not_kept(why: &str, stopped: usize) -> String {
+    match stopped {
+        0 => why.to_owned(),
+        1 => format!("{why}; the terminal session it waited for was stopped"),
+        n => format!("{why}; the {n} terminal sessions it waited for were stopped"),
+    }
+}
+
 pub(super) fn due_of(snapshot: &deckpilot_core::graph::RunSnapshot) -> Option<u64> {
     snapshot
         .waiting

@@ -6,7 +6,8 @@ effect itself; callers only describe it. Effects are never stored: an agent
 restart starts with none, and every key shows its own image.
 
 This page describes the engine (model, timing, ownership, device
-rendering). The actions that set and clear effects, effect profiles, the
+rendering), the actions that set and clear effects, the built-in profile
+and Run in terminal's automatic feedback. Profiles of the user's own, the
 desktop preview command and the plugin API build on it and are documented
 with them.
 
@@ -91,7 +92,113 @@ Refusals have stable codes: `effect-invalid`, `effect-limit`,
 `effect-owner-ended`. Effect requests carry only the effect, its colours
 and ids; logs never include parameter values.
 
-## On devices
+## Profiles
+
+A profile names one effect for each state: running, succeeded, failed and
+cancelled (`deckpilot_core::key_effects::profile`). Actions refer to it by
+id. This version has one, built in:
+
+| `builtin:terminal-status` | Effect |
+| --- | --- |
+| running | Pulse `#FACC15`, 18–100 % over 1.4 s, thickness 4, radius 8 |
+| succeeded | Flash `#22C55E` × 5 (120 ms on, 120 ms off), thickness 6 |
+| failed | Flash `#DC2626` × 5 |
+| cancelled | Flash `#9CA3AF` × 2 |
+
+A terminal status maps to a state: `started` is running; `succeeded`;
+`cancelled`; `failed`, `signaled`, `lost` and `launchFailed` are failed.
+Running is drawn on the Activity layer, the others on the Completion layer
+(they end by themselves, and replace the same owner's running effect).
+Profiles of the user's own come later and are found by the same ids, so
+nothing that refers to a profile changes.
+
+## Set Key Effect and Clear Key Effect
+
+The core module **Key Effects** (`modules/key-effects`) has two actions,
+for workflow nodes, keys, gestures and Multi Action steps. Their forms are
+generated from their parameters, in the action editor and in the workflow
+builder.
+
+**Set Key Effect** (`key-effects.set`):
+
+| Parameter | Meaning |
+| --- | --- |
+| Key (`target`) | `trigger` (default): the key that started the run. `layoutKey` + Key number (`keyIndex`): another key of that page. `key` + Key id (`key`): a key by its id, such as another run's `{{ workflow.trigger.key.id }}` |
+| State (`state`) | running (default), succeeded, failed, cancelled: which of the profile's effects |
+| Profile (`profile`) | a profile id; `builtin:terminal-status` when empty |
+| Colour (`color`) | `#rrggbb` instead of the effect's colour |
+| Duration (`durationMs`) | a pulse or steady border ends after this long (200 ms–24 h); refused for a flash |
+| Effect (`effect`) | advanced: an effect written out as JSON (`{"type":"flash","color":"#22c55e","count":3,…}`) instead of the profile's; the state then only chooses its layer |
+| Layer (`layer`) | `status`, `activity` or `completion`; from the state when empty |
+| Lifetime (`lifetime`) | `run` (default) or `persistent` with Timeout (`timeoutMs`, 1 s–24 h, required) |
+
+Its output `instance` (`fx-<n>`) names the effect for a later Clear.
+
+**Clear Key Effect** (`key-effects.clear`): Key as above, plus `any`
+(every key); Instance (`instance`, from `{{ steps.<step>.output.instance }}`);
+Whose effects (`scope`): `run` (default: this run's), `workflow` (every
+run of this workflow) or `all` (everyone's on the key, the automatic
+feedback included). With an Instance and no Key it is found on whatever
+key it is. Its output `cleared` is how many ended.
+
+Rules:
+
+- **No invented target.** In a run no key started (a schedule, an event,
+  the app's Run) `trigger` and `layoutKey` fail with `no-trigger-key`; no
+  other key is picked. A key id that is not one is refused (when the
+  action is saved, unless it comes from a variable; then when it runs).
+- **Execution-scoped by default.** The effects a workflow run sets belong
+  to it (`EffectOwner::Execution`): the agent starts the owner when the run
+  starts or continues and ends it when the run is over (finished, failed,
+  cancelled, expired, or a pause that could not be kept), so its running
+  effects stop then; results run out their own time; persistent effects
+  stay until cleared or timed out. A paused run keeps its effects while it
+  waits; after an agent restart there are none.
+- **Outside a run** (a key's own action, a Multi Action step) the press is
+  the owner and it is over when the action returns: only what ends by
+  itself or is persistent makes sense, and a running effect is refused
+  (`effect-needs-run`) instead of vanishing at once.
+- **Privacy.** A value of a sensitive variable in any parameter is refused
+  (`effect-sensitive-value`), and nothing of it is said. Results carry the
+  instance id or a count; logs carry ids and codes, never values.
+- Refusals keep the engine's codes (`effect-invalid`, `effect-limit`, …),
+  plus `key-effects-unavailable` outside the agent. In a test run from the
+  editor the actions are skipped like others that act (their effect is
+  *opens*).
+
+### The example workflow
+
+Key → **Set Key Effect** (running) → **Run in terminal** (Completion
+`wait`) → on `out`: **Set Key Effect** (succeeded); on `error`: a
+**Condition** `{{ steps.run.output.status }}` equals `cancelled` → true:
+**Set Key Effect** (cancelled), false: **Set Key Effect** (failed). Only
+existing nodes: Run in terminal's outputs reach the nodes after it on the
+error path too, so the condition reads the real result (`exitCode`
+likewise). The running pulse and the result belong to the run, so the
+result replaces the pulse, and the key is its own again once the flash is
+over (`apps/agent/tests/key_effect_actions.rs`).
+
+## Automatic feedback: Run in terminal
+
+Run in terminal's `keyFeedback` (*Key appearance during execution* in the
+action editor; `docs/terminal.md`) shows the session's state on the key
+that started it without any workflow node:
+
+- Off unless the user turns it on: existing actions are never changed, and
+  a new action is off until *Show the status on the key that started it*
+  is ticked; then `builtin:terminal-status` is written.
+- The agent's launcher sets the running effect as the session starts, then
+  follows the supervised session on its own thread and sets the effect of
+  how it ended. A program that never starts flashes the failure at once.
+- The effects belong to the session (`EffectOwner::Session`), ranked from
+  its start: two sessions of one key each have their own pulse and result
+  (an older one's flash shows over a newer one's pulse, which then goes
+  on), and a result replaces only its own session's pulse. Effects of
+  other owners on the key (a workflow's, a plugin's) are never cleared.
+- It applies to a key's own action and to a workflow action whose run a
+  key started; anything else has no key to show it on, and shows nothing.
+
+## On devices## On devices
 
 The agent (`apps/agent/src/animation.rs`, `effects.rs`):
 

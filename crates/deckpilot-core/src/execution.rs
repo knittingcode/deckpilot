@@ -37,6 +37,8 @@ pub struct ExecutionContext<'a> {
     notifier: Option<&'a dyn crate::notify::Notifier>,
     /// Starts terminal sessions.
     terminals: Option<&'a dyn crate::terminal::TerminalLauncher>,
+    /// Starts and stops key effects (`docs/key-effects.md`).
+    key_effects: Option<EffectSink<'a>>,
     /// Injected services and the context references are resolved in.
     dependencies: Option<(
         crate::variables::ExecutionDependencies<'a>,
@@ -47,6 +49,16 @@ pub struct ExecutionContext<'a> {
     /// Where each parameter value came from, when the engine resolved
     /// them ([`crate::resolution::Provenances`]).
     provenance: Option<&'a crate::resolution::Provenances>,
+}
+
+/// The key effects an [`ExecutionContext`] hands out.
+#[derive(Clone, Copy)]
+struct EffectSink<'a>(&'a dyn crate::key_effects::KeyEffects);
+
+impl fmt::Debug for EffectSink<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("KeyEffects")
+    }
 }
 
 /// What started the run an action belongs to: the user directly (a key, a
@@ -491,6 +503,7 @@ impl<'a> ExecutionContext<'a> {
             credentials: None,
             notifier: None,
             terminals: None,
+            key_effects: None,
             dependencies: None,
             origin: None,
             provenance: None,
@@ -604,6 +617,45 @@ impl<'a> ExecutionContext<'a> {
             terminals: Some(terminals),
             ..self
         }
+    }
+
+    /// The same context with a way to start and stop key effects.
+    #[must_use]
+    pub fn with_key_effects(self, effects: &'a dyn crate::key_effects::KeyEffects) -> Self {
+        Self {
+            key_effects: Some(EffectSink(effects)),
+            ..self
+        }
+    }
+
+    /// Starts and stops key effects (`docs/key-effects.md`), with the
+    /// module's [`Capability::DeckControl`]: `None` where there are none
+    /// (outside the agent). Callers resolve their targets with
+    /// [`ExecutionContext::trigger_key`] first: the sink knows no run.
+    pub fn key_effects(
+        &self,
+    ) -> Result<Option<&'a dyn crate::key_effects::KeyEffects>, CapabilityDenied> {
+        self.require(Capability::DeckControl)?;
+        Ok(self.key_effects.map(|sink| sink.0))
+    }
+
+    /// The key that started the run, where it was when it was pressed
+    /// (device, layout, page, control); `None` for a run no key started.
+    /// Never another key in its place.
+    pub fn trigger_key(&self) -> Option<crate::key_effects::KeyAnchor> {
+        crate::key_effects::trigger_anchor(self.trigger())
+    }
+
+    /// The run the action belongs to, if it runs in one (a workflow).
+    pub fn execution(&self) -> Option<crate::ExecutionId> {
+        self.resolution_context()
+            .and_then(|context| context.execution)
+    }
+
+    /// The workflow the action runs in, if any.
+    pub fn workflow(&self) -> Option<crate::WorkflowId> {
+        self.resolution_context()
+            .and_then(|context| context.workflow)
     }
 
     /// Starts a terminal session with the module's

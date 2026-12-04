@@ -308,6 +308,12 @@ const terminalRun: ActionType = {
       kind: { type: "text", multiline: false, maxLength: 80 },
       required: false,
     },
+    {
+      key: "keyFeedback",
+      label: "Key appearance during execution",
+      kind: { type: "text", multiline: false, maxLength: 64 },
+      required: false,
+    },
   ],
 }
 
@@ -469,6 +475,64 @@ describe("Run in terminal: the Program in the action editor", () => {
       }),
     )
     expect(onSaved).toHaveBeenCalled()
+  })
+
+  it("shows the key's status only when the user turns it on, never changing an existing action", async () => {
+    const program = { type: "text", value: "/usr/bin/bash" } as const
+    const { user } = renderEditor(saved({ program }))
+    const section = screen.getByTestId("key-feedback")
+    expect(
+      within(section).getByRole("heading", { name: "Key appearance during execution" }),
+    ).toBeInTheDocument()
+    // Its own section, not a text field among the parameters.
+    expect(screen.queryByRole("textbox", { name: /Key appearance/ })).not.toBeInTheDocument()
+    const show = within(section).getByRole("checkbox", {
+      name: "Show the status on the key that started it",
+    })
+    expect(show).not.toBeChecked()
+
+    // Saved without touching it: the action stays exactly as it was.
+    await user.click(screen.getByRole("button", { name: /^save$/i }))
+    expect(api.updateAction).toHaveBeenLastCalledWith(
+      "profile-1",
+      expect.objectContaining({ parameters: { program } }),
+    )
+
+    // Turned on: the built-in profile, with what each state looks like.
+    await user.click(show)
+    expect(
+      within(section).getByRole("combobox", { name: "Key appearance profile" }),
+    ).toHaveTextContent("Terminal status (built-in)")
+    expect(within(section).getByText(/5 quick green flashes/)).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: /^save$/i }))
+    expect(api.updateAction).toHaveBeenLastCalledWith(
+      "profile-1",
+      expect.objectContaining({
+        parameters: { program, keyFeedback: { type: "text", value: "builtin:terminal-status" } },
+      }),
+    )
+
+    // Turned off again: the parameter is gone, not saved empty.
+    await user.click(show)
+    await user.click(screen.getByRole("button", { name: /^save$/i }))
+    expect(api.updateAction).toHaveBeenLastCalledWith(
+      "profile-1",
+      expect.objectContaining({ parameters: { program } }),
+    )
+  })
+
+  it("reopens an action with key feedback on, and keeps a profile it does not know", () => {
+    renderEditor(
+      saved({
+        program: { type: "text", value: "/usr/bin/bash" },
+        keyFeedback: { type: "text", value: "f3a1-custom" },
+      }),
+    )
+    const section = screen.getByTestId("key-feedback")
+    expect(within(section).getByRole("checkbox")).toBeChecked()
+    expect(
+      within(section).getByRole("combobox", { name: "Key appearance profile" }),
+    ).toHaveTextContent("f3a1-custom")
   })
 
   it("reopens a saved System program as it was saved", async () => {

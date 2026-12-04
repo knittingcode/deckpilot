@@ -47,7 +47,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use deckpilot_core::graph::{ActionEffect, NodeSpec};
-use deckpilot_core::terminal::{TerminalHandoff, TerminalRun, TerminalStatus};
+use deckpilot_core::key_effects;
+use deckpilot_core::terminal::{TerminalFeedback, TerminalHandoff, TerminalRun, TerminalStatus};
 use deckpilot_core::{
     ActionHandler, ActionParameters, ActionResult, ActionType, ActionTypeId, Capability,
     ExecutionContext, FeatureModule, ModuleId, ModuleManifest, ModulePage, Os, ParameterKind,
@@ -118,6 +119,13 @@ pub const COMPLETION_LAUNCH: &str = "launch";
 /// node. A key never waits.
 pub const COMPLETION_WAIT: &str = "wait";
 
+/// `terminal.run`'s parameter: show the session's state on the key that
+/// started it, with the effects of the key appearance profile it names
+/// (`builtin:terminal-status` in this version; `docs/key-effects.md`).
+/// Absent (every action saved before it existed, and every new action
+/// until the user turns it on) is off: the key keeps its own look.
+pub const KEY_FEEDBACK: &str = "keyFeedback";
+
 /// Stable error codes of the module's action, besides those of
 /// `system.run-command`'s rules (`invalid-path`, `not-found`,
 /// `invalid-arguments`) and of the core (`deckpilot_core::terminal::codes`).
@@ -183,7 +191,13 @@ impl TerminalModule {
                     icon: "terminal".into(),
                     order: 30,
                 }],
-                capabilities: vec![Capability::MachineResources, Capability::ProcessExecution],
+                // Deck control: the key that started a session may show its
+                // state (`keyFeedback`).
+                capabilities: vec![
+                    Capability::MachineResources,
+                    Capability::ProcessExecution,
+                    Capability::DeckControl,
+                ],
                 config: vec![
                     ParameterSpec {
                         key: ALLOW_SESSIONS.into(),
@@ -475,6 +489,7 @@ impl Run {
                         "Shown in Terminals; the program's name when empty.",
                     ),
                     completion_parameter(),
+                    key_feedback_parameter(),
                 ],
                 requires_project: false,
                 deprecated: false,
@@ -511,6 +526,7 @@ impl Run {
         &self,
         parameters: &ActionParameters,
         context: &ExecutionContext<'_>,
+        feedback: Option<TerminalFeedback>,
     ) -> Result<ActionResult, ActionResult> {
         if !self.allowed {
             return Err(ActionResult::error(
@@ -597,6 +613,7 @@ impl Run {
                 args,
                 cwd,
                 title,
+                feedback,
             },
             name,
             wait,
@@ -633,6 +650,83 @@ fn start(
     } else {
         result
     })
+}
+
+/// `terminal.run`'s [`KEY_FEEDBACK`] parameter: optional, no default, so an
+/// action saved without it stays as it was and a new one is off until the
+/// user turns it on.
+fn key_feedback_parameter() -> ParameterSpec {
+    parameter(
+        KEY_FEEDBACK,
+        "Key appearance during execution",
+        ParameterKind::Text {
+            multiline: false,
+            max_length: Some(key_effects::profile::MAX_PROFILE_ID),
+        },
+        "Show the program's state on the key that started it, with this key appearance \
+         profile: builtin:terminal-status pulses yellow while it runs, then flashes green 5 \
+         times on success, red 5 times on failure and grey twice when stopped; the key's own \
+         look comes back afterwards. Off when empty. Only a key (or a workflow a key \
+         started) has a key to show it on.",
+    )
+}
+
+/// The profile [`KEY_FEEDBACK`] names, when it is set; refused when it
+/// names none.
+fn feedback_profile(
+    parameters: &ActionParameters,
+) -> Result<Option<key_effects::EffectProfile>, (String, String)> {
+    let Some(text) = parameters
+        .text(KEY_FEEDBACK)
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+    else {
+        return Ok(None);
+    };
+    let fail = |e: key_effects::ProfileError| (e.code().to_owned(), e.to_string());
+    let id = key_effects::EffectProfileId::new(text).map_err(fail)?;
+    key_effects::profile::resolve(&id).map(Some).map_err(fail)
+}
+
+/// The key feedback of this run of the action: on the key that started
+/// it, if a key did (never another key in its place), when the action
+/// asks for it.
+fn feedback(
+    parameters: &ActionParameters,
+    context: &ExecutionContext<'_>,
+) -> Result<Option<TerminalFeedback>, ActionResult> {
+    let profile = feedback_profile(parameters)
+        .map_err(|(code, message)| ActionResult::error(code, message))?;
+    Ok(profile.and_then(|profile| {
+        Some(TerminalFeedback {
+            key: context.trigger_key()?,
+            profile,
+        })
+    }))
+}
+
+/// The session never started: the key that asked shows the profile's
+/// failure effect, owned by this attempt alone (never the run, so it
+/// stops nothing of the run's or anyone else's).
+fn launch_failed_feedback(context: &ExecutionContext<'_>, feedback: &TerminalFeedback) {
+    let Ok(Some(effects)) = context.key_effects() else {
+        return;
+    };
+    let Some(spec) = feedback.profile.effect(key_effects::EffectState::Failed) else {
+        return;
+    };
+    let owner = key_effects::EffectOwner::Execution(deckpilot_core::ExecutionId::new());
+    effects.begin(&owner, None);
+    // A refusal (limits) leaves the key as it is; the launch failure is
+    // reported either way.
+    let _ = effects.set(key_effects::EffectRequest {
+        owner: owner.clone(),
+        target: key_effects::EffectTarget::Key(feedback.key.key_ref()),
+        spec: *spec,
+        layer: key_effects::EffectLayer::Completion,
+        lifetime: key_effects::Lifetime::Scoped,
+    });
+    effects.end(&owner);
 }
 
 /// `terminal.run`'s [`COMPLETION`] parameter: optional, no default, so an
@@ -878,6 +972,16 @@ impl ActionHandler for Run {
         &self.definition
     }
 
+    fn validate(&self, parameters: &ActionParameters) -> Vec<deckpilot_core::ParameterError> {
+        match feedback_profile(parameters) {
+            Ok(_) => Vec::new(),
+            Err((_, reason)) => vec![deckpilot_core::ParameterError::Invalid {
+                key: KEY_FEEDBACK.into(),
+                reason,
+            }],
+        }
+    }
+
     fn execute(
         &self,
         parameters: &ActionParameters,
@@ -885,7 +989,15 @@ impl ActionHandler for Run {
     ) -> ActionResult {
         // Whatever refused it, no session started: a launch failure with
         // its code, never an exit code.
-        self.run(parameters, context).unwrap_or_else(|failure| {
+        let outcome = feedback(parameters, context).and_then(|feedback| {
+            self.run(parameters, context, feedback.clone())
+                .inspect_err(|_| {
+                    if let Some(feedback) = &feedback {
+                        launch_failed_feedback(context, feedback);
+                    }
+                })
+        });
+        outcome.unwrap_or_else(|failure| {
             if failure.terminal.is_some() {
                 return failure;
             }
@@ -1985,5 +2097,198 @@ bonprix start fr --allow-local-cert",
                 "errorCode"
             ]
         );
+    }
+
+    /// Records the effects set and ended, as the agent's registry would
+    /// receive them.
+    #[derive(Debug, Default)]
+    struct Effects(Mutex<Vec<String>>);
+
+    impl key_effects::KeyEffects for Effects {
+        fn begin(&self, _: &key_effects::EffectOwner, _: Option<deckpilot_core::WorkflowId>) {}
+
+        fn set(
+            &self,
+            request: key_effects::EffectRequest,
+        ) -> Result<key_effects::EffectInstanceId, key_effects::EffectRefusal> {
+            let key_effects::EffectTarget::Key(key) = &request.target else {
+                panic!("targets arrive resolved: {request:?}")
+            };
+            let mut seen = self.0.lock().unwrap();
+            seen.push(format!(
+                "set {} {:?} on {}",
+                request.spec.color(),
+                request.layer,
+                key
+            ));
+            Ok(key_effects::EffectInstanceId(seen.len() as u64))
+        }
+
+        fn clear(
+            &self,
+            _: &key_effects::EffectOwner,
+            _: Option<key_effects::EffectTarget>,
+            _: key_effects::ClearScope,
+        ) -> Result<u32, key_effects::EffectRefusal> {
+            Ok(0)
+        }
+
+        fn end(&self, _: &key_effects::EffectOwner) {
+            self.0.lock().unwrap().push("end".into());
+        }
+    }
+
+    fn pressed() -> deckpilot_core::TriggerKey {
+        deckpilot_core::TriggerKey {
+            device: deckpilot_device::DeviceId {
+                model: deckpilot_device::DeviceModelId::new("elgato-mk2"),
+                serial: "FX".into(),
+            },
+            control: deckpilot_device::ControlId::Key { index: 4 },
+            profile: deckpilot_core::ProfileId::new(),
+            layout: deckpilot_core::LayoutId::new(),
+            page: deckpilot_core::PageId::new(),
+            gesture: None,
+        }
+    }
+
+    /// Runs `parameters` as `trigger` started it, with `launcher` and
+    /// `effects`.
+    fn run_from(
+        parameters: &ActionParameters,
+        trigger: Option<deckpilot_core::TriggerContext>,
+        launcher: &dyn TerminalLauncher,
+        effects: &Effects,
+    ) -> ActionResult {
+        use deckpilot_core::variables::doubles::{FixedDevice, FixedProjects, MemoryVariables};
+        let p = programs();
+        let profile = Profile::new("Work");
+        let machine = machine(&p.bonprix.to_string_lossy());
+        let literal = from("arguments", Provenance::Literal);
+        let variables = MemoryVariables::new(profile.clone());
+        let projects = FixedProjects::default();
+        let device = FixedDevice(None);
+        let mut resolution = deckpilot_core::variables::ResolutionContext::preview(profile.id);
+        resolution.trigger = trigger;
+        let context = ExecutionContext::new(&profile, None, &machine)
+            .with_dependencies(
+                deckpilot_core::variables::ExecutionDependencies {
+                    variables: &variables,
+                    projects: &projects,
+                    resources: &machine,
+                    credentials: &deckpilot_core::NoCredentials,
+                    device: &device,
+                },
+                &resolution,
+            )
+            .with_terminals(launcher)
+            .with_key_effects(effects)
+            .with_provenance(&literal);
+        Run::new(true).execute(parameters, &context)
+    }
+
+    fn with_feedback() -> ActionParameters {
+        bound("start").with(
+            KEY_FEEDBACK,
+            ParameterValue::Text(key_effects::TERMINAL_STATUS.into()),
+        )
+    }
+
+    /// Off unless the action asks; on, the session carries the key that
+    /// started it and the profile, for the agent to show; without a key
+    /// trigger there is no key to show it on, and none is invented.
+    #[test]
+    fn key_feedback_goes_with_the_session_only_to_the_triggering_key() {
+        let key = pressed();
+        let by_key = Some(deckpilot_core::TriggerContext::from_key(
+            deckpilot_core::RunOrigin::Key,
+            key.clone(),
+        ));
+        let launcher = Recorded::default();
+        let effects = Effects::default();
+        assert!(run_from(&bound("start"), by_key.clone(), &launcher, &effects).is_success());
+        assert!(run_from(&with_feedback(), by_key, &launcher, &effects).is_success());
+        let scheduled = Some(deckpilot_core::TriggerContext::without_key(
+            deckpilot_core::TriggerType::Schedule,
+        ));
+        assert!(run_from(&with_feedback(), scheduled, &launcher, &effects).is_success());
+        let runs = launcher.runs();
+        assert_eq!(runs[0].feedback, None, "absent is off");
+        let feedback = runs[1].feedback.as_ref().unwrap();
+        assert_eq!(feedback.key, key_effects::anchor_of(&key));
+        assert_eq!(feedback.profile, key_effects::profile::terminal_status());
+        assert_eq!(runs[2].feedback, None, "no key, no feedback");
+        // The module sets nothing itself while the session runs: the
+        // agent's launcher does.
+        assert!(effects.0.lock().unwrap().is_empty());
+    }
+
+    /// A session that never starts flashes the failure on the key, owned
+    /// by that attempt alone (begun and ended at once: a completion runs
+    /// out its own time).
+    #[test]
+    fn a_launch_failure_flashes_the_failure_on_the_key() {
+        #[derive(Debug)]
+        struct Refusing;
+        impl TerminalLauncher for Refusing {
+            fn start(&self, _: &TerminalRun) -> Result<u64, (&'static str, String)> {
+                Err((
+                    deckpilot_core::terminal::codes::START_FAILED,
+                    "no such program".into(),
+                ))
+            }
+        }
+        let key = pressed();
+        let effects = Effects::default();
+        let failed = run_from(
+            &with_feedback(),
+            Some(deckpilot_core::TriggerContext::from_key(
+                deckpilot_core::RunOrigin::Key,
+                key.clone(),
+            )),
+            &Refusing,
+            &effects,
+        );
+        assert_eq!(failed.data["status"], "launchFailed");
+        assert_eq!(
+            *effects.0.lock().unwrap(),
+            [
+                format!(
+                    "set {} Completion on {}",
+                    key_effects::FAILURE_RED,
+                    key_effects::anchor_of(&key).key_ref()
+                ),
+                "end".to_owned()
+            ]
+        );
+    }
+
+    /// The parameter is optional without a default (never written unless
+    /// the user turns it on); a profile that does not exist is refused when
+    /// the action is saved.
+    #[test]
+    fn key_feedback_is_optional_and_checked() {
+        let run = Run::new(true);
+        let spec = run
+            .definition()
+            .parameters
+            .iter()
+            .find(|p| p.key == KEY_FEEDBACK)
+            .unwrap();
+        assert!(!spec.required && spec.default.is_none());
+        assert_eq!(run.validate(&bound("start")), Vec::new());
+        assert_eq!(run.validate(&with_feedback()), Vec::new());
+        let problems = run.validate(
+            &bound("start").with(KEY_FEEDBACK, ParameterValue::Text("builtin:rainbow".into())),
+        );
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].to_string().contains(KEY_FEEDBACK));
+        let refused = run_from(
+            &bound("start").with(KEY_FEEDBACK, ParameterValue::Text("x y".into())),
+            None,
+            &Recorded::default(),
+            &Effects::default(),
+        );
+        assert_eq!(refused.code.as_deref(), Some("effect-invalid"));
     }
 }

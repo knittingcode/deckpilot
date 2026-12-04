@@ -172,3 +172,110 @@ impl KeyEffects for KeyEffectsHandle {
         self.redraw(changed);
     }
 }
+
+/// How long the feedback thread waits for a session's end before it looks
+/// again whether the agent still has its sessions (it stops with them).
+const FOLLOW_INTERVAL: Duration = Duration::from_secs(2);
+
+/// Shows terminal session `session`'s state on the key that started it
+/// (`terminal.run`'s `keyFeedback`, `docs/key-effects.md`): the profile's
+/// running effect now, then, on its own thread, the effect of how it ended
+/// (success, failure, a signal or a lost session as a failure, stopped as
+/// cancelled). The effects are the session's (`EffectOwner::Session`):
+/// they rank from its start, its result replaces only its own running
+/// effect, and it never clears another owner's. Never blocks the caller
+/// beyond one short lock; logs ids and the status only.
+pub(crate) fn follow_session(
+    effects: &KeyEffectsHandle,
+    terminals: std::sync::Weak<crate::terminal::Terminals>,
+    session: u64,
+    feedback: &deckpilot_core::terminal::TerminalFeedback,
+) {
+    use deckpilot_core::key_effects::{EffectLayer, EffectState, Lifetime};
+    let owner = EffectOwner::Session(session);
+    let request = |state: EffectState| {
+        feedback.profile.effect(state).map(|spec| EffectRequest {
+            owner: owner.clone(),
+            target: EffectTarget::Key(feedback.key.key_ref()),
+            spec: *spec,
+            layer: match state {
+                EffectState::Running => EffectLayer::Activity,
+                _ => EffectLayer::Completion,
+            },
+            lifetime: Lifetime::Scoped,
+        })
+    };
+    effects.begin(&owner, None);
+    if let Some(running) = request(EffectState::Running)
+        && let Err(refusal) = effects.set(running)
+    {
+        tracing::info!(
+            session,
+            code = refusal.code(),
+            "the key does not show the session running"
+        );
+    }
+    let ended: Vec<_> = [
+        EffectState::Succeeded,
+        EffectState::Failed,
+        EffectState::Cancelled,
+    ]
+    .into_iter()
+    .map(|state| (state, request(state)))
+    .collect();
+    let follower = effects.clone();
+    let spawned = std::thread::Builder::new()
+        .name(format!("terminal-{session}-feedback"))
+        .spawn(move || {
+            let status = session_status(&terminals, session);
+            let state = EffectState::of_terminal(status);
+            if let Some((_, Some(request))) = ended.into_iter().find(|(s, _)| *s == state)
+                && let Err(refusal) = follower.set(request)
+            {
+                tracing::info!(
+                    session,
+                    code = refusal.code(),
+                    "the key does not show how the session ended"
+                );
+            }
+            tracing::debug!(
+                session,
+                status = status.as_str(),
+                "key feedback of a terminal session"
+            );
+            follower.end(&EffectOwner::Session(session));
+        });
+    if let Err(error) = spawned {
+        tracing::warn!(%error, session, "the key cannot follow the terminal session");
+        effects.end(&owner);
+    }
+}
+
+/// How session `session` ended, waiting for it: `lost` when it is gone
+/// without an end DeckPilot saw (or the agent stopped).
+fn session_status(
+    terminals: &std::sync::Weak<crate::terminal::Terminals>,
+    session: u64,
+) -> deckpilot_core::terminal::TerminalStatus {
+    use deckpilot_core::terminal::{SessionExit, TerminalStatus, classify, exit_zero};
+    loop {
+        let Some(sessions) = terminals.upgrade() else {
+            return TerminalStatus::Lost;
+        };
+        match sessions.wait_exit(session, FOLLOW_INTERVAL) {
+            Ok(Some(exit)) => {
+                return classify(
+                    &SessionExit {
+                        code: exit.code,
+                        signal: exit.signal,
+                        terminated: exit.terminated,
+                        ended_at: exit.ended_at,
+                    },
+                    &exit_zero,
+                );
+            }
+            Ok(None) => {}
+            Err(_) => return TerminalStatus::Lost,
+        }
+    }
+}

@@ -289,6 +289,7 @@ impl Agent {
         record.summary.project_scope = Some(scope);
         let cancel = CancellationToken::new();
         let purpose = launch.purpose;
+        self.begin_run_effects(id, workflow);
         spawn_run(
             id,
             workflow,

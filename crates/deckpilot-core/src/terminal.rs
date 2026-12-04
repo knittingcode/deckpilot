@@ -26,6 +26,21 @@ pub struct TerminalRun {
     pub cwd: Option<PathBuf>,
     /// Shown in the app; the program's name when absent.
     pub title: Option<String>,
+    /// Show the session's state on the key that started it
+    /// (`keyFeedback`); `None`: the key keeps its own look.
+    pub feedback: Option<TerminalFeedback>,
+}
+
+/// A session's automatic key feedback (`terminal.run`'s `keyFeedback`,
+/// `docs/key-effects.md`): the launcher shows the profile's running effect
+/// on `key` while the program runs, then the effect of how it ended. The
+/// effects belong to the session (`EffectOwner::Session`), never to the
+/// run, so they never clear another owner's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TerminalFeedback {
+    /// The key that started the action, where it was when pressed.
+    pub key: crate::key_effects::KeyAnchor,
+    pub profile: crate::key_effects::EffectProfile,
 }
 
 /// Starts terminal sessions for actions.

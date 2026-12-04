@@ -2460,9 +2460,11 @@ impl Agent {
             Engine::new(self.modules.action_registry())
                 .with_credentials(std::sync::Arc::new(credentials))
                 .with_notifier(std::sync::Arc::new(notifier))
-                .with_terminals(Arc::new(crate::terminal::ActionLauncher(
-                    self.handle.terminals.clone(),
-                )))
+                .with_terminals(Arc::new(crate::terminal::ActionLauncher {
+                    terminals: self.handle.terminals.clone(),
+                    effects: self.handle.key_effects(),
+                }))
+                .with_key_effects(Arc::new(self.handle.key_effects()))
                 .with_variables(self.variables.clone())
                 .with_live_state(self.variables.clone())
                 .with_variable_registry(Arc::new(self.modules.variables().clone()))

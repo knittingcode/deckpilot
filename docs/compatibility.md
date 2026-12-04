@@ -277,6 +277,17 @@ Paused runs: the agent now answers a waiting terminal session with
 `sessionFinished`; a stored paused run carries no answer, so the run
 snapshot (version 3) is unchanged, and `sessionEnded` from an older agent
 is still accepted. Neither answer is accepted from the app.
+Key effects actions ([key-effects.md](key-effects.md)), with no protocol,
+schema or format change: the new module `key-effects` (action types
+`key-effects.set` and `key-effects.clear`) and the `terminal.run`
+parameter `keyFeedback`. Absent `keyFeedback` is off, so every existing
+action loads and runs unchanged; the editor writes it only when the user
+ticks *Show the status on the key that started it*, never for a new action
+by itself. **0.21.0 and older refuse** an action that has `keyFeedback`
+(unknown parameter) and do not know the two new action types (reported as
+unavailable; nothing runs, nothing is rewritten). Effects are never
+stored. An older app lists the new action types like any other, from the
+agent's module list, and edits `keyFeedback` as a plain text field.
 
 0.17.0 also adds, without a protocol or schema change, the plugin runtime
 feature `bundledCatalog` (like `storefront`, gated by the feature, not by a

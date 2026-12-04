@@ -65,6 +65,9 @@ pub struct Engine {
     notifier: std::sync::Arc<dyn crate::notify::Notifier>,
     /// Starts terminal sessions (`terminal.run`); none outside the agent.
     terminals: Option<std::sync::Arc<dyn crate::terminal::TerminalLauncher>>,
+    /// Starts and stops key effects (`key-effects.set`, `keyFeedback`);
+    /// none outside the agent.
+    key_effects: Option<std::sync::Arc<dyn crate::key_effects::KeyEffects>>,
     /// Shared variables; system variables and node outputs are resolved
     /// from the execution itself.
     variables: std::sync::Arc<dyn VariableResolver>,
@@ -105,6 +108,7 @@ impl Engine {
             credentials: std::sync::Arc::new(crate::NoCredentials),
             notifier: std::sync::Arc::new(crate::notify::NoNotifier),
             terminals: None,
+            key_effects: None,
             variables: std::sync::Arc::new(NoSharedVariables),
             projects: std::sync::Arc::new(crate::variables::doubles::FixedProjects::default()),
             variable_registry: std::sync::Arc::new(crate::variables::VariableRegistry::new()),
@@ -267,6 +271,18 @@ impl Engine {
     ) -> Self {
         Self {
             terminals: Some(terminals),
+            ..self
+        }
+    }
+
+    /// The engine with a way to start and stop key effects.
+    #[must_use]
+    pub fn with_key_effects(
+        self,
+        effects: std::sync::Arc<dyn crate::key_effects::KeyEffects>,
+    ) -> Self {
+        Self {
+            key_effects: Some(effects),
             ..self
         }
     }
@@ -1197,6 +1213,10 @@ impl Engine {
             .with_origin(invocation.origin);
         let base = match self.terminals.as_deref() {
             Some(terminals) => base.with_terminals(terminals),
+            None => base,
+        };
+        let base = match self.key_effects.as_deref() {
+            Some(effects) => base.with_key_effects(effects),
             None => base,
         };
         let Some(handler) = self.registry.handler(&instance.action_type) else {

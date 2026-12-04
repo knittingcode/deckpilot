@@ -25,6 +25,7 @@ deckpilot-module-system.workspace = true
 windows-terminal-sessions-tests = []
 
 [dev-dependencies]
+deckpilot-device.workspace = true
 tempfile.workspace = true
 
 [lints]

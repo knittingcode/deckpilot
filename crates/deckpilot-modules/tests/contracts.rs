@@ -35,7 +35,7 @@ use deckpilot_core::{
     Secret, SettingScope,
 };
 use deckpilot_modules::{
-    builtin, deck, general, http, notifications, system, terminal, work_session,
+    builtin, deck, general, http, key_effects, notifications, system, terminal, work_session,
 };
 
 /// The planted secret: no result may ever contain it.
@@ -184,6 +184,7 @@ fn modules(launcher: &Arc<RecordingLauncher>) -> Vec<Box<dyn FeatureModule>> {
         Box::new(deck::DeckModule::new()),
         Box::new(general::GeneralModule::new()),
         Box::new(http::HttpModule::new()),
+        Box::new(key_effects::KeyEffectsModule::new()),
         Box::new(notifications::NotificationsModule::new()),
         Box::new(system::SystemModule::with_launcher(opener)),
         Box::new(terminal::TerminalModule::new()),
@@ -2696,6 +2697,8 @@ const CONTEXTS: &[(&str, &[ActionContext])] = {
         ("system.open-directory", ANYWHERE),
         ("system.run-command", ANYWHERE),
         ("terminal.run", ANYWHERE),
+        ("key-effects.set", ANYWHERE),
+        ("key-effects.clear", ANYWHERE),
         ("http.request", ANYWHERE),
         ("notifications.show", ANYWHERE),
         ("system.process-status", STEPS),
