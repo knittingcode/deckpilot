@@ -513,6 +513,52 @@ Record the OS version, package and result of each check in the release's
 validation notes. Check 12 can only run after publication; every other
 check can run on the release-candidate packages before the tag.
 
+## 4i. Checks for 0.22.0 (key effects, Run in terminal wait mode, trigger context)
+
+0.22.0's key effects ([key-effects.md](key-effects.md): the engine, the
+Pulse, Flash and Solid overlays, Set and Clear Key Effect, Run in
+terminal's key feedback, effect profiles with their previews and the
+device mirror; schema 22, IPC protocol 28, export payload 10, plugin API
+1.15), Run in terminal's wait mode
+([terminal.md](terminal.md#execution-result-and-wait-mode)) and the
+workflow trigger context
+([variables.md §2.10](variables.md#210-trigger-context)) are verified by
+automated tests only: the agent's tests drive a simulated Stream Deck
+MK.2, and the upgrade from schema 21 runs on a schema 21 store.
+
+**Physical validation on a Stream Deck MK.2 is pending
+([#650](https://github.com/knittingcode/deckpilot/issues/650)) and is not
+claimed for this release.** How the effects look and time on a real
+device (colours, brightness, the 100 ms frame step, the flash counts, the
+key restored afterwards) has not been seen on hardware. **None of the
+checks below has been performed yet**; checks 1 to 5 need a **physical
+Stream Deck**. Section 4f (Windows terminal sessions) still does not
+apply: sessions stay off on Windows in 0.22.0. Use the packages of the
+release-candidate commit (the *Packaging* workflow's artifacts of that
+commit on `main`; unsigned on Windows and Linux, like the release's) and
+a fresh test user or a backup of the data folder.
+
+| # | Platform | Setup | Steps | Expected |
+| - | -------- | ----- | ----- | -------- |
+| 1 | macOS or Linux, physical Stream Deck MK.2 | 0.22.0; a key *Run in terminal* with System program `bash`, Arguments `-lc` and `sleep 5; exit 0`, *Key appearance during execution* ticked with *Terminal status* | Press the key; watch it until the program ends; change the command to `exit 3` and press again; press again and choose *Stop* in Terminals while it runs | While the program runs the key pulses yellow; after exit 0 it flashes green 5 times, after exit 3 red 5 times, after *Stop* grey twice; then the key looks exactly as before (image, title, state); no other key changes; the key's configuration is unchanged |
+| 2 | Any, physical Stream Deck MK.2 | A workflow started by a key: *Set Key Effect* (running, the trigger key), a 5 s wait, a Condition, then *Set Key Effect* succeeded or failed; a second workflow with *Set Key Effect* on another key of the page by its id, persistent, then *Clear Key Effect* | Press the keys; cancel the first workflow during its wait; run the first workflow from the app (no key) | The effects appear on the right keys and end with the run or their time; cancelling ends the running effect; *Clear Key Effect* removes the persistent one; started from the app, the step fails with `no-trigger-key` and no key changes |
+| 3 | Any, physical Stream Deck MK.2 | Settings › Key effects: duplicate *Terminal status*, change colours, speed, flash count, thickness and corner radius; use it in check 1's action | Compare each state's preview with the device; turn on reduced motion in the operating system | The device shows what the preview shows, at the same timing; the built-in profile cannot be edited; a profile in use cannot be deleted and the page lists where it is used; with reduced motion the preview shows one still frame |
+| 4 | Any, physical Stream Deck MK.2 | Check 1's profile; the Layout Designer open on the key's page | Press the key while watching the editor's device mirror | The mirror shows the same effect over the same key, in step with the device; switching page or layout in the editor shows that page's effects only |
+| 5 | Any, physical Stream Deck MK.2 | A workflow that reads `{{ workflow.trigger.key.id }}`, `….key.index`, `….gesture`, `….device.model` and `….page.id` into a notification | Press its key with a click and a long press; change the page during a run that waits 5 s; run it from the app | The values name the pressed key, gesture and device; a page change during the run does not change them; from the app the key fields have no value and a step that needs one fails before it does anything |
+| 6 | macOS or Linux | A workflow: *Run in terminal* with Completion *wait* (`exit 0`, then `exit 2`, then a program that does not exist), then a Condition on its `status` and `exitCode` | Run it three times; stop one run while it waits | The workflow waits without blocking DeckPilot; exit 0 continues with `status` `succeeded`, exit 2 takes the error path with `failed` and `exitCode` 2, the missing program `launchFailed` with its error code and no exit code; cancelling the run stops the session |
+| 7 | Any, upgrade | 0.21.0 with a configuration (profiles, workflows, a Work Session profile) | Install 0.22.0; create a key effect profile; quit, install 0.21.0 again and start it; restore `backups/deckpilot-schema21-*.db` | An encrypted backup `deckpilot-schema21-*.db` is made before the migration; everything opens as before; 0.21.0 refuses the upgraded database and changes nothing; with the backup restored 0.21.0 opens it as before (without the new profile) |
+| 8 | Any | 0.22.0 with a custom key effect profile used by an action | Export everything; import the file into 0.21.0; export a configuration without key effects and import it into 0.21.0 | The export with profiles is payload 10 and 0.21.0 refuses it ("the export uses format version 10") without importing anything; the export without profiles imports into 0.21.0 |
+| 9 | Any | A test plugin with `keyEffects` scope `trigger` and `engines.pluginApi` `^1.15`, sideloaded | Install it in 0.22.0 and consent; run its action from a key; install it in 0.21.0 | 0.22.0 asks for the low-tier consent and the effect shows on the pressed key only, ending with the run; 0.21.0 does not install it |
+| 10 | macOS, signed in-app update | 0.21.0 from its release, configured | After 0.22.0 is published: Check for updates, install | No keychain prompt; the backup `deckpilot-schema21-*.db` is made; same configuration; app and agent at 0.22.0; the ten bundled plugins at the versions of 0.21.0, Scripts still as it was; no Key Effects plugin is installed or offered |
+| 11 | Any | — | Look at Settings › Key effects, Run in terminal's *Completion* and *Key appearance during execution*, Set and Clear Key Effect and the plugin consent texts of the three `keyEffects` scopes in English and Polish | Text fits, no clipped buttons |
+| 12 | Windows 11 | 0.22.0; a key *Run in terminal* with System program `C:\Windows\System32\cmd.exe` | Press the key | Refused as in 0.21.0 (4h check 11): terminal sessions are not available on Windows yet; nothing starts |
+
+Record the OS version, package and result of each check in the release's
+validation notes. Check 10 can only run after publication; every other
+check can run on the release-candidate packages before the tag. Checks 1
+to 5 are the physical validation of #650; until they are recorded there,
+0.22.0's key effects count as verified on simulated devices only.
+
 ## Results for 0.5.0
 
 | Area | Result | How |
