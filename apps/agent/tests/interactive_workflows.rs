@@ -337,6 +337,96 @@ async fn a_sensitive_answer_is_never_logged() {
     agent.shutdown().await;
 }
 
+/// A draft saved or a workflow file imported keeps the initial value of a
+/// sensitive variable and the default of a sensitive input, never the
+/// agent's log (the requests are logged at debug level by name only).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sensitive_initial_values_of_drafts_and_imports_are_never_logged() {
+    let mut profile = Profile::new("Work");
+    let mut asking = graph_workflow(
+        "Ask",
+        graph(
+            &json!([
+                {"id": "start", "type": "trigger"},
+                {"id": "done", "type": "stop"},
+            ]),
+            &json!([{"from": "start", "to": "done"}]),
+        ),
+    );
+    profile.workflows.push(asking.clone());
+    let dir = TempDir::new("deckpilot-interactive-draft-log");
+    let (paths, key) = support::data_dir(&dir, &profile, &[]);
+    let mock = MockBackend::new();
+    let agent = TestAgent::start_unlocked(&paths, &key, &mock, None).await;
+
+    let mut variable = deckpilot_core::graph::WorkflowVariable::new(
+        "token",
+        deckpilot_core::graph::ValueKind::Text,
+    );
+    variable.initial = Some("initial-hunter2".into());
+    variable.sensitive = true;
+    asking.variables.push(variable);
+    let mut input = deckpilot_core::graph::WorkflowInput::new(
+        "password",
+        deckpilot_core::graph::ValueKind::Text,
+    );
+    input.default = Some("default-hunter2".into());
+    input.sensitive = true;
+    asking.inputs.push(input);
+    agent
+        .request(Request::SaveWorkflowDraft {
+            workflow: Box::new(asking.clone()),
+            note: None,
+        })
+        .await
+        .unwrap();
+    wait_logged(&["aveWorkflowDraft"]).await;
+
+    // A file that carries the same values (exported or written by hand).
+    let Response::WorkflowFile { mut file } = agent
+        .request(Request::ExportWorkflowFile {
+            workflow: asking.id,
+            revision: Some(0),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    let exported = file.to_string();
+    let definition = file
+        .pointer_mut("/workflow")
+        .and_then(serde_json::Value::as_object_mut)
+        .unwrap_or_else(|| panic!("no workflow in the file: {exported}"));
+    definition.insert(
+        "variables".into(),
+        json!([{"key": "token", "kind": "text", "initial": "initial-hunter2", "sensitive": true}]),
+    );
+    definition.insert(
+        "inputs".into(),
+        json!([{"key": "password", "kind": "text", "default": "default-hunter2", "sensitive": true}]),
+    );
+    agent
+        .request(Request::ImportWorkflowFile {
+            file,
+            replace: None,
+        })
+        .await
+        .unwrap();
+    wait_logged(&["mportWorkflowFile"]).await;
+
+    let log = support::agent_log::test_log();
+    assert!(
+        !log.contains("initial-hunter2"),
+        "a sensitive variable's initial value was logged:\n{log}"
+    );
+    assert!(
+        !log.contains("default-hunter2"),
+        "a sensitive input's default was logged:\n{log}"
+    );
+    agent.shutdown().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_wait_continues_when_its_time_has_come() {
     let mut profile = Profile::new("Work");
