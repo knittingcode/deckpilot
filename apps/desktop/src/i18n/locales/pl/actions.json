@@ -222,7 +222,8 @@
       "source": "Źródło zasobu",
       "projectRole": "Rola aktywnego projektu",
       "fixed": "Stały klucz zasobu"
-    }
+    },
+    "default": "Domyślnie"
   },
   "fields": {
     "item": "Element",

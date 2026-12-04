@@ -60,7 +60,7 @@ import { useActionModules, useAppContext } from "@/lib/app-context"
 import { unavailableText } from "@/components/missing-action-text"
 import { PROJECTS_PLUGIN, useIsPluginActive } from "@/lib/plugin-features"
 import { ActionIcon } from "@/components/action-icon"
-import { initialValue } from "@/lib/parameters"
+import { initialValue, isUnset } from "@/lib/parameters"
 import type {
   ActionInstance,
   ActionType,
@@ -129,6 +129,35 @@ function asStep(types: ActionType[]) {
   return (action: ActionInstance) => {
     const type = types.find((t) => t.id === action.actionType)
     return !type || supportsContext(type, "sequence") === true
+  }
+}
+
+/**
+ * `workflow` as saved: a step's override left unset (an emptied number,
+ * or Default) is no override, as the action editor leaves such a value out.
+ */
+function withoutUnsetOverrides(
+  workflow: Workflow,
+  actions: ActionInstance[],
+  types: ActionType[],
+): Workflow {
+  return {
+    ...workflow,
+    steps: workflow.steps.map((step) => {
+      if (!step.overrides) return step
+      const action = actions.find((a) => a.id === step.action)
+      const specs = types.find((t) => t.id === action?.actionType)?.parameters ?? []
+      const overrides = Object.fromEntries(
+        Object.entries(step.overrides).filter(([key, value]) => {
+          const spec = specs.find((s) => s.key === key)
+          return !spec || !isUnset(spec, value)
+        }),
+      )
+      // Only a step that had an unset override changes.
+      return Object.keys(overrides).length === Object.keys(step.overrides).length
+        ? step
+        : { ...step, overrides }
+    }),
   }
 }
 
@@ -251,7 +280,10 @@ export function StepEditor({
     setBackendErrors([])
     if (local.length > 0) return
     try {
-      const saved = await api.saveWorkflow(profileId, workflow)
+      const saved = await api.saveWorkflow(
+        profileId,
+        withoutUnsetOverrides(workflow, actions, types),
+      )
       toastSaved(t("workflows:steps.toast.saved"), saved.agentReload)
       onChanged(saved.id)
     } catch (e) {
@@ -717,6 +749,8 @@ function SortableStep({
                       value={override}
                       projects={view.profile.projects}
                       onChange={(value) => {
+                        // Emptied: the field stays while the user types;
+                        // saved, it is no override (`withoutUnsetOverrides`).
                         onChange({ overrides: setOverride(step.overrides, spec.key, value) })
                       }}
                     />

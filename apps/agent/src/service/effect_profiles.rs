@@ -1,8 +1,9 @@
 //! Key effect profiles over IPC (`listEffectProfiles`, `saveEffectProfile`,
 //! `deleteEffectProfile`; protocol 28, `docs/key-effects.md`). The store
 //! keeps them (`deckpilot_storage::key_effect_profiles`) and checks every
-//! save; this only answers. Nothing is cached: a run resolves its profile
-//! from the store when it starts, so an edit applies to the next run.
+//! save; this answers, and refreshes the copy actions resolve profile ids
+//! from (`StoredProfiles`) after every change, so an edit applies to the
+//! next run.
 //!
 //! A refusal has the reason `effectProfile.<code>` and a message without
 //! any parameter's value. Logs name the operation and the code only.
@@ -56,6 +57,7 @@ impl Agent {
                         error
                     })?;
                 info!(revision = saved.revision, "effect profile saved");
+                self.handle.stored_profiles.load(store);
                 Ok(Response::EffectProfile {
                     profile: Box::new(saved),
                 })
@@ -67,6 +69,7 @@ impl Agent {
                     error
                 })?;
                 info!("effect profile deleted");
+                self.handle.stored_profiles.load(store);
                 Ok(Response::Ok)
             }
             other => Err(IpcError::new(

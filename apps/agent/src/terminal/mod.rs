@@ -264,6 +264,10 @@ struct Session {
     job: Mutex<Option<deckpilot_apps::native_windows_job::KillOnCloseJob>>,
     /// The user or the agent asked it to stop.
     terminated: AtomicBool,
+    /// A `terminal.run` action started it ([`ActionLauncher`]): a run
+    /// that waits for it and is over stops it. Not an Interactive
+    /// Terminal step's session, which is the user's.
+    action_run: AtomicBool,
     /// Set once the exit is recorded: the reader keeps nothing after it.
     ended: AtomicBool,
     reader_done: (Mutex<bool>, Condvar),
@@ -389,6 +393,14 @@ impl Session {
             .unwrap_or_else(PoisonError::into_inner);
         *guard
     }
+}
+
+/// Who stops a session (what the log says; the exit is `terminated`
+/// either way).
+#[derive(Debug, Clone, Copy)]
+enum StoppedBy {
+    User,
+    DeckPilot,
 }
 
 /// Every session of the agent.
@@ -872,6 +884,7 @@ impl Terminals {
                     .ok()
             })),
             terminated: AtomicBool::new(false),
+            action_run: AtomicBool::new(false),
             ended: AtomicBool::new(false),
             reader_done: (Mutex::new(false), Condvar::new()),
         });
@@ -961,10 +974,10 @@ impl Terminals {
     }
 
     /// Waits up to `timeout` for session `id` to end: its exit, or `None`
-    /// while it still runs. For a caller that runs a program to its end in
-    /// a session (Scripts' interactive runs, in the design); the app
-    /// learns of exits from `terminal` messages instead.
-    #[allow(dead_code)] // The host side of a seam no plugin API level offers yet.
+    /// while it still runs. For a caller that follows a program to its end
+    /// off the service task (a session's key feedback,
+    /// [`crate::effects::follow_session`]); the app learns of exits from
+    /// `terminal` messages instead.
     pub(crate) fn wait_exit(
         &self,
         id: u64,
@@ -1070,10 +1083,33 @@ impl Terminals {
         );
     }
 
+    /// Whether a `terminal.run` action started session `id`.
+    pub(crate) fn is_action_run(&self, id: u64) -> bool {
+        self.session(id)
+            .is_ok_and(|session| session.action_run.load(Ordering::SeqCst))
+    }
+
+    /// The user stops session `id` (Terminals › Stop).
     pub(crate) fn terminate(&self, id: u64) -> Result<(), IpcError> {
+        self.stop(id, StoppedBy::User)
+    }
+
+    /// DeckPilot stops session `id`: the run that waited for it was
+    /// cancelled, expired or could not be kept, so nobody waits for it.
+    pub(crate) fn stop_for_run(&self, id: u64) -> Result<(), IpcError> {
+        self.stop(id, StoppedBy::DeckPilot)
+    }
+
+    fn stop(&self, id: u64, by: StoppedBy) -> Result<(), IpcError> {
         let session = self.session(id)?;
         if session.running() {
-            info!(session = id, "terminal session stopped by the user");
+            match by {
+                StoppedBy::User => info!(session = id, "terminal session stopped by the user"),
+                StoppedBy::DeckPilot => info!(
+                    session = id,
+                    "terminal session stopped by DeckPilot: nobody waits for it any more"
+                ),
+            }
             self.audit_session(Event::Terminated, &session);
             session.terminate();
         }
@@ -1121,9 +1157,14 @@ impl Terminals {
     }
 }
 
-/// Starts the sessions of `terminal.run` actions (keys, workflows).
+/// Starts the sessions of `terminal.run` actions (keys, workflows), and
+/// shows a session's state on the key that started it when the action asks
+/// (`keyFeedback`, [`crate::effects::follow_session`]).
 #[derive(Debug)]
-pub(crate) struct ActionLauncher(pub Arc<Terminals>);
+pub(crate) struct ActionLauncher {
+    pub(crate) terminals: Arc<Terminals>,
+    pub(crate) effects: crate::effects::KeyEffectsHandle,
+}
 
 impl deckpilot_core::terminal::TerminalLauncher for ActionLauncher {
     fn start(
@@ -1138,10 +1179,23 @@ impl deckpilot_core::terminal::TerminalLauncher for ActionLauncher {
             size: TerminalSize::default(),
             title: run.title.clone(),
         };
-        self.0
+        let session = self
+            .terminals
             .start(&start, TerminalOrigin::Action)
             .map(|session| session.id)
-            .map_err(|error| (deckpilot_core::terminal::codes::START_FAILED, error.message))
+            .map_err(|error| (deckpilot_core::terminal::codes::START_FAILED, error.message))?;
+        if let Ok(started) = self.terminals.session(session) {
+            started.action_run.store(true, Ordering::SeqCst);
+        }
+        if let Some(feedback) = &run.feedback {
+            crate::effects::follow_session(
+                &self.effects,
+                Arc::downgrade(&self.terminals),
+                session,
+                feedback,
+            );
+        }
+        Ok(session)
     }
 }
 
@@ -1559,6 +1613,50 @@ mod tests {
             .expect("it was stopped");
         assert!(ended.terminated);
         assert!(terminals.wait_exit(999, Duration::ZERO).is_err());
+    }
+
+    /// Only a session a `terminal.run` action started is marked as one:
+    /// a run that waited for it stops it even without its graph; the app's
+    /// own (and an Interactive Terminal step's) are not.
+    #[cfg(unix)]
+    #[test]
+    fn sessions_of_terminal_run_actions_are_marked() {
+        use deckpilot_core::terminal::{TerminalLauncher, TerminalRun};
+        let terminals = Arc::new(Terminals::new(broadcast::channel(16).0, None));
+        terminals.set_allowed(vec![PathBuf::from("/bin/sh")]);
+        let (commands, _) = tokio::sync::mpsc::unbounded_channel();
+        let launcher = ActionLauncher {
+            terminals: terminals.clone(),
+            effects: crate::effects::KeyEffectsHandle::new(
+                crate::effects::SharedEffects::new(crate::marquee::monotonic_clock()),
+                commands,
+            ),
+        };
+        let by_action = launcher
+            .start(&TerminalRun {
+                program: PathBuf::from("/bin/sh"),
+                args: vec!["-c".into(), "exit 0".into()],
+                cwd: None,
+                title: None,
+                feedback: None,
+            })
+            .unwrap();
+        let by_app = terminals
+            .start(
+                &TerminalStart {
+                    program: "/bin/sh".into(),
+                    args: vec!["-c".into(), "exit 0".into()],
+                    cwd: None,
+                    env: BTreeMap::new(),
+                    size: TerminalSize::default(),
+                    title: None,
+                },
+                TerminalOrigin::App,
+            )
+            .unwrap();
+        assert!(terminals.is_action_run(by_action));
+        assert!(!terminals.is_action_run(by_app.id));
+        assert!(!terminals.is_action_run(999));
     }
 
     #[test]

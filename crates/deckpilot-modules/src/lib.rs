@@ -9,6 +9,7 @@ use deckpilot_core::{ModuleRegistry, ModuleStates, Os};
 pub use deckpilot_module_deck as deck;
 pub use deckpilot_module_general as general;
 pub use deckpilot_module_http as http;
+pub use deckpilot_module_key_effects as key_effects;
 pub use deckpilot_module_notifications as notifications;
 pub use deckpilot_module_system as system;
 pub use deckpilot_module_terminal as terminal;
@@ -42,6 +43,9 @@ pub fn builtin(os: Os) -> ModuleRegistry {
         .expect("built-in modules do not conflict");
     registry
         .register(Box::new(terminal::TerminalModule::new()))
+        .expect("built-in modules do not conflict");
+    registry
+        .register(Box::new(key_effects::KeyEffectsModule::new()))
         .expect("built-in modules do not conflict");
     registry
 }

@@ -1722,6 +1722,8 @@ export type Capability =
   | "notifications"
   | "credentials"
   | "variables-read"
+  /** Temporary effects on keys (docs/key-effects.md). */
+  | "key-effects"
 
 export interface ModulePage {
   id: string

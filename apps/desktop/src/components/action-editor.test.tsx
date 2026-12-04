@@ -13,6 +13,7 @@ import { i18n } from "@/i18n"
 import { pluginModules } from "@/lib/plugin-actions"
 import { api, resetApi } from "@/test/api-mock"
 import { installDomStubs } from "@/test/dom"
+import keyEffects from "@/lib/key-effects.contract.json"
 import { projectsPlugin } from "@/test/first-party"
 
 vi.mock("@/lib/api", async () => (await import("@/test/api-mock")).apiModule)
@@ -499,5 +500,58 @@ describe("an edit that leaves a shared action without a required setting", () =>
     await user.click(screen.getByRole("button", { name: "Save" }))
     expect(updateAction).toHaveBeenCalledTimes(1)
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument()
+  })
+
+  describe("Key Effects actions", () => {
+    const setType: ActionType = {
+      id: "key-effects.set",
+      name: "Set Key Effect",
+      description: "Shows an effect on a key.",
+      category: "Key Effects",
+      requiresProject: false,
+      parameters: keyEffects.types["key-effects.set"] as unknown as ActionType["parameters"],
+    }
+    const modules = () => [module("key-effects", "Key Effects", [setType])]
+
+    it("saves a new Set Key Effect with nothing but its state", async () => {
+      const user = userEvent.setup()
+      createAction.mockResolvedValue({
+        id: "fx",
+        name: "Running",
+        actionType: setType.id,
+        parameters: {},
+      })
+      renderEditor(null, 0, modules())
+      await user.type(screen.getByLabelText("Name"), "Running")
+      // Optional numbers start empty, optional choices on their default.
+      expect(screen.getByLabelText(/^Duration/)).toHaveValue(null)
+      expect(screen.getByRole("combobox", { name: /^Layer/ })).toHaveTextContent("Default")
+      await user.click(screen.getByRole("button", { name: "Create action" }))
+      expect(createAction).toHaveBeenCalledWith(
+        "profile",
+        expect.objectContaining({ parameters: { state: { type: "choice", value: "running" } } }),
+      )
+    })
+
+    it("leaves out a number the user empties", async () => {
+      const user = userEvent.setup()
+      const action: ActionInstance = {
+        id: "fx",
+        name: "Short pulse",
+        actionType: setType.id,
+        parameters: {
+          state: { type: "choice", value: "running" },
+          durationMs: { type: "integer", value: 5000 },
+        },
+      }
+      updateAction.mockResolvedValue(action)
+      renderEditor(action, 0, modules())
+      await user.clear(screen.getByLabelText(/^Duration/))
+      await user.click(screen.getByRole("button", { name: /^save$/i }))
+      expect(updateAction).toHaveBeenCalledWith(
+        "profile",
+        expect.objectContaining({ parameters: { state: { type: "choice", value: "running" } } }),
+      )
+    })
   })
 })

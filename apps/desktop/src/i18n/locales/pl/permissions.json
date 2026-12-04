@@ -185,6 +185,10 @@
     "credentials": {
       "title": "Używanie zapisanych poświadczeń",
       "description": "Używa poświadczeń zapisanych na tym komputerze, wskazując je po nazwie. Sekrety nigdy nie są częścią przepływu pracy ani eksportu."
+    },
+    "keyEffects": {
+      "title": "Pokazywanie chwilowych efektów na klawiszach",
+      "description": "Zmienia na chwilę wygląd klawisza (pulsująca lub migająca ramka), np. klawisz, który uruchomił program, pokazuje, czy program działa, zakończył się sukcesem, czy błędem. Konfiguracja klawisza, strony i profile nie są zmieniane."
     }
   }
 }

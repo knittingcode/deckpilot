@@ -1,0 +1,318 @@
+{
+  "_comment": "What the action editor saves for new Set/Clear Key Effect actions (apps/desktop/src/lib/key-effects.contract.test.ts builds it from `types` with buildParameters) and what the agent must accept (modules/key-effects/src/tests.rs checks `types` against the definitions and validates and runs every `saved`).",
+  "types": {
+    "key-effects.clear": [
+      {
+        "description": "trigger: the key that started the run (the default; with an Instance, any key). layoutKey: another key of that page, by its number. key: a key by its id, such as another run's {{ workflow.trigger.key.id }}. any: every key.",
+        "key": "target",
+        "kind": {
+          "options": ["trigger", "layoutKey", "key", "any"],
+          "type": "choice"
+        },
+        "label": "Key",
+        "required": false
+      },
+      {
+        "description": "For layoutKey: the key's number on the page, from 0.",
+        "key": "keyIndex",
+        "kind": {
+          "max": 255,
+          "min": 0,
+          "type": "integer"
+        },
+        "label": "Key number",
+        "required": false
+      },
+      {
+        "description": "For key: the key's id, from a variable such as {{ workflow.trigger.key.id }}; never typed by hand.",
+        "key": "key",
+        "kind": {
+          "max_length": 256,
+          "multiline": false,
+          "type": "text"
+        },
+        "label": "Key id",
+        "required": false
+      },
+      {
+        "description": "One effect, by the instance a Set Key Effect step output ({{ steps.<step>.output.instance }}); only this run's.",
+        "key": "instance",
+        "kind": {
+          "max_length": 32,
+          "multiline": false,
+          "type": "text"
+        },
+        "label": "Instance",
+        "required": false
+      },
+      {
+        "description": "run (the default): this run's. workflow: those of every run of this workflow. all: every effect on the key, whoever set it (also the automatic feedback of Run in terminal).",
+        "key": "scope",
+        "kind": {
+          "options": ["run", "workflow", "all"],
+          "type": "choice"
+        },
+        "label": "Whose effects",
+        "required": false
+      }
+    ],
+    "key-effects.set": [
+      {
+        "description": "trigger: the key that started the run (the default). layoutKey: another key of that page, by its number. key: a key by its id, such as another run's {{ workflow.trigger.key.id }}. A run no key started has no trigger key: the action fails, it never picks another key.",
+        "key": "target",
+        "kind": {
+          "options": ["trigger", "layoutKey", "key"],
+          "type": "choice"
+        },
+        "label": "Key",
+        "required": false
+      },
+      {
+        "description": "For layoutKey: the key's number on the page, from 0.",
+        "key": "keyIndex",
+        "kind": {
+          "max": 255,
+          "min": 0,
+          "type": "integer"
+        },
+        "label": "Key number",
+        "required": false
+      },
+      {
+        "description": "For key: the key's id, from a variable such as {{ workflow.trigger.key.id }}; never typed by hand.",
+        "key": "key",
+        "kind": {
+          "max_length": 256,
+          "multiline": false,
+          "type": "text"
+        },
+        "label": "Key id",
+        "required": false
+      },
+      {
+        "default": {
+          "type": "choice",
+          "value": "running"
+        },
+        "description": "Which of the profile's effects: running (until the run ends or the effect is cleared), or a result (succeeded, failed, cancelled), which ends by itself and replaces this run's running effect on the key.",
+        "key": "state",
+        "kind": {
+          "options": ["running", "succeeded", "failed", "cancelled"],
+          "type": "choice"
+        },
+        "label": "State",
+        "required": true
+      },
+      {
+        "description": "The key appearance profile; builtin:terminal-status (yellow pulse, 5 green or red flashes, 2 grey when cancelled) when empty.",
+        "key": "profile",
+        "kind": {
+          "max_length": 64,
+          "multiline": false,
+          "type": "text"
+        },
+        "label": "Profile",
+        "required": false
+      },
+      {
+        "description": "Instead of the effect's colour: #rrggbb.",
+        "key": "color",
+        "kind": {
+          "max_length": 7,
+          "multiline": false,
+          "type": "text"
+        },
+        "label": "Colour",
+        "required": false
+      },
+      {
+        "description": "A pulse or a steady border ends by itself after this long (a flash ends after its flashes).",
+        "key": "durationMs",
+        "kind": {
+          "max": 86400000,
+          "min": 200,
+          "type": "integer"
+        },
+        "label": "Duration (ms)",
+        "required": false
+      },
+      {
+        "description": "Advanced: an effect written out instead of the profile's, e.g. {\"type\":\"flash\",\"color\":\"#22c55e\",\"count\":3,\"onMs\":120,\"offMs\":120,\"thickness\":6,\"radius\":8}.",
+        "key": "effect",
+        "kind": {
+          "language": "json",
+          "max_length": 2000,
+          "type": "code"
+        },
+        "label": "Effect (JSON)",
+        "required": false
+      },
+      {
+        "description": "Which effects it shows over: status < activity < completion. From the state when empty: running is an activity, a result a completion.",
+        "key": "layer",
+        "kind": {
+          "options": ["status", "activity", "completion"],
+          "type": "choice"
+        },
+        "label": "Layer",
+        "required": false
+      },
+      {
+        "description": "run (the default): the effect ends with the run (a result runs out its own time). persistent: it stays after the run until cleared or its timeout.",
+        "key": "lifetime",
+        "kind": {
+          "options": ["run", "persistent"],
+          "type": "choice"
+        },
+        "label": "Lifetime",
+        "required": false
+      },
+      {
+        "description": "For a persistent effect (required): it ends after this long, at most 24 hours.",
+        "key": "timeoutMs",
+        "kind": {
+          "max": 86400000,
+          "min": 1000,
+          "type": "integer"
+        },
+        "label": "Timeout (ms)",
+        "required": false
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "a new Set Key Effect, running",
+      "actionType": "key-effects.set",
+      "edits": {},
+      "saved": {
+        "state": {
+          "type": "choice",
+          "value": "running"
+        }
+      }
+    },
+    {
+      "name": "a new Set Key Effect, succeeded",
+      "actionType": "key-effects.set",
+      "edits": {
+        "state": {
+          "type": "choice",
+          "value": "succeeded"
+        }
+      },
+      "saved": {
+        "state": {
+          "type": "choice",
+          "value": "succeeded"
+        }
+      }
+    },
+    {
+      "name": "a new Set Key Effect, failed",
+      "actionType": "key-effects.set",
+      "edits": {
+        "state": {
+          "type": "choice",
+          "value": "failed"
+        }
+      },
+      "saved": {
+        "state": {
+          "type": "choice",
+          "value": "failed"
+        }
+      }
+    },
+    {
+      "name": "a new Set Key Effect, cancelled",
+      "actionType": "key-effects.set",
+      "edits": {
+        "state": {
+          "type": "choice",
+          "value": "cancelled"
+        }
+      },
+      "saved": {
+        "state": {
+          "type": "choice",
+          "value": "cancelled"
+        }
+      }
+    },
+    {
+      "name": "Set Key Effect with the defaults chosen explicitly",
+      "actionType": "key-effects.set",
+      "edits": {
+        "target": {
+          "type": "choice",
+          "value": "trigger"
+        },
+        "lifetime": {
+          "type": "choice",
+          "value": "run"
+        }
+      },
+      "saved": {
+        "state": {
+          "type": "choice",
+          "value": "running"
+        }
+      }
+    },
+    {
+      "name": "a persistent Set Key Effect",
+      "actionType": "key-effects.set",
+      "edits": {
+        "lifetime": {
+          "type": "choice",
+          "value": "persistent"
+        },
+        "timeoutMs": {
+          "type": "integer",
+          "value": 60000
+        }
+      },
+      "saved": {
+        "state": {
+          "type": "choice",
+          "value": "running"
+        },
+        "lifetime": {
+          "type": "choice",
+          "value": "persistent"
+        },
+        "timeoutMs": {
+          "type": "integer",
+          "value": 60000
+        }
+      }
+    },
+    {
+      "name": "a new Clear Key Effect",
+      "actionType": "key-effects.clear",
+      "edits": {},
+      "saved": {}
+    },
+    {
+      "name": "Clear Key Effect by instance",
+      "actionType": "key-effects.clear",
+      "edits": {
+        "instance": {
+          "type": "text",
+          "value": "fx-7"
+        },
+        "scope": {
+          "type": "choice",
+          "value": "run"
+        }
+      },
+      "saved": {
+        "instance": {
+          "type": "text",
+          "value": "fx-7"
+        }
+      }
+    }
+  ]
+}

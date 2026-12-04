@@ -673,21 +673,32 @@ impl Agent {
     /// for them any more. An Interactive Terminal's session is the user's
     /// to stop and keeps running.
     pub(super) fn stop_waited_sessions(&self, run: &WaitingRun) {
-        let graph = run.definition.graph.as_ref();
-        for interaction in run.snapshot.waiting.values() {
-            let InteractionKind::TerminalSession { session, .. } = interaction.kind else {
-                continue;
-            };
-            let from_action = graph
-                .and_then(|g| g.node(&interaction.node))
-                .is_some_and(|n| matches!(n.kind, deckpilot_core::graph::NodeKind::Action { .. }));
-            if from_action {
-                info!(execution = %run.execution, session, "the cancelled run's terminal session is stopped");
-                if let Err(error) = self.handle.terminals.terminate(session) {
-                    info!(session, error = %error.message, "the terminal session is already gone");
-                }
+        self.stop_sessions_of(run.execution, run.definition.graph.as_ref(), &run.snapshot);
+    }
+
+    /// [`Agent::stop_waited_sessions`] for a run's state, stored or not
+    /// (a paused run that could not be kept); how many it stopped.
+    pub(super) fn stop_sessions_of(
+        &self,
+        execution: deckpilot_core::ExecutionId,
+        graph: Option<&deckpilot_core::graph::WorkflowGraph>,
+        snapshot: &RunSnapshot,
+    ) -> usize {
+        let sessions = match graph {
+            Some(_) => waited_action_sessions(graph, &snapshot.waiting),
+            // Without the graph, the session itself says whether a
+            // `terminal.run` action started it.
+            None => waited_sessions(&snapshot.waiting)
+                .filter(|&session| self.handle.terminals.is_action_run(session))
+                .collect(),
+        };
+        for &session in &sessions {
+            info!(%execution, session, "nobody waits for the run's terminal session; it is stopped");
+            if let Err(error) = self.handle.terminals.stop_for_run(session) {
+                info!(session, error = %error.message, "the terminal session is already gone");
             }
         }
+        sessions.len()
     }
 
     /// After a restart: a run that waits for an Interactive Terminal
@@ -766,6 +777,40 @@ impl Agent {
             }
         }
     }
+}
+
+/// The sessions `snapshot` waits for that a `terminal.run` action node in
+/// wait mode started (never an Interactive Terminal's, which is the
+/// user's); none when the graph is not known.
+pub(super) fn waited_action_sessions(
+    graph: Option<&deckpilot_core::graph::WorkflowGraph>,
+    waiting: &BTreeMap<NodeId, Interaction>,
+) -> Vec<u64> {
+    let Some(graph) = graph else {
+        return Vec::new();
+    };
+    waiting
+        .values()
+        .filter_map(|interaction| {
+            let InteractionKind::TerminalSession { session, .. } = interaction.kind else {
+                return None;
+            };
+            graph
+                .node(&interaction.node)
+                .is_some_and(|n| matches!(n.kind, deckpilot_core::graph::NodeKind::Action { .. }))
+                .then_some(session)
+        })
+        .collect()
+}
+
+/// Every session `waiting` waits for.
+fn waited_sessions(waiting: &BTreeMap<NodeId, Interaction>) -> impl Iterator<Item = u64> + '_ {
+    waiting
+        .values()
+        .filter_map(|interaction| match interaction.kind {
+            InteractionKind::TerminalSession { session, .. } => Some(session),
+            _ => None,
+        })
 }
 
 /// The `sessionFinished` answers of `run`'s waits for terminal sessions
@@ -936,4 +981,51 @@ fn transcript_of(definition: &Workflow, snapshot: &RunSnapshot) -> Vec<Transcrip
         });
     }
     entries
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn waits(sessions: &[(&str, u64)]) -> BTreeMap<NodeId, Interaction> {
+        sessions
+            .iter()
+            .map(|(node, session)| {
+                let node = NodeId::new(*node).unwrap();
+                (
+                    node.clone(),
+                    Interaction {
+                        node,
+                        label: String::new(),
+                        kind: InteractionKind::TerminalSession {
+                            session: *session,
+                            program: "sh".into(),
+                        },
+                    },
+                )
+            })
+            .collect()
+    }
+
+    /// Only a `terminal.run` action's session is DeckPilot's to stop when
+    /// nobody waits for it; an Interactive Terminal's is the user's, and
+    /// without the graph nothing is guessed.
+    #[test]
+    fn only_sessions_of_action_nodes_are_stopped() {
+        let graph: deckpilot_core::graph::WorkflowGraph = serde_json::from_value(serde_json::json!({
+            "version": 2,
+            "nodes": [
+                {"id": "start", "type": "trigger"},
+                {"id": "run", "type": "action", "action": deckpilot_core::ActionInstanceId::new()},
+                {"id": "shell", "type": "terminal",
+                 "command": {"type": "template", "template": "sh"},
+                 "policy": {"timeoutMs": 1000, "retries": 0, "retryDelayMs": 0, "onError": "stop"}},
+            ],
+            "edges": [{"from": "start", "to": "run"}, {"from": "start", "to": "shell"}],
+        }))
+        .unwrap();
+        let waiting = waits(&[("run", 4), ("shell", 5)]);
+        assert_eq!(waited_action_sessions(Some(&graph), &waiting), [4]);
+        assert_eq!(waited_action_sessions(None, &waiting), Vec::<u64>::new());
+    }
 }

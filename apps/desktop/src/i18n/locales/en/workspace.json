@@ -1072,6 +1072,21 @@
           "description": "Where the program starts. Your home folder when empty; a folder that does not exist stops the run."
         }
       }
+    },
+    "keyFeedback": {
+      "title": "Key appearance during execution",
+      "description": "The key's look changes only while the program runs and right after; its configuration stays as it is.",
+      "show": "Show the status on the key that started it",
+      "profile": "Key appearance profile",
+      "builtin": "Terminal status (built-in)",
+      "states": {
+        "running": "Running: a pulsing yellow border",
+        "succeeded": "Succeeded (exit code 0): 5 quick green flashes",
+        "failed": "Failed (another exit code, a crash, did not start): 5 quick red flashes",
+        "cancelled": "Stopped: 2 grey flashes"
+      },
+      "restore": "Afterwards the key shows its own look again.",
+      "keyOnly": "Only a key, or a workflow a key started, has a key to show it on; started any other way, the program runs without it."
     }
   }
 }

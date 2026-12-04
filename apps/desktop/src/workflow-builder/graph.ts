@@ -6,7 +6,10 @@ import { isIncompleteIssue } from "@/lib/action-completeness"
  * validation remains the authority and is shown on the nodes.
  */
 import { type TranslationKey, i18n } from "@/i18n"
+import { isUnset } from "@/lib/parameters"
 import type {
+  ActionInstance,
+  ActionType,
   ErrorPolicy,
   GraphEdge,
   GraphIssue,
@@ -631,4 +634,30 @@ export function layoutOrder(graph: WorkflowGraph): Map<string, number> {
  */
 export function blockingIssues(issues: GraphIssue[]): GraphIssue[] {
   return issues.filter((issue) => issue.severity === "error" && !isIncompleteIssue(issue))
+}
+
+/**
+ * `graph` as saved: an action node's fixed value left unset (an emptied
+ * number, or Default) is no fixed value, so the action's own applies, as
+ * the action editor leaves such a value out. The editor keeps it while
+ * the user types.
+ */
+export function withoutUnsetOverrides(
+  graph: WorkflowGraph,
+  lookup: { actions: ActionInstance[]; types: ActionType[] },
+): WorkflowGraph {
+  const nodes = graph.nodes.map((node) => {
+    if (node.type !== "action" || !node.overrides) return node
+    const action = lookup.actions.find((a) => a.id === node.action)
+    const specs = lookup.types.find((t) => t.id === action?.actionType)?.parameters ?? []
+    const overrides = Object.fromEntries(
+      Object.entries(node.overrides).filter(([key, value]) => {
+        const spec = specs.find((s) => s.key === key)
+        return !spec || !isUnset(spec, value)
+      }),
+    )
+    if (Object.keys(overrides).length === Object.keys(node.overrides).length) return node
+    return { ...node, overrides }
+  })
+  return nodes.every((node, index) => node === graph.nodes[index]) ? graph : { ...graph, nodes }
 }

@@ -73,7 +73,7 @@ export function ActionSetup({
       if (dirty.current.has(spec.key)) continue
       const value = action.parameters[spec.key]
       if (JSON.stringify(next[spec.key]) === JSON.stringify(value)) continue
-      next[spec.key] = value ?? initialValue(spec)
+      next[spec.key] = value ?? initialValue(spec, action.actionType)
       changed = true
     }
     if (!changed) return
@@ -152,7 +152,7 @@ export function ActionSetup({
           key={spec.key}
           idPrefix={idPrefix}
           spec={spec}
-          value={values[spec.key] ?? initialValue(spec)}
+          value={values[spec.key] ?? initialValue(spec, action.actionType)}
           projects={projects}
           actionType={action.actionType}
           error={missing.includes(spec.key) ? t("actions:completeness.fieldRequired") : undefined}

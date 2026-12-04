@@ -1,8 +1,46 @@
 import type { ActionParameters, ParameterSpec, ParameterValue, Project } from "./types"
 
-/** Initial form value for a parameter: its declared default, or an empty value of the right type. */
-export function initialValue(spec: ParameterSpec): ParameterValue {
+/**
+ * Action types whose optional parameters without a declared default start
+ * unset in the editor, and stay out of the saved action until the user
+ * chooses a value: their absence means something of its own (Set Key
+ * Effect: the profile's duration, the state's layer, the trigger key), so
+ * a first option or a minimum would change what the action does
+ * (docs/key-effects.md). Every other action type keeps its first option
+ * and minimum as before.
+ */
+const UNSET_UNTIL_CHOSEN = new Set(["key-effects.set", "key-effects.clear"])
+
+/** Whether `actionType`'s optional parameters start unset ({@link UNSET_UNTIL_CHOSEN}). */
+export function startsUnset(actionType: string | undefined): boolean {
+  return actionType !== undefined && UNSET_UNTIL_CHOSEN.has(actionType)
+}
+
+/** An optional number field the user emptied: saved as absent. */
+export const UNSET_NUMBER: ParameterValue = { type: "text", value: "" }
+
+/**
+ * Whether `value` is an optional field left unset: an emptied number, or
+ * an optional choice back on Default. The main editor leaves it out of the
+ * action (`buildParameters`); an override editor treats it as no override.
+ */
+export function isUnset(spec: ParameterSpec, value: ParameterValue): boolean {
+  if (spec.required) return false
+  if (spec.kind.type === "integer") return value.type === "text" && value.value === ""
+  if (spec.kind.type === "choice") return value.type === "choice" && value.value === ""
+  return false
+}
+
+/**
+ * Initial form value for a parameter: its declared default, or an empty value of the right type.
+ * With `actionType`, an optional number or choice of a type that {@link startsUnset} is empty.
+ */
+export function initialValue(spec: ParameterSpec, actionType?: string): ParameterValue {
   if (spec.default) return spec.default
+  if (!spec.required && startsUnset(actionType)) {
+    if (spec.kind.type === "integer") return UNSET_NUMBER
+    if (spec.kind.type === "choice") return { type: "choice", value: "" }
+  }
   switch (spec.kind.type) {
     case "text":
     case "lines":
@@ -55,6 +93,11 @@ function isEmpty(value: ParameterValue): boolean {
  */
 const IMPLICIT: Partial<Record<string, Record<string, string>>> = {
   "terminal.run": { completion: "launch" },
+  // Set Key Effect: the trigger key and the run's lifetime are what
+  // absence means. (Clear's Key is not here: absent, an Instance alone is
+  // found on any key; `trigger` written limits it to the trigger key.)
+  "key-effects.set": { target: "trigger", lifetime: "run" },
+  "key-effects.clear": { scope: "run" },
 }
 
 /**

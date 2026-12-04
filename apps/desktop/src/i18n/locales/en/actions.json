@@ -210,7 +210,8 @@
       "source": "Resource source",
       "projectRole": "Role of active project",
       "fixed": "Fixed resource key"
-    }
+    },
+    "default": "Default"
   },
   "fields": {
     "item": "Item",

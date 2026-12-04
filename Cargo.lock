@@ -1349,6 +1349,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "deckpilot-module-key-effects"
+version = "0.21.0"
+dependencies = [
+ "deckpilot-core",
+ "deckpilot-device",
+ "serde_json",
+]
+
+[[package]]
 name = "deckpilot-module-notifications"
 version = "0.21.0"
 dependencies = [
@@ -1371,6 +1380,7 @@ name = "deckpilot-module-terminal"
 version = "0.21.0"
 dependencies = [
  "deckpilot-core",
+ "deckpilot-device",
  "deckpilot-module-system",
  "tempfile",
 ]
@@ -1392,6 +1402,7 @@ dependencies = [
  "deckpilot-module-deck",
  "deckpilot-module-general",
  "deckpilot-module-http",
+ "deckpilot-module-key-effects",
  "deckpilot-module-notifications",
  "deckpilot-module-system",
  "deckpilot-module-terminal",

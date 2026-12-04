@@ -458,6 +458,8 @@ function ActionEditor({ graph, node, lookup, projects, values, onChange }: Inspe
                     value={node.overrides?.[parameter.key] ?? initialValue(parameter)}
                     projects={projects}
                     onChange={(value) => {
+                      // Emptied: the field stays while the user types;
+                      // saved, it is no fixed value (`withoutUnsetOverrides`).
                       onChange((n) =>
                         n.type === "action"
                           ? { ...n, overrides: { ...n.overrides, [parameter.key]: value } }

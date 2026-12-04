@@ -17,6 +17,7 @@ deckpilot-module-http.workspace = true
 deckpilot-module-notifications.workspace = true
 deckpilot-module-work-session.workspace = true
 deckpilot-module-terminal.workspace = true
+deckpilot-module-key-effects.workspace = true
 
 [features]
 # Test only (`deckpilot-module-terminal`'s feature of the same name).

@@ -21,7 +21,7 @@ import { useVariableScope } from "@/components/variable-picker/scope"
 import { VariablePicker } from "@/components/variable-picker/variable-picker"
 import { useTranslation } from "@/i18n"
 import { MachineResourceField } from "@/components/machine-resource-field"
-import { initialValue } from "@/lib/parameters"
+import { UNSET_NUMBER, initialValue, startsUnset } from "@/lib/parameters"
 import {
   WEBSITE,
   WEBSITE_PROBLEMS,
@@ -238,7 +238,7 @@ export function ParameterField({
             onChange({ type: "reference", value: reference })
           }}
           onFixedValue={() => {
-            onChange(initialValue(spec))
+            onChange(initialValue(spec, actionType))
           }}
         />
       ) : spec.kind.type === "text" ? (
@@ -246,7 +246,14 @@ export function ParameterField({
       ) : (
         <div className="flex min-w-0 items-start gap-1">
           <div className="min-w-0 flex-1">
-            <Control id={id} spec={spec} value={value} projects={projects} onChange={onChange} />
+            <Control
+              id={id}
+              spec={spec}
+              value={value}
+              projects={projects}
+              unset={startsUnset(actionType)}
+              onChange={onChange}
+            />
           </div>
           <VariablePicker
             kind={spec.kind}
@@ -287,6 +294,9 @@ export function ParameterField({
   )
 }
 
+/** The item of an optional choice left unset (never a saved value). */
+const UNSET_CHOICE = "__deckpilot_unset__"
+
 /** Longest path a resource parameter takes as text (`MAX_LOCAL_PATH`). */
 const LOCAL_PATH_LENGTH = 4096
 
@@ -301,12 +311,15 @@ function Control({
   spec,
   value,
   projects,
+  unset = false,
   onChange,
 }: {
   id: string
   spec: ParameterSpec
   value: ParameterValue
   projects: Project[]
+  /** An optional choice can go back to unset (absent when saved). */
+  unset?: boolean
   onChange: (value: ParameterValue) => void
 }) {
   const { t } = useTranslation()
@@ -334,15 +347,23 @@ function Control({
       />
     )
   }
-  if (kind.type === "integer" && value.type === "integer") {
+  if (
+    kind.type === "integer" &&
+    (value.type === "integer" || (value.type === "text" && value.value === ""))
+  ) {
     return (
       <Input
         id={id}
         type="number"
         min={kind.min}
         max={kind.max}
-        value={value.value}
+        value={value.type === "integer" ? value.value : ""}
         onChange={(e) => {
+          // An optional number can be emptied: it is then left out.
+          if (e.target.value === "" && !spec.required) {
+            onChange(UNSET_NUMBER)
+            return
+          }
           onChange({ type: "integer", value: Math.trunc(Number(e.target.value)) })
         }}
       />
@@ -362,17 +383,21 @@ function Control({
     )
   }
   if (kind.type === "choice" && value.type === "choice") {
+    const unsettable = unset && !spec.required
     return (
       <Select
-        value={value.value}
+        value={value.value === "" ? UNSET_CHOICE : value.value}
         onValueChange={(choice) => {
-          onChange({ type: "choice", value: choice })
+          onChange({ type: "choice", value: choice === UNSET_CHOICE ? "" : choice })
         }}
       >
         <SelectTrigger id={id} className="w-56">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
+          {unsettable && (
+            <SelectItem value={UNSET_CHOICE}>{t("actions:parameters.default")}</SelectItem>
+          )}
           {kind.options.map((option) => (
             <SelectItem key={option} value={option}>
               {option}

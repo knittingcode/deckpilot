@@ -12,6 +12,8 @@
 //!   (running, succeeded, failed, cancelled), built-in or the user's;
 //! - [`registry`]: which effect shows on which key, by owner, layer and
 //!   order, within limits, with the time injected.
+//! - [`keys`]: the key that started a run, and keys named by text;
+//! - [`lookup`]: the profile an action names.
 //!
 //! Drawing (`deckpilot_render::effects`) and the device's animation thread
 //! (the agent) are elsewhere. Effects are never stored.
@@ -21,9 +23,16 @@ pub mod registry;
 pub mod spec;
 pub mod timing;
 
+pub mod keys;
+pub mod lookup;
+
 #[cfg(test)]
 mod registry_tests;
 
+pub use keys::{anchor_of, parse_key, trigger_anchor};
+pub use lookup::{
+    EffectProfiles, ProfileLookupError, find_profile, find_profile_in, profile_id_problem,
+};
 pub use profile::{
     EffectProfile, EffectProfileEntry, EffectProfileId, EffectState, ProfileError, TERMINAL_STATUS,
     builtin, builtin_profiles,

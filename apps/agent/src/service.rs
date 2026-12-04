@@ -378,9 +378,21 @@ pub struct AgentHandle {
     key_effects: crate::effects::SharedEffects,
     /// Devices whose key effects changed (protocol 28, `watchKeyEffects`).
     key_effects_changed: broadcast::Sender<deckpilot_core::key_effects::Changed>,
+    /// The user's key appearance profiles as stored, for actions that name
+    /// one (`effects.rs`, `StoredProfiles`).
+    stored_profiles: crate::effects::StoredProfiles,
 }
 
 impl AgentHandle {
+    /// The user's key appearance profile `id` as actions see it now (the
+    /// agent's copy of its store; diagnostics and tests).
+    pub fn stored_effect_profile(
+        &self,
+        id: &deckpilot_core::key_effects::EffectProfileId,
+    ) -> Option<deckpilot_core::key_effects::EffectProfile> {
+        deckpilot_core::key_effects::EffectProfiles::profile(&self.stored_profiles, id)
+    }
+
     /// Starts and stops key effects (`docs/key-effects.md`); bind it to a
     /// run's trigger key with [`crate::effects::KeyEffectsHandle::with_trigger`].
     pub fn key_effects(&self) -> crate::effects::KeyEffectsHandle {
@@ -1120,6 +1132,7 @@ impl Agent {
             terminals,
             key_effects: key_effects.clone(),
             key_effects_changed: broadcast::channel(64).0,
+            stored_profiles: crate::effects::StoredProfiles::default(),
             plugin_events: broadcast::channel(256).0,
             key_states: broadcast::channel(64).0,
             live_preview: broadcast::channel(256).0,
@@ -2468,6 +2481,8 @@ impl Agent {
             return Ok(());
         };
         let mut stages = ReloadStages::start();
+        // Profiles a restored or imported configuration brought apply now.
+        self.handle.stored_profiles.load(store);
         if let Some(machine) = store.load_machine_config()?
             && machine != *self.runtime.machine()
         {
@@ -2507,9 +2522,12 @@ impl Agent {
             Engine::new(self.modules.action_registry())
                 .with_credentials(std::sync::Arc::new(credentials))
                 .with_notifier(std::sync::Arc::new(notifier))
-                .with_terminals(Arc::new(crate::terminal::ActionLauncher(
-                    self.handle.terminals.clone(),
-                )))
+                .with_terminals(Arc::new(crate::terminal::ActionLauncher {
+                    terminals: self.handle.terminals.clone(),
+                    effects: self.handle.key_effects(),
+                }))
+                .with_key_effects(Arc::new(self.handle.key_effects()))
+                .with_effect_profiles(Arc::new(self.handle.stored_profiles.clone()))
                 .with_variables(self.variables.clone())
                 .with_live_state(self.variables.clone())
                 .with_variable_registry(Arc::new(self.modules.variables().clone()))
@@ -3752,6 +3770,7 @@ impl AgentHandle {
             plugin_dialogs: Arc::default(),
             key_effects: crate::effects::SharedEffects::new(crate::marquee::monotonic_clock()),
             key_effects_changed: broadcast::channel(16).0,
+            stored_profiles: crate::effects::StoredProfiles::default(),
             desktop_clients: Arc::new(AtomicUsize::new(0)),
             work_session,
             variable_redraws: Arc::new(AtomicUsize::new(0)),

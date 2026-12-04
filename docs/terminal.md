@@ -104,7 +104,7 @@ wezterm project, MIT). The agent owns it (`apps/agent/src/terminal`):
   window, or the app's connection ending, never stops the program, and a
   window that attaches later gets what the session kept.
 - A session ends when its program exits (with its code or, on Unix, the
-  signal that ended it), when the user stops it (**Terminate**: `SIGHUP` to
+  signal that ended it), when the user stops it (**Stop** in Terminals, `terminateTerminal`: `SIGHUP` to
   the program's process group, `SIGKILL` 2 s later; on Windows the
   program's job object is ended, see below), or when the agent stops, which
   ends every session (waiting up to 3 s). An ended session stays listed, with how
@@ -159,21 +159,21 @@ What ends with a session, and what may not:
   by then, and the job object ends anything it left.
 - **Windows**: the program runs in a job object that ends its processes
   when it is closed (`KILL_ON_JOB_CLOSE`, `deckpilot_apps::native_windows_job`).
-  Terminate ends the job; after an exit the job is closed, which ends what
+  Stop ends the job; after an exit the job is closed, which ends what
   the program left running; and if the agent itself ends, crash included,
   the system closes the job and nothing is left behind. The program is put
   into the job just after it starts: `portable-pty` does not start it
   suspended, so a process it starts in that moment (`cmd /c start /b …` as
-  its very first act) is not in the job and survives Terminate and the
+  its very first act) is not in the job and survives Stop and the
   end of the session. Closing that gap needs a suspended start, which
   `portable-pty` 0.9 does not offer (an open item, below;
   [#599](https://github.com/knittingcode/deckpilot/issues/599)). Without a job
-  (it could not be created) Terminate uses
+  (it could not be created) Stop uses
   `%SystemRoot%\System32\taskkill.exe /T /F`.
 - **Unix**: signals reach the program's process group (the program is a
   session leader, so the group is its id). A descendant that leaves the
   group (`setsid`, `setpgid`: daemons, a job-control shell's background
-  jobs) is not reached by Terminate or the after-exit kill; closing the
+  jobs) is not reached by Stop or the after-exit kill; closing the
   terminal sends `SIGHUP` only to its foreground group. Such processes can
   outlive their session.
 
@@ -410,7 +410,7 @@ result (`sessionFinished`, never an answer the app may send, like
 [Execution result and wait mode](#execution-result-and-wait-mode)). Since
 0.22 a session ended by a signal DeckPilot did not send takes the error
 path (`terminal-signal`) instead of leaving the run waiting for the user;
-a session the user stopped (*Terminate*) or closed still makes the run ask
+a session the user stopped (*Stop*) or closed still makes the run ask
 (retry or mark as done), as decided for this step (D-L2). Sessions end with the agent:
 after a restart the run asks instead (retry starts a new session, or mark
 as done) and never starts one by itself.
@@ -634,7 +634,7 @@ program's real result:
 - **Statuses.** `succeeded`: exit code 0 (an Interactive Terminal step's
   `acceptExitCodes` decide there). `failed`: another exit code
   (`command-exit`). `cancelled`: the session was stopped (Terminals ›
-  *Terminate*, or by DeckPilot for a cancelled run; `terminal-cancelled`),
+  *Stop*, or by DeckPilot for a cancelled run; `terminal-cancelled`),
   whatever the program did when told to stop. `signaled`: a signal
   DeckPilot did not send ended it, such as a crash or an external `kill`
   (`terminal-signal`). `launchFailed`: no session started (the program was
@@ -649,8 +649,12 @@ program's real result:
   `{{ steps.<node>.output.status }}` (`succeeded`, `failed`, `cancelled`,
   …) or `exitCode`; no new control flow exists for this.
 - **Cancelling the run** that waits for a `terminal.run` session stops that
-  session (as *Terminate* does) and the run ends as cancelled; so does a
-  paused run that expires. A run cancelled while the action is starting
+  session (as *Stop* does) and the run ends as cancelled; so does a
+  paused run that expires, and a run that pauses but cannot be kept (the
+  database is locked or cannot store it): the run fails and says that the
+  session it waited for was stopped, so no session is left running
+  unobserved. The log tells these apart from the user's Stop ("stopped by
+  DeckPilot: nobody waits for it any more"). A run cancelled while the action is starting
   the session stops it too, and the node reports `status` `cancelled`. An
   Interactive Terminal step's session is the user's: cancelling its run
   leaves it running, as before.
@@ -666,6 +670,43 @@ continues with `succeeded` and `exitCode` `0` when it exits 0, or takes the
 error path otherwise (`apps/agent/tests/terminal.rs`,
 `a_project_s_start_command_can_be_waited_for`, with a harmless mock
 program).
+
+### Key appearance during execution (`keyFeedback`)
+
+`terminal.run` can show the program's state on the key that started it
+(`docs/key-effects.md`, "Automatic feedback"):
+
+- **`keyFeedback`** (optional): the id of a key appearance profile. This
+  version has the built-in `builtin:terminal-status`: a pulsing yellow
+  border while the program runs; then 5 quick green flashes when it exits
+  with 0, 5 red flashes for another exit code, a signal, a lost session or
+  a program that could not start, and 2 grey flashes when it was stopped
+  (Terminals › Stop, or by DeckPilot for a cancelled run). Afterwards the
+  key shows its own image again. Its stored configuration never changes.
+- **Off by default, for existing and new actions.** Absent means off, so
+  every action saved before shows nothing new. The action editor's section
+  *Key appearance during execution* writes the parameter only when the user
+  ticks *Show the status on the key that started it*; unticked, it is not
+  saved at all (so the action stays readable by 0.21 and older, which
+  refuse a parameter they do not know).
+- **Which key.** Only the key that started the run, where it was when it
+  was pressed: a key's own action, a gesture, a Multi Action step, or a
+  workflow a key started. Started any other way (the app's Run, a
+  schedule, an event) there is no such key, so nothing is shown and no
+  other key is picked; the program runs as always.
+- **How.** The agent's launcher sets the running effect as the session
+  starts and follows the supervised session on a thread of its own
+  (`Terminals::wait_exit`), then sets the effect of how it ended. The
+  effects belong to the session (`EffectOwner::Session`), not to the run,
+  so they never stop an effect of the run or of anyone else. It works the
+  same in `launch` and `wait` mode, and never blocks the agent.
+- The value is a plain text profile id: `builtin:<name>` or a profile's
+  lowercase UUID. Text that is not an id, or a built-in id that names
+  none, is refused when the action is saved (`effect-invalid`). A profile
+  that does not exist when the program starts (one of the user's own that
+  was deleted, or that this version does not know) shows nothing; the
+  program runs as always. Windows has no terminal sessions yet, so there
+  is no feedback there either.
 
 ### Program modes
 
@@ -861,7 +902,7 @@ tests):**
    id; `terminal.wait` uses `Terminals::wait_exit` within the run's time
    left. When the run ends, its sessions keep running (the user may still
    be answering); Stop of the run does not stop them, the session's
-   Terminate on the Terminals page does.
+   Stop on the Terminals page does.
 5. Tests at that level: an interactive grant runs in a session the app
    attaches to and answers; a non-interactive grant, an ungranted command,
    a third-party plugin, a command missing from the user's list, and a run

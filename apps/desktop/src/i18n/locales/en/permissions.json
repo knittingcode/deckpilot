@@ -179,6 +179,10 @@
     "credentials": {
       "title": "Use stored credentials",
       "description": "Uses credentials stored on this computer by their name. Secrets are never part of a workflow or an export."
+    },
+    "keyEffects": {
+      "title": "Show temporary effects on keys",
+      "description": "Changes how a key looks for a while (a pulsing or flashing border), such as the key that started a program showing whether it is running, succeeded or failed. The key's configuration, pages and profiles are not changed."
     }
   }
 }

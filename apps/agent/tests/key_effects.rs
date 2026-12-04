@@ -363,9 +363,21 @@ async fn effects_animate_their_key_only_and_restore_it_exactly() {
         std::thread::sleep(Duration::from_millis(20));
     }
     // The effect is over: nothing more is drawn, nothing else was.
+    let writes_of_key = || {
+        sent.lock().unwrap()[before..]
+            .iter()
+            .filter(|(c, _)| *c == key(1))
+            .count()
+    };
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(shown(), (5, true));
     assert_eq!(mock.frames(&device)[&key(1)], base);
+    // Exactly one write per phase: 5 on and 5 off (the last off is the
+    // base again), and none while it stays over.
+    let flash_writes = writes_of_key();
+    assert_eq!(flash_writes, 10, "writes for 5 flashes");
+    std::thread::sleep(Duration::from_millis(700));
+    assert_eq!(writes_of_key(), flash_writes, "no write after the flashes");
 
     // The owner ends: its pulse stops and the base is back.
     effects.set(running(&owner)).unwrap();

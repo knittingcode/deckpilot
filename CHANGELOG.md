@@ -81,7 +81,7 @@ remove those uses before going back.
   *Completion* setting is `launch` (start the session and go on, as
   before) or `wait`: the workflow waits for the session without blocking
   DeckPilot and continues with the program's real result. Exit code 0 goes
-  on; another exit code, a signal, *Terminate* in Terminals, a program
+  on; another exit code, a signal, *Stop* in Terminals, a program
   that could not start, or a session that ended unseen takes the error
   path. Actions saved before have no Completion and keep starting the
   session only; a key never waits. Run in terminal and the Interactive
@@ -94,6 +94,29 @@ remove those uses before going back.
   session. An action saved with Completion is refused by 0.21.0 and older
   (docs/terminal.md, "Execution result and wait mode";
   docs/compatibility.md).
+
+- **Keys can show what an action is doing.** *Run in terminal* has a new
+  section, *Key appearance during execution*: ticked, the key that started
+  the program pulses yellow while it runs, then flashes green 5 times when
+  it exits with 0, red 5 times on another exit code, a crash or a program
+  that could not start, and grey twice when it was stopped; then the key
+  looks as before. Its configuration is never changed. It is off for every
+  existing action and for new ones until you tick it, and it shows only on
+  the key that started the program (a key's own action, or a workflow a key
+  started), never on another key. Choose *Terminal status* or one of your
+  own key appearance profiles. An action saved with it is refused by
+  0.21.0 and older (docs/key-effects.md, docs/terminal.md).
+- **Set Key Effect and Clear Key Effect** (new module *Key Effects*): a
+  workflow can show running, succeeded, failed or cancelled on the key that
+  started it (or another key of that page, or a key by its id), with the
+  built-in *Terminal status* profile or one of your own, a colour, a
+  duration or a persistent
+  timeout, and clear its own effects, those of every run of the workflow
+  or all of a key's. A run's effects end with the run; results run out
+  their own time. A run no key started fails with `no-trigger-key` instead
+  of picking a key. With a Condition on Run in terminal's `status`, a
+  workflow shows the program's real result: the example is in
+  docs/key-effects.md.
 
 ### Fixed
 
@@ -122,6 +145,13 @@ remove those uses before going back.
   the run takes its error path. Such runs used to ask to retry or mark the
   step as done. A session you stop or close yourself still makes the run
   ask, as before.
+
+- A workflow that waits for its *Run in terminal* program but cannot be
+  kept (the database is locked or cannot store it) now stops that program
+  and says so, instead of leaving it running with nobody waiting.
+- The agent's log no longer says a terminal session was "stopped by the
+  user" when DeckPilot stopped it for a cancelled or expired run.
+- docs/terminal.md calls the Terminals button *Stop*, as the app does.
 
 - An app older than 0.19 connected to this agent no longer receives
   `workflow.state` and `workflow.revision` in its variable list, which it

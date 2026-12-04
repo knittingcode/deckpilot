@@ -10,7 +10,7 @@ import { projectsPlugin } from "@/test/first-party"
 import { renderWithApp } from "@/test/render"
 
 import type { Lookup } from "./describe"
-import { DEFAULT_POLICY } from "./graph"
+import { DEFAULT_POLICY, withoutUnsetOverrides } from "./graph"
 import { NodeInspector } from "./inspector"
 import { outputOptions } from "./mapping"
 
@@ -178,5 +178,66 @@ describe("condition inspector without the Projects plugin", () => {
     renderWithApp(ui(condition({ type: "activeProject", key: "SHOP" })), { pluginModules: [] })
     await user.click(screen.getByLabelText("Check"))
     expect(screen.getByRole("option", { name: "The active project is" })).toBeTruthy()
+  })
+})
+
+describe("an action node's fixed value", () => {
+  afterEach(cleanup)
+
+  const repeatType = {
+    id: "general.log",
+    name: "Log message",
+    description: "",
+    category: "General",
+    requiresProject: false,
+    parameters: [
+      {
+        key: "repeat",
+        label: "Repeat",
+        kind: { type: "integer" as const, min: 1, max: 10 },
+        required: false,
+      },
+    ],
+  }
+  const sayHello = { id: "a-log", name: "Say hello", actionType: "general.log", parameters: {} }
+  const overridesOf = (node: GraphNode) => (node.type === "action" ? node.overrides : null)
+
+  it("keeps an emptied number while typing; saved, it is no fixed value", async () => {
+    const user = userEvent.setup()
+    let node: GraphNode = {
+      id: "say",
+      type: "action",
+      action: "a-log",
+      policy: DEFAULT_POLICY,
+      overrides: { repeat: { type: "integer", value: 3 } },
+      position: at,
+    }
+    const view = () => (
+      <NodeInspector
+        graph={graphWith(node)}
+        node={node}
+        issues={[]}
+        lookup={{ ...lookup, actions: [sayHello], types: [repeatType] }}
+        projects={[]}
+        loopTargets={[]}
+        onChange={(change) => {
+          node = change(node)
+          rerender(view())
+        }}
+        onDelete={() => undefined}
+      />
+    )
+    const { rerender } = render(view())
+    await user.clear(screen.getByDisplayValue("3"))
+    // The field stays, empty, while the user types.
+    expect(overridesOf(node)).toEqual({ repeat: { type: "text", value: "" } })
+    // Saved like this, it is no fixed value at all.
+    expect(
+      withoutUnsetOverrides(graphWith(node), { actions: [sayHello], types: [repeatType] }).nodes[1],
+    ).toMatchObject({ overrides: {} })
+    await user.type(screen.getByRole("spinbutton", { name: /Value/ }), "5")
+    expect(overridesOf(node)).toEqual({
+      repeat: { type: "integer", value: 5 },
+    })
   })
 })
