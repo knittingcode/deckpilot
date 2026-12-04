@@ -55,7 +55,8 @@ use thiserror::Error;
 
 pub use layouts::{ItemKind, LayoutAssignment, StoredLayout};
 pub use sqlite::{
-    ConfigChanges, DatabaseKey, Encryption, MigrationRecord, SqliteStore, backup_dir,
+    AppliedChanges, ConfigChanges, DatabaseKey, Encryption, MigrationRecord, SqliteStore,
+    backup_dir,
 };
 pub use variables::{SharedVariables, StoredValue, StoredVariable, VariableOrigin};
 

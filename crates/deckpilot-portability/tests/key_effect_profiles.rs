@@ -77,6 +77,17 @@ fn exported(store: &SqliteStore, profile: Option<&Profile>) -> Payload {
 }
 
 fn import(target: &SqliteStore, payload: &Payload) -> deckpilot_portability::ImportSummary {
+    import_with(target, payload, |_| ())
+}
+
+/// [`import`], running `between` after the plan and before the write (as
+/// another window could), with the summary corrected to what was stored,
+/// as the app reports it.
+fn import_with(
+    target: &SqliteStore,
+    payload: &Payload,
+    between: impl FnOnce(&SqliteStore),
+) -> deckpilot_portability::ImportSummary {
     validate(payload, &ModelCatalog::builtin()).unwrap();
     let options = ImportOptions {
         mode: ImportMode::Merge,
@@ -89,8 +100,8 @@ fn import(target: &SqliteStore, payload: &Payload) -> deckpilot_portability::Imp
         ..ImportOptions::default()
     };
     let (changes, summary) = plan(payload, &options, target, &modules()).unwrap();
-    target.apply_changes(&changes).unwrap();
-    summary
+    between(target);
+    summary.applied(&target.apply_changes(&changes).unwrap())
 }
 
 fn round_trip(payload: &Payload) -> Payload {
@@ -177,6 +188,27 @@ fn the_summary_names_a_renamed_profile_as_stored() {
     assert_eq!(
         target.effect_profile(&used.id).unwrap().unwrap().name,
         "Deploy (2)"
+    );
+}
+
+/// Another window takes the planned name between the plan and the write:
+/// the profile is stored as `Deploy (3)` and the summary says so, not the
+/// planned `Deploy (2)`.
+#[test]
+fn the_summary_names_what_was_stored_when_a_name_is_taken_meanwhile() {
+    let (store, profile, used, _) = source();
+    let payload = exported(&store, Some(&profile));
+    let target = SqliteStore::open_in_memory().unwrap();
+    target.save_effect_profile(&custom("deploy"), None).unwrap();
+    let summary = import_with(&target, &payload, |target| {
+        target
+            .save_effect_profile(&custom("Deploy (2)"), None)
+            .unwrap();
+    });
+    assert_eq!(summary.effect_profiles, ["Deploy (3)"]);
+    assert_eq!(
+        target.effect_profile(&used.id).unwrap().unwrap().name,
+        "Deploy (3)"
     );
 }
 
