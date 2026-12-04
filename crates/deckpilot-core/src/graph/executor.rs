@@ -358,8 +358,9 @@ pub(crate) struct Executor<'a> {
     /// The nodes whose result is *succeeded*, which is what a "node
     /// succeeded" condition asks ([`Predicate::Succeeded`]); having outputs
     /// is not the same, since a failed command or action keeps its outputs
-    /// for the error path. Kept from the run's reports, which every
-    /// snapshot and checkpoint stores, so nothing new is persisted.
+    /// for the error path. Updated as each node's result is recorded; a
+    /// resumed run rebuilds it from the reports every snapshot and
+    /// checkpoint already stores, so nothing new is persisted.
     pub succeeded: std::sync::Mutex<BTreeSet<NodeId>>,
 }
 

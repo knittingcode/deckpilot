@@ -57,15 +57,6 @@ failure's code, …), plus, for `terminal.run`, `status`, `exitCode` and the
 other session results. A Condition can read those; *node succeeded* stays
 false. A paused run knows it after a restart from the reports it stored.
 
-*Node succeeded* is the node's result: true only when the node itself
-succeeded, never because it has outputs. A node that failed may still pass
-outputs to its error path (or through `out` with *Continue*): a failed
-Run Command or Interactive Terminal node its `exitCode` and `errorCode`,
-and an Action node the `errorCode` the engine gave it (`declined`, a launch
-failure's code, …), plus, for `terminal.run`, `status`, `exitCode` and the
-other session results. A Condition can read those; *node succeeded* stays
-false. A paused run knows it after a restart from the reports it stored.
-
 ### Data mapping
 
 An action node's parameter can take its value from an earlier node or a
