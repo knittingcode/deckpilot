@@ -210,7 +210,7 @@ impl SystemVariable {
             Self::WorkflowState => "The business state of this run",
             Self::WorkflowRevision => "The workflow revision this run started on",
             Self::TriggerType => {
-                "What started this run: key, gesture, simulated, app, schedule, lifecycle, event, workSession, test or other"
+                "What started this run: a key, a gesture, the app, a schedule, an event…"
             }
             Self::TriggerGesture => {
                 "The input that started this run: press, release, click, doubleClick or longPress"
