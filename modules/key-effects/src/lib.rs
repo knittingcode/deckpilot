@@ -209,7 +209,7 @@ fn target_parameters(clear: bool) -> Vec<ParameterSpec> {
             "Key id",
             ParameterKind::Text {
                 multiline: false,
-                max_length: Some(deckpilot_core::key_effects::MAX_KEY_REF),
+                max_length: Some(deckpilot_core::key_id::MAX_KEY_ID),
             },
             "For key: the key's id, from a variable such as {{ workflow.trigger.key.id }}; \
              never typed by hand.",

@@ -69,8 +69,11 @@ ctx.clear_key_effects(None)?;                             // this run's, everywh
 
 - **`target`**: `"trigger"` (the default), `{"layoutKey": n}` or
   `{"key": "<id>"}`. A key id is the opaque `workflow.trigger.key.id` of a
-  run ([variables](../../variables.md)), passed to the plugin as a
-  parameter. Plugins never see or need hardware ids. A run that no key
+  run ([variables](../../variables.md), §2.10), passed to the plugin as a
+  parameter; pass it on unchanged. It is read only in that exact spelling
+  (at most 256 bytes); any other text, including another spelling of the
+  same key, is refused with `effect-invalid`. There is no second key
+  format. Plugins never see or need hardware ids. A run that no key
   started has no trigger key: `"trigger"` and `layoutKey` are refused with
   `no-trigger-key`.
 - **`effect`**: DeckPilot's own definition, built with `KeyEffect::pulse`,

@@ -118,6 +118,17 @@ remove those uses before going back.
   workflow shows the program's real result: the example is in
   docs/key-effects.md.
 
+### Changed
+
+- **One key id format** (#647). `{{ workflow.trigger.key.id }}`, the Key id
+  of Set and Clear Key Effect and a plugin's `{"key": "<id>"}` target are
+  the same text (`dk1:<model>#<serial>/<layout>/<page>/<kind>-<index>`,
+  docs/variables.md §2.10), read by one parser and only in the exact
+  spelling DeckPilot writes, so an id always names exactly one key. A
+  second, unescaped form used inside the agent during development (never
+  released) is no longer read; ids handed out by `workflow.trigger.key.id`
+  read back unchanged.
+
 ### Fixed
 
 - `{{ system.device.current.id }}` is now the pressed key's device in a

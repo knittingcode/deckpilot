@@ -1747,11 +1747,9 @@ fn key_ids_name_one_key_and_read_back() {
     // Identical positions on two devices are two keys.
     assert_ne!(a.key_id(), b.key_id());
     for key in [&a, &b] {
-        let (device, layout, page, control) =
-            crate::TriggerKey::parse_key_id(&key.key_id()).unwrap();
         assert_eq!(
-            (device, layout, page, control),
-            (key.device.clone(), key.layout, key.page, key.control)
+            crate::key_id::parse_key_id(&key.key_id()),
+            Some(crate::key_effects::anchor_of(key))
         );
     }
     let dial = crate::TriggerKey {
@@ -1760,7 +1758,7 @@ fn key_ids_name_one_key_and_read_back() {
     };
     assert!(dial.key_id().ends_with("/encoder-2"));
     assert_eq!(
-        crate::TriggerKey::parse_key_id(&dial.key_id()).unwrap().3,
+        crate::key_id::parse_key_id(&dial.key_id()).unwrap().control,
         dial.control
     );
     for bad in [
@@ -1772,7 +1770,7 @@ fn key_ids_name_one_key_and_read_back() {
         "dk1:a#b/00000000-0000-0000-0000-000000000000/00000000-0000-0000-0000-000000000000/knob-1",
         "dk1:a#b/00000000-0000-0000-0000-000000000000/00000000-0000-0000-0000-000000000000/key-1/x",
     ] {
-        assert!(crate::TriggerKey::parse_key_id(bad).is_none(), "{bad}");
+        assert!(crate::key_id::parse_key_id(bad).is_none(), "{bad}");
     }
 }
 

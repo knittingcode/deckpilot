@@ -31,7 +31,7 @@ use std::fmt;
 use std::str::FromStr;
 use std::time::Duration;
 
-use deckpilot_device::{ControlId, DeviceId, DeviceModelId};
+use deckpilot_device::{ControlId, DeviceId};
 use thiserror::Error;
 
 use super::spec::{EffectError, EffectSpec, bounds, check};
@@ -53,16 +53,13 @@ impl KeyAnchor {
     }
 }
 
-/// A [`KeyAnchor`] as text, `dk1:<model>#<serial>/<layout>/<page>/<kind>-<index>`:
-/// what workflows pass around (e.g. another run's trigger key). Opaque to
-/// users, who never type it.
+/// A [`KeyAnchor`] as text: its key id ([`crate::key_id`], the same text
+/// as `workflow.trigger.key.id`), what workflows and plugins pass around
+/// (e.g. another run's trigger key). Opaque to users, who never type it.
+/// Reading one is [`crate::key_id::parse_key_id`]: only the canonical
+/// text is accepted, anything else is `effect-invalid`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct KeyRef(KeyAnchor);
-
-/// Longest [`KeyRef`] text accepted.
-pub const MAX_KEY_REF: usize = 256;
-
-const KEY_REF_PREFIX: &str = "dk1:";
 
 impl KeyRef {
     pub fn anchor(&self) -> &KeyAnchor {
@@ -72,17 +69,7 @@ impl KeyRef {
 
 impl fmt::Display for KeyRef {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let anchor = &self.0;
-        let (kind, index) = match anchor.control {
-            ControlId::Key { index } => ("key", index),
-            ControlId::Encoder { index } => ("encoder", u16::from(index)),
-            ControlId::TouchZone { index } => ("touch", u16::from(index)),
-        };
-        write!(
-            f,
-            "{KEY_REF_PREFIX}{}/{}/{}/{kind}-{index}",
-            anchor.device, anchor.layout, anchor.page
-        )
+        f.write_str(&crate::key_id::key_id(&self.0))
     }
 }
 
@@ -90,43 +77,9 @@ impl FromStr for KeyRef {
     type Err = EffectRefusal;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let invalid = || EffectRefusal::InvalidTarget;
-        if text.len() > MAX_KEY_REF || text.chars().any(char::is_control) {
-            return Err(invalid());
-        }
-        let rest = text.strip_prefix(KEY_REF_PREFIX).ok_or_else(invalid)?;
-        let mut parts = rest.rsplitn(4, '/');
-        let (Some(control), Some(page), Some(layout), Some(device)) =
-            (parts.next(), parts.next(), parts.next(), parts.next())
-        else {
-            return Err(invalid());
-        };
-        let (kind, index) = control.split_once('-').ok_or_else(invalid)?;
-        let control = match kind {
-            "key" => ControlId::Key {
-                index: index.parse().map_err(|_| invalid())?,
-            },
-            "encoder" => ControlId::Encoder {
-                index: index.parse().map_err(|_| invalid())?,
-            },
-            "touch" => ControlId::TouchZone {
-                index: index.parse().map_err(|_| invalid())?,
-            },
-            _ => return Err(invalid()),
-        };
-        let (model, serial) = device.split_once('#').ok_or_else(invalid)?;
-        if model.is_empty() || serial.is_empty() {
-            return Err(invalid());
-        }
-        Ok(Self(KeyAnchor {
-            device: DeviceId {
-                model: DeviceModelId::new(model),
-                serial: serial.to_owned(),
-            },
-            layout: layout.parse().map_err(|_| invalid())?,
-            page: page.parse().map_err(|_| invalid())?,
-            control,
-        }))
+        crate::key_id::parse_key_id(text)
+            .map(Self)
+            .ok_or(EffectRefusal::InvalidTarget)
     }
 }
 

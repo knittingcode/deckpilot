@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use deckpilot_core::key_effects::{EffectOwner, KeyAnchor};
+use deckpilot_core::key_effects::KeyAnchor;
 use deckpilot_core::{ExecutionId, LayoutId, PageId, TriggerKey, WorkflowId};
 use deckpilot_device::{ControlId, DeviceId, DeviceModelId};
 use deckpilot_plugin_abi::capability::{RunCause, RunContext, RunTrigger};
@@ -679,18 +679,31 @@ fn without_the_grant_or_the_agent_nothing_happens() {
 }
 
 #[test]
-fn both_key_id_forms_are_read() {
+fn the_key_id_is_read_and_nothing_else() {
     let press = Press::new();
     let anchor = press.key(7);
-    let trigger_id = Press::id_of(&anchor);
-    let registry_ref = anchor.key_ref().to_string();
-    for text in [trigger_id, registry_ref] {
-        assert_eq!(super::parse_key(&text), Some(anchor.clone()), "{text}");
-    }
-    let _ = EffectOwner::Plugin {
-        plugin: PLUGIN.into(),
-        execution: None,
+    let id = Press::id_of(&anchor);
+    // One format: the registry writes the same text a workflow is handed.
+    assert_eq!(anchor.key_ref().to_string(), id);
+    assert_eq!(super::parse_key(&id), Some(anchor.clone()));
+    // The unescaped `touch` form the registry once wrote (never released)
+    // is not read.
+    let zone = KeyAnchor {
+        device: device("A/1"),
+        control: ControlId::TouchZone { index: 1 },
+        ..anchor.clone()
     };
+    let unescaped = format!("dk1:{}/{}/{}/touch-1", zone.device, zone.layout, zone.page);
+    assert_eq!(super::parse_key(&unescaped), None);
+    assert_eq!(
+        super::parse_key(&Press::id_of(&zone).replace("/touchZone-1", "/touch-1")),
+        None
+    );
+    // The plugin ABI holds a key id to the length the core reads back.
+    assert_eq!(
+        deckpilot_plugin_abi::key_effects::MAX_KEY_ID,
+        deckpilot_core::key_id::MAX_KEY_ID
+    );
 }
 
 #[test]
@@ -741,12 +754,11 @@ fn the_agents_run_end_ends_the_runs_plugin_effects() {
     }
 }
 
-/// Both key-id forms (a run's `workflow.trigger.key.id` and the registry's
-/// `dk1:` reference), with device serials that need escaping, are checked
-/// against the scope by the key they name.
+/// Key ids, with device serials that need escaping, are checked against
+/// the scope by the key they name.
 #[test]
-fn key_ids_of_both_forms_are_checked_against_the_scope() {
-    for serial in ["A/1", "B%2F", "C%25/x%"] {
+fn key_ids_are_checked_against_the_scope() {
+    for serial in ["A/1", "B%2F", "C%25/x%", "D#ż/🎛"] {
         let agent = Agent::new();
         let press = Press::new();
         let trigger = KeyAnchor {
@@ -777,14 +789,8 @@ fn key_ids_of_both_forms_are_checked_against_the_scope() {
             (&other_layout, false),
             (&other_device, false),
         ] {
-            // The registry's form of a serial with `%` would read as an
-            // escaped workflow id (another key), so it is left out here;
-            // `a_key_id_is_never_two_keys` covers it.
-            let mut ids = vec![Press::id_of(anchor)];
-            if !serial.contains('%') {
-                ids.push(anchor.key_ref().to_string());
-            }
-            for id in ids {
+            {
+                let id = Press::id_of(anchor);
                 assert_eq!(super::parse_key(&id).as_ref(), Some(anchor), "{id}");
                 agent.advance(1_000);
                 let result = layout.call(&mut executor, set(json!({"key": id}), flash()));
@@ -802,7 +808,6 @@ fn key_ids_of_both_forms_are_checked_against_the_scope() {
                 }
             }
         }
-        // Every form named the same key: a later set replaced the earlier.
         assert_eq!(agent.on(&same_layout), 1, "{serial}");
         assert_eq!(
             agent.on(&other_layout) + agent.on(&other_device),
@@ -810,8 +815,9 @@ fn key_ids_of_both_forms_are_checked_against_the_scope() {
             "{serial}"
         );
         // Under `trigger`, the executor (behind the broker) reaches only the
-        // trigger key, whatever form names it.
-        for id in [Press::id_of(&trigger), trigger.key_ref().to_string()] {
+        // trigger key.
+        {
+            let id = Press::id_of(&trigger);
             assert_eq!(
                 super::resolve(
                     &deckpilot_plugin_abi::key_effects::EffectTarget::Key(id),
@@ -833,9 +839,11 @@ fn key_ids_of_both_forms_are_checked_against_the_scope() {
     }
 }
 
-/// A registry-form text whose serial has `%` also reads as a workflow id;
-/// it is read as the workflow id, deterministically, and the scope is
-/// checked against that key: outside the layout's device it is refused.
+/// Regression (#647): two keys whose serials differ only by `/` against a
+/// literal `%2F` have two ids, and each id reads back as its own key only.
+/// The text that once named the `%2F` device in the registry's unescaped
+/// form is now only the id of the `/` device: under `layout`, on the
+/// `%2F` device, it is refused as another device's key.
 #[test]
 fn a_key_id_is_never_two_keys() {
     let agent = Agent::new();
@@ -844,17 +852,26 @@ fn a_key_id_is_never_two_keys() {
         device: device("B%2F"),
         ..press.key(0)
     };
-    let registry_form = KeyAnchor {
+    let same_device = KeyAnchor {
         control: ControlId::Key { index: 3 },
         ..trigger.clone()
-    }
-    .key_ref()
-    .to_string();
-    let read = super::parse_key(&registry_form).unwrap();
-    assert_eq!(
-        read.device.serial, "B/",
-        "read as the escaped workflow form"
+    };
+    let slash_device = KeyAnchor {
+        device: device("B/"),
+        ..same_device.clone()
+    };
+    let (own_id, slash_id) = (Press::id_of(&same_device), Press::id_of(&slash_device));
+    assert_ne!(own_id, slash_id);
+    assert!(own_id.contains("#B%252F/"), "{own_id}");
+    assert!(slash_id.contains("#B%2F/"), "{slash_id}");
+    assert_eq!(super::parse_key(&own_id), Some(same_device.clone()));
+    assert_eq!(super::parse_key(&slash_id), Some(slash_device));
+    // The former registry spelling of `same_device` is `slash_id`'s text.
+    let registry_form = format!(
+        "dk1:{}/{}/{}/key-3",
+        same_device.device, same_device.layout, same_device.page
     );
+    assert_eq!(registry_form, slash_id);
     let layout = Plugin::scope("layout");
     let mut executor = layout.executor(
         Some(&agent),
@@ -872,6 +889,10 @@ fn a_key_id_is_never_two_keys() {
         )
     );
     assert_eq!(agent.total(), 0);
+    // Its own id is allowed: it is on the trigger's device and layout.
+    agent.advance(1_000);
+    instance(&layout.call(&mut executor, set(json!({"key": own_id}), flash())));
+    assert_eq!(agent.on(&same_device), 1);
 }
 
 /// The agent's own check of `persistentTimeoutMs` (behind the ABI's, which

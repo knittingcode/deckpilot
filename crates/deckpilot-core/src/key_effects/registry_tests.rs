@@ -95,7 +95,7 @@ fn key_references_round_trip_and_are_validated() {
     let anchor = f.key(14);
     let text = anchor.key_ref().to_string();
     assert!(
-        text.starts_with("dk1:elgato-stream-deck-mk2#A/1#x/"),
+        text.starts_with("dk1:elgato-stream-deck-mk2#A%2F1#x/"),
         "{text}"
     );
     assert!(text.ends_with("/key-14"), "{text}");
@@ -122,7 +122,10 @@ fn key_references_round_trip_and_are_validated() {
         &format!("dk1:#serial/{}/{}/key-1", f.layout, f.page),
         &format!("dk1:model/{}/{}/key-1", f.layout, f.page),
         &format!("dk1:m#s/not-a-uuid/{}/key-1", f.page),
-        &"x".repeat(MAX_KEY_REF + 1),
+        &"x".repeat(crate::key_id::MAX_KEY_ID + 1),
+        // The unescaped form and `touch` kind the registry once wrote.
+        &format!("dk1:{}/{}/{}/key-1", f.key(0).device, f.layout, f.page),
+        &text.replace("key-14", "touch-1"),
     ] {
         assert_eq!(
             bad.parse::<KeyRef>(),

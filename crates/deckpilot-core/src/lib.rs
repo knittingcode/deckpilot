@@ -30,6 +30,7 @@ pub mod i18n;
 pub mod id;
 pub mod ide;
 pub mod key_effects;
+pub mod key_id;
 pub mod launch;
 pub mod layout;
 pub mod module;
@@ -111,8 +112,8 @@ pub use editor_navigation::{
 };
 pub use execution::{
     ActionResult, ActionStatus, CapabilityDenied, ContextEffect, DeckRequest, ExecutionContext,
-    ExecutionControl, KEY_ID_PREFIX, ProfileTarget, Progress, RunOrigin, RunSummary,
-    TriggerContext, TriggerGesture, TriggerKey, TriggerType, WorkflowCause,
+    ExecutionControl, ProfileTarget, Progress, RunOrigin, RunSummary, TriggerContext,
+    TriggerGesture, TriggerKey, TriggerType, WorkflowCause,
 };
 pub use face::{
     FaceLabel, FaceStyle, KeyFace, LabelMarker, PageLabel, render_label, render_page_label,
@@ -138,6 +139,7 @@ pub use id::{
     VerificationId, WorkSessionId, WorkflowId,
 };
 pub use ide::{IdeKind, IdeSettings};
+pub use key_id::KEY_ID_PREFIX;
 pub use layout::{
     BindingTarget, ControlBinding, DeviceLayout, IncompatibleBinding, LayoutIssue, LayoutPage,
     Trigger, binding_context_incompatibility, binding_incompatibility,

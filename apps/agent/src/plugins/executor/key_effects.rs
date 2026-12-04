@@ -36,7 +36,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use deckpilot_core::key_effects::{
     ClearScope, EffectError, EffectInstanceId, EffectLayer, EffectOwner, EffectRefusal,
-    EffectRequest, EffectSpec, EffectTarget, KeyAnchor, KeyEffects as _, KeyRef, Lifetime,
+    EffectRequest, EffectSpec, EffectTarget, KeyAnchor, KeyEffects as _, Lifetime,
 };
 use deckpilot_core::{ExecutionId, TriggerKey, WorkflowId};
 use deckpilot_ipc::AgentEvent;
@@ -256,22 +256,13 @@ fn refused(refusal: &EffectRefusal) -> CallResult {
     CallResult::error(code, format!("{}: {refusal}", refusal.code()))
 }
 
-/// The key `text` names: a run's `workflow.trigger.key.id` (what plugins
-/// are handed), else the registry's own key reference. The two forms differ
-/// only for a device serial with `/` or `%`, which the workflow form
-/// escapes: a text that reads as a workflow id is read as one, so a text
-/// is never two keys. Either way the key it names is the one checked
-/// against the scope and the one the effect goes on.
+/// The key `text` names: a key id ([`deckpilot_core::key_id`]), such as a
+/// run's `workflow.trigger.key.id` (what plugins are handed). One format,
+/// read only in its canonical spelling, so a text is never two keys; the
+/// key it names is the one checked against the scope and the one the
+/// effect goes on.
 fn parse_key(text: &str) -> Option<KeyAnchor> {
-    if let Some((device, layout, page, control)) = TriggerKey::parse_key_id(text) {
-        return Some(KeyAnchor {
-            device,
-            layout,
-            page,
-            control,
-        });
-    }
-    text.parse::<KeyRef>().ok().map(|key| key.anchor().clone())
+    deckpilot_core::key_id::parse_key_id(text)
 }
 
 /// The key `target` means for an invocation whose run `trigger` started,

@@ -39,8 +39,8 @@ pub use profile::{
 };
 pub use registry::{
     Changed, ClearScope, EffectInstanceId, EffectLayer, EffectLimits, EffectOwner, EffectRefusal,
-    EffectRegistry, EffectRequest, EffectTarget, KeyAnchor, KeyEffects, KeyRef, Lifetime,
-    MAX_KEY_REF, Rank, ScheduledEffect, drawn, top,
+    EffectRegistry, EffectRequest, EffectTarget, KeyAnchor, KeyEffects, KeyRef, Lifetime, Rank,
+    ScheduledEffect, drawn, top,
 };
 pub use spec::{
     CANCELLED_GREY, Easing, EffectError, EffectSpec, FAILURE_RED, FlashRestore, RUNNING_YELLOW,
