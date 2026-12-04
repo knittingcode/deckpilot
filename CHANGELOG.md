@@ -15,24 +15,35 @@ released either. 0.6.0 is the first version intended for publication.
 
 ## [Unreleased]
 
-**Before you upgrade.** The app and the agent speak IPC protocol 28, with
-two capabilities: `triggerContext` (the trigger context below) and
-`keyEffects` (key effect profiles and the editor's device mirror). An
-older app connected to
-this agent does not list the new `workflow.trigger.…` variables and shows
-no effect profiles; nothing else it receives changes. The configuration
-database goes from schema 21 to 22 after its encrypted backup
-(`backups/deckpilot-schema21-*.db`): one new, empty table for key effect
-profiles, nothing rewritten. A 0.21 agent refuses the upgraded database and
-changes nothing; the way back is restoring that backup. An export that
-carries your key effect profiles is export payload 10, which 0.21 refuses;
-every other export keeps its version. The agent provides plugin API
-1.15 (key effects for plugins, below); a plugin that needs it is reported
-incompatible by 0.21 and not offered there.
-A profile that uses one of the new variables outside a `{{ … }}`
-template (as a whole action parameter, or in a workflow's mapping,
-condition or decision options source) cannot be read by 0.21 or older;
-remove those uses before going back.
+## [0.22.0] - 2026-12-04
+
+**Before you upgrade.** The configuration database goes from schema 21 to
+22 after its encrypted backup (`backups/deckpilot-schema21-*.db`): one
+new, empty table for key effect profiles, nothing rewritten. A 0.21 agent
+refuses the upgraded database and changes nothing; the way back is
+restoring that backup. The app and the agent speak IPC protocol 28; an
+export that carries your key effect profiles is export payload 10, which
+0.21 refuses, and every other export keeps its version. DeckPilot now
+provides plugin API 1.15 (key effects for plugins); a plugin that needs it
+is reported incompatible by 0.21 and not offered there.
+
+- The plugin store (schema 7) and the workflow file format (1) are
+  unchanged.
+- An action saved with Run in terminal's new *Completion* (wait) or *Key
+  appearance during execution*, and the new Set and Clear Key Effect
+  actions, are refused by 0.21.0 and older (reported as invalid or
+  unavailable; nothing runs). A profile that uses one of the new
+  `workflow.trigger.…` variables outside a `{{ … }}` template (as a whole
+  action parameter, or in a workflow's mapping, condition or decision
+  options source) cannot be read by 0.21 or older; remove those uses
+  before going back.
+- The bundled plugins are the ten of 0.21.0, with the same versions and
+  bytes; Scripts stays as you left it. *Key Effects*
+  (`deckpilot.key-effects`) is listed as a DeckPilot plugin but not yet
+  shipped: it arrives, bundled, in 0.22.1.
+- Plugin API 1.16 stays reserved for Calls (held) and 1.17 for the
+  Scripts extension namespaces; neither is provided.
+- Terminal sessions on Windows stay off, as in 0.21.0 (see Known issues).
 
 ### Added
 
@@ -139,10 +150,6 @@ remove those uses before going back.
   once to find where every profile is used, instead of three times per
   profile (#649).
 
-- `cargo test -p deckpilot-plugin-registry` without features builds again:
-  the Calls plugin's end-to-end test needs the `publish` feature and now
-  declares it, like the crate's other publishing tests (#652).
-
 - `{{ system.device.current.id }}` is now the pressed key's device in a
   workflow started from a key; it had no value there.
 
@@ -215,14 +222,84 @@ remove those uses before going back.
   number, also when its name looks like a secret; a credential or script
   parameter that is not a name, a choice that is not offered (the allowed
   ones are still listed), and a mapped workflow value that is not a
-  number, true/false or a project key, are refused without the value. Error codes and the shape of
-  replies are unchanged (#636).
+  number, true/false or a project key, are refused without the value.
+  Error codes and the shape of replies are unchanged (#636).
 
 - The publisher ids `terminal` and `deck`, the ids of two built-in
   modules, are now reserved like the others: a plugin manifest or registry
   publisher that uses them is refused, so no plugin can pass itself off as
   a built-in module. No published plugin used them. A test now checks that
   every built-in module id stays reserved (#648).
+
+### Compatibility
+
+- IPC protocol 28, with two capabilities: `triggerContext` (the
+  `workflow.trigger.…` variables) and `keyEffects` (key effect profiles
+  and the editor's device mirror). An app of 0.21 connected to this agent
+  does not list the new variables and shows no Key effects page and no
+  effects in the editor; nothing else it receives changes. This app does
+  not send the new requests to an agent of 0.21.
+- Export payload 10 marks an export that carries key effect profiles; 0.21
+  refuses it instead of importing actions that name profiles it does not
+  have. Exports of version 9 and older import unchanged.
+- Plugin API 1.15: the `keyEffects` permission (every publisher). An agent
+  of 1.14 (0.20.x, 0.21.x) reports a plugin that needs it incompatible.
+
+### Verification status
+
+- The changes of this release are checked by automated tests and in CI
+  only. **Nothing has been tried on a physical Stream Deck**: key effects
+  on a real Stream Deck MK.2 (timing, colours, the device mirror against
+  the device) are not validated yet
+  ([#650](https://github.com/knittingcode/deckpilot/issues/650)), and
+  none of the manual checks of this release
+  (`docs/release-validation.md` §4i) has been performed yet.
+- Windows installers and Linux packages are not code-signed: Windows
+  SmartScreen warns when an installer starts. The release's *Code
+  signing* table lists what each build carries.
+
+### Known issues
+
+- **Key effects on a physical Stream Deck MK.2** have not been validated
+  ([#650](https://github.com/knittingcode/deckpilot/issues/650)).
+- A persistent effect that a key's own action (not a workflow) sets
+  without a timeout stays until it is cleared with *Clear Key Effect*
+  scope *all* or DeckPilot restarts.
+- If the end of a run is missed, the key effects a plugin set in that run
+  can stay up to their bound of 1 hour (they end when the plugin stops).
+- Other follow-ups of the key effects reviews deferred to a later release
+  are listed in [#649](https://github.com/knittingcode/deckpilot/issues/649).
+- A plugin runtime error about a malformed message can quote part of that
+  message ([#660](https://github.com/knittingcode/deckpilot/issues/660)),
+  and a secret in a URL's path (not its query) is shown in errors, logs
+  and action results
+  ([#661](https://github.com/knittingcode/deckpilot/issues/661)).
+- **Terminal sessions on Windows** are still refused, as in 0.21.0, and
+  with them a repository's **Run**, Run in terminal and the
+  **Interactive terminal** workflow step. They are turned on only after
+  the checks on a physical Windows 11 computer
+  ([#611](https://github.com/knittingcode/deckpilot/issues/611)). For
+  those future sessions, a process that the program starts in its very
+  first moment may not be ended with the session
+  ([#599](https://github.com/knittingcode/deckpilot/issues/599)).
+- In CI, the *Plugins in the agent* checks do not yet run for changes to
+  a few paths (`docs/examples/**`, `clippy.toml`, `.cargo/**`)
+  ([#662](https://github.com/knittingcode/deckpilot/issues/662)); this
+  does not affect the application.
+
+### Development status (not usable in this release)
+
+These parts are in the code but unavailable or hidden in this release:
+
+- **The Key Effects plugin** (`deckpilot.key-effects`) is listed as a
+  DeckPilot plugin, so its signed release can be made against this
+  version, but it is not shipped yet: nothing installs or offers it. It
+  arrives, bundled, in 0.22.1.
+- **Terminal sessions on Windows** (ConPTY) are in the code but **off**,
+  as in 0.21.0 (`docs/release-validation.md` §4f).
+- **Git Providers** and **Calls** remain held: their bundled plugins do
+  not ship, their settings stay hidden, and no DeckPilot provides plugin
+  API 1.16 yet.
 
 ## [0.21.0] - 2026-12-03
 
