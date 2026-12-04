@@ -122,7 +122,7 @@ fn public_v4(v4: Ipv4Addr) -> bool {
 /// A request URL: `http` or `https`, with a host, without credentials.
 pub fn request_url(text: &str) -> Result<url::Url, (&'static str, String)> {
     let text = text.trim();
-    let invalid = |reason: &str| (codes::INVALID_URL, format!("“{}” {reason}", shown(text)));
+    let invalid = |reason: &str| (codes::INVALID_URL, format!("{} {reason}", shown(text)));
     if text.len() > 4096 {
         return Err(invalid("is too long"));
     }
@@ -153,10 +153,13 @@ pub fn shown_url(url: &url::Url) -> String {
     url.to_string()
 }
 
+/// `text` as shown in a message: a URL without what often carries a token,
+/// or nothing of a text that is not a URL (it may be a token pasted in the
+/// wrong field).
 fn shown(text: &str) -> String {
     match url::Url::parse(text) {
-        Ok(url) => shown_url(&url),
-        Err(_) => text.chars().take(80).collect(),
+        Ok(url) => format!("“{}”", shown_url(&url)),
+        Err(_) => "the URL".to_owned(),
     }
 }
 
@@ -182,17 +185,24 @@ fn managed_header(name: &str) -> bool {
     )
 }
 
+/// The lines of `text` that are not blank, trimmed, with their 1-based
+/// numbers.
+fn numbered_lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    text.lines()
+        .enumerate()
+        .map(|(index, line)| (index + 1, line.trim()))
+        .filter(|(_, line)| !line.is_empty())
+}
+
 /// `Name: value` lines, refusing secrets and headers the client manages.
 pub fn headers(text: &str) -> Result<Vec<(String, String)>, (&'static str, String)> {
     let mut headers = Vec::new();
-    for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+    // A line is named by its number, never repeated: it may hold a secret.
+    for (number, line) in numbered_lines(text) {
         let (name, value) = line.split_once(':').ok_or_else(|| {
             (
                 codes::INVALID_HEADER,
-                format!(
-                    "“{}” is not a `Name: value` header",
-                    line.chars().take(40).collect::<String>()
-                ),
+                format!("line {number} is not a `Name: value` header"),
             )
         })?;
         let (name, value) = (name.trim(), value.trim());
@@ -204,14 +214,15 @@ pub fn headers(text: &str) -> Result<Vec<(String, String)>, (&'static str, Strin
         {
             return Err((
                 codes::INVALID_HEADER,
-                format!("the header {name} is not valid"),
+                format!("the header on line {number} is not valid"),
             ));
         }
         if sensitive_header(name) {
             return Err((
                 codes::SENSITIVE_HEADER,
                 format!(
-                    "{name} holds a secret and cannot be part of a workflow; use a stored credential"
+                    "the header on line {number} holds a secret and cannot be part of a \
+                     workflow; use a stored credential"
                 ),
             ));
         }
@@ -236,16 +247,22 @@ pub fn headers(text: &str) -> Result<Vec<(String, String)>, (&'static str, Strin
 /// that look like secrets are refused like headers.
 pub fn query(text: &str) -> Result<Vec<(String, String)>, (&'static str, String)> {
     let mut pairs = Vec::new();
-    for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+    for (number, line) in numbered_lines(text) {
         let (name, value) = line.split_once('=').unwrap_or((line, ""));
         let name = name.trim();
         if name.is_empty() {
-            return Err((codes::INVALID_QUERY, format!("“{line}” has no name")));
+            // Not repeated: the value may be a token.
+            return Err((codes::INVALID_QUERY, format!("line {number} has no name")));
         }
+        // Neither the name nor the line is repeated: without `=` the whole
+        // line is the name, and it may be a pasted secret.
         if sensitive_header(name) {
             return Err((
                 codes::SENSITIVE_HEADER,
-                format!("the query parameter {name} looks like a secret; use a stored credential"),
+                format!(
+                    "the query parameter on line {number} looks like a secret; use a stored \
+                     credential"
+                ),
             ));
         }
         pairs.push((name.to_owned(), value.trim().to_owned()));
@@ -339,6 +356,38 @@ mod tests {
         }
         let url = url::Url::parse("https://example.com/a?token=s3cret#x").unwrap();
         assert_eq!(shown_url(&url), "https://example.com/a");
+    }
+
+    /// The errors name a line by its number and a URL without its query,
+    /// never what may be a secret (#636).
+    #[test]
+    fn refusals_never_repeat_a_secret() {
+        let (_, error) = request_url("hunter2 not a url").unwrap_err();
+        assert_eq!(error, "the URL is not a valid URL");
+        let (_, error) = request_url("ftp://example.com/?token=hunter2").unwrap_err();
+        assert!(!error.contains("hunter2"), "{error}");
+        let (_, error) = headers("Accept: a\n\nBearer hunter2").unwrap_err();
+        assert_eq!(error, "line 3 is not a `Name: value` header");
+        let (_, error) = headers("Bearer hunter2: x").unwrap_err();
+        assert_eq!(error, "the header on line 1 is not valid");
+        let (_, error) = query("a=1\n=hunter2").unwrap_err();
+        assert_eq!(error, "line 2 has no name");
+        // Without `=` the whole line is the name: neither is repeated.
+        let (code, error) = query("a=1\ntoken hunter2").unwrap_err();
+        assert_eq!(code, codes::SENSITIVE_HEADER);
+        assert!(
+            error.contains("line 2") && !error.contains("hunter2"),
+            "{error}"
+        );
+        let (code, error) = query("api_key_hunter2=x").unwrap_err();
+        assert_eq!(code, codes::SENSITIVE_HEADER);
+        assert!(!error.contains("hunter2"), "{error}");
+        let (code, error) = headers("X-Api-Key-hunter2: 1").unwrap_err();
+        assert_eq!(code, codes::SENSITIVE_HEADER);
+        assert!(
+            error.contains("line 1") && !error.contains("hunter2"),
+            "{error}"
+        );
     }
 
     #[test]

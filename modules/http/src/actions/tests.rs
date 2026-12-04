@@ -552,6 +552,29 @@ fn credentials_are_sent_but_never_shown() {
     );
 }
 
+/// A secret pasted where a credential's name, a query line or a header
+/// name belongs is refused without being repeated (#636), when saved and
+/// when run.
+#[test]
+fn a_pasted_secret_is_refused_without_being_repeated() {
+    let server = server();
+    let fixture = fixture();
+    let settings = local_settings(&["127.0.0.1"]);
+    let handler = handler(REQUEST, &settings);
+    for written in [
+        get(&server.url("/json")).with("credential", text("ghp_hunter2 pasted")),
+        get(&server.url("/json")).with("query", text("a=1\ntoken hunter2")),
+        get(&server.url("/json")).with("headers", text("X-Api-Key-hunter2: 1")),
+    ] {
+        let problems = handler.check(&written, &fixture.profile);
+        assert!(!problems.is_empty(), "{written:?}");
+        let result = handler.execute(&written, &fixture.context());
+        assert!(!result.is_success(), "{result:?}");
+        let shown = format!("{problems:?} {result:?}");
+        assert!(!shown.contains("hunter2"), "{shown}");
+    }
+}
+
 #[test]
 fn redirects_are_checked_at_every_hop() {
     let server = server();

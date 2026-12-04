@@ -531,7 +531,9 @@ fn check_name(
     } else {
         Err(ParameterError::Invalid {
             key: spec.key.clone(),
-            reason: format!("“{text}” is not {what}"),
+            // Not repeated: a secret pasted where its name belongs would
+            // be shown and logged.
+            reason: format!("the value is not {what}"),
         })
     }
 }
@@ -569,8 +571,10 @@ fn check_value(spec: &ParameterSpec, value: &ParameterValue) -> Result<(), Param
             if options.contains(choice) {
                 Ok(())
             } else {
+                // The value is not repeated (it may be anything mapped
+                // or pasted); the allowed ones are.
                 Err(invalid(format!(
-                    "`{choice}` is not one of {}",
+                    "the value is not one of {}",
                     options.join(", ")
                 )))
             }
@@ -842,17 +846,23 @@ fn check_pairs(
         reason,
     };
     let mut names: Vec<String> = Vec::new();
-    for line in lines_of(text) {
+    // A line is named by its number, never repeated: its value may be a
+    // secret (a header, say).
+    for (number, line) in text.lines().enumerate().map(|(i, l)| (i + 1, l)) {
+        let line = line.trim_end_matches('\r');
+        if line.trim().is_empty() {
+            continue;
+        }
         let Some((name, _)) = line.split_once(separator.as_str()) else {
-            return Err(invalid(format!("“{line}” has no {separator}")));
+            return Err(invalid(format!("line {number} has no {separator}")));
         };
         let name = name.trim();
         if name.is_empty() {
-            return Err(invalid(format!("“{line}” has no name")));
+            return Err(invalid(format!("line {number} has no name")));
         }
         if *no_secrets && looks_secret(name) {
             return Err(invalid(format!(
-                "{name} looks like a secret; use a stored credential instead"
+                "the name on line {number} looks like a secret; use a stored credential instead"
             )));
         }
         let normalized = if *case_insensitive {
@@ -1011,6 +1021,18 @@ mod tests {
         assert_eq!(normalized.integer("count"), Some(1));
         assert_eq!(normalized.text("message"), Some("hi"));
         assert!(normalized.get("mode").is_none());
+    }
+
+    /// A choice that is not offered is refused with the allowed ones, never
+    /// with the value (#636).
+    #[test]
+    fn a_refused_choice_is_not_repeated() {
+        let params = ActionParameters::new()
+            .with("message", ParameterValue::Text("hi".into()))
+            .with("mode", ParameterValue::Choice("token=hunter2".into()));
+        let errors = action_type().normalize(&params).unwrap_err();
+        let shown = errors[0].to_string();
+        assert_eq!(shown, "parameter `mode`: the value is not one of a, b");
     }
 
     #[test]
@@ -1310,6 +1332,21 @@ mod structured_text_tests {
                 .contains("has no :")
         );
         assert!(check(headers(), ": value").unwrap_err().contains("no name"));
+        // A name that looks like a secret is named by its line (#636).
+        let error = check(headers(), "Accept: a\nX-Api-Key-hunter2: 1").unwrap_err();
+        assert!(
+            error.contains("line 2") && !error.contains("hunter2"),
+            "{error}"
+        );
+        // A line is named by its number, never repeated.
+        for (text, problem) in [
+            ("Accept: a\n\nBearer hunter2", "line 3 has no :"),
+            ("Accept: a\n: hunter2", "line 2 has no name"),
+        ] {
+            let error = check(headers(), text).unwrap_err();
+            assert!(error.contains(problem), "{error}");
+            assert!(!error.contains("hunter2"), "{error}");
+        }
         assert!(
             check(headers(), "X-Api-Key: 1")
                 .unwrap_err()
@@ -1332,6 +1369,9 @@ mod structured_text_tests {
         assert!(check(ParameterKind::Credential, "github.token").is_ok());
         assert!(check(ParameterKind::Credential, "").is_ok());
         assert!(check(ParameterKind::Credential, "Not A Name").is_err());
+        // A secret pasted where its name belongs is never repeated (#636).
+        let error = check(ParameterKind::Credential, "ghp_hunter2 secret").unwrap_err();
+        assert!(!error.contains("hunter2"), "{error}");
         // A script by id, never a source.
         assert!(check(ParameterKind::Script, &crate::ScriptId::new().to_string()).is_ok());
         assert!(check(ParameterKind::Script, "").is_ok());

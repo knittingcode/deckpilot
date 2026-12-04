@@ -160,7 +160,7 @@ pub(crate) fn storage_get(conn: &Connection, id: &PluginId, key: &str) -> Result
             |row| row.get(0),
         )
         .optional()?;
-    text.map(|t| serde_json::from_str(&t).map_err(StoreError::record))
+    text.map(|t| serde_json::from_str(&t).map_err(StoreError::json))
         .transpose()
 }
 
@@ -319,7 +319,7 @@ pub(crate) fn settings(conn: &Connection, id: &PluginId) -> Result<BTreeMap<Stri
         .optional()?;
     text.map_or_else(
         || Ok(BTreeMap::new()),
-        |t| serde_json::from_str(&t).map_err(StoreError::record),
+        |t| serde_json::from_str(&t).map_err(StoreError::json),
     )
 }
 
@@ -401,7 +401,7 @@ pub(crate) fn known(conn: &Connection) -> Result<Vec<KnownPlugin>> {
                     publisher,
                     display_name,
                     last_version,
-                    actions: serde_json::from_str(&actions).map_err(StoreError::record)?,
+                    actions: serde_json::from_str(&actions).map_err(StoreError::json)?,
                     first_seen_at: first,
                     last_seen_at: last,
                 })

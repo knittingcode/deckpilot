@@ -378,7 +378,8 @@ fn render_expression(
 
 /// `text` checked as a value of `kind`: whole numbers and true/false must
 /// parse (and are trimmed), project keys must belong to `profile`. Text,
-/// paths and URLs are taken as they are.
+/// paths and URLs are taken as they are. The errors never repeat `text`:
+/// it may be a sensitive value another step produced.
 pub(crate) fn convert(
     kind: ValueKind,
     text: &str,
@@ -390,17 +391,17 @@ pub(crate) fn convert(
             .trim()
             .parse::<i64>()
             .map(|n| n.to_string())
-            .map_err(|_| format!("expects a whole number, got “{text}”")),
+            .map_err(|_| "expects a whole number".to_owned()),
         ValueKind::Boolean => match text.trim() {
             value @ ("true" | "false") => Ok(value.to_owned()),
-            _ => Err(format!("expects true or false, got “{text}”")),
+            _ => Err("expects true or false".to_owned()),
         },
         ValueKind::ProjectKey => profile
             .projects
             .iter()
             .find(|p| p.key.as_str() == text.trim())
             .map(|p| p.key.to_string())
-            .ok_or_else(|| format!("this profile has no project “{text}”")),
+            .ok_or_else(|| "names no project of this profile".to_owned()),
     }
 }
 

@@ -287,8 +287,16 @@ impl Executor {
         };
         match self.dialog(plugin, &request, call.interrupt) {
             CallResult::Ok(value) => {
-                let result: DialogResult = serde_json::from_value(value)
-                    .map_err(|e| fault(codes::HOST_ERROR, e.to_string()))?;
+                // Never serde's own message: it repeats the answer.
+                let result: DialogResult = serde_json::from_value(value).map_err(|e| {
+                    fault(
+                        codes::HOST_ERROR,
+                        format!(
+                            "the dialog's answer is not valid: {}",
+                            deckpilot_core::JsonProblem::from(&e)
+                        ),
+                    )
+                })?;
                 Ok(result.is_confirmed())
             }
             CallResult::Error(e) => Err(fault(

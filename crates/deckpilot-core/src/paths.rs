@@ -128,7 +128,8 @@ pub fn existing_inside(
 /// A validated `http`, `https` or `mailto` URL.
 pub fn web_url(text: &str) -> Result<String, Failure> {
     let text = text.trim();
-    let invalid = |reason: &str| fail(codes::INVALID_URL, format!("“{text}” {reason}"));
+    // The address is not repeated: it may carry a token or a password.
+    let invalid = |reason: &str| fail(codes::INVALID_URL, format!("the address {reason}"));
     if text.len() > 2048 {
         return Err(invalid("is too long"));
     }
@@ -422,5 +423,8 @@ mod tests {
                 "{bad}"
             );
         }
+        // The address is never repeated (#636).
+        let refused = web_url("ftp://example.com/?token=hunter2").unwrap_err();
+        assert!(!refused.message.contains("hunter2"), "{}", refused.message);
     }
 }
