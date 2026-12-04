@@ -241,6 +241,16 @@ API change.
   and still decodes, a preview of one is `invalid` as 0.21's agent answered,
   and `noTriggerKey` is `noValue` (`Response::for_protocol`; tested in
   `the_trigger_context_needs_protocol_28`).
+- **Older catalogs, fixed for protocol 26 too** (#640): before this fix a
+  client of protocol 25 or older received the entries `workflow.state` and
+  `workflow.revision` (grammar revision 3, protocol 26), which its grammar
+  cannot parse. The same filter now leaves them out for such a client
+  (`SystemVariable::since_protocol`), and a preview of `workflow.state`,
+  `workflow.revision` or a `workflow.vars.<key>` spelling is `invalid`, as
+  a protocol 25 agent answered. Clients of 26 and 27 are unchanged.
+  Tested in `the_run_state_and_revision_need_protocol_26` (IPC) and
+  `older_clients_get_only_the_references_they_can_parse` (agent, clients
+  of 25, 26 and 27).
 - **Paused runs** store what started them in `WaitingMeta.trigger` (the
   JSON `meta` column, no migration). A row a 0.21 agent wrote has none and
   continues with the kind its record says, without a key; a value this
@@ -656,7 +666,10 @@ trigger `test` as `other`, and gets no revision, business state or test
 flag (`Response::for_protocol`, and the execution events,
 `AgentEvent::for_protocol`). An app of 26 with an agent of 25 offers
 none of these. Tested by `protocol_25_client_sees_v24_v25_interactions_only`
-and `the_requests_and_the_capability_are_protocol_26`.
+and `the_requests_and_the_capability_are_protocol_26`. The references
+`workflow.state`, `workflow.revision` and `workflow.vars.<key>` are new in
+26 as well; until the fix for #640 (after 0.21.0) a client of 25 or older
+received the first two in catalogs it cannot parse.
 
 IPC protocol 25 (0.19.0, with 26): project variables
 (`docs/variables.md` §2.9). Catalogs list `projects.current.<key>`; a
