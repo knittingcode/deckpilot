@@ -26,6 +26,7 @@ page says what happens then and how it is tested.
 | Release 0.19.1 | 0.19.1 | 26 | 20 |
 | Release 0.20.0 | 0.20.0 | 26 | 20 |
 | Release 0.21.0 | 0.21.0 | 27 | 21 |
+| Release 0.22.0 | 0.22.0 | 28 | 22 |
 | Current main | see `Cargo.toml` | 28 | 22 |
 
 Besides these, 0.10.0 provides plugin API 1.9 (0.9.0 provides 1.4): the
@@ -226,7 +227,23 @@ upgrade).
   the rules. Every other export keeps its version (8 and older still
   import).
 
-Unreleased (main): the **workflow trigger context**
+0.22.0 (key effects, [key-effects.md](key-effects.md); the workflow
+trigger context; Run in terminal's wait mode) moves the configuration
+database from schema 21 to 22 after its encrypted backup
+(`backups/deckpilot-schema21-*.db`), the IPC protocol to 28 and the export
+payload to 10 (only for an export that carries key effect profiles); the
+plugin store stays at schema 7 and the workflow file at format 1. The
+agent provides plugin API 1.15 (below, "Plugin API 1.15 is provided since
+0.22.0"). The bundled plugins are the ten of 0.21.0, same ids, versions
+and bytes (`plugins/first-party/released-pins.json`); `deckpilot.key-effects`
+is official (`BUNDLED_PLUGIN_IDS`, `OFFICIAL_AHEAD_OF_BUNDLE`) but not
+bundled yet, so no build pins, seeds or lists it (bundled in 0.22.1).
+Terminal sessions stay off on Windows (`WINDOWS_SESSIONS_RELEASED` is
+`false`). The migration is forward-only: a 0.21.x agent refuses the
+upgraded database with `UnsupportedSchema` and changes nothing, and the
+way back to 0.21.x is restoring that backup. The details:
+
+In 0.22.0, the **workflow trigger context**
 ([variables.md §2.10](variables.md#210-trigger-context)) raises the IPC
 protocol to **28**, with no schema, export payload, workflow file or plugin
 API change.
@@ -272,10 +289,11 @@ API change.
   workflow a key started (the key's device); before, a step that needed it
   failed as missing.
 
-Unreleased (main): **key effect profiles**
+In 0.22.0, **key effect profiles**
 ([key-effects.md](key-effects.md#effect-profiles)) take database schema
-**22** and export payload **10**, and extend protocol **28** (no release
-shipped 28) with the capability `keyEffects`. The plugin API is unchanged.
+**22** and export payload **10**, and extend protocol **28** (0.22.0 is the first
+release with 28) with the capability `keyEffects`. The profiles change no
+plugin API; plugin key effects are plugin API 1.15 (below).
 
 - **Schema 22** (`key_effect_profiles::SCHEMA`): one new, empty table
   `key_effect_profiles` (id, name, the effects as JSON, revision, times).
@@ -313,7 +331,7 @@ shipped 28) with the capability `keyEffects`. The plugin API is unchanged.
   `profiles_are_managed_through_the_agent`). The 0.21 app shows no Key
   effects page and no effects in the editor.
 
-Current main adds the `terminal.run` parameter `completion` (`launch` or
+0.22.0 adds the `terminal.run` parameter `completion` (`launch` or
 `wait`, [terminal.md](terminal.md#execution-result-and-wait-mode)) and new
 outputs, with no protocol, schema or format change. An action saved
 without the parameter, as every action before, loads and runs unchanged
@@ -725,7 +743,7 @@ flag (`Response::for_protocol`, and the execution events,
 none of these. Tested by `protocol_25_client_sees_v24_v25_interactions_only`
 and `the_requests_and_the_capability_are_protocol_26`. The references
 `workflow.state`, `workflow.revision` and `workflow.vars.<key>` are new in
-26 as well; until the fix for #640 (after 0.21.0) a client of 25 or older
+26 as well; until the fix for #640 (0.22.0) a client of 25 or older
 received the first two in catalogs it cannot parse.
 
 IPC protocol 25 (0.19.0, with 26): project variables
@@ -853,7 +871,7 @@ file of format 1** (`kind: deckpilot.workflow`,
 `crates/deckpilot-portability/src/workflow_file.rs`, IPC
 `exportWorkflowFile`/`importWorkflowFile`, at most 48 KiB): no program,
 arguments, command line or secret (`requires.commandsToSet` names the nodes
-to set again; after 0.21.0 also no value of what a workflow marks
+to set again; since 0.22.0 also no value of what a workflow marks
 sensitive — a sensitive variable's initial value, a sensitive input's
 default or a trigger's fixed value for it, text typed for a sensitive
 variable, output or input, a sensitive question's typed default — which
@@ -1087,6 +1105,22 @@ and writes inside its folder grant and is refused outside it. No IPC
 protocol, database, document or export change; the bundled plugins are
 those of 0.19.1 and Scripts 0.1.0.
 
+Plugin API 1.15 is provided since 0.22.0: the agent's `PLUGIN_API` is
+`KEY_EFFECTS_API` (1.15), raised from 1.14 alone. It adds the `keyEffects`
+permission for every publisher, with a `scope` of `trigger` (low tier),
+`layout` (medium) or `devices` (high), and the operations `keyEffect.set`
+and `keyEffect.clear`, added compatibly within ABI 1
+([sdk/key-effects.md](marketplace/sdk/key-effects.md)). The validator
+refuses `keyEffects` below `^1.15`; a wider scope in an update needs
+consent again. An agent of 1.14 (0.20.x, 0.21.x) reports a `^1.15` version
+`incompatible` and never installs it (a package sideloaded there is
+refused when its manifest is read). No IPC protocol, database, plugin
+store or export change comes with it. Plugin API 1.16 stays defined for
+the held Calls plugin and is not provided; 1.17 is reserved for the
+Scripts extension namespaces (docs only). `deckpilot.key-effects` is an
+official id from 0.22.0 on, ahead of its first signed release, which
+0.22.1 bundles.
+
 The plugin store goes from schema 5 to 6 with the extraction's cut-over
 (`docs/marketplace/module-migration.md` §7 X13): an additive
 `host_settings` table, after the usual encrypted backup in
@@ -1247,8 +1281,8 @@ was the compatibility baseline that `tools/compat/matrix.sh` built until
 "0.5.0" in this page means that build.
 
 The baseline is now the latest published release, named in
-`tools/release-pipeline/compat-baseline` (currently `v0.16.0`, protocol 22,
-schema 16). The Compatibility workflow, the Release workflow and
+`tools/release-pipeline/compat-baseline` (currently `v0.21.0`, protocol 27,
+schema 21). The Compatibility workflow, the Release workflow and
 `tools/release-readiness/check.sh --with-compat` all read that file, and
 `matrix.sh` reads the old agent's protocol from the tag's
 `PROTOCOL_VERSION` (override with `OLD_PROTOCOL`) and its schema from the
