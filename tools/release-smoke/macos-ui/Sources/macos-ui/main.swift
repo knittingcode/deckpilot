@@ -582,12 +582,27 @@ let axSteps: [(String, () throws -> String)] = [
     let (agent, item, count) = try agentMenuBarItem()
     let itemName = [string(item, kAXTitleAttribute), string(item, kAXDescriptionAttribute), string(item, kAXHelpAttribute)].filter { !$0.isEmpty }.joined(separator: " / ")
     let (menu, how) = try openAgentMenu(item)
-    let entries = children(menu).map { string($0, kAXTitleAttribute) }.filter { !$0.isEmpty }
+    // The AXMenu can exist before its items do: read right after it
+    // appeared, it had no titled child at all (run 47233440999, macOS x64,
+    // attempt 1; the re-run saw the full menu). Wait, bounded, until the
+    // expected entries are there; the checks below stay the same and name
+    // what was last seen.
+    let menuWait: TimeInterval = 10
+    var entries: [String] = []
+    var itemCount = 0
+    let complete = { entries.contains("Quit DeckPilot") && entries.contains(where: { $0.hasPrefix("Open DeckPilot") }) }
+    _ = try? until("the agent's menu's entries", menuWait) { () -> Bool? in
+      let items = children(menu)
+      itemCount = items.count
+      entries = items.map { string($0, kAXTitleAttribute) }.filter { !$0.isEmpty }
+      return complete() ? true : nil
+    }
     let shot = screenshot("menu-bar-menu")
     AXUIElementPerformAction(menu, kAXCancelAction as CFString)
     escape()
-    for want in ["Quit DeckPilot"] where !entries.contains(want) { throw Failure("menu without '\(want)': \(entries.joined(separator: " | "))") }
-    guard entries.contains(where: { $0.hasPrefix("Open DeckPilot") }) else { throw Failure("menu without 'Open DeckPilot': \(entries.joined(separator: " | "))") }
+    let seen = entries.isEmpty ? "no titled entries (\(itemCount) child element(s))" : entries.joined(separator: " | ")
+    for want in ["Quit DeckPilot"] where !entries.contains(want) { throw Failure("menu without '\(want)' after \(Int(menuWait)) s: \(seen); \(shot)") }
+    guard entries.contains(where: { $0.hasPrefix("Open DeckPilot") }) else { throw Failure("menu without 'Open DeckPilot' after \(Int(menuWait)) s: \(seen); \(shot)") }
     return "deckpilot-agent pid \(agent): menu bar item '\(itemName)' (\(count) item(s)), opened by a \(how); its menu: \(entries.joined(separator: " | ")); \(shot)"
   }),
   ("Marketplace lists the production catalog", {
