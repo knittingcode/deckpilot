@@ -1780,9 +1780,12 @@ impl Agent {
                 Request::AnswerInteraction { .. }
                     | Request::StartWorkflowTest { .. }
                     | Request::AnswerPluginDialog { .. }
+                    | Request::SaveWorkflowDraft { .. }
+                    | Request::ImportWorkflowFile { .. }
             ) {
-                // What the user typed (an answer, a test run's inputs) may
-                // be sensitive: only which request it was is logged.
+                // What the user typed (an answer, a test run's inputs, a
+                // workflow's initial values and input defaults) may be
+                // sensitive: only which request it was is logged.
                 debug!(request = request.name(), "request");
             } else {
                 debug!(?request, "request");
