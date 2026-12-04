@@ -6,7 +6,7 @@
 //! fails here. The stand-in is a small std-only Rust program compiled once
 //! per test run with `rustc` and put next to the test binary, so the
 //! supervisor spawns it as it spawns the real host, in a Windows
-//! AppContainer too (an interpreter could not run there).
+//! `AppContainer` too (an interpreter could not run there).
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
@@ -109,7 +109,11 @@ fn fake_host() -> Option<&'static std::path::Path> {
         // One build per source: named by its digest, reused, and put in
         // place by a rename so parallel test runs never see half of it.
         let digest = sha2::Sha256::digest(FAKE_HOST.as_bytes());
-        let hex: String = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
+        let hex = digest[..8].iter().fold(String::new(), |mut hex, b| {
+            use std::fmt::Write as _;
+            let _ = write!(hex, "{b:02x}");
+            hex
+        });
         let name = format!("deckpilot-lane-test-host-{hex}");
         let program = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
         if program.is_file() {
