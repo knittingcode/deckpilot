@@ -226,6 +226,21 @@ upgrade).
   the rules. Every other export keeps its version (8 and older still
   import).
 
+Current main adds the `terminal.run` parameter `completion` (`launch` or
+`wait`, [terminal.md](terminal.md#execution-result-and-wait-mode)) and new
+outputs, with no protocol, schema or format change. An action saved
+without the parameter, as every action before, loads and runs unchanged
+(launch). **0.21.0 and older refuse an action that has the parameter**:
+parameter validation refuses an unknown parameter, so after a downgrade,
+or in an export imported into an older version, such an action is reported
+as invalid and runs nothing. The editor writes the parameter whenever an
+action is saved in the new version (`launch` when nothing else is
+chosen), so this applies to every `terminal.run` action saved there.
+Paused runs: the agent now answers a waiting terminal session with
+`sessionFinished`; a stored paused run carries no answer, so the run
+snapshot (version 3) is unchanged, and `sessionEnded` from an older agent
+is still accepted. Neither answer is accepted from the app.
+
 0.17.0 also adds, without a protocol or schema change, the plugin runtime
 feature `bundledCatalog` (like `storefront`, gated by the feature, not by a
 protocol). `listBundledPlugins` lists every plugin the agent pins with its

@@ -404,9 +404,14 @@ gates of `terminal.run`: *Allow sessions* (`allowSessions`,
 `terminal-sessions-off`), the same judge as Run Command (allow-list,
 denied classes, the shell rule, consent bound to the file shown). The run
 waits for the session (`terminalSessionId` on the paused run); when the
-program exits the agent
-continues the run with its exit code (`sessionEnded`, never an answer the
-app may send, like `timedOut` and `event`). Sessions end with the agent:
+session ends, however it ends, the agent continues the run with its
+result (`sessionFinished`, never an answer the app may send, like
+`timedOut` and `event`; outputs and statuses as in
+[Execution result and wait mode](#execution-result-and-wait-mode)). Since
+0.22 a session ended by a signal DeckPilot did not send takes the error
+path (`terminal-signal`) instead of leaving the run waiting for the user;
+a session the user stopped (*Terminate*) or closed still makes the run ask
+(retry or mark as done), as decided for this step (D-L2). Sessions end with the agent:
 after a restart the run asks instead (retry starts a new session, or mark
 as done) and never starts one by itself.
 
@@ -454,9 +459,11 @@ The `terminal` module's action, *Run in terminal*: either `command` (the
 program, then its arguments, one item per line) or `program` (in one of
 the three modes below) with `arguments` (one per line, nothing split or
 interpreted); then `workingDirectory` (a folder, in the same three modes;
-the home folder when empty) and `title`. It starts a session (origin `action`) and
-succeeds at once with its id (output `session`); it does not wait for the
-program. The same rules as for the app apply, plus those of
+the home folder when empty), `title` and `completion`. It starts a session (origin `action`) and
+succeeds at once with its id (output `session`, `status` `started`); it
+does not wait for the program unless a workflow asks it to
+(`completion: wait`, [Execution result and wait mode](#execution-result-and-wait-mode)).
+The same rules as for the app apply, plus those of
 `system.run-command`:
 
 - **`command`** (decision OD-3) is a list: its first item is the program
@@ -586,6 +593,79 @@ program. The same rules as for the app apply, plus those of
   workflow starts (`terminal.run`, the system's commands); the message
   names the output, never its value. What the user writes on several
   lines stays several arguments.
+
+### Execution result and wait mode
+
+Opening a terminal is not the same as the command succeeding. Every
+`terminal.run` reports a `status`, and a workflow can wait for the
+program's real result:
+
+- **`completion`** (optional; `launch` or `wait`). **Absent means
+  `launch`**, so every action saved before this parameter existed behaves
+  exactly as before. `launch` starts the session and goes on at once with
+  `status` `started`: DeckPilot claims nothing about success.
+- **`wait`** applies to an action node of a workflow. The run waits for the
+  supervised session the way it waits at an Interactive Terminal step:
+  it pauses (*Terminal session*; the app shows the session and offers
+  *Continue*), nothing blocks (no thread is held and the agent keeps
+  answering), and when the session ends, however it ends, the agent
+  continues the run with its result (`sessionFinished`, an answer only
+  DeckPilot gives). Several runs can wait at once; each continues only
+  with its own session's result. **A key never waits**: on a key, a
+  gesture or in a Multi Action sequence the action only starts the
+  session, whatever `completion` says. Inside a Loop or a Sub-workflow a
+  run cannot pause, so the node fails with `terminal-wait-unavailable`
+  and the session runs on in Terminals. Windows has no terminal sessions
+  yet, so there is nothing to wait for there.
+- **Outputs** (the same for an Interactive Terminal step, which also has
+  `ended`; there a session the user stopped or closed makes the run ask
+  instead, so `cancelled` and `lost` are `terminal.run`'s):
+
+  | Output | When |
+  |---|---|
+  | `session` | the session's id |
+  | `status` | `started` (launch), `succeeded`, `failed`, `cancelled`, `signaled`, `launchFailed`, `lost` |
+  | `exitCode` | only when the program exited by itself |
+  | `signal` | only when a signal ended it (the system's name, e.g. `Terminated`) |
+  | `startedAt`, `finishedAt` | milliseconds since the Unix epoch (`finishedAt` once it ended) |
+  | `durationMs` | `finishedAt − startedAt`, once it ended |
+  | `errorCode` | on every status but `started` and `succeeded` |
+
+- **Statuses.** `succeeded`: exit code 0 (an Interactive Terminal step's
+  `acceptExitCodes` decide there). `failed`: another exit code
+  (`command-exit`). `cancelled`: the session was stopped (Terminals ›
+  *Terminate*, or by DeckPilot for a cancelled run; `terminal-cancelled`),
+  whatever the program did when told to stop. `signaled`: a signal
+  DeckPilot did not send ended it, such as a crash or an external `kill`
+  (`terminal-signal`). `launchFailed`: no session started (the program was
+  not found or not allowed, the folder, the session limit, sessions off;
+  `errorCode` is that refusal's code). A launch failure is **never** an
+  exit code. `lost`: the session ended without DeckPilot seeing how (it
+  was closed first); no exit code is invented (`terminal-lost`).
+- **Ports.** `succeeded` goes on through `out`. Every other final status
+  is a failure of the node: through `error` when it is connected, else as
+  the node's error policy says (*Continue* goes on through `out` with the
+  outputs set). A Condition node can branch on
+  `{{ steps.<node>.output.status }}` (`succeeded`, `failed`, `cancelled`,
+  …) or `exitCode`; no new control flow exists for this.
+- **Cancelling the run** that waits for a `terminal.run` session stops that
+  session (as *Terminate* does) and the run ends as cancelled; so does a
+  paused run that expires. A run cancelled while the action is starting
+  the session stops it too, and the node reports `status` `cancelled`. An
+  Interactive Terminal step's session is the user's: cancelling its run
+  leaves it running, as before.
+- **After an agent restart** sessions are gone (they end with the agent),
+  so a run that waited for one asks instead (retry starts a new session,
+  or mark as done), as for an Interactive Terminal step; it never starts a
+  session by itself.
+
+The owner's case, Program `/usr/bin/bash`, Arguments `-lc` and
+`{{ projects.current.start_command }}` (with the shell opted in, above)
+and `completion: wait`, waits for the project's start command and
+continues with `succeeded` and `exitCode` `0` when it exits 0, or takes the
+error path otherwise (`apps/agent/tests/terminal.rs`,
+`a_project_s_start_command_can_be_waited_for`, with a harmless mock
+program).
 
 ### Program modes
 
