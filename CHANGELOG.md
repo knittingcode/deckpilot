@@ -28,6 +28,11 @@ released either. 0.6.0 is the first version intended for publication.
   The workflow file format (1) and the export payload are unchanged, and
   files exported before still import (#630).
 
+- Saving a workflow draft or importing a workflow file no longer writes
+  the workflow to the agent's debug log: the initial value of a sensitive
+  variable and the default of a sensitive input never reach the log. Only
+  the request's name is logged, as for answers and test runs.
+
 ## [0.21.0] - 2026-12-03
 
 **Before you upgrade.** The configuration database goes from schema 20 to
