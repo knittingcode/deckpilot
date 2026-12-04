@@ -15,8 +15,10 @@ released either. 0.6.0 is the first version intended for publication.
 
 ## [Unreleased]
 
-**Before you upgrade.** The app and the agent speak IPC protocol 28 (the
-trigger context and key effect profiles below). An older app connected to
+**Before you upgrade.** The app and the agent speak IPC protocol 28, with
+two capabilities: `triggerContext` (the trigger context below) and
+`keyEffects` (key effect profiles and the editor's device mirror). An
+older app connected to
 this agent does not list the new `workflow.trigger.…` variables and shows
 no effect profiles; nothing else it receives changes. The configuration
 database goes from schema 21 to 22 after its encrypted backup

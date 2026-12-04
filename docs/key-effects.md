@@ -185,6 +185,11 @@ started, or ended unseen shows *failed* (`EffectState::of_terminal`).
 - **Deleting** is refused (`inUse`) while an action, a layout's key or a
   workflow of any DeckPilot profile names the id; the refusal and the list
   carry where (names only, at most 20 listed, the count is exact).
+  The check reads saved actions, layouts and the workflows of the
+  DeckPilot profiles. It does not read workflow revisions, unpublished
+  drafts or paused runs: a run of such a revision or a paused run that
+  names a profile deleted meanwhile shows no effect for it (a missing
+  profile resolves to none), and the run itself goes on.
 - **Exports** (payload 10) carry the user's profiles the exported
   configuration uses, or all of them in an export of everything; built-in
   ones never. An import validates each, adds those whose id no profile here
