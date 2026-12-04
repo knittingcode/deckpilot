@@ -50,5 +50,70 @@ pub enum PortabilityError {
     #[error(transparent)]
     Storage(#[from] deckpilot_storage::StorageError),
     #[error("the export is malformed: {0}")]
-    Json(#[from] serde_json::Error),
+    Json(JsonProblem),
+}
+
+impl From<serde_json::Error> for PortabilityError {
+    fn from(error: serde_json::Error) -> Self {
+        Self::Json(JsonProblem::from(&error))
+    }
+}
+
+/// Where a file could not be parsed and what kind of problem it is, never
+/// what the file says there: serde's own messages repeat the values they
+/// refuse (`invalid type: string "…"`), and a file may hold secrets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JsonProblem {
+    pub kind: JsonProblemKind,
+    /// 1-based; 0 when the position is not known (a value that was parsed
+    /// already, then refused for its shape).
+    pub line: usize,
+    pub column: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JsonProblemKind {
+    /// Not valid JSON.
+    Syntax,
+    /// Valid JSON, but a field is missing or unknown, or a value has the
+    /// wrong type or is not one of the allowed values.
+    Shape,
+    /// The text ends before the JSON does.
+    Truncated,
+    /// The text could not be read.
+    Io,
+}
+
+impl From<&serde_json::Error> for JsonProblem {
+    fn from(error: &serde_json::Error) -> Self {
+        use serde_json::error::Category;
+        let kind = match error.classify() {
+            Category::Syntax => JsonProblemKind::Syntax,
+            Category::Data => JsonProblemKind::Shape,
+            Category::Eof => JsonProblemKind::Truncated,
+            Category::Io => JsonProblemKind::Io,
+        };
+        Self {
+            kind,
+            line: error.line(),
+            column: error.column(),
+        }
+    }
+}
+
+impl std::fmt::Display for JsonProblem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self.kind {
+            JsonProblemKind::Syntax => "it is not valid JSON",
+            JsonProblemKind::Shape => {
+                "a field is missing or not allowed, or a value has the wrong type"
+            }
+            JsonProblemKind::Truncated => "it ends too early (it may be incomplete)",
+            JsonProblemKind::Io => "it could not be read",
+        })?;
+        if self.line > 0 {
+            write!(f, " (line {}, column {})", self.line, self.column)?;
+        }
+        Ok(())
+    }
 }
