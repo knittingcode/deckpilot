@@ -215,7 +215,17 @@ fn a_version_7_file_with_a_command_imports_without_it_and_paused() {
 #[test]
 fn a_whole_export_carries_no_sensitive_workflow_value() {
     use deckpilot_core::graph::{ValueKind, WorkflowInput, WorkflowVariable};
-    let mut decision: Workflow = serde_json::from_str(AFTER_MEETING).unwrap();
+    // A plain workflow (no decision nodes): only the stripped value pauses
+    // its trigger on import.
+    let mut decision = Workflow::new("Sign in");
+    decision.triggers = vec![
+        serde_json::from_value(serde_json::json!({
+            "type": "event",
+            "source": "calls.meetingEnded",
+            "inputs": {"password": {"type": "fixed", "value": "s3cr3t-trigger-value"}}
+        }))
+        .unwrap(),
+    ];
     decision.variables.push(WorkflowVariable {
         initial: Some("s3cr3t-initial-value".into()),
         sensitive: true,
@@ -257,4 +267,9 @@ fn a_whole_export_carries_no_sensitive_workflow_value() {
         .find(|i| i.key == "password")
         .unwrap();
     assert!(password.sensitive && password.default.is_none());
+    assert!(workflow.triggers[0].inputs.is_empty());
+    assert!(
+        workflow.triggers_paused,
+        "no trigger fires without its value"
+    );
 }

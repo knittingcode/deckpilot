@@ -21,8 +21,10 @@ released either. 0.6.0 is the first version intended for publication.
   longer contain values of what a workflow marks sensitive: a sensitive
   variable's initial value, a sensitive input's default and the fixed value
   a trigger gives it, and text typed for a sensitive variable, output or
-  sub-workflow input (references to earlier steps stay). After an import
-  these values are empty; type them again before running the workflow.
+  sub-workflow input, and a sensitive text question's typed default
+  (references to earlier steps stay). After an import these values are
+  empty; type them again before running the workflow. A workflow that lost
+  such a value comes in with its triggers paused until you resume them.
   The workflow file format (1) and the export payload are unchanged, and
   files exported before still import (#630).
 

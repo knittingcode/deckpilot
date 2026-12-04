@@ -491,14 +491,7 @@ pub fn export(
         }
         if let Some(mut profile) = store.load_profile(summary.id)? {
             portable_projects(&mut profile);
-            // Run Command programs and arguments are this computer's
-            // (like repository commands): never exported; nor are values
-            // of what a workflow marks sensitive.
-            let called = crate::workflow_file::sensitive_inputs(&profile.workflows);
-            for workflow in &mut profile.workflows {
-                crate::workflow_file::strip_commands(workflow);
-                crate::workflow_file::strip_sensitive_values(workflow, &called);
-            }
+            crate::workflow_file::strip_for_export(&mut profile.workflows);
             selected.push(profile);
         }
     }

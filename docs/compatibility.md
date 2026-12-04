@@ -734,10 +734,11 @@ arguments, command line or secret (`requires.commandsToSet` names the nodes
 to set again; after 0.21.0 also no value of what a workflow marks
 sensitive — a sensitive variable's initial value, a sensitive input's
 default or a trigger's fixed value for it, text typed for a sensitive
-variable, output or input — which a whole export leaves out too; the
-format stays 1, the value is simply absent, and files written before still
-import with their values, #630); an import gets new ids (or replaces the draft of a workflow
-the user names), is a draft with its triggers paused, never published or
+variable, output or input, a sensitive question's typed default — which
+a whole export leaves out too, pausing the triggers of a workflow that
+lost such a value; the format stays 1, the value is simply absent, and
+files written before still import with their values, #630); an import
+gets new ids (or replaces the draft of a workflow the user names), is a draft with its triggers paused, never published or
 started; a newer format is refused (`workflowFileFormat`, "update
 DeckPilot"). Tested by `schema_20_seeds_revision_one_per_workflow`,
 `schema_20_upgrade_from_18_and_19`, the upgrades of the released fixtures,

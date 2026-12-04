@@ -25,6 +25,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use deckpilot_core::graph::interactive::AnswerSpec;
 use deckpilot_core::graph::{Mapping, NodeKind};
 use deckpilot_core::trigger::{TriggerKind, TriggerValue};
 use deckpilot_core::{Profile, Workflow, WorkflowId};
@@ -228,19 +229,13 @@ pub(crate) fn sensitive_inputs<'w>(
 /// Whether `template` has text of its own outside its `{{ … }}`
 /// placeholders (a value typed in, not only references).
 fn has_typed_text(template: &str) -> bool {
-    let mut rest = template;
-    loop {
-        let Some(start) = rest.find("{{") else {
-            return !rest.trim().is_empty();
-        };
-        if !rest[..start].trim().is_empty() {
-            return true;
-        }
-        let Some(end) = rest[start..].find("}}") else {
-            return true;
-        };
-        rest = &rest[start + end + 2..];
-    }
+    use deckpilot_core::variables::expression::{ExpressionPart, parse_expression};
+    // What does not parse (`{{ hunter2 }}`, an unclosed `{{`) is typed too.
+    parse_expression(template).map_or(true, |parts| {
+        parts
+            .iter()
+            .any(|part| matches!(part, ExpressionPart::Text(text) if !text.trim().is_empty()))
+    })
 }
 
 /// A value given to something sensitive, without what was typed into it:
@@ -265,12 +260,14 @@ fn without_typed_value(mapping: &Mapping) -> Option<Mapping> {
 /// sensitive variable's initial value, a sensitive input's default and the
 /// fixed value a trigger gives it, and text typed into a Set variable,
 /// Output or Sub-workflow node for a sensitive variable, output or input
-/// (`called`: the sensitive inputs of the workflows it calls). References
-/// stay; the user types the values again after an import.
+/// (`called`: the sensitive inputs of the workflows it calls), and the
+/// typed default of a sensitive text question. References stay; the user
+/// types the values again after an import. Whether anything was removed.
 pub(crate) fn strip_sensitive_values(
     workflow: &mut Workflow,
     called: &BTreeMap<WorkflowId, BTreeSet<String>>,
-) {
+) -> bool {
+    let original = workflow.clone();
     let mut inputs = BTreeSet::new();
     for input in &mut workflow.inputs {
         if input.sensitive {
@@ -320,8 +317,35 @@ pub(crate) fn strip_sensitive_values(
                     inputs: values,
                     ..
                 } => strip(values, called.get(target).unwrap_or(&none)),
+                NodeKind::Question(question)
+                    if matches!(
+                        question.answer,
+                        AnswerSpec::Text {
+                            sensitive: true,
+                            ..
+                        }
+                    ) =>
+                {
+                    question.default = question.default.as_ref().and_then(without_typed_value);
+                }
                 _ => {}
             }
+        }
+    }
+    *workflow != original
+}
+
+/// A profile's workflows for a whole configuration export: without Run
+/// Command programs and arguments (this computer's, like repository
+/// commands) and without values of what they mark sensitive. A workflow
+/// that lost such a value has its triggers paused, so none fires without
+/// it until the user resumes them.
+pub(crate) fn strip_for_export(workflows: &mut [Workflow]) {
+    let called = sensitive_inputs(workflows.iter());
+    for workflow in workflows {
+        strip_commands(workflow);
+        if strip_sensitive_values(workflow, &called) && !workflow.triggers.is_empty() {
+            workflow.triggers_paused = true;
         }
     }
 }
@@ -427,6 +451,7 @@ pub fn export_workflow(
     let called = sensitive_inputs(&profile.workflows);
     let mut exported = |workflow: &Workflow| {
         let mut workflow = portable(workflow, &mut requires.commands_to_set);
+        // An import pauses the triggers of every workflow from a file.
         strip_sensitive_values(&mut workflow, &called);
         workflow
     };
@@ -805,6 +830,16 @@ mod tests {
             }))
             .unwrap(),
         );
+        nodes.push(
+            serde_json::from_value(serde_json::json!({
+                "id": "ask_pin",
+                "type": "question",
+                "prompt": "PIN?",
+                "answer": {"type": "text", "minLength": 0, "sensitive": true},
+                "default": {"type": "template", "template": "s3cr3t-question-default"}
+            }))
+            .unwrap(),
+        );
         profile.workflows.push(sub);
 
         let file = export_workflow(&profile, profile.workflows[0].id, "0.21.0").unwrap();
@@ -859,7 +894,10 @@ mod tests {
         assert!(has_typed_text("Bearer {{ steps.a.output.b }}"));
         assert!(has_typed_text("{{ steps.a.output.b }}x"));
         assert!(has_typed_text("{{ unclosed"));
-        assert!(!has_typed_text(" {{ steps.a.output.b }} {{ shared.c }} "));
+        assert!(has_typed_text("{{ hunter2 }}"));
+        assert!(!has_typed_text(
+            " {{ steps.a.output.b }} {{ shared.paths.root }} "
+        ));
         assert!(!has_typed_text(""));
     }
 
