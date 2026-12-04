@@ -157,18 +157,7 @@ impl StoreError {
         reason = "for `map_err(StoreError::json)`"
     )]
     pub(crate) fn json(error: serde_json::Error) -> Self {
-        use serde_json::error::Category;
-        let kind = match error.classify() {
-            Category::Syntax => "it is not valid JSON",
-            Category::Data => "a field is missing or not allowed, or a value has the wrong type",
-            Category::Eof => "it ends too early",
-            Category::Io => "it could not be read",
-        };
-        Self::InvalidRecord(if error.line() > 0 {
-            format!("{kind} (line {}, column {})", error.line(), error.column())
-        } else {
-            kind.to_owned()
-        })
+        Self::InvalidRecord(deckpilot_core::JsonProblem::from(&error).to_string())
     }
 
     /// Whether this is an injected crash (nothing may clean up after it).

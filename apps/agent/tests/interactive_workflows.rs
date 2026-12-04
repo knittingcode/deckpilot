@@ -473,8 +473,10 @@ async fn a_malformed_workflow_file_is_refused_without_its_content() {
 
 /// A request the agent cannot read is refused with where and what kind of
 /// problem it has, never with a part of it (#636): serde's own message
-/// repeats the values it refuses, and a request may hold a secret. Neither
-/// the reply nor the agent's log repeats it.
+/// repeats the values it refuses, and a request may hold a secret. The
+/// reply must not repeat it. The agent does not log a refused request
+/// today (server.rs answers it without logging); the log check guards
+/// against logging it in the future.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_malformed_request_is_refused_without_its_content() {
     use deckpilot_ipc::framing::{read_message, write_message};
@@ -537,8 +539,9 @@ async fn a_malformed_request_is_refused_without_its_content() {
             error.message
         );
     }
-    // The connection still serves requests, and something from this test
-    // is logged, so the capture is known to be working.
+    // The connection still serves requests. A request from this test is
+    // logged, so the capture is known to work: the check below would see a
+    // refused request should it ever be logged.
     let _ = agent
         .request(Request::ListWorkflowRevisions {
             workflow: deckpilot_core::WorkflowId::new(),

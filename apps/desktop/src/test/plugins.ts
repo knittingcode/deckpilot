@@ -323,7 +323,7 @@ function validateSettings(
         const options = (kind.options as string[] | undefined) ?? []
         if (typeof value !== "string") problems.push(`\`${key}\` expects text`)
         else if (!options.includes(value)) {
-          problems.push(`parameter \`${key}\`: \`${value}\` is not one of ${options.join(", ")}`)
+          problems.push(`parameter \`${key}\`: the value is not one of ${options.join(", ")}`)
         }
         break
       }

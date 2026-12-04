@@ -200,9 +200,10 @@ remove those uses before going back.
   invalid plugin origin setting, the plugin registry URL and an HTTP
   request's URL are refused without the address; a `Name: value` header,
   a query parameter or a row of name/value pairs is named by its line
-  number; a credential or script parameter that is not a name, and a
-  mapped workflow value that is not a number, true/false or a project
-  key, are refused without the value. Error codes and the shape of
+  number, also when its name looks like a secret; a credential or script
+  parameter that is not a name, a choice that is not offered (the allowed
+  ones are still listed), and a mapped workflow value that is not a
+  number, true/false or a project key, are refused without the value. Error codes and the shape of
   replies are unchanged (#636).
 
 - The publisher ids `terminal` and `deck`, the ids of two built-in

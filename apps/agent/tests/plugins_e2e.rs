@@ -1591,7 +1591,7 @@ async fn a_plugin_goes_through_its_whole_lifecycle() {
     // Invalid parameters are refused by the agent against the manifest,
     // before the host sees them (nothing is fetched).
     for (params, says) in [
-        (json!({"city": "paris"}), "`paris` is not one of"),
+        (json!({"city": "paris"}), "the value is not one of"),
         (json!({}), "`city` is required"),
         (
             json!({"city": "berlin", "extra": 1}),

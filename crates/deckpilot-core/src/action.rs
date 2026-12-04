@@ -571,8 +571,10 @@ fn check_value(spec: &ParameterSpec, value: &ParameterValue) -> Result<(), Param
             if options.contains(choice) {
                 Ok(())
             } else {
+                // The value is not repeated (it may be anything mapped
+                // or pasted); the allowed ones are.
                 Err(invalid(format!(
-                    "`{choice}` is not one of {}",
+                    "the value is not one of {}",
                     options.join(", ")
                 )))
             }
@@ -860,7 +862,7 @@ fn check_pairs(
         }
         if *no_secrets && looks_secret(name) {
             return Err(invalid(format!(
-                "{name} looks like a secret; use a stored credential instead"
+                "the name on line {number} looks like a secret; use a stored credential instead"
             )));
         }
         let normalized = if *case_insensitive {
@@ -1019,6 +1021,18 @@ mod tests {
         assert_eq!(normalized.integer("count"), Some(1));
         assert_eq!(normalized.text("message"), Some("hi"));
         assert!(normalized.get("mode").is_none());
+    }
+
+    /// A choice that is not offered is refused with the allowed ones, never
+    /// with the value (#636).
+    #[test]
+    fn a_refused_choice_is_not_repeated() {
+        let params = ActionParameters::new()
+            .with("message", ParameterValue::Text("hi".into()))
+            .with("mode", ParameterValue::Choice("token=hunter2".into()));
+        let errors = action_type().normalize(&params).unwrap_err();
+        let shown = errors[0].to_string();
+        assert_eq!(shown, "parameter `mode`: the value is not one of a, b");
     }
 
     #[test]
@@ -1318,6 +1332,12 @@ mod structured_text_tests {
                 .contains("has no :")
         );
         assert!(check(headers(), ": value").unwrap_err().contains("no name"));
+        // A name that looks like a secret is named by its line (#636).
+        let error = check(headers(), "Accept: a\nX-Api-Key-hunter2: 1").unwrap_err();
+        assert!(
+            error.contains("line 2") && !error.contains("hunter2"),
+            "{error}"
+        );
         // A line is named by its number, never repeated.
         for (text, problem) in [
             ("Accept: a\n\nBearer hunter2", "line 3 has no :"),

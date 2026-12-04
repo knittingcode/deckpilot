@@ -221,7 +221,8 @@ pub fn headers(text: &str) -> Result<Vec<(String, String)>, (&'static str, Strin
             return Err((
                 codes::SENSITIVE_HEADER,
                 format!(
-                    "{name} holds a secret and cannot be part of a workflow; use a stored credential"
+                    "the header on line {number} holds a secret and cannot be part of a \
+                     workflow; use a stored credential"
                 ),
             ));
         }
@@ -253,10 +254,15 @@ pub fn query(text: &str) -> Result<Vec<(String, String)>, (&'static str, String)
             // Not repeated: the value may be a token.
             return Err((codes::INVALID_QUERY, format!("line {number} has no name")));
         }
+        // Neither the name nor the line is repeated: without `=` the whole
+        // line is the name, and it may be a pasted secret.
         if sensitive_header(name) {
             return Err((
                 codes::SENSITIVE_HEADER,
-                format!("the query parameter {name} looks like a secret; use a stored credential"),
+                format!(
+                    "the query parameter on line {number} looks like a secret; use a stored \
+                     credential"
+                ),
             ));
         }
         pairs.push((name.to_owned(), value.trim().to_owned()));
@@ -366,6 +372,22 @@ mod tests {
         assert_eq!(error, "the header on line 1 is not valid");
         let (_, error) = query("a=1\n=hunter2").unwrap_err();
         assert_eq!(error, "line 2 has no name");
+        // Without `=` the whole line is the name: neither is repeated.
+        let (code, error) = query("a=1\ntoken hunter2").unwrap_err();
+        assert_eq!(code, codes::SENSITIVE_HEADER);
+        assert!(
+            error.contains("line 2") && !error.contains("hunter2"),
+            "{error}"
+        );
+        let (code, error) = query("api_key_hunter2=x").unwrap_err();
+        assert_eq!(code, codes::SENSITIVE_HEADER);
+        assert!(!error.contains("hunter2"), "{error}");
+        let (code, error) = headers("X-Api-Key-hunter2: 1").unwrap_err();
+        assert_eq!(code, codes::SENSITIVE_HEADER);
+        assert!(
+            error.contains("line 1") && !error.contains("hunter2"),
+            "{error}"
+        );
     }
 
     #[test]
