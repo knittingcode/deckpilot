@@ -203,7 +203,7 @@ pub(crate) fn follow_session(
     use deckpilot_core::key_effects::{EffectLayer, EffectState, Lifetime};
     let owner = EffectOwner::Session(session);
     let request = |state: EffectState| {
-        feedback.profile.effect(state).map(|spec| EffectRequest {
+        feedback.profile.spec(state).map(|spec| EffectRequest {
             owner: owner.clone(),
             target: EffectTarget::Key(feedback.key.key_ref()),
             spec: *spec,

@@ -700,10 +700,13 @@ program).
   effects belong to the session (`EffectOwner::Session`), not to the run,
   so they never stop an effect of the run or of anyone else. It works the
   same in `launch` and `wait` mode, and never blocks the agent.
-- An unknown profile id is refused when the action is saved and, if it
-  arrives anyway, the action fails before anything starts
-  (`effect-profile-unknown`). Windows has no terminal sessions yet, so
-  there is no feedback there either.
+- The value is a plain text profile id: `builtin:<name>` or a profile's
+  lowercase UUID. Text that is not an id, or a built-in id that names
+  none, is refused when the action is saved (`effect-invalid`). A profile
+  that does not exist when the program starts (one of the user's own that
+  was deleted, or that this version does not know) shows nothing; the
+  program runs as always. Windows has no terminal sessions yet, so there
+  is no feedback there either.
 
 ### Program modes
 

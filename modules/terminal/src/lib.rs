@@ -671,21 +671,28 @@ fn key_feedback_parameter() -> ParameterSpec {
     )
 }
 
-/// The profile [`KEY_FEEDBACK`] names, when it is set; refused when it
-/// names none.
-fn feedback_profile(
-    parameters: &ActionParameters,
-) -> Result<Option<key_effects::EffectProfile>, (String, String)> {
-    let Some(text) = parameters
+/// The text of [`KEY_FEEDBACK`], when it is set.
+fn feedback_id(parameters: &ActionParameters) -> Option<&str> {
+    parameters
         .text(KEY_FEEDBACK)
         .map(str::trim)
         .filter(|t| !t.is_empty())
-    else {
+}
+
+/// The profile [`KEY_FEEDBACK`] names, when it is set: an id that is not
+/// one is refused; a profile that no longer exists shows nothing (the
+/// program runs as always, no look is invented).
+fn feedback_profile(
+    parameters: &ActionParameters,
+) -> Result<Option<key_effects::EffectProfile>, ActionResult> {
+    let Some(text) = feedback_id(parameters) else {
         return Ok(None);
     };
-    let fail = |e: key_effects::ProfileError| (e.code().to_owned(), e.to_string());
-    let id = key_effects::EffectProfileId::new(text).map_err(fail)?;
-    key_effects::profile::resolve(&id).map(Some).map_err(fail)
+    match key_effects::find_profile(text) {
+        Ok(profile) => Ok(Some(profile)),
+        Err(key_effects::ProfileLookupError::Unknown(_)) => Ok(None),
+        Err(error) => Err(ActionResult::error(error.code(), error.to_string())),
+    }
 }
 
 /// The key feedback of this run of the action: on the key that started
@@ -695,8 +702,7 @@ fn feedback(
     parameters: &ActionParameters,
     context: &ExecutionContext<'_>,
 ) -> Result<Option<TerminalFeedback>, ActionResult> {
-    let profile = feedback_profile(parameters)
-        .map_err(|(code, message)| ActionResult::error(code, message))?;
+    let profile = feedback_profile(parameters)?;
     Ok(profile.and_then(|profile| {
         Some(TerminalFeedback {
             key: context.trigger_key()?,
@@ -712,7 +718,7 @@ fn launch_failed_feedback(context: &ExecutionContext<'_>, feedback: &TerminalFee
     let Ok(Some(effects)) = context.key_effects() else {
         return;
     };
-    let Some(spec) = feedback.profile.effect(key_effects::EffectState::Failed) else {
+    let Some(spec) = feedback.profile.spec(key_effects::EffectState::Failed) else {
         return;
     };
     let owner = key_effects::EffectOwner::Execution(deckpilot_core::ExecutionId::new());
@@ -973,11 +979,11 @@ impl ActionHandler for Run {
     }
 
     fn validate(&self, parameters: &ActionParameters) -> Vec<deckpilot_core::ParameterError> {
-        match feedback_profile(parameters) {
-            Ok(_) => Vec::new(),
-            Err((_, reason)) => vec![deckpilot_core::ParameterError::Invalid {
+        match feedback_id(parameters).and_then(key_effects::profile_id_problem) {
+            None => Vec::new(),
+            Some(problem) => vec![deckpilot_core::ParameterError::Invalid {
                 key: KEY_FEEDBACK.into(),
-                reason,
+                reason: problem.to_string(),
             }],
         }
     }
@@ -2216,7 +2222,10 @@ bonprix start fr --allow-local-cert",
         assert_eq!(runs[0].feedback, None, "absent is off");
         let feedback = runs[1].feedback.as_ref().unwrap();
         assert_eq!(feedback.key, key_effects::anchor_of(&key));
-        assert_eq!(feedback.profile, key_effects::profile::terminal_status());
+        assert_eq!(
+            feedback.profile,
+            key_effects::EffectProfile::terminal_status()
+        );
         assert_eq!(runs[2].feedback, None, "no key, no feedback");
         // The module sets nothing itself while the session runs: the
         // agent's launcher does.
@@ -2290,5 +2299,20 @@ bonprix start fr --allow-local-cert",
             &Effects::default(),
         );
         assert_eq!(refused.code.as_deref(), Some("effect-invalid"));
+        // A profile of the user's own (stored by a later version) is a
+        // valid id; one that is not there shows nothing, and the program
+        // runs as always.
+        let custom = bound("start").with(
+            KEY_FEEDBACK,
+            ParameterValue::Text("0b8f2c0e-3c2f-4d1e-9a3b-6f1e2d3c4b5a".into()),
+        );
+        assert_eq!(run.validate(&custom), Vec::new());
+        let launcher = Recorded::default();
+        let by_key = Some(deckpilot_core::TriggerContext::from_key(
+            deckpilot_core::RunOrigin::Key,
+            pressed(),
+        ));
+        assert!(run_from(&custom, by_key, &launcher, &Effects::default()).is_success());
+        assert_eq!(launcher.runs()[0].feedback, None);
     }
 }

@@ -1,0 +1,83 @@
+//! The profile an action names by its id: `terminal.run`'s `keyFeedback`
+//! and Set Key Effect's `profile`, both stored as plain text profile ids
+//! ([`EffectProfileId`]: `builtin:<name>` or a lowercase UUID).
+//!
+//! The one place actions resolve an id. This version answers the built-in
+//! profiles ([`builtin`]); profiles of the user's own (stored, resolved by
+//! the agent) plug in here, so the actions do not change.
+
+use thiserror::Error;
+
+use super::profile::{EffectProfile, EffectProfileId, builtin};
+use super::spec::EffectError;
+
+/// Why a profile id names no profile. [`ProfileLookupError::code`] is
+/// stable.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum ProfileLookupError {
+    #[error("“{0}” is not a key appearance profile id (builtin:<name> or a profile's id)")]
+    Invalid(String),
+    #[error("there is no key appearance profile “{0}”")]
+    Unknown(EffectProfileId),
+}
+
+impl ProfileLookupError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Invalid(_) => EffectError::CODE,
+            Self::Unknown(_) => "effect-profile-unknown",
+        }
+    }
+}
+
+/// The profile `text` names.
+pub fn find_profile(text: &str) -> Result<EffectProfile, ProfileLookupError> {
+    let text = text.trim();
+    let id: EffectProfileId = text
+        .parse()
+        .map_err(|_| ProfileLookupError::Invalid(text.chars().take(64).collect()))?;
+    builtin(&id).ok_or(ProfileLookupError::Unknown(id))
+}
+
+/// What is wrong with `text` as a saved profile id, checked without any
+/// storage: not an id, or a built-in id that names none. A user's own
+/// profile's id passes (it is looked up when the action runs).
+pub fn profile_id_problem(text: &str) -> Option<ProfileLookupError> {
+    match find_profile(text) {
+        Ok(_) => None,
+        Err(ProfileLookupError::Unknown(id)) if !id.is_builtin() => None,
+        Err(error) => Some(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::key_effects::TERMINAL_STATUS;
+
+    #[test]
+    fn built_in_ids_resolve_and_others_are_told_apart() {
+        assert_eq!(
+            find_profile(&format!(" {TERMINAL_STATUS} ")).unwrap(),
+            EffectProfile::terminal_status()
+        );
+        for bad in ["", "x y", "Builtin:Terminal", "{{ shared.x }}"] {
+            assert_eq!(
+                find_profile(bad).unwrap_err().code(),
+                "effect-invalid",
+                "{bad}"
+            );
+            assert!(profile_id_problem(bad).is_some(), "{bad}");
+        }
+        let unknown = find_profile("builtin:rainbow").unwrap_err();
+        assert_eq!(unknown.code(), "effect-profile-unknown");
+        assert!(profile_id_problem("builtin:rainbow").is_some());
+        // A profile of the user's own: not here yet, but a valid saved id.
+        let custom = "0b8f2c0e-3c2f-4d1e-9a3b-6f1e2d3c4b5a";
+        assert_eq!(
+            find_profile(custom).unwrap_err().code(),
+            "effect-profile-unknown"
+        );
+        assert_eq!(profile_id_problem(custom), None);
+    }
+}

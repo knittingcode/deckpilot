@@ -454,6 +454,23 @@ fn bad_configurations_are_refused_when_saved() {
             .with(params::SCOPE, ParameterValue::Choice("all".into())),
         params::SCOPE,
     );
+    // A profile of the user's own is saved by its id and looked up when
+    // the action runs (this version has none: it fails clearly then).
+    let mut s = Setup::new();
+    let custom = s.action(
+        &set_id(),
+        state("running").with(
+            params::PROFILE,
+            ParameterValue::Text("0b8f2c0e-3c2f-4d1e-9a3b-6f1e2d3c4b5a".into()),
+        ),
+    );
+    let result = s.run(custom, &run_of(Some(&pressed(0))));
+    assert_eq!(result.code.as_deref(), Some("effect-invalid"), "{result:?}");
+    assert!(
+        result.message.contains("no key appearance profile"),
+        "{result:?}"
+    );
+    let registry = s.engine.registry();
     // A key id from a variable is checked when the action runs.
     registry
         .create_instance(

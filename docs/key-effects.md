@@ -109,8 +109,14 @@ A terminal status maps to a state: `started` is running; `succeeded`;
 `cancelled`; `failed`, `signaled`, `lost` and `launchFailed` are failed.
 Running is drawn on the Activity layer, the others on the Completion layer
 (they end by themselves, and replace the same owner's running effect).
-Profiles of the user's own come later and are found by the same ids, so
-nothing that refers to a profile changes.
+Actions store a profile as a plain text id: `builtin:<name>` or a
+profile's lowercase UUID (`EffectProfileId`). They resolve it in one place,
+`deckpilot_core::key_effects::lookup::find_profile`, which in this version
+answers the built-in profiles; profiles of the user's own are found by the
+same ids once they are stored, so nothing that refers to a profile changes.
+When the action is saved, an id of the user's own passes (it is looked up
+when it runs); text that is not an id or an unknown built-in id is
+refused.
 
 ## Set Key Effect and Clear Key Effect
 

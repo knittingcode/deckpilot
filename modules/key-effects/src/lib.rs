@@ -26,9 +26,9 @@ use std::collections::BTreeMap;
 
 use deckpilot_core::graph::{ActionEffect, NodeSpec, OutputSpec, ValueKind};
 use deckpilot_core::key_effects::{
-    ClearScope, EffectInstanceId, EffectLayer, EffectOwner, EffectProfileId, EffectRefusal,
-    EffectRequest, EffectSpec, EffectState, EffectTarget, KeyAnchor, KeyEffects, Lifetime, Rgb,
-    parse_key, profile,
+    ClearScope, EffectInstanceId, EffectLayer, EffectOwner, EffectProfile, EffectRefusal,
+    EffectRequest, EffectSpec, EffectState, EffectTarget, KeyAnchor, KeyEffects, Lifetime,
+    ProfileLookupError, Rgb, TERMINAL_STATUS, find_profile, parse_key, profile,
 };
 use deckpilot_core::{
     ActionHandler, ActionParameters, ActionResult, ActionType, ActionTypeId, Capability,
@@ -579,9 +579,13 @@ struct Look {
     lifetime: Lifetime,
 }
 
-fn look(parameters: &ActionParameters) -> Result<Look, ParameterError> {
+/// What a Set asks for; `checking`: when the action is saved, without the
+/// user's own profiles at hand.
+fn look(parameters: &ActionParameters, checking: bool) -> Result<Look, ParameterError> {
     let state = match literal(parameters, params::STATE) {
-        Some(text) => EffectState::parse(text)
+        Some(text) => EffectState::ALL
+            .into_iter()
+            .find(|state| state.as_str() == text)
             .ok_or_else(|| invalid(params::STATE, format!("“{text}” is not a state")))?,
         None => EffectState::Running,
     };
@@ -589,14 +593,16 @@ fn look(parameters: &ActionParameters) -> Result<Look, ParameterError> {
         serde_json::from_str::<EffectSpec>(json)
             .map_err(|_| invalid(params::EFFECT, "this is not an effect (see the example)"))?
     } else {
-        let id = match literal(parameters, params::PROFILE) {
-            Some(text) => {
-                EffectProfileId::new(text).map_err(|e| invalid(params::PROFILE, e.to_string()))?
+        let id = literal(parameters, params::PROFILE).unwrap_or(TERMINAL_STATUS);
+        let profile = match (find_profile(id), checking) {
+            (Ok(profile), _) => profile,
+            // A user's own profile is looked up when the action runs.
+            (Err(ProfileLookupError::Unknown(unknown)), true) if !unknown.is_builtin() => {
+                EffectProfile::terminal_status()
             }
-            None => EffectProfileId::new(profile::TERMINAL_STATUS).expect("a valid id"),
+            (Err(error), _) => return Err(invalid(params::PROFILE, error.to_string())),
         };
-        let profile = profile::resolve(&id).map_err(|e| invalid(params::PROFILE, e.to_string()))?;
-        *profile.effect(state).ok_or_else(|| {
+        *profile.spec(state).ok_or_else(|| {
             invalid(
                 params::STATE,
                 format!("the profile has no {} effect", state.as_str()),
@@ -700,7 +706,7 @@ impl SetEffect {
         no_sensitive(context, SET_KEYS)?;
         let effects = sink(context)?;
         let target = target(parameters, false, Target::Trigger).map_err(|e| configuration(&e))?;
-        let look = look(parameters).map_err(|e| configuration(&e))?;
+        let look = look(parameters, false).map_err(|e| configuration(&e))?;
         let anchor = resolve(&target, context)?.expect("a set has a key");
         let (owner, in_run) = owner(context);
         if !in_run && look.lifetime == Lifetime::Scoped && look.layer != EffectLayer::Completion {
@@ -756,7 +762,7 @@ impl SetEffect {
         ]
         .iter()
         .any(|key| is_reference(parameters, key));
-        if !resolved_later && let Err(problem) = look(parameters) {
+        if !resolved_later && let Err(problem) = look(parameters, true) {
             problems.push(problem);
         }
         problems
