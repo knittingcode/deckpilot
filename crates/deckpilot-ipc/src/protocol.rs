@@ -296,6 +296,15 @@ use crate::{connections, plugins};
 /// cannot parse those references: its catalogs leave them out, a preview
 /// of one is `invalid` as before, and the reason is `noValue`
 /// ([`Response::for_protocol`]). No request or event is added.
+///
+/// Version 28 also has key effects (capability `keyEffects`,
+/// [`crate::key_effects`]): the user's effect profiles
+/// (`listEffectProfiles`, `saveEffectProfile`, `deleteEffectProfile`) and
+/// the effects a device's keys show (`watchKeyEffects`, then `keyEffects`
+/// messages). No release shipped 28 before both. A client of 27 or older
+/// never sends the requests (refused locally, and by the agent from such a
+/// connection) and never receives the message, which goes only to a
+/// connection that watched.
 pub const PROTOCOL_VERSION: u32 = TRIGGER_CONTEXT_PROTOCOL;
 
 /// The protocol of the trigger context ([`Capability::TriggerContext`]).
@@ -543,10 +552,15 @@ pub enum Capability {
     /// reason `noTriggerKey`. Without it the app neither lists nor offers
     /// those variables. Protocol [`TRIGGER_CONTEXT_PROTOCOL`].
     TriggerContext,
+    /// Key effects: the user's effect profiles and the effects a device's
+    /// keys show (`watchKeyEffects`). Without it the app shows no effect
+    /// profiles and no effects in the device mirror. Protocol
+    /// [`crate::key_effects::KEY_EFFECTS_PROTOCOL`].
+    KeyEffects,
 }
 
 impl Capability {
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 29] = [
         Self::Workflows,
         Self::PrepareForUpdate,
         Self::ModuleNamespaces,
@@ -575,6 +589,7 @@ impl Capability {
         Self::DecisionWorkflows,
         Self::WorkSessionConfirmation,
         Self::TriggerContext,
+        Self::KeyEffects,
     ];
 
     /// The protocol that introduced the capability.
@@ -608,6 +623,7 @@ impl Capability {
                 crate::work_session::WORK_SESSION_CONFIRMATION_PROTOCOL
             }
             Self::TriggerContext => TRIGGER_CONTEXT_PROTOCOL,
+            Self::KeyEffects => crate::key_effects::KEY_EFFECTS_PROTOCOL,
         }
     }
 
@@ -1514,6 +1530,35 @@ pub enum Request {
     ResolveTerminalProgram {
         program: String,
     },
+    /// Every key effect profile: the built-in ones, then the user's, with
+    /// where each is used. Answers [`Response::EffectProfiles`]. Since
+    /// protocol [`crate::key_effects::KEY_EFFECTS_PROTOCOL`].
+    ListEffectProfiles,
+    /// Creates (`expectedRevision` absent) or changes (the revision it was
+    /// edited from) one of the user's effect profiles. Answers
+    /// [`Response::EffectProfile`]. Since protocol
+    /// [`crate::key_effects::KEY_EFFECTS_PROTOCOL`].
+    SaveEffectProfile {
+        profile: Box<deckpilot_core::key_effects::EffectProfile>,
+        #[serde(default)]
+        expected_revision: Option<u32>,
+    },
+    /// Deletes one of the user's effect profiles that nothing uses.
+    /// Answers [`Response::Ok`]. Since protocol
+    /// [`crate::key_effects::KEY_EFFECTS_PROTOCOL`].
+    DeleteEffectProfile {
+        id: deckpilot_core::key_effects::EffectProfileId,
+    },
+    /// Watches the effects on the keys of `page` of `layout` on `device`
+    /// (replacing what the connection watched). Answered with
+    /// [`Response::KeyEffects`]; changes follow as
+    /// [`ServerMessage::KeyEffects`]. Since protocol
+    /// [`crate::key_effects::KEY_EFFECTS_PROTOCOL`].
+    WatchKeyEffects {
+        device: DeviceId,
+        layout: LayoutId,
+        page: PageId,
+    },
 }
 
 impl Request {
@@ -1589,6 +1634,9 @@ impl Request {
             )),
             Self::SetLocale { locale } if !is_locale_tag(locale) => {
                 Err("locale must be a language tag such as `en`, `pl` or `pl-PL`".into())
+            }
+            Self::SaveEffectProfile { profile, .. } => {
+                profile.validate().map_err(|error| error.to_string())
             }
             Self::WatchKeyStates { actions, .. } if actions.len() > MAX_WATCHED_KEYS => Err(
                 format!("at most {MAX_WATCHED_KEYS} keys can be watched at once"),
@@ -1799,6 +1847,15 @@ pub enum ServerMessage {
     /// to. Since protocol [`TERMINAL_PROTOCOL`].
     Terminal {
         message: crate::terminal::TerminalMessage,
+    },
+    /// The effects on the keys of the watched page now, after
+    /// `watchKeyEffects` on this connection: the whole list, each time it
+    /// changes. Since protocol [`crate::key_effects::KEY_EFFECTS_PROTOCOL`].
+    KeyEffects {
+        device: DeviceId,
+        layout: LayoutId,
+        page: PageId,
+        effects: Vec<crate::key_effects::KeyEffectEntry>,
     },
 }
 
@@ -2125,6 +2182,21 @@ pub enum Response {
     /// [`TERMINAL_PROTOCOL`].
     TerminalProgram {
         program: crate::terminal::TerminalProgram,
+    },
+    /// Answer to `listEffectProfiles`. Since protocol
+    /// [`crate::key_effects::KEY_EFFECTS_PROTOCOL`].
+    EffectProfiles {
+        profiles: Vec<deckpilot_core::key_effects::EffectProfileEntry>,
+    },
+    /// Answer to `saveEffectProfile`: the profile as stored. Since
+    /// protocol [`crate::key_effects::KEY_EFFECTS_PROTOCOL`].
+    EffectProfile {
+        profile: Box<deckpilot_core::key_effects::EffectProfileEntry>,
+    },
+    /// Answer to `watchKeyEffects`: the effects on the watched keys now.
+    /// Since protocol [`crate::key_effects::KEY_EFFECTS_PROTOCOL`].
+    KeyEffects {
+        effects: Vec<crate::key_effects::KeyEffectEntry>,
     },
     Ok,
 }
@@ -2710,6 +2782,10 @@ impl Request {
             | Self::GetRunTranscript { .. }
             | Self::ExportWorkflowFile { .. }
             | Self::ImportWorkflowFile { .. } => crate::workflows::WORKFLOW_DECISIONS_PROTOCOL,
+            Self::ListEffectProfiles
+            | Self::SaveEffectProfile { .. }
+            | Self::DeleteEffectProfile { .. }
+            | Self::WatchKeyEffects { .. } => crate::key_effects::KEY_EFFECTS_PROTOCOL,
             Self::RunWorkflow { .. } | Self::PrepareForUpdate => 2,
             Self::GetStatus
             | Self::ListDevices

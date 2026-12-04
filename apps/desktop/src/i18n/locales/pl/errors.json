@@ -119,7 +119,20 @@
     "ideExecutableNotFound": "nie znaleziono programu {{ide}}: {{path}}",
     "ideSettingsInvalid": "ustawienia IDE dla {{name}} są nieprawidłowe",
     "ideLaunchFailed": "nie udało się uruchomić IDE dla {{name}}",
-    "projectVariablesChanged": "zmienne projektów zostały zmienione gdzie indziej; wczytaj je ponownie i spróbuj jeszcze raz"
+    "projectVariablesChanged": "zmienne projektów zostały zmienione gdzie indziej; wczytaj je ponownie i spróbuj jeszcze raz",
+    "effectsAgentNotRunning": "uruchom agenta DeckPilot, aby zarządzać profilami efektów klawiszy",
+    "effectsAgentTooOld": "uruchomiony agent ({{agent}}) nie obsługuje efektów klawiszy; uruchom ponownie agenta, aby używać tego z tej wersji",
+    "effectProfileNameTaken": "profil efektów o tej nazwie już istnieje",
+    "effectProfileRevision": "profil efektów został zmieniony w innym miejscu; wczytaj go ponownie",
+    "effectProfileInUse": "profil efektów jest używany; najpierw usuń te użycia",
+    "effectProfileBuiltin": "wbudowanego profilu efektów nie można zmienić ani usunąć; zduplikuj go",
+    "effectProfileLimit": "nie można przechowywać więcej profili efektów; najpierw usuń któryś",
+    "effectProfileUnknown": "profil efektów już nie istnieje",
+    "effectProfileNameEmpty": "nazwa nie może być pusta",
+    "effectProfileNameTooLong": "nazwa jest za długa",
+    "effectProfileNameInvalid": "nazwa zawiera znaki sterujące",
+    "effectProfileNoEffects": "profil nie ma efektu dla żadnego stanu",
+    "effectProfileInvalid": "efekt jest poza zakresem: {{detail}}"
   },
   "storage": {
     "database": "błąd bazy danych: {{detail}}",
@@ -175,7 +188,8 @@
     "scriptNameTaken": "skrypt o nazwie „{{name}}” już istnieje w tym profilu",
     "scriptRevision": "skrypt został zmieniony gdzie indziej (teraz wersja {{revision}}); wczytaj go ponownie",
     "scriptChanged": "skrypt zmienił się po sprawdzeniu; sprawdź go ponownie",
-    "scriptNotTrusted": "skrypt nie jest zaufany; najpierw go sprawdź"
+    "scriptNotTrusted": "skrypt nie jest zaufany; najpierw go sprawdź",
+    "effectProfile": "profil efektów został odrzucony: {{detail}}"
   },
   "registry": {
     "duplicate": "typ akcji `{{actionType}}` jest już zarejestrowany",

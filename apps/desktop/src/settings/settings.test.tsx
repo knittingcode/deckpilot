@@ -97,6 +97,7 @@ describe("settings registry", () => {
     ])
     expect(groups.find((g) => g.id === "hardware")?.pages.map((p) => p.title)).toEqual([
       "Devices",
+      "Key effects",
       "Background Agent",
     ])
     // The Layout Manager is in General, right after Profiles.

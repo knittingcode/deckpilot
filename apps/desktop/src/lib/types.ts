@@ -2199,6 +2199,11 @@ export type AgentCapability =
    * `workflow.trigger.…` variables and the reason `noTriggerKey`.
    */
   | "triggerContext"
+  /**
+   * Key effects (protocol 28): the user's effect profiles and the effects a
+   * device's keys show (`watchKeyEffects`).
+   */
+  | "keyEffects"
 
 /**
  * Calls as the agent reports it (protocol 19, `deckpilot_ipc::calls`):
@@ -2637,6 +2642,10 @@ export interface ImportSummary {
   unboundCloseActions?: string[]
   /** Scripts written, each untrusted until reviewed on the Scripts page. */
   scripts?: string[]
+  /** Key effect profiles added (payload version 10). */
+  effectProfiles?: string[]
+  /** Key effect profiles of the export kept as they are here (same id). */
+  keptEffectProfiles?: string[]
   /**
    * The import was committed, but the app could not reload the imported
    * module settings; they take effect when it starts next.
@@ -3500,3 +3509,121 @@ export interface TerminalProgram {
   /** Why it never runs (privilege escalation, container runtimes); it cannot be allowed. */
   denied?: string
 }
+
+// Key effects (IPC protocol 28, docs/key-effects.md).
+
+/** How a pulse moves between its opacities. */
+export type EffectEasing = "sine" | "triangle"
+
+/** What a flash leaves when its flashes are over. */
+export type FlashRestore = { mode: "restore" } | { mode: "hold"; ms: number }
+
+/**
+ * One key effect (deckpilot_core::key_effects::EffectSpec): lengths in
+ * units of a 72 px key, times in milliseconds, colours `#rrggbb`.
+ */
+export type EffectSpec =
+  | {
+      type: "pulse"
+      color: string
+      minOpacity: number
+      maxOpacity: number
+      cycleMs: number
+      thickness: number
+      radius: number
+      easing?: EffectEasing
+      timeoutMs?: number
+    }
+  | {
+      type: "flash"
+      color: string
+      count: number
+      onMs: number
+      offMs: number
+      thickness: number
+      radius: number
+      restore?: FlashRestore
+    }
+  | { type: "solid"; color: string; thickness: number; radius: number; durationMs?: number }
+
+export type EffectKind = EffectSpec["type"]
+
+/** The states a profile has an effect for. */
+export type EffectState = "running" | "succeeded" | "failed" | "cancelled"
+
+/** A key effect profile: `builtin:<name>` or the user's (a UUID). */
+export interface EffectProfile {
+  id: string
+  name: string
+  running?: EffectSpec
+  succeeded?: EffectSpec
+  failed?: EffectSpec
+  cancelled?: EffectSpec
+}
+
+/** Where a profile is used. */
+export interface EffectProfileUse {
+  kind: "action" | "layout" | "workflow"
+  name: string
+  /** The DeckPilot profile of a workflow. */
+  profile?: string
+}
+
+/** A profile as listed (deckpilot_core::key_effects::EffectProfileEntry). */
+export interface EffectProfileEntry {
+  profile: EffectProfile
+  builtin: boolean
+  /** 0 for a built-in profile. */
+  revision: number
+  updatedAt?: number
+  useCount: number
+  uses?: EffectProfileUse[]
+}
+
+/** A profile as the page saves it: without an id for a new one. */
+export type EffectProfileInput = Omit<EffectProfile, "id"> & { id?: string }
+
+/** The bounds of every effect parameter, the engine's own (`[min, max]`). */
+export interface EffectLimits {
+  opacity: [number, number]
+  minMaxOpacity: number
+  cycleMs: [number, number]
+  thickness: [number, number]
+  flashThickness: [number, number]
+  radius: [number, number]
+  pulseTimeoutMs: [number, number]
+  flashCount: [number, number]
+  flashPhaseMs: [number, number]
+  flashTotalMs: number
+  holdMs: [number, number]
+  solidDurationMs: [number, number]
+  nameChars: number
+}
+
+/** The frames of an effect as the device shows them (`preview_key_effect`). */
+export interface KeyEffectPreview {
+  frames: { image: string; durationMs: number }[]
+  /** The frames repeat (a pulse's cycle) until the effect ends. */
+  looping: boolean
+  /** When the effect ends by itself; `null`: when it is stopped. */
+  durationMs: number | null
+  /** The one frame shown when motion is reduced. */
+  still: string
+}
+
+/** The effect drawn on one key of a watched page now. */
+export interface KeyEffectEntry {
+  control: ControlId
+  instance: string
+  layer: "status" | "activity" | "completion"
+  spec: EffectSpec
+  elapsedMs: number
+  endsMs?: number
+}
+
+/** The backend's `key-effects` event (commands/key_effects.rs). */
+export type KeyEffectsEvent = { watch: number } & (
+  | { kind: "effects"; effects: KeyEffectEntry[] }
+  | { kind: "disconnected" }
+  | { kind: "unsupported" }
+)
