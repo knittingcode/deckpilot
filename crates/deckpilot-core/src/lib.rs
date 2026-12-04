@@ -29,6 +29,7 @@ pub mod history;
 pub mod i18n;
 pub mod id;
 pub mod ide;
+pub mod key_effects;
 pub mod launch;
 pub mod layout;
 pub mod module;

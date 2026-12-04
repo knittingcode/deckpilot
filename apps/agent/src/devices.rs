@@ -3,7 +3,7 @@
 //! HID handles are not shareable between threads, so a dedicated thread owns
 //! each handle. It blocks in `read_input` with a short timeout (no busy
 //! polling) and, between reads, applies queued image and brightness updates.
-//! While keys scroll (`marquee.rs`) the read timeout is shorter, so their
+//! While keys animate (`animation.rs`) the read timeout is shorter, so their
 //! frames are written on time.
 
 use std::sync::Arc;
@@ -57,8 +57,8 @@ pub enum DeviceSignal {
 enum IoCommand {
     /// `None` clears the control.
     Images(Vec<(ControlId, Option<Frame>)>),
-    /// Frames of scrolling keys, made in `epoch`: dropped unless it is
-    /// still the current one.
+    /// Frames of animated keys (`animation.rs`), made in `epoch`: dropped
+    /// unless it is still the current one.
     Animation {
         epoch: u64,
         images: Vec<(ControlId, Frame)>,
@@ -133,7 +133,7 @@ impl DeviceIo {
     }
 
     /// Where an animator sends scrolling frames for this device.
-    pub fn animation_sink(&self) -> crate::marquee::FrameSink {
+    pub fn animation_sink(&self) -> crate::animation::FrameSink {
         let commands = self.commands.clone();
         Box::new(move |epoch, images| {
             if !images.is_empty() {
