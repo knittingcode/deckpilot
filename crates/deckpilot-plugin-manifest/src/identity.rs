@@ -45,6 +45,7 @@ pub const RESERVED_PUBLISHERS: &[&str] = &[
     "git",
     "docker",
     "http",
+    "key-effects",
     "notifications",
     "github",
     "gitlab",

@@ -1385,6 +1385,7 @@ fn fresh_installation_has_an_empty_action_library() {
             "deck",
             "general",
             "http",
+            "key-effects",
             "notifications",
             "system",
             "terminal",
