@@ -106,9 +106,6 @@ remove those uses before going back.
   step as done. A session you stop or close yourself still makes the run
   ask, as before.
 
-- A Condition after a *Run in terminal* that waits now reads its result
-  on the error path too (`status`, `exitCode`, `errorCode`), so a workflow
-  can tell a stopped program from a failed one.
 - A workflow that waits for its *Run in terminal* program but cannot be
   kept (the database is locked or cannot store it) now stops that program
   and says so, instead of leaving it running with nobody waiting.
