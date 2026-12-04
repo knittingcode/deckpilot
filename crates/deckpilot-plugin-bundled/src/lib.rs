@@ -109,7 +109,9 @@ pub fn max_file_bytes(path: &str) -> Option<u64> {
 pub const FIRST_PARTY_PUBLISHER: &str = deckpilot_plugin_manifest::FIRST_PARTY_PUBLISHER;
 
 /// The ids of the first-party plugins the application bundles
-/// (`plugins/first-party/bundled.json`, checked by this crate's tests).
+/// (`plugins/first-party/bundled.json`, checked by this crate's tests), and
+/// of those official before their first signed release is bundled
+/// ([`OFFICIAL_AHEAD_OF_BUNDLE`]).
 ///
 /// They are the **official** plugins. They come from the bundle, verified
 /// against [`EMBEDDED_PINS`], or from a registry whose key set authorizes
@@ -128,12 +130,24 @@ pub const BUNDLED_PLUGIN_IDS: &[&str] = &[
     "deckpilot.github",
     "deckpilot.gitlab",
     "deckpilot.jira",
+    "deckpilot.key-effects",
     "deckpilot.notifications",
     "deckpilot.projects",
     "deckpilot.scripts",
     "deckpilot.workflows",
     "deckpilot.workspace",
 ];
+
+/// The ids of [`BUNDLED_PLUGIN_IDS`] that are official before
+/// `bundled.json` lists them: the plugin repository releases an official
+/// plugin only against a DeckPilot that names it, so the id comes first and
+/// the signed release is bundled (`bundled.json`, `artifacts.json`, its
+/// contract and pins) in a later change, as for `deckpilot.scripts` 0.1.0.
+/// Until then no build pins it, so nothing seeds, lists or restores it, a
+/// dependency on it is explained as not included yet, and a registry copy
+/// is refused unless the DeckPilot publisher keys signed it, like any
+/// official plugin's. Remove an id here once `bundled.json` lists it.
+pub const OFFICIAL_AHEAD_OF_BUNDLE: &[&str] = &["deckpilot.key-effects"];
 
 /// Whether `id` is a bundled plugin: in [`BUNDLED_PLUGIN_IDS`] or pinned
 /// by `pins` (whatever version).

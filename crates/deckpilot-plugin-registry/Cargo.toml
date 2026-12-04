@@ -116,3 +116,11 @@ required-features = ["publish"]
 [[test]]
 name = "privileged"
 required-features = ["publish"]
+
+# The Calls plugin end to end (T-P2): packages, signs and verifies with the
+# `publish` module. CI runs it in `cargo test --workspace` (the agent's
+# dev-dependencies enable the feature) and in the crate's own
+# `--features publish` step.
+[[test]]
+name = "calls_privileged"
+required-features = ["publish"]
