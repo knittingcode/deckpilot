@@ -262,9 +262,11 @@ is reported incompatible by 0.21 and not offered there.
 
 - **Key effects on a physical Stream Deck MK.2** have not been validated
   ([#650](https://github.com/knittingcode/deckpilot/issues/650)).
-- A persistent effect that a key's own action (not a workflow) sets
-  without a timeout stays until it is cleared with *Clear Key Effect*
-  scope *all* or DeckPilot restarts.
+- A persistent effect that a key's own action (not a workflow) sets ends
+  only at its timeout (up to 24 hours), with *Clear Key Effect* scope
+  *all*, or when DeckPilot restarts; a later press of the same key cannot
+  clear it as its own
+  ([#649](https://github.com/knittingcode/deckpilot/issues/649)).
 - If the end of a run is missed, the key effects a plugin set in that run
   can stay up to their bound of 1 hour (they end when the plugin stops).
 - Other follow-ups of the key effects reviews deferred to a later release
