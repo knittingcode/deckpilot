@@ -864,8 +864,8 @@ async fn a_restart_resumes_the_session_and_flags_only_long_gaps() {
     f.wait_face(&working_face("0:08", Indicator::Warning));
 
     // The key goes on from where it was.
-    f.clock.follow_real_time();
     let followed = f.clock.now_ms();
+    f.clock.follow_real_time();
     f.long_press().await;
     assert_eq!(snapshot(&agent).state, S::ReadyToFinish);
     f.past_guards().await;
@@ -908,8 +908,8 @@ async fn a_disconnect_never_stops_the_session_and_the_face_comes_back() {
     // Unplugged while the confirmation window is open: the window stays,
     // and nothing is finished by the disconnect or the reconnect.
     f.clock.advance(MINUTE);
-    f.clock.follow_real_time();
     let followed = f.clock.now_ms();
+    f.clock.follow_real_time();
     f.past_guards().await;
     f.long_press().await;
     let ready = snapshot(&agent);
