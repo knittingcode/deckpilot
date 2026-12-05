@@ -15,6 +15,20 @@ released either. 0.6.0 is the first version intended for publication.
 
 ## [Unreleased]
 
+## [0.22.1] - 2026-12-05
+
+**Before you upgrade.** 0.22.1 is a patch release of 0.22.0. There is no
+database migration (schema 22 stays), and the plugin store (schema 7),
+export payloads (10) and the workflow file format (1) are unchanged.
+Upgrading from 0.22.0 needs no backup and no step of its own; upgrading
+from an older version is the upgrade of 0.22.0 (`docs/compatibility.md`).
+
+- The app and the agent still speak IPC protocol 28.
+- Plugin API unchanged (1.15). The bundled plugins are the ten of 0.22.0,
+  with the same versions and bytes, and the Key Effects plugin 0.1.0 (see
+  Added), which arrives turned off.
+- Terminal sessions on Windows stay off, as in 0.22.0.
+
 ### Added
 
 - **Key Effects plugin 0.1.0 is bundled** (`deckpilot.key-effects`, plugin
@@ -38,6 +52,43 @@ released either. 0.6.0 is the first version intended for publication.
   replaced the whole menu on every status update, many times during
   startup, so a click on the menu bar icon at that moment could open
   nothing.
+
+### Verification status
+
+- The changes of this release are checked by automated tests and in CI
+  only: the released Key Effects 0.1.0 runs in the agent's tests as the
+  release bundles it (seeded turned off, refused without consent, and
+  after consent a key's workflow on a simulated MK.2 sets its effect on
+  that key). **Nothing has been tried on a physical Stream Deck**: key
+  effects on a real Stream Deck MK.2 are still not validated
+  ([#650](https://github.com/knittingcode/deckpilot/issues/650)), and
+  none of the manual checks of this release
+  (`docs/release-validation.md` §4j) has been performed yet.
+- Windows installers and Linux packages are not code-signed: Windows
+  SmartScreen warns when an installer starts. The release's *Code
+  signing* table lists what each build carries.
+
+### Known issues
+
+- The known issues of 0.22.0 remain: key effects on a physical Stream Deck
+  MK.2 not validated
+  ([#650](https://github.com/knittingcode/deckpilot/issues/650)), the
+  key effects follow-ups
+  ([#649](https://github.com/knittingcode/deckpilot/issues/649)), errors
+  that can quote a malformed plugin message or a secret in a URL's path
+  ([#660](https://github.com/knittingcode/deckpilot/issues/660),
+  [#661](https://github.com/knittingcode/deckpilot/issues/661)), and
+  **terminal sessions on Windows** still refused
+  ([#611](https://github.com/knittingcode/deckpilot/issues/611),
+  [#599](https://github.com/knittingcode/deckpilot/issues/599)).
+
+### Development status (not usable in this release)
+
+- **Terminal sessions on Windows** (ConPTY) are in the code but **off**,
+  as in 0.22.0 (`docs/release-validation.md` §4f).
+- **Git Providers** and **Calls** remain held: their bundled plugins do
+  not ship, their settings stay hidden, and no DeckPilot provides plugin
+  API 1.16 yet.
 
 ## [0.22.0] - 2026-12-04
 
