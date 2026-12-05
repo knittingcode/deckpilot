@@ -15,6 +15,16 @@ released either. 0.6.0 is the first version intended for publication.
 
 ## [Unreleased]
 
+### Added
+
+- **Key Effects plugin 0.1.0 is bundled** (`deckpilot.key-effects`, plugin
+  API 1.15, its signed release). Its actions *Set key effect*, *Show run
+  status* and *Clear key effect* show how a workflow is going on the key
+  that started it (or another key of its layout). It arrives turned off:
+  it may draw effects on the keys of the layout a run started from, so it
+  asks for your consent before it is turned on. Nothing changes until you
+  turn it on, and if you removed or turned it off it stays so.
+
 ## [0.22.0] - 2026-12-04
 
 **Before you upgrade.** The configuration database goes from schema 21 to

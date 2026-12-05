@@ -1322,6 +1322,10 @@ mod tests {
             include_str!("../../../plugins/first-party/contracts/deckpilot.github/manifest.json"),
             include_str!("../../../plugins/first-party/contracts/deckpilot.gitlab/manifest.json"),
             include_str!("../../../plugins/first-party/contracts/deckpilot.jira/manifest.json"),
+            // `keyEffects` (plugin API 1.15) is not a privileged kind.
+            include_str!(
+                "../../../plugins/first-party/contracts/deckpilot.key-effects/manifest.json"
+            ),
             include_str!(
                 "../../../plugins/first-party/contracts/deckpilot.notifications/manifest.json"
             ),

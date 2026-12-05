@@ -702,8 +702,9 @@ fn a_restore_is_refused_without_changing_anything() {
         Err(RestoreRefusal::NotPinned(_))
     ));
     assert!(!restorable(&manager, &bundle, &github));
-    // Official before its first signed release is bundled (Key Effects):
-    // no build pins it, so it is neither restored nor installed from here.
+    // Official before its first signed release is bundled (none now; Key
+    // Effects was until its 0.1.0): no build pins it, so it is neither
+    // restored nor installed from here.
     for ahead in deckpilot_plugin_bundled::OFFICIAL_AHEAD_OF_BUNDLE {
         let ahead = PluginId::parse(ahead).unwrap();
         assert!(matches!(

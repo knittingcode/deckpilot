@@ -263,6 +263,14 @@ jobs:
       - name: Released Scripts plugin end to end
         if: steps.paths.outputs.run != 'false'
         run: cargo test -p deckpilot-agent --features plugins --test plugins_scripts_released --locked -- --nocapture
+      # The released Key Effects 0.1.0 as the release bundles it (class
+      # `default`, plugin API 1.15): a fresh install seeds it disabled, its
+      # medium-tier `keyEffects` (layout) waiting for the user's consent;
+      # with it, a key's workflow sets an effect on that key of the
+      # simulated MK.2, and the effect ends with the run.
+      - name: Released Key Effects plugin end to end
+        if: steps.paths.outputs.run != 'false'
+        run: cargo test -p deckpilot-agent --features plugins --test plugins_key_effects_released --locked -- --nocapture
       # Project variables (docs/variables.md §2.9): the owner's FRG/PLG/Shared
       # command per project, overrides, switches, a running and a paused run
       # keeping their values across a restart, a version 1 snapshot, unknown

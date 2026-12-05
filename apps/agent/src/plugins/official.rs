@@ -2,7 +2,7 @@
 //! release artifacts (`docs/marketplace/publisher-signature.md`, "The agent:
 //! installing and updating official plugins").
 //!
-//! An **official** package (`Official::is_official`: the ten plugins
+//! An **official** package (`Official::is_official`: the eleven plugins
 //! DeckPilot ships, the compiled lock's, the bundle's; first-party community
 //! `deckpilot.*` plugins are not official and follow the registry's rules
 //! alone) from a registry is installed or updated only if,
