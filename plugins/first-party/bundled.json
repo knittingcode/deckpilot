@@ -6,6 +6,7 @@
     { "id": "deckpilot.github", "version": "0.2.1", "class": "migration", "source": "artifact" },
     { "id": "deckpilot.gitlab", "version": "0.1.2", "class": "migration", "source": "artifact" },
     { "id": "deckpilot.jira", "version": "0.1.2", "class": "migration", "source": "artifact" },
+    { "id": "deckpilot.key-effects", "version": "0.1.0", "class": "default", "source": "artifact" },
     {
       "id": "deckpilot.notifications",
       "version": "0.1.2",

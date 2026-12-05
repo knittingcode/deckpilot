@@ -1,0 +1,109 @@
+{
+  "plugin": {
+    "name": "Key Effects",
+    "description": "Shows on a key how something is going: a pulsing border while it runs, quick flashes when it succeeded, failed or was cancelled. DeckPilot draws the effects and restores the key's own look; nothing about the key's setup changes."
+  },
+  "permissions": {
+    "keyEffects": "Draws temporary borders on the key that started the action and on other keys of the same layout. DeckPilot draws them and removes them again; the keys' setup is never changed."
+  },
+  "category": "Key Effects",
+  "actions": {
+    "set-effect": {
+      "name": "Set key effect",
+      "description": "Shows a preset on a key: running (a pulsing border until the workflow ends), succeeded, failed or cancelled (quick flashes). Uses the key that started the workflow unless you choose another."
+    },
+    "show-status": {
+      "name": "Show run status",
+      "description": "Shows the status of a Run in terminal node (its status output) on a key: started is running, succeeded is green, cancelled is grey, anything else is red."
+    },
+    "clear-effect": {
+      "name": "Clear key effect",
+      "description": "Removes this plugin's effects: one effect by its id, those on a key, or all of this workflow's. Never another plugin's or DeckPilot's own."
+    }
+  },
+  "params": {
+    "preset": {
+      "label": "Preset",
+      "description": "Running pulses until the workflow ends; the others flash and end by themselves."
+    },
+    "color": {
+      "label": "Colour",
+      "description": "#rrggbb. Empty: the preset's colour from this plugin's settings."
+    },
+    "target": {
+      "label": "Key",
+      "description": "The key that started the workflow, another key of the same layout by its position, or a key by its id."
+    },
+    "clearTarget": {
+      "description": "Whose effects to remove: on the key that started the workflow, on another key, or all of this workflow's."
+    },
+    "keyIndex": {
+      "label": "Key position",
+      "description": "For another key of the same layout: its position, from 0 at the top left."
+    },
+    "keyId": {
+      "label": "Key id",
+      "description": "For a key by its id, e.g. the trigger key of another workflow (workflow.trigger.key.id there), on the same device and layout as this workflow's trigger key. Never type a hardware id."
+    },
+    "durationSeconds": {
+      "label": "Stop after (seconds)",
+      "description": "Running only: the pulse stops by itself after this long. Empty: when the workflow ends, at most one hour."
+    },
+    "keepSeconds": {
+      "label": "Keep for (seconds)",
+      "description": "0: the effect ends with the workflow. More: it lasts this long from now, also after the workflow ended, unless cleared (at most an hour)."
+    },
+    "status": {
+      "label": "Status",
+      "description": "The status output of a Run in terminal node, e.g. steps.run.output.status."
+    },
+    "instance": {
+      "label": "Effect id",
+      "description": "The id output of a Set key effect node. Empty: by key."
+    }
+  },
+  "outputs": {
+    "instance": "Effect id",
+    "preset": "Preset shown",
+    "cleared": "Effects removed"
+  },
+  "settings": {
+    "runningColor": {
+      "label": "Running colour",
+      "description": "#rrggbb of the running pulse."
+    },
+    "succeededColor": {
+      "label": "Succeeded colour",
+      "description": "#rrggbb of the success flashes."
+    },
+    "failedColor": {
+      "label": "Failed colour",
+      "description": "#rrggbb of the failure flashes."
+    },
+    "cancelledColor": {
+      "label": "Cancelled colour",
+      "description": "#rrggbb of the cancelled flashes."
+    },
+    "flashCount": {
+      "label": "Flashes",
+      "description": "How many times success and failure flash."
+    },
+    "cancelledFlashCount": {
+      "label": "Cancelled flashes",
+      "description": "How many times cancelled flashes."
+    }
+  },
+  "errors": {
+    "invalid-color": "The colour is not #rrggbb.",
+    "key-index-missing": "Choose the key's position for another key of the layout.",
+    "key-id-missing": "Give the key's id for a key by its id.",
+    "unknown-status": "The status is not one Run in terminal reports.",
+    "effect-invalid": "DeckPilot refused the effect: a value is out of its range.",
+    "effect-limit": "Too many effects at once: wait for some to end or clear them.",
+    "effect-rate": "Effects were set too often: try again in a moment.",
+    "effect-target-not-permitted": "This plugin may not change that key: only keys of the layout of the key that started the workflow.",
+    "no-trigger-key": "The workflow was not started by a key: choose a key by its id.",
+    "effect-owner-ended": "The workflow already ended.",
+    "effects-unavailable": "This DeckPilot cannot show key effects here."
+  }
+}

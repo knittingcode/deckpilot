@@ -1331,8 +1331,10 @@ fn two_key_ids() -> Vec<String> {
 /// size), signed by both production keys. Scripts 0.1.0 (2026-12-02): the
 /// published package equals the two independent builds of its release
 /// workflow and of the plugin repository's CI at the tagged commit, and is
-/// signed by both production keys.
-const LOCKED: [(&str, &str, &str, u64); 10] = [
+/// signed by both production keys. Key Effects 0.1.0 (2026-12-05): the
+/// published package of tag `deckpilot.key-effects--v0.1.0` (deckpilot-plugins
+/// `ff154996`), signed by both production keys.
+const LOCKED: [(&str, &str, &str, u64); 11] = [
     (
         "deckpilot.docker",
         "0.1.1",
@@ -1362,6 +1364,12 @@ const LOCKED: [(&str, &str, &str, u64); 10] = [
         "0.1.2",
         "4fd3c9e9177c1438a64db0aaf59a1c0ffb2b1c4c1b4fd8c2ffcfa7f4b6d91cc6",
         117_639,
+    ),
+    (
+        "deckpilot.key-effects",
+        "0.1.0",
+        "a9e27ce1df475afc4310d225ff96f45ffc4c9bdba4e17dd1bf30960dc7c205e7",
+        101_746,
     ),
     (
         "deckpilot.notifications",
@@ -1396,7 +1404,7 @@ const LOCKED: [(&str, &str, &str, u64); 10] = [
 ];
 
 #[test]
-fn the_artifact_lock_parses_and_locks_the_ten_releases() {
+fn the_artifact_lock_parses_and_locks_the_eleven_releases() {
     use deckpilot_plugin_registry::publisher::ArtifactLock;
     let lock = ArtifactLock::from_json(ARTIFACTS.as_bytes()).unwrap();
     let locked: Vec<(String, String, String, u64)> = lock

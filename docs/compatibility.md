@@ -1118,8 +1118,23 @@ refused when its manifest is read). No IPC protocol, database, plugin
 store or export change comes with it. Plugin API 1.16 stays defined for
 the held Calls plugin and is not provided; 1.17 is reserved for the
 Scripts extension namespaces (docs only). `deckpilot.key-effects` is an
-official id from 0.22.0 on, ahead of its first signed release, which
-0.22.1 bundles.
+official id from 0.22.0 on, ahead of its first signed release. The next
+release bundles Key Effects 0.1.0, that signed release from
+`knittingcode/deckpilot-plugins` (tag `deckpilot.key-effects--v0.1.0` at
+`ff154996`, package sha256 `a9e27ce1…c205e7`, 101,746 bytes, both pinned
+publisher keys; `plugins/first-party/artifacts.json`), with its contract
+`plugins/first-party/contracts/deckpilot.key-effects/`, and it leaves
+`OFFICIAL_AHEAD_OF_BUNDLE`. It is not privileged (no policy entry). It is
+class `default`, as the other bundled plugins without a built-in to
+migrate (Notifications, Workflows, Scripts): a fresh install and an
+upgrade seed it **disabled**, since its only permission, `keyEffects` with
+scope `layout`, is medium tier and only the low tier is derived; it waits
+for the user's consent in the normal dialog. A user who removes or turns
+it off keeps it so (its tombstone).
+`apps/agent/tests/plugins_key_effects_released.rs` runs the released 0.1.0
+as the release bundles it: seeded disabled with `keyEffects` not granted,
+enabling without consent refused, and after consent a key's workflow on a
+simulated MK.2 sets its effect on that key, which ends with the run.
 
 The plugin store goes from schema 5 to 6 with the extraction's cut-over
 (`docs/marketplace/module-migration.md` §7 X13): an additive

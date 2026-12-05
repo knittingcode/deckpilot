@@ -36,7 +36,7 @@ pipeline does not package plugins at all (see "Packaging" below).
 | --- | --- |
 | `bundled.json` | The plugins a release bundles: taken from a signed release artifact, `{"id": "deckpilot.<name>", "version": "X.Y.Z", "class": "default" \| "migration", "source": "artifact"}` (see "Plugins from release artifacts"), or built here from source, `{"path": "<dir>", "class": ...}` (only the test fixtures are); never both |
 | `released-pins.json` | The pins of the published releases, per platform: the id, version and the size and sha256 of every file of each bundled plugin (see "Versions") |
-| `artifacts.json` | The signed release artifacts from `knittingcode/deckpilot-plugins` a build bundles (`{"id", "version", "url", "sha256", "size", "keyIds"}` each), and the releases no build may use ([publisher-signature.md](../../docs/marketplace/publisher-signature.md)). All ten bundled plugins come from here |
+| `artifacts.json` | The signed release artifacts from `knittingcode/deckpilot-plugins` a build bundles (`{"id", "version", "url", "sha256", "size", "keyIds"}` each), and the releases no build may use ([publisher-signature.md](../../docs/marketplace/publisher-signature.md)). All eleven bundled plugins come from here |
 | `artifacts.sh` | The release-artifact half of `build.sh` (sourced by it): fetch, check, verify and unpack each artifact entry |
 | `contracts/` | `deckpilot.<name>/`: every file the locked release of each bundled plugin ships but its module (`manifest.json`, `LICENSE`, `assets/`, `locales/`), byte for byte, for the tests that need them at compile time: the module contracts (`crates/deckpilot-modules/tests/contracts.rs`), the reviewed privileged policy and the publisher tests. The agent's end-to-end tests (`apps/agent/tests/support/official.rs`) and the *Plugins in the agent* dry run check them against the verified release; a new release updates its contract in the same pull request as its `artifacts.json` entry. `deckpilot.scripts/vendored-c.json` is not a release file: it is the review record of the C code its module links, which the plugin repository's `check-official.py` compares its `Cargo.lock` with, and the comparisons with the release leave it out |
 | `test-build.sh` | Tests of `build.sh`'s artifact path with throwaway keys made in the test (*Plugins in the agent* workflow) |
@@ -262,7 +262,14 @@ bytes), `plugin.wasm` sha256
 two independent builds of its release workflow and of the plugin
 repository's CI at that commit gave the same module and package. Seeded
 on every computer, disabled until the user consents to its high-tier
-`scripts` permission.
+`scripts` permission. Then **`deckpilot.key-effects` 0.1.0** (plugin API
+1.15, class `default`, not privileged): tag `deckpilot.key-effects--v0.1.0`
+at deckpilot-plugins `ff154996`, package sha256
+`a9e27ce1df475afc4310d225ff96f45ffc4c9bdba4e17dd1bf30960dc7c205e7` (101,746
+bytes), `plugin.wasm` sha256
+`b0b63ceba3583f0e826df5fc258833b9b0fcad27c989b8c248561adf770fbe24`, signed
+by both pinned publisher keys. Seeded on every computer, disabled until the
+user consents to its medium-tier `keyEffects` permission (scope `layout`).
 
 The agent tests run these files too (`apps/agent/tests/support/official.rs`:
 `build.sh` verifies and unpacks them, CI stages them once per job in
