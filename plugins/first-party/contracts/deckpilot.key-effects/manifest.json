@@ -1,0 +1,481 @@
+{
+  "$schema": "https://knittingcode.github.io/deckpilot-plugins/v1/schemas/plugin-manifest.schema.json",
+  "manifestVersion": 1,
+  "id": "deckpilot.key-effects",
+  "name": "t:plugin.name",
+  "version": "0.1.0",
+  "publisher": {
+    "id": "deckpilot",
+    "name": "DeckPilot",
+    "url": "https://github.com/knittingcode/deckpilot"
+  },
+  "description": "t:plugin.description",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/knittingcode/deckpilot-plugins",
+    "directory": "official/key-effects"
+  },
+  "license": "Apache-2.0",
+  "keywords": [
+    "key-effects",
+    "status",
+    "workflows",
+    "terminal"
+  ],
+  "categories": [
+    "productivity"
+  ],
+  "engines": {
+    "deckpilot": ">=0.22.0 <1.0.0",
+    "pluginApi": "^1.15",
+    "sdk": "0.1.0"
+  },
+  "runtime": {
+    "kind": "wasm",
+    "abi": 1
+  },
+  "entry": "src/lib.rs",
+  "icons": {
+    "128": "assets/icon-128.png"
+  },
+  "defaultLocale": "en",
+  "locales": [
+    "en",
+    "pl"
+  ],
+  "permissions": [
+    {
+      "kind": "keyEffects",
+      "scope": "layout",
+      "justification": "t:permissions.keyEffects"
+    }
+  ],
+  "contributes": {
+    "actions": [
+      {
+        "id": "set-effect",
+        "name": "t:actions.set-effect.name",
+        "description": "t:actions.set-effect.description",
+        "category": "t:category",
+        "parameters": [
+          {
+            "key": "preset",
+            "label": "t:params.preset.label",
+            "description": "t:params.preset.description",
+            "required": false,
+            "kind": {
+              "type": "choice",
+              "options": [
+                "running",
+                "succeeded",
+                "failed",
+                "cancelled"
+              ]
+            },
+            "default": {
+              "type": "choice",
+              "value": "running"
+            }
+          },
+          {
+            "key": "color",
+            "label": "t:params.color.label",
+            "description": "t:params.color.description",
+            "required": false,
+            "kind": {
+              "type": "text",
+              "multiline": false,
+              "maxLength": 7
+            }
+          },
+          {
+            "key": "target",
+            "label": "t:params.target.label",
+            "description": "t:params.target.description",
+            "required": false,
+            "kind": {
+              "type": "choice",
+              "options": [
+                "trigger",
+                "layoutKey",
+                "key"
+              ]
+            },
+            "default": {
+              "type": "choice",
+              "value": "trigger"
+            }
+          },
+          {
+            "key": "keyIndex",
+            "label": "t:params.keyIndex.label",
+            "description": "t:params.keyIndex.description",
+            "required": false,
+            "kind": {
+              "type": "integer",
+              "min": 0,
+              "max": 255
+            }
+          },
+          {
+            "key": "keyId",
+            "label": "t:params.keyId.label",
+            "description": "t:params.keyId.description",
+            "required": false,
+            "kind": {
+              "type": "text",
+              "multiline": false,
+              "maxLength": 256
+            }
+          },
+          {
+            "key": "durationSeconds",
+            "label": "t:params.durationSeconds.label",
+            "description": "t:params.durationSeconds.description",
+            "required": false,
+            "kind": {
+              "type": "integer",
+              "min": 1,
+              "max": 3600
+            }
+          },
+          {
+            "key": "keepSeconds",
+            "label": "t:params.keepSeconds.label",
+            "description": "t:params.keepSeconds.description",
+            "required": false,
+            "kind": {
+              "type": "integer",
+              "min": 0,
+              "max": 3600
+            },
+            "default": {
+              "type": "integer",
+              "value": 0
+            }
+          }
+        ],
+        "node": {
+          "version": 1,
+          "icon": "sparkles",
+          "outputs": [
+            {
+              "key": "instance",
+              "label": "t:outputs.instance",
+              "kind": "text",
+              "always": true
+            }
+          ],
+          "timeoutMs": 5000,
+          "retrySafe": false,
+          "idempotent": false,
+          "cancellable": false,
+          "effect": "modifies"
+        },
+        "contexts": [
+          "key",
+          "gesture",
+          "workflow"
+        ]
+      },
+      {
+        "id": "show-status",
+        "name": "t:actions.show-status.name",
+        "description": "t:actions.show-status.description",
+        "category": "t:category",
+        "parameters": [
+          {
+            "key": "status",
+            "label": "t:params.status.label",
+            "description": "t:params.status.description",
+            "required": true,
+            "kind": {
+              "type": "text",
+              "multiline": false,
+              "maxLength": 32
+            }
+          },
+          {
+            "key": "target",
+            "label": "t:params.target.label",
+            "description": "t:params.target.description",
+            "required": false,
+            "kind": {
+              "type": "choice",
+              "options": [
+                "trigger",
+                "layoutKey",
+                "key"
+              ]
+            },
+            "default": {
+              "type": "choice",
+              "value": "trigger"
+            }
+          },
+          {
+            "key": "keyIndex",
+            "label": "t:params.keyIndex.label",
+            "description": "t:params.keyIndex.description",
+            "required": false,
+            "kind": {
+              "type": "integer",
+              "min": 0,
+              "max": 255
+            }
+          },
+          {
+            "key": "keyId",
+            "label": "t:params.keyId.label",
+            "description": "t:params.keyId.description",
+            "required": false,
+            "kind": {
+              "type": "text",
+              "multiline": false,
+              "maxLength": 256
+            }
+          },
+          {
+            "key": "keepSeconds",
+            "label": "t:params.keepSeconds.label",
+            "description": "t:params.keepSeconds.description",
+            "required": false,
+            "kind": {
+              "type": "integer",
+              "min": 0,
+              "max": 3600
+            },
+            "default": {
+              "type": "integer",
+              "value": 0
+            }
+          }
+        ],
+        "node": {
+          "version": 1,
+          "icon": "sparkles",
+          "outputs": [
+            {
+              "key": "instance",
+              "label": "t:outputs.instance",
+              "kind": "text",
+              "always": true
+            },
+            {
+              "key": "preset",
+              "label": "t:outputs.preset",
+              "kind": "text",
+              "always": true
+            }
+          ],
+          "timeoutMs": 5000,
+          "retrySafe": false,
+          "idempotent": false,
+          "cancellable": false,
+          "effect": "modifies"
+        },
+        "contexts": [
+          "key",
+          "gesture",
+          "workflow"
+        ]
+      },
+      {
+        "id": "clear-effect",
+        "name": "t:actions.clear-effect.name",
+        "description": "t:actions.clear-effect.description",
+        "category": "t:category",
+        "parameters": [
+          {
+            "key": "instance",
+            "label": "t:params.instance.label",
+            "description": "t:params.instance.description",
+            "required": false,
+            "kind": {
+              "type": "text",
+              "multiline": false,
+              "maxLength": 24
+            }
+          },
+          {
+            "key": "target",
+            "label": "t:params.target.label",
+            "description": "t:params.clearTarget.description",
+            "required": false,
+            "kind": {
+              "type": "choice",
+              "options": [
+                "trigger",
+                "layoutKey",
+                "key",
+                "all"
+              ]
+            },
+            "default": {
+              "type": "choice",
+              "value": "trigger"
+            }
+          },
+          {
+            "key": "keyIndex",
+            "label": "t:params.keyIndex.label",
+            "description": "t:params.keyIndex.description",
+            "required": false,
+            "kind": {
+              "type": "integer",
+              "min": 0,
+              "max": 255
+            }
+          },
+          {
+            "key": "keyId",
+            "label": "t:params.keyId.label",
+            "description": "t:params.keyId.description",
+            "required": false,
+            "kind": {
+              "type": "text",
+              "multiline": false,
+              "maxLength": 256
+            }
+          }
+        ],
+        "node": {
+          "version": 1,
+          "icon": "sparkles",
+          "outputs": [
+            {
+              "key": "cleared",
+              "label": "t:outputs.cleared",
+              "kind": "integer",
+              "always": true
+            }
+          ],
+          "timeoutMs": 5000,
+          "retrySafe": false,
+          "idempotent": false,
+          "cancellable": false,
+          "effect": "modifies"
+        },
+        "contexts": [
+          "key",
+          "gesture",
+          "workflow"
+        ]
+      }
+    ],
+    "settings": {
+      "portabilityVersion": 1,
+      "fields": [
+        {
+          "key": "runningColor",
+          "label": "t:settings.runningColor.label",
+          "description": "t:settings.runningColor.description",
+          "required": false,
+          "kind": {
+            "type": "text",
+            "multiline": false,
+            "maxLength": 7
+          },
+          "default": {
+            "type": "text",
+            "value": "#facc15"
+          },
+          "portability": "portable"
+        },
+        {
+          "key": "succeededColor",
+          "label": "t:settings.succeededColor.label",
+          "description": "t:settings.succeededColor.description",
+          "required": false,
+          "kind": {
+            "type": "text",
+            "multiline": false,
+            "maxLength": 7
+          },
+          "default": {
+            "type": "text",
+            "value": "#22c55e"
+          },
+          "portability": "portable"
+        },
+        {
+          "key": "failedColor",
+          "label": "t:settings.failedColor.label",
+          "description": "t:settings.failedColor.description",
+          "required": false,
+          "kind": {
+            "type": "text",
+            "multiline": false,
+            "maxLength": 7
+          },
+          "default": {
+            "type": "text",
+            "value": "#dc2626"
+          },
+          "portability": "portable"
+        },
+        {
+          "key": "cancelledColor",
+          "label": "t:settings.cancelledColor.label",
+          "description": "t:settings.cancelledColor.description",
+          "required": false,
+          "kind": {
+            "type": "text",
+            "multiline": false,
+            "maxLength": 7
+          },
+          "default": {
+            "type": "text",
+            "value": "#9ca3af"
+          },
+          "portability": "portable"
+        },
+        {
+          "key": "flashCount",
+          "label": "t:settings.flashCount.label",
+          "description": "t:settings.flashCount.description",
+          "required": false,
+          "kind": {
+            "type": "integer",
+            "min": 1,
+            "max": 10
+          },
+          "default": {
+            "type": "integer",
+            "value": 5
+          },
+          "portability": "portable"
+        },
+        {
+          "key": "cancelledFlashCount",
+          "label": "t:settings.cancelledFlashCount.label",
+          "description": "t:settings.cancelledFlashCount.description",
+          "required": false,
+          "kind": {
+            "type": "integer",
+            "min": 1,
+            "max": 10
+          },
+          "default": {
+            "type": "integer",
+            "value": 2
+          },
+          "portability": "portable"
+        }
+      ]
+    },
+    "errorCodes": {
+      "invalid-color": "t:errors.invalid-color",
+      "key-index-missing": "t:errors.key-index-missing",
+      "key-id-missing": "t:errors.key-id-missing",
+      "unknown-status": "t:errors.unknown-status",
+      "effect-invalid": "t:errors.effect-invalid",
+      "effect-limit": "t:errors.effect-limit",
+      "effect-rate": "t:errors.effect-rate",
+      "effect-target-not-permitted": "t:errors.effect-target-not-permitted",
+      "no-trigger-key": "t:errors.no-trigger-key",
+      "effect-owner-ended": "t:errors.effect-owner-ended",
+      "effects-unavailable": "t:errors.effects-unavailable"
+    }
+  }
+}

@@ -1,0 +1,109 @@
+{
+  "plugin": {
+    "name": "Efekty klawiszy",
+    "description": "Pokazuje na klawiszu, jak coś przebiega: pulsujące obramowanie w trakcie działania, szybkie mignięcia po sukcesie, błędzie lub anulowaniu. DeckPilot rysuje efekty i przywraca wygląd klawisza; ustawienia klawisza się nie zmieniają."
+  },
+  "permissions": {
+    "keyEffects": "Rysuje tymczasowe obramowania na klawiszu, który uruchomił akcję, i na innych klawiszach tego samego układu. DeckPilot je rysuje i potem usuwa; ustawienia klawiszy nigdy się nie zmieniają."
+  },
+  "category": "Efekty klawiszy",
+  "actions": {
+    "set-effect": {
+      "name": "Ustaw efekt klawisza",
+      "description": "Pokazuje wzór na klawiszu: w toku (pulsujące obramowanie do końca przepływu), sukces, błąd lub anulowano (szybkie mignięcia). Używa klawisza, który uruchomił przepływ, chyba że wybierzesz inny."
+    },
+    "show-status": {
+      "name": "Pokaż stan uruchomienia",
+      "description": "Pokazuje stan węzła Uruchom w terminalu (jego wyjście status) na klawiszu: rozpoczęto to w toku, sukces jest zielony, anulowano szare, wszystko inne czerwone."
+    },
+    "clear-effect": {
+      "name": "Usuń efekt klawisza",
+      "description": "Usuwa efekty tej wtyczki: jeden po identyfikatorze, te na klawiszu albo wszystkie tego przepływu. Nigdy efektów innej wtyczki ani samego DeckPilota."
+    }
+  },
+  "params": {
+    "preset": {
+      "label": "Wzór",
+      "description": "W toku pulsuje do końca przepływu; pozostałe migają i kończą się same."
+    },
+    "color": {
+      "label": "Kolor",
+      "description": "#rrggbb. Puste: kolor wzoru z ustawień tej wtyczki."
+    },
+    "target": {
+      "label": "Klawisz",
+      "description": "Klawisz, który uruchomił przepływ, inny klawisz tego samego układu według pozycji albo klawisz według identyfikatora."
+    },
+    "clearTarget": {
+      "description": "Czyje efekty usunąć: na klawiszu, który uruchomił przepływ, na innym klawiszu albo wszystkie tego przepływu."
+    },
+    "keyIndex": {
+      "label": "Pozycja klawisza",
+      "description": "Dla innego klawisza tego samego układu: jego pozycja, od 0 w lewym górnym rogu."
+    },
+    "keyId": {
+      "label": "Identyfikator klawisza",
+      "description": "Dla klawisza według identyfikatora, np. klawisza innego przepływu (tam workflow.trigger.key.id), na tym samym urządzeniu i układzie co klawisz, który uruchomił ten przepływ. Nigdy nie wpisuj identyfikatora sprzętu."
+    },
+    "durationSeconds": {
+      "label": "Zatrzymaj po (sekundach)",
+      "description": "Tylko w toku: pulsowanie samo się kończy po tym czasie. Puste: z końcem przepływu, najwyżej po godzinie."
+    },
+    "keepSeconds": {
+      "label": "Zachowaj przez (sekundy)",
+      "description": "0: efekt kończy się z przepływem. Więcej: trwa tyle od teraz, także po końcu przepływu, chyba że zostanie usunięty (najwyżej godzinę)."
+    },
+    "status": {
+      "label": "Stan",
+      "description": "Wyjście status węzła Uruchom w terminalu, np. steps.run.output.status."
+    },
+    "instance": {
+      "label": "Identyfikator efektu",
+      "description": "Wyjście z identyfikatorem węzła Ustaw efekt klawisza. Puste: według klawisza."
+    }
+  },
+  "outputs": {
+    "instance": "Identyfikator efektu",
+    "preset": "Pokazany wzór",
+    "cleared": "Usunięte efekty"
+  },
+  "settings": {
+    "runningColor": {
+      "label": "Kolor w toku",
+      "description": "#rrggbb pulsowania w toku."
+    },
+    "succeededColor": {
+      "label": "Kolor sukcesu",
+      "description": "#rrggbb mignięć po sukcesie."
+    },
+    "failedColor": {
+      "label": "Kolor błędu",
+      "description": "#rrggbb mignięć po błędzie."
+    },
+    "cancelledColor": {
+      "label": "Kolor anulowania",
+      "description": "#rrggbb mignięć po anulowaniu."
+    },
+    "flashCount": {
+      "label": "Mignięcia",
+      "description": "Ile razy migają sukces i błąd."
+    },
+    "cancelledFlashCount": {
+      "label": "Mignięcia po anulowaniu",
+      "description": "Ile razy miga anulowanie."
+    }
+  },
+  "errors": {
+    "invalid-color": "Kolor nie ma postaci #rrggbb.",
+    "key-index-missing": "Wybierz pozycję klawisza dla innego klawisza układu.",
+    "key-id-missing": "Podaj identyfikator klawisza dla klawisza według identyfikatora.",
+    "unknown-status": "Tego stanu nie zgłasza Uruchom w terminalu.",
+    "effect-invalid": "DeckPilot odrzucił efekt: wartość jest poza zakresem.",
+    "effect-limit": "Za dużo efektów naraz: poczekaj, aż część się skończy, albo je usuń.",
+    "effect-rate": "Efekty ustawiano zbyt często: spróbuj za chwilę.",
+    "effect-target-not-permitted": "Ta wtyczka nie może zmienić tego klawisza: tylko klawisze układu klawisza, który uruchomił przepływ.",
+    "no-trigger-key": "Przepływu nie uruchomił klawisz: wybierz klawisz według identyfikatora.",
+    "effect-owner-ended": "Przepływ już się zakończył.",
+    "effects-unavailable": "Ten DeckPilot nie może tu pokazać efektów klawiszy."
+  }
+}

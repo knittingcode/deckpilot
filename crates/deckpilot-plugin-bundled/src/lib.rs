@@ -142,12 +142,13 @@ pub const BUNDLED_PLUGIN_IDS: &[&str] = &[
 /// `bundled.json` lists them: the plugin repository releases an official
 /// plugin only against a DeckPilot that names it, so the id comes first and
 /// the signed release is bundled (`bundled.json`, `artifacts.json`, its
-/// contract and pins) in a later change, as for `deckpilot.scripts` 0.1.0.
-/// Until then no build pins it, so nothing seeds, lists or restores it, a
-/// dependency on it is explained as not included yet, and a registry copy
-/// is refused unless the DeckPilot publisher keys signed it, like any
-/// official plugin's. Remove an id here once `bundled.json` lists it.
-pub const OFFICIAL_AHEAD_OF_BUNDLE: &[&str] = &["deckpilot.key-effects"];
+/// contract and pins) in a later change, as for `deckpilot.scripts` 0.1.0
+/// and `deckpilot.key-effects` 0.1.0. Until then no build pins it, so
+/// nothing seeds, lists or restores it, a dependency on it is explained as
+/// not included yet, and a registry copy is refused unless the DeckPilot
+/// publisher keys signed it, like any official plugin's. Remove an id here
+/// once `bundled.json` lists it. None is ahead now.
+pub const OFFICIAL_AHEAD_OF_BUNDLE: &[&str] = &[];
 
 /// Whether `id` is a bundled plugin: in [`BUNDLED_PLUGIN_IDS`] or pinned
 /// by `pins` (whatever version).
