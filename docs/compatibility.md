@@ -27,6 +27,7 @@ page says what happens then and how it is tested.
 | Release 0.20.0 | 0.20.0 | 26 | 20 |
 | Release 0.21.0 | 0.21.0 | 27 | 21 |
 | Release 0.22.0 | 0.22.0 | 28 | 22 |
+| Release 0.22.1 | 0.22.1 | 28 | 22 |
 | Current main | see `Cargo.toml` | 28 | 22 |
 
 Besides these, 0.10.0 provides plugin API 1.9 (0.9.0 provides 1.4): the
@@ -226,6 +227,18 @@ upgrade).
   refuses it with "the export uses format version 9" instead of failing on
   the rules. Every other export keeps its version (8 and older still
   import).
+
+0.22.1 is a patch release of 0.22.0 with no migration: IPC protocol 28,
+configuration database schema 22 and plugin store schema 7, export
+payload 10 and the workflow file of format 1, all unchanged. Plugin API
+1.15, unchanged. The bundled plugins are the ten of 0.22.0, same ids,
+versions and bytes, and Key Effects 0.1.0 (`deckpilot.key-effects`, class
+`default`), now bundled from its signed release and seeded disabled until
+the user consents (below, "Plugin API 1.15 is provided since 0.22.0";
+`plugins/first-party/released-pins.json`). Its other changes (a failed
+registry request for a plugin's details is retried once; the menu bar
+menu is rebuilt only when it changes) touch no format, and going back to
+0.22.0 needs no restore.
 
 0.22.0 (key effects, [key-effects.md](key-effects.md); the workflow
 trigger context; Run in terminal's wait mode) moves the configuration
@@ -1118,8 +1131,8 @@ refused when its manifest is read). No IPC protocol, database, plugin
 store or export change comes with it. Plugin API 1.16 stays defined for
 the held Calls plugin and is not provided; 1.17 is reserved for the
 Scripts extension namespaces (docs only). `deckpilot.key-effects` is an
-official id from 0.22.0 on, ahead of its first signed release. The next
-release bundles Key Effects 0.1.0, that signed release from
+official id from 0.22.0 on, ahead of its first signed release. 0.22.1
+bundles Key Effects 0.1.0, that signed release from
 `knittingcode/deckpilot-plugins` (tag `deckpilot.key-effects--v0.1.0` at
 `ff154996`, package sha256 `a9e27ce1…c205e7`, 101,746 bytes, both pinned
 publisher keys; `plugins/first-party/artifacts.json`), with its contract
@@ -1296,8 +1309,8 @@ was the compatibility baseline that `tools/compat/matrix.sh` built until
 "0.5.0" in this page means that build.
 
 The baseline is now the latest published release, named in
-`tools/release-pipeline/compat-baseline` (currently `v0.21.0`, protocol 27,
-schema 21). The Compatibility workflow, the Release workflow and
+`tools/release-pipeline/compat-baseline` (currently `v0.22.0`, protocol 28,
+schema 22). The Compatibility workflow, the Release workflow and
 `tools/release-readiness/check.sh --with-compat` all read that file, and
 `matrix.sh` reads the old agent's protocol from the tag's
 `PROTOCOL_VERSION` (override with `OLD_PROTOCOL`) and its schema from the

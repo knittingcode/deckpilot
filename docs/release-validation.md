@@ -559,6 +559,43 @@ check can run on the release-candidate packages before the tag. Checks 1
 to 5 are the physical validation of #650; until they are recorded there,
 0.22.0's key effects count as verified on simulated devices only.
 
+## 4j. Checks for 0.22.1 (Key Effects plugin bundled, Marketplace retry, menu bar menu)
+
+0.22.1 bundles the Key Effects plugin 0.1.0 (`deckpilot.key-effects`,
+plugin API 1.15, class `default`, its signed release; package sha256
+`a9e27ce1df475afc4310d225ff96f45ffc4c9bdba4e17dd1bf30960dc7c205e7`),
+retries a failed registry request for a plugin's details once, and
+rebuilds the menu bar menu only when it changes. No migration, IPC
+protocol 28, schema 22, export payload 10, plugin API 1.15, all as in
+0.22.0. These are verified by automated tests only:
+`apps/agent/tests/plugins_key_effects_released.rs` runs the released
+0.1.0 as the release bundles it on a simulated MK.2.
+
+**Physical validation on a Stream Deck MK.2 is still pending
+([#650](https://github.com/knittingcode/deckpilot/issues/650)) and is not
+claimed for this release**; section 4i's checks 1 to 5 still apply.
+**None of the checks below has been performed yet**; check 2 needs a
+**physical Stream Deck**. Section 4f (Windows terminal sessions) still
+does not apply. Use the packages of the release-candidate commit (the
+*Packaging* workflow's artifacts of that commit on `main`; unsigned on
+Windows and Linux, like the release's) and a fresh test user or a backup
+of the data folder.
+
+| # | Platform | Setup | Steps | Expected |
+| - | -------- | ----- | ----- | -------- |
+| 1 | Any, fresh install | 0.22.1 on a new user | Open Settings › Plugins | *Key Effects* 0.1.0 is installed and **turned off**; turning it on asks for consent to its `keyEffects` permission (scope `layout`, medium tier); declining leaves it off and grants nothing |
+| 2 | Any, physical Stream Deck MK.2 | Check 1 with consent given; a workflow started by a key with the plugin's *Show run status* (or *Set key effect*) on the trigger key, a 5 s wait, then *Clear key effect* | Press the key | The effect shows on the pressed key (or a key of its layout) only and ends with the run or *Clear key effect*; the key looks as before afterwards |
+| 3 | Any, upgrade | 0.22.0, configured | Install 0.22.1; open Settings › Plugins; remove Key Effects; quit and start DeckPilot again | No migration and no new backup; the same configuration; the ten other bundled plugins unchanged; Key Effects 0.1.0 seeded turned off; once removed it stays removed after the restart |
+| 4 | Any | 0.22.1, the Marketplace open | Make the registry answer one plugin's details with a server error once (or drop the connection briefly) and refresh | The plugin stays listed (the request is retried once); a detail that fails verification is still refused |
+| 5 | macOS | 0.22.1 | Click the menu bar icon repeatedly while the agent starts and during a run | The menu opens every time |
+| 6 | macOS, signed in-app update | 0.22.0 from its release, configured | After 0.22.1 is published: Check for updates, install | No keychain prompt; same configuration; app and agent at 0.22.1; Key Effects installed and turned off |
+| 7 | Any | — | Look at the Key Effects plugin's actions and its consent text in English and Polish | Text fits, no clipped buttons |
+| 8 | Windows 11 | 0.22.1; a key *Run in terminal* with System program `C:\Windows\System32\cmd.exe` | Press the key | Refused as in 0.22.0 (4i check 12): terminal sessions are not available on Windows yet; nothing starts |
+
+Record the OS version, package and result of each check in the release's
+validation notes. Check 6 can only run after publication; every other
+check can run on the release-candidate packages before the tag.
+
 ## Results for 0.5.0
 
 | Area | Result | How |
