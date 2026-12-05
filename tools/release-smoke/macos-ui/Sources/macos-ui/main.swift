@@ -771,7 +771,11 @@ let axSteps: [(String, () throws -> String)] = [
     try tab(mainWindow, "Installed")
     let list = try find(mainWindow, "the installed list") { name($0) == "Installed plugins" }
     let before = all(mainWindow).filter { isButton($0) && name($0) == "Uninstall" }.count
-    let item = all(list).first { (role($0) == "AXGroup" || role($0) == "AXListItem" || subrole($0) == "AXListItem") && hasText($0, pluginName) && first($0, { isButton($0) && name($0) == "Uninstall" }) != nil }
+    // The row itself: a group naming the plugin with exactly one Uninstall
+    // button. A container of several rows names it too, and its first
+    // Uninstall button may be another plugin's (0.22.1 lists the removable
+    // bundled Key Effects before Memory; run 47507812212).
+    let item = all(list).first { (role($0) == "AXGroup" || role($0) == "AXListItem" || subrole($0) == "AXListItem") && hasText($0, pluginName) && all($0).filter({ isButton($0) && name($0) == "Uninstall" }).count == 1 }
     guard let item, let own = first(item, { isButton($0) && name($0) == "Uninstall" }) else { throw Failure("no Uninstall button next to \(pluginName) in the installed list") }
     try press(own)
     // The alert dialog "Uninstall <name>?" is modal: the page behind it,
