@@ -31,6 +31,8 @@
 //! (`storefront.rs`); it never changes what a refresh or an install does.
 
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use chrono::Utc;
 use deckpilot_ipc::plugins::{RegistryFreshness, RegistryStaleReason, RegistryStatus, reason};
@@ -59,6 +61,32 @@ pub const DEFAULT_REGISTRY_URL: &str = "https://knittingcode.github.io/deckpilot
 const MAX_PACKAGE_READ: u64 = deckpilot_plugin_manifest::MAX_PACKAGE_BYTES;
 /// Verified detail documents, below the state directory.
 const DETAILS_DIR: &str = "details";
+/// How long a detail fetch that found the registry unavailable waits
+/// before its one retry.
+const DETAIL_RETRY_PAUSE: Duration = Duration::from_millis(500);
+
+/// `path` from `source`, asked once more after `pause` when the first
+/// answer was [`FetchError::Unavailable`] (5xx, 408/429, a timeout, no
+/// connection) and `retry` allows it; the flag says whether that
+/// happened. Any other error (a 4xx, a refused answer) and every answer
+/// that arrived are returned as they are: what an answer is worth is
+/// decided by its verification, afterwards, and never retried.
+fn fetch_retrying(
+    source: &dyn RegistrySource,
+    path: &str,
+    max_bytes: usize,
+    retry: bool,
+    pause: Duration,
+) -> (Result<Vec<u8>, FetchError>, bool) {
+    match source.fetch(path, max_bytes) {
+        Err(FetchError::Unavailable(why)) if retry => {
+            debug!(%path, %why, "a registry document was unavailable; retrying once");
+            std::thread::sleep(pause);
+            (source.fetch(path, max_bytes), true)
+        }
+        other => (other, false),
+    }
+}
 
 /// Reads registry documents from a directory, refusing any path that
 /// could leave it.
@@ -160,6 +188,10 @@ pub(super) struct Registry {
     offline: Option<String>,
     /// The verified storefront of the verified index, if any.
     storefront: Storefronts,
+    /// Whether a detail fetch that finds the registry unavailable is
+    /// retried: until a retry fails too, then not before the next refresh
+    /// (so a registry that is down costs one retry, not one per plugin).
+    retry_details: AtomicBool,
 }
 
 impl std::fmt::Debug for Registry {
@@ -253,6 +285,7 @@ impl Registry {
             details: state_dir.join(DETAILS_DIR),
             offline: None,
             storefront: Storefronts::new(state_dir),
+            retry_details: AtomicBool::new(true),
         }
         .with_cached_storefront())
     }
@@ -271,6 +304,7 @@ impl Registry {
             details: state_dir.join(DETAILS_DIR),
             offline: None,
             storefront: Storefronts::new(state_dir),
+            retry_details: AtomicBool::new(true),
         }
         .with_cached_storefront())
     }
@@ -333,6 +367,7 @@ impl Registry {
         if let Source::Https(https) = &self.source {
             let _ = https.take_unavailable();
         }
+        self.retry_details.store(true, Ordering::Relaxed);
         let result = self.client.refresh(self.source.documents(), Utc::now());
         // The storefront of whatever the client now trusts; it cannot
         // change `result`.
@@ -443,11 +478,17 @@ impl Registry {
             return Ok(bytes);
         }
         let limit = usize::try_from(MAX_DETAIL_BYTES).unwrap_or(usize::MAX);
-        let bytes = self
-            .source
-            .documents()
-            .fetch(&reference.path, limit)
-            .map_err(|e| format!("the registry detail of {id}: {e}"))?;
+        let (result, retried) = fetch_retrying(
+            self.source.documents(),
+            &reference.path,
+            limit,
+            self.retry_details.load(Ordering::Relaxed),
+            DETAIL_RETRY_PAUSE,
+        );
+        if retried && matches!(result, Err(FetchError::Unavailable(_))) {
+            self.retry_details.store(false, Ordering::Relaxed);
+        }
+        let bytes = result.map_err(|e| format!("the registry detail of {id}: {e}"))?;
         if u64::try_from(bytes.len()).ok() == Some(reference.length)
             && sha256(&bytes) == reference.sha256
             && let Err(e) = write_atomic(&self.cache_path(reference), &bytes)
@@ -541,6 +582,79 @@ mod tests {
             "a//b/..",
         ] {
             assert_eq!(below(root, bad), None, "{bad}");
+        }
+    }
+
+    /// Answers `fetch` from a script, one entry per call, and counts the
+    /// calls.
+    struct Scripted {
+        answers: std::sync::Mutex<Vec<Result<Vec<u8>, FetchError>>>,
+        calls: std::sync::atomic::AtomicUsize,
+    }
+
+    impl Scripted {
+        fn new(mut answers: Vec<Result<Vec<u8>, FetchError>>) -> Self {
+            answers.reverse();
+            Self {
+                answers: std::sync::Mutex::new(answers),
+                calls: std::sync::atomic::AtomicUsize::new(0),
+            }
+        }
+
+        fn calls(&self) -> usize {
+            self.calls.load(Ordering::Relaxed)
+        }
+    }
+
+    impl RegistrySource for Scripted {
+        fn fetch(&self, _: &str, _: usize) -> Result<Vec<u8>, FetchError> {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            self.answers
+                .lock()
+                .unwrap()
+                .pop()
+                .expect("no more answers scripted")
+        }
+    }
+
+    fn http_503() -> Result<Vec<u8>, FetchError> {
+        Err(FetchError::Unavailable("HTTP 503".into()))
+    }
+
+    fn fetched(source: &Scripted, retry: bool) -> (Result<Vec<u8>, FetchError>, bool) {
+        fetch_retrying(source, "plugins/acme.x.json", 1024, retry, Duration::ZERO)
+    }
+
+    #[test]
+    fn an_unavailable_detail_is_fetched_once_more() {
+        let source = Scripted::new(vec![http_503(), Ok(b"detail".to_vec())]);
+        assert_eq!(fetched(&source, true), (Ok(b"detail".to_vec()), true));
+        assert_eq!(source.calls(), 2);
+    }
+
+    #[test]
+    fn a_detail_unavailable_twice_stays_unavailable() {
+        let source = Scripted::new(vec![http_503(), http_503()]);
+        assert_eq!(fetched(&source, true), (http_503(), true));
+        assert_eq!(source.calls(), 2);
+        // Once a retry failed too, none until the next refresh.
+        let source = Scripted::new(vec![http_503()]);
+        assert_eq!(fetched(&source, false), (http_503(), false));
+        assert_eq!(source.calls(), 1);
+    }
+
+    #[test]
+    fn refused_answers_and_answers_that_arrived_are_never_retried() {
+        for answer in [
+            Err(FetchError::Refused("HTTP 403".into())),
+            Err(FetchError::NotFound),
+            // Bytes that fail verification (a bad signature or digest) are
+            // an answer: verification refuses them, nothing refetches.
+            Ok(b"{\"tampered\": true}".to_vec()),
+        ] {
+            let source = Scripted::new(vec![answer.clone()]);
+            assert_eq!(fetched(&source, true), (answer, false));
+            assert_eq!(source.calls(), 1);
         }
     }
 

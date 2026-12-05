@@ -384,10 +384,24 @@ func agentMenuBarItem() throws -> (pid_t, AXUIElement, Int) {
 /// shows the menu from the item's mouseDown handler (it attaches the menu
 /// only for that click), so AXPress, which only performs the button's
 /// action, opens nothing (run 44488294820).
+///
+/// A click that lands while the agent replaces its menu can open nothing
+/// (agents up to 0.22.0 replaced it on every status during startup, run
+/// 47462613472): with no menu after 3 s, Escape and one more click, all
+/// within 10 s. The retry is named in what is returned, never hidden.
 func openAgentMenu(_ item: AXUIElement) throws -> (AXUIElement, String) {
+  let limit: TimeInterval = 10, firstTry: TimeInterval = 3
+  let started = Date()
+  let menuOf = { children(item).first { role($0) == kAXMenuRole as String } }
   let how = try click(nil, item)
-  let menu = try until("the agent's menu after a click on its menu bar item", 10) { children(item).first { role($0) == kAXMenuRole as String } }
-  return (menu, how)
+  if let menu = try? until("the agent's menu after a click on its menu bar item", firstTry, menuOf) {
+    return (menu, how)
+  }
+  escape()
+  let again = try click(nil, item)
+  let left = max(1, limit - Date().timeIntervalSince(started))
+  let menu = try until("the agent's menu after a second click on its menu bar item (no menu \(Int(firstTry)) s after the first)", left, menuOf)
+  return (menu, "\(how) (no menu after \(Int(firstTry)) s; Escape, then a second \(again): RETRIED)")
 }
 
 func isTab(_ e: AXUIElement, _ title: String) -> Bool {
@@ -939,7 +953,7 @@ let axSteps: [(String, () throws -> String)] = [
   }),
   ("reopening from the menu bar restores the window", {
     let (_, item, _) = try agentMenuBarItem()
-    let (menu, _) = try openAgentMenu(item)
+    let (menu, how) = try openAgentMenu(item)
     let open = try until("'Open DeckPilot'", 10) { children(menu).first { string($0, kAXTitleAttribute).hasPrefix("Open DeckPilot") } }
     try press(open)
     let w = try main()
@@ -951,7 +965,7 @@ let axSteps: [(String, () throws -> String)] = [
     let dock = dockItems()
     let profile = first(w) { isButton($0) && name($0).hasPrefix("Profile:") }.map(name) ?? "?"
     if dock?.contains("DeckPilot") != true { throw Failure("DeckPilot is not back in the Dock: \(dock?.joined(separator: ", ") ?? "unreadable")") }
-    return "menu bar > Open DeckPilot: window at \(describe(after)) (\(same)), \(screenWindows(desktop).count) on screen; policy \(policy(desktop)), lsappinfo \(lsType(desktop)), DeckPilot back in the Dock; profile selector '\(profile)'; \(screenshot("reopened"))"
+    return "menu bar (opened by a \(how)) > Open DeckPilot: window at \(describe(after)) (\(same)), \(screenWindows(desktop).count) on screen; policy \(policy(desktop)), lsappinfo \(lsType(desktop)), DeckPilot back in the Dock; profile selector '\(profile)'; \(screenshot("reopened"))"
   }),
   ("reopening from Finder (open) after closing again", {
     guard let close = attr(mainWindow, kAXCloseButtonAttribute) else { throw Failure("no close button") }

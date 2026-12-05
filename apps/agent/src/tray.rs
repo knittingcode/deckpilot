@@ -94,6 +94,8 @@ fn run_loop(
     spawn_agent(options, lock, plugins, proxy);
 
     let mut tray: Option<TrayIcon> = None;
+    // What the tray's menu shows now (`None`: no tray).
+    let mut shown: Option<MenuContent> = None;
     let mut handle: Option<AgentHandle> = None;
     // What the agent is told about the tray icon (`AgentStatus.tray`).
     let mut presence: Option<TrayState> = None;
@@ -103,6 +105,7 @@ fn run_loop(
         match event {
             Event::NewEvents(StartCause::Init) => {
                 tray = create_tray();
+                shown = tray.as_ref().map(|_| menu_content(None));
                 let state = initial_presence(tray.is_some());
                 #[cfg(target_os = "linux")]
                 if tray.is_some() {
@@ -126,7 +129,12 @@ fn run_loop(
             }
             Event::UserEvent(UserEvent::State(status)) => {
                 if let Some(tray) = &tray {
-                    tray.set_menu(Some(Box::new(build_menu(Some(&status)))));
+                    // Every agent event carries a status; the menu is
+                    // replaced only when what it shows changed, so a menu
+                    // the user is opening is not swapped under the click.
+                    if let Some(content) = menu_update(&mut shown, menu_content(Some(&status))) {
+                        tray.set_menu(Some(Box::new(build_menu(content))));
+                    }
                     let tooltip = match &status.active_profile {
                         Some(profile) => format!("DeckPilot – {}", profile.name),
                         None => "DeckPilot".into(),
@@ -135,7 +143,16 @@ fn run_loop(
                 }
             }
             Event::UserEvent(UserEvent::Menu(event)) => {
-                if let (Some(handle), Some(command)) = (&handle, command_for(event.id.as_ref())) {
+                let command = command_for(event.id.as_ref());
+                // A click toggles a profile's check mark by itself: back to
+                // what the agent said, until its next status shows the
+                // switch (or, if nothing changed, no status follows).
+                if let (Some(TrayCommand::SelectProfile(_)), Some(tray), Some(content)) =
+                    (&command, &tray, &shown)
+                {
+                    tray.set_menu(Some(Box::new(build_menu(content))));
+                }
+                if let (Some(handle), Some(command)) = (&handle, command) {
                     handle.tray(command);
                 }
             }
@@ -280,7 +297,7 @@ fn build_tray() -> Result<TrayIcon, String> {
     TrayIconBuilder::new()
         .with_icon(icon()?)
         .with_tooltip("DeckPilot")
-        .with_menu(Box::new(build_menu(None)))
+        .with_menu(Box::new(build_menu(&menu_content(None))))
         .build()
         .map_err(|e| e.to_string())
 }
@@ -354,8 +371,50 @@ fn labels(status: Option<&AgentStatus>) -> Labels {
     }
 }
 
-fn build_menu(status: Option<&AgentStatus>) -> Menu {
-    let labels = labels(status);
+/// Everything the tray menu shows for a status: equal contents make the
+/// same menu.
+#[derive(Debug, PartialEq, Eq)]
+struct MenuContent {
+    labels: Labels,
+    /// Whether the profile submenu can be opened (unlocked).
+    profiles_enabled: bool,
+    /// Each profile's menu id and name, and whether it is the active one.
+    profiles: Vec<(String, String, bool)>,
+}
+
+fn menu_content(status: Option<&AgentStatus>) -> MenuContent {
+    let active = status.and_then(|s| s.active_profile.as_ref()).map(|p| p.id);
+    MenuContent {
+        labels: labels(status),
+        profiles_enabled: status.map_or(SecurityState::Locked, |s| s.security)
+            == SecurityState::Unlocked,
+        profiles: status
+            .map(|s| s.profiles.as_slice())
+            .unwrap_or_default()
+            .iter()
+            .map(|profile| {
+                (
+                    format!("{PROFILE_PREFIX}{}", profile.id),
+                    profile.name.clone(),
+                    Some(profile.id) == active,
+                )
+            })
+            .collect(),
+    }
+}
+
+/// `next` if the menu must be rebuilt for it (it differs from what `shown`
+/// says the menu shows; it is then what the menu shows), else `None`.
+fn menu_update(shown: &mut Option<MenuContent>, next: MenuContent) -> Option<&MenuContent> {
+    if shown.as_ref() == Some(&next) {
+        return None;
+    }
+    *shown = Some(next);
+    shown.as_ref()
+}
+
+fn build_menu(content: &MenuContent) -> Menu {
+    let labels = &content.labels;
     let menu = Menu::new();
     let append = |result: Result<(), tray_icon::menu::Error>| {
         if let Err(error) = result {
@@ -363,7 +422,6 @@ fn build_menu(status: Option<&AgentStatus>) -> Menu {
         }
     };
 
-    let security = status.map_or(SecurityState::Locked, |s| s.security);
     append(menu.append(&MenuItem::with_id(OPEN, labels.open, true, None)));
     append(menu.append(&PredefinedMenuItem::separator()));
     if let Some(notice) = labels.notice {
@@ -371,23 +429,13 @@ fn build_menu(status: Option<&AgentStatus>) -> Menu {
         append(menu.append(&PredefinedMenuItem::separator()));
     }
 
-    let profiles = Submenu::new(labels.profiles, security == SecurityState::Unlocked);
-    match status.map(|s| s.profiles.as_slice()).unwrap_or_default() {
-        [] => append(profiles.append(&MenuItem::new(labels.no_profiles, false, None))),
-        list => {
-            let active = status.and_then(|s| s.active_profile.as_ref()).map(|p| p.id);
-            for profile in list {
-                let id = format!("{PROFILE_PREFIX}{}", profile.id);
-                let item = CheckMenuItem::with_id(
-                    id,
-                    &profile.name,
-                    true,
-                    Some(profile.id) == active,
-                    None,
-                );
-                append(profiles.append(&item));
-            }
-        }
+    let profiles = Submenu::new(labels.profiles, content.profiles_enabled);
+    if content.profiles.is_empty() {
+        append(profiles.append(&MenuItem::new(labels.no_profiles, false, None)));
+    }
+    for (id, name, active) in &content.profiles {
+        let item = CheckMenuItem::with_id(id, name, true, *active, None);
+        append(profiles.append(&item));
     }
     append(menu.append(&profiles));
 
@@ -620,6 +668,34 @@ mod tests {
         } else {
             assert_eq!(created, TrayState::Shown);
         }
+    }
+
+    #[test]
+    fn the_menu_is_rebuilt_only_when_what_it_shows_changes() {
+        let mut shown = Some(menu_content(None));
+        // The same as at start: kept.
+        assert!(menu_update(&mut shown, menu_content(None)).is_none());
+        let mut status = status(None, SecurityState::Unlocked);
+        assert!(menu_update(&mut shown, menu_content(Some(&status))).is_some());
+        // Fields the menu does not show (brightness, last input) change
+        // nothing.
+        status.brightness = 80;
+        status.last_input_at = Some(12);
+        assert!(menu_update(&mut shown, menu_content(Some(&status))).is_none());
+        // What it shows does: a lock, the language, a profile.
+        status.security = SecurityState::Locked;
+        assert!(menu_update(&mut shown, menu_content(Some(&status))).is_some());
+        assert!(menu_update(&mut shown, menu_content(Some(&status))).is_none());
+        status.locale = Some("pl".into());
+        assert!(menu_update(&mut shown, menu_content(Some(&status))).is_some());
+        status.profiles = serde_json::from_value(serde_json::json!([{
+            "id": "00000000-0000-0000-0000-000000000002", "name": "Work",
+        }]))
+        .unwrap();
+        assert!(menu_update(&mut shown, menu_content(Some(&status))).is_some());
+        assert!(menu_update(&mut shown, menu_content(Some(&status))).is_none());
+        // No tray yet: always built.
+        assert!(menu_update(&mut None, menu_content(None)).is_some());
     }
 
     #[test]

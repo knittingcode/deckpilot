@@ -15,6 +15,20 @@ released either. 0.6.0 is the first version intended for publication.
 
 ## [Unreleased]
 
+### Fixed
+
+- The Marketplace no longer hides a plugin when the registry briefly fails
+  to answer. A single failed request for a plugin's details (a server
+  error, a timeout or a dropped connection) left that plugin out of the
+  list until the next refresh; the request is now retried once after half
+  a second. An answer that fails verification is still refused and never
+  retried, and if the registry stays unreachable the plugin is left out as
+  before, without a retry for every other plugin.
+- The menu bar menu is rebuilt only when what it shows changes. The agent
+  replaced the whole menu on every status update, many times during
+  startup, so a click on the menu bar icon at that moment could open
+  nothing.
+
 ## [0.22.0] - 2026-12-04
 
 **Before you upgrade.** The configuration database goes from schema 21 to
