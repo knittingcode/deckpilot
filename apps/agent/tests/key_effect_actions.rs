@@ -716,7 +716,13 @@ async fn a_stored_custom_profile_is_used_by_its_id() {
     let mut deploy = EffectProfile::terminal_status();
     deploy.id = custom.parse().unwrap();
     deploy.name = "Deploy".into();
-    deploy.succeeded = Some(deckpilot_core::key_effects::EffectSpec::flash(violet, 3));
+    // Long flashes: `sees` samples the key's current frame, and a busy
+    // runner can stall it past a default 120 ms flash (PR #667's macOS run).
+    let mut flash = deckpilot_core::key_effects::EffectSpec::flash(violet, 3);
+    if let deckpilot_core::key_effects::EffectSpec::Flash { on_ms, .. } = &mut flash {
+        *on_ms = 1_000;
+    }
+    deploy.succeeded = Some(flash);
     assert!(matches!(
         agent
             .request(Request::SaveEffectProfile {
