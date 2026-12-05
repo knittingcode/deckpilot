@@ -214,18 +214,14 @@ fn sees(
     wanted: impl Fn([u8; 3]) -> bool,
     what: &str,
 ) {
-    let until = Instant::now() + TIMEOUT;
-    loop {
-        if mock
-            .frames(device)
+    // Woken on every frame the device gets (not a poll), so a short flash
+    // is not missed while the test thread waits.
+    assert!(
+        mock.wait_for(device, TIMEOUT, |frames, _| frames
             .get(&control)
-            .is_some_and(|f| wanted(edge(f)))
-        {
-            return;
-        }
-        assert!(Instant::now() < until, "{control:?} never showed {what}");
-        std::thread::sleep(Duration::from_millis(3));
-    }
+            .is_some_and(|f| wanted(edge(f)))),
+        "{control:?} never showed {what}"
+    );
 }
 
 fn sees_colour(mock: &MockBackend, device: &DeviceId, control: ControlId, colour: Rgb) {
@@ -716,7 +712,14 @@ async fn a_stored_custom_profile_is_used_by_its_id() {
     let mut deploy = EffectProfile::terminal_status();
     deploy.id = custom.parse().unwrap();
     deploy.name = "Deploy".into();
-    deploy.succeeded = Some(deckpilot_core::key_effects::EffectSpec::flash(violet, 3));
+    // Long flashes: a busy runner can let a default 120 ms flash go by
+    // between two frames the test sees (PR #667's macOS run).
+    let mut flash = deckpilot_core::key_effects::EffectSpec::flash(violet, 3);
+    let deckpilot_core::key_effects::EffectSpec::Flash { on_ms, .. } = &mut flash else {
+        unreachable!("flash() makes a Flash")
+    };
+    *on_ms = 1_000;
+    deploy.succeeded = Some(flash);
     assert!(matches!(
         agent
             .request(Request::SaveEffectProfile {
