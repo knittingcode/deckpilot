@@ -468,7 +468,8 @@ describe("the library's categories", { timeout: 20_000 }, () => {
       expect(sections()).toContain("System")
       const search = screen.getByRole("searchbox")
       await user.type(search, "nawigacja")
-      expect(screen.getByText("Page indicator")).toBeInTheDocument()
+      // A built-in type by its Polish name (lib/built-in-texts.ts).
+      expect(screen.getByText("Wskaźnik strony")).toBeInTheDocument()
       expect(screen.queryByText("Lock screen")).not.toBeInTheDocument()
       // The action and its stable type are the same whatever the language.
       drop(catalogDragId("system.lock"), "key:0")

@@ -5,6 +5,7 @@
 // bind, and the localized names of the built-in System actions.
 
 import { i18n, type TranslationKey } from "@/i18n"
+import { builtInTypeText } from "@/lib/built-in-texts"
 import type {
   ActionInstance,
   ActionType,
@@ -246,13 +247,15 @@ export function shownActionIcon(
 /** A built-in action type's name in the window's language; others as they are. */
 export function actionTypeName(type: Pick<ActionType, "id" | "name">): string {
   const names = NAMES[type.id]
-  return names ? i18n.t(names.name) : type.name
+  return names ? i18n.t(names.name) : builtInTypeText(type.id, "name", type.name)
 }
 
 /** A built-in action type's description in the window's language; others as they are. */
 export function actionTypeDescription(type: Pick<ActionType, "id" | "description">): string {
   const names = NAMES[type.id]
-  return names ? i18n.t(names.description) : type.description
+  return names
+    ? i18n.t(names.description)
+    : builtInTypeText(type.id, "description", type.description)
 }
 
 type Texts = { label: TranslationKey; description: TranslationKey }

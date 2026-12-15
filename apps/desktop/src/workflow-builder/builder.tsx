@@ -1,6 +1,7 @@
 import "@xyflow/react/dist/style.css"
 
 import {
+  type AriaLabelConfig,
   Background,
   type Connection,
   Controls,
@@ -43,7 +44,7 @@ import { useEditorShortcuts } from "@/hooks/use-editor-shortcuts"
 import { useStatusItem } from "@/hooks/use-status"
 import { useTitlebar } from "@/hooks/use-titlebar"
 import { IS_MAC } from "@/hooks/use-navigation"
-import { useTranslation } from "@/i18n"
+import { i18n, useTranslation } from "@/i18n"
 import { api, errorMessage } from "@/lib/api"
 import { toastSaved } from "@/lib/agent-reload"
 import type {
@@ -119,6 +120,40 @@ import { WorkflowInterfaceEditor } from "./workflow-interface"
 import { newActionIcon } from "@/lib/system-actions"
 
 const NODE_TYPES = { workflow: NodeView }
+
+/** A direction React Flow announces a moved step in, in the window's language. */
+function directionText(direction: string): string {
+  switch (direction) {
+    case "up":
+      return i18n.t("workflows:builder.a11y.direction.up")
+    case "down":
+      return i18n.t("workflows:builder.a11y.direction.down")
+    case "left":
+      return i18n.t("workflows:builder.a11y.direction.left")
+    case "right":
+      return i18n.t("workflows:builder.a11y.direction.right")
+    default:
+      return direction
+  }
+}
+
+/** React Flow's texts for assistive technologies, in the window's language. */
+function reactFlowLabels(): Partial<AriaLabelConfig> {
+  return {
+    "node.a11yDescription.default": i18n.t("workflows:builder.a11y.node"),
+    "node.a11yDescription.keyboardDisabled": i18n.t("workflows:builder.a11y.nodeMovable"),
+    "node.a11yDescription.ariaLiveMessage": ({ direction, x, y }) =>
+      i18n.t("workflows:builder.a11y.nodeMoved", { direction: directionText(direction), x, y }),
+    "edge.a11yDescription.default": i18n.t("workflows:builder.a11y.edgeHint"),
+    "controls.ariaLabel": i18n.t("workflows:builder.a11y.controls"),
+    "controls.zoomIn.ariaLabel": i18n.t("workflows:builder.a11y.zoomIn"),
+    "controls.zoomOut.ariaLabel": i18n.t("workflows:builder.a11y.zoomOut"),
+    "controls.fitView.ariaLabel": i18n.t("workflows:builder.a11y.fitView"),
+    "controls.interactive.ariaLabel": i18n.t("workflows:builder.a11y.interactive"),
+    "minimap.ariaLabel": i18n.t("workflows:builder.a11y.minimap"),
+    "handle.ariaLabel": i18n.t("workflows:builder.a11y.handle"),
+  }
+}
 
 /** A node's size before the canvas measured it (`w-56`, about two lines). */
 const NODE_SIZE = { width: 224, height: 72 }
@@ -859,6 +894,12 @@ function Builder({
       }),
     [graph.nodes, lookup, actions, types, selected, issues, run, sizes, t],
   )
+  // React Flow's own texts in the window's language: the connections are
+  // named by the steps they join, never by node ids. Again when `t` (the
+  // language) changes.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const ariaLabelConfig = useMemo(() => reactFlowLabels(), [t])
+  const titles = useMemo(() => new Map(nodes.map((n) => [n.id, n.data.title])), [nodes])
   const edges: Edge[] = useMemo(
     () =>
       graph.edges.map((edge) => {
@@ -876,6 +917,10 @@ function Builder({
           target: edge.to,
           targetHandle: "in",
           selected: selectedEdges.includes(id),
+          ariaLabel: t("workflows:builder.a11y.edge", {
+            from: titles.get(edge.from) ?? edge.from,
+            to: titles.get(edge.to) ?? edge.to,
+          }),
           label:
             edge.port === "out"
               ? undefined
@@ -903,7 +948,7 @@ function Builder({
           labelStyle: { fontSize: 11 },
         }
       }),
-    [graph.edges, graph.nodes, selectedEdges, run, brokenEdges, t],
+    [graph.edges, graph.nodes, selectedEdges, run, brokenEdges, titles, t],
   )
 
   // A deletion on the canvas reaches the builder as removed nodes and removed
@@ -1126,6 +1171,7 @@ function Builder({
             nodes={nodes}
             edges={edges}
             nodeTypes={NODE_TYPES}
+            ariaLabelConfig={ariaLabelConfig}
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}

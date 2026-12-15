@@ -16,6 +16,7 @@ import "@testing-library/jest-dom/vitest"
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
+import { i18n } from "@/i18n"
 import type { ActionInstance, ActionType, Workflow, WorkflowGraph } from "@/lib/types"
 import { api, resetApi } from "@/test/api-mock"
 import { installDomStubs } from "@/test/dom"
@@ -346,6 +347,29 @@ describe("workflow canvas", () => {
     const after = await latestGraph((g) => !g.nodes.some((n) => n.id === "hello"))
     expect(after.edges).toEqual([])
     expect(after.nodes.map((n) => n.id)).toEqual(["start", "bye"])
+  })
+
+  it("names connections by their steps and React Flow's texts in the window's language", async () => {
+    renderBuilder()
+    await canvasReady()
+    const id = "start:out:hello"
+    await waitFor(() => {
+      expect(edgeElement(id)).toHaveAttribute("aria-label", "Connection from Start to Say hello")
+    })
+    await act(async () => {
+      await i18n.changeLanguage("pl")
+    })
+    try {
+      await waitFor(() => {
+        expect(edgeElement(id)).toHaveAttribute("aria-label", "Połączenie od: Start do: Say hello")
+      })
+      expect(screen.getByRole("button", { name: "Powiększ" })).toBeInTheDocument()
+      expect(document.body).toHaveTextContent("Naciśnij Enter lub spację, aby zaznaczyć połączenie")
+    } finally {
+      await act(async () => {
+        await i18n.changeLanguage("en")
+      })
+    }
   })
 
   it("selects an edge with a click and deletes it", async () => {

@@ -449,5 +449,111 @@
         "longPress": "Ustaw jasność na 50%"
       }
     }
+  },
+  "builtInTypes": {
+    "deck_next-page": {
+      "name": "Następna strona",
+      "description": "Pokazuje na urządzeniu następną stronę układu."
+    },
+    "deck_previous-page": {
+      "name": "Poprzednia strona",
+      "description": "Pokazuje na urządzeniu poprzednią stronę układu."
+    },
+    "deck_page-indicator": {
+      "name": "Wskaźnik strony",
+      "description": "Pokazuje stronę, na której jest urządzenie, np. 2/5. Zastępuje go etykieta z {page.number}, {page.count} lub {page.name}."
+    },
+    "deck_switch-profile": {
+      "name": "Przełącz profil",
+      "description": "Ustawia inny profil jako aktywny: wybrany profil albo następny lub poprzedni. Pokazują go wszystkie podłączone urządzenia."
+    },
+    "deck_brightness": {
+      "name": "Jasność",
+      "description": "Ustawia jasność wyświetlacza podłączonych urządzeń na wybrany poziom albo rozjaśnia lub przyciemnia je o krok."
+    },
+    "deck_random": {
+      "name": "Losowa akcja",
+      "description": "Uruchamia jedną z kilku akcji lub jeden z kilku przepływów pracy, wybrany losowo."
+    },
+    "deck_multi-switch": {
+      "name": "Przełącznik wielu akcji",
+      "description": "Przechodzi kolejno przez dwa lub więcej stanów, z których każdy uruchamia akcję lub przepływ pracy; klawisz pokazuje bieżący stan."
+    },
+    "deck_switch-layout": {
+      "name": "Przełącz układ",
+      "description": "Pokazuje na tym urządzeniu inny układ aktywnego profilu. Profil, jego projekty i zmienne pozostają bez zmian; Wróć do poprzedniego układu przywraca poprzedni."
+    },
+    "deck_previous-layout": {
+      "name": "Wróć do poprzedniego układu",
+      "description": "Pokazuje układ, który to urządzenie pokazywało w tym profilu przed bieżącym. Nic nie robi, gdy takiego nie ma. (Klawisz Wstecz folderu wraca natomiast do strony)."
+    },
+    "deck_meeting-ended": {
+      "name": "Spotkanie zakończone (ręcznie)",
+      "description": "Ręcznie informuje DeckPilot, że spotkanie się skończyło: uruchamia przepływy pracy z wyzwalaczem „Spotkanie zakończone (ręcznie)”. Drugie naciśnięcie w ciągu 30 sekund liczy się jako jedno. Nie kończy połączenia w żadnej aplikacji do rozmów."
+    },
+    "general_log": {
+      "name": "Zapisz komunikat",
+      "description": "Zapisuje komunikat w dzienniku wykonania."
+    },
+    "general_wait": {
+      "name": "Czekaj",
+      "description": "Czeka podaną liczbę sekund; przestaje od razu, gdy przepływ pracy zostanie anulowany."
+    },
+    "general_delay": {
+      "name": "Opóźnienie",
+      "description": "Czeka podaną liczbę milisekund między krokami; przestaje od razu, gdy przepływ pracy zostanie anulowany."
+    },
+    "http_request": {
+      "name": "Żądanie HTTP",
+      "description": "Wysyła żądanie HTTP i zwraca status, nagłówki i treść (JSON lub tekst)."
+    },
+    "http_health-check": {
+      "name": "Sprawdzenie dostępności",
+      "description": "Wysyła żądanie GET pod adres URL i sprawdza jego status oraz, opcjonalnie, treść."
+    },
+    "key-effects_set": {
+      "name": "Ustaw efekt klawisza",
+      "description": "Pokazuje na klawiszu efekt przez pewien czas (pulsującą lub migającą ramkę), domyślnie na klawiszu, który rozpoczął przebieg. Konfiguracja klawisza się nie zmienia."
+    },
+    "key-effects_clear": {
+      "name": "Usuń efekt klawisza",
+      "description": "Kończy efekty na klawiszu, domyślnie efekty tego przebiegu na klawiszu, który go rozpoczął; klawisz znów wygląda jak zwykle."
+    },
+    "notifications_show": {
+      "name": "Pokaż powiadomienie",
+      "description": "Pokazuje powiadomienie z tytułem, tekstem i ważnością. Tekst może zawierać wyniki wcześniejszych węzłów; jest pokazywany jako zwykły tekst."
+    },
+    "notifications_workflow-summary": {
+      "name": "Podsumowanie przepływu pracy",
+      "description": "Pokazuje, jak dotąd przebiega przepływ pracy: ile kroków się powiodło, nie powiodło lub zostało pominiętych, które się nie powiodły i ile to trwało. Ważność (powodzenie lub błąd) zależy od wyniku."
+    },
+    "system_run-command": {
+      "name": "Uruchom polecenie",
+      "description": "Uruchamia program powiązany jako zasób, z argumentami, bez powłoki, i zwraca kod wyjścia oraz wyjście. Musi być dozwolone w ustawieniach modułu System."
+    },
+    "system_process-status": {
+      "name": "Stan programu",
+      "description": "Sprawdza, czy działa program o tej nazwie, i ile razy. Odczytuje tylko nazwy i identyfikatory procesów, nigdy wiersze poleceń ani środowiska."
+    },
+    "system_cpu": {
+      "name": "Użycie procesora",
+      "description": "Zwraca łączne użycie procesora tego komputera w procentach. Klawisz pokazuje je na bieżąco, z ostatnimi wartościami na wykresie."
+    },
+    "system_memory": {
+      "name": "Użycie pamięci",
+      "description": "Zwraca, jaka część pamięci tego komputera jest zajęta, w procentach i GiB. Klawisz pokazuje to na bieżąco."
+    },
+    "system_network": {
+      "name": "Przepustowość sieci",
+      "description": "Zwraca, ile bajtów na sekundę ten komputer odbiera i wysyła. Klawisz pokazuje to na bieżąco."
+    },
+    "system_disk": {
+      "name": "Miejsce na dysku",
+      "description": "Zwraca ilość wolnego miejsca na woluminie, na którym jest folder. Klawisz pokazuje to na bieżąco."
+    },
+    "terminal_run": {
+      "name": "Uruchom w terminalu",
+      "description": "Uruchamia program z argumentami, bez powłoki, w sesji terminala, w której możesz pisać w DeckPilot. Program musi być dozwolony w ustawieniach modułu Terminal."
+    }
   }
 }

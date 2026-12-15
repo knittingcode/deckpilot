@@ -131,7 +131,7 @@ describe("machine-local bindings", () => {
 })
 
 describe("names in the window's language", () => {
-  it("translates the System actions and leaves others alone", async () => {
+  it("translates the built-in actions and leaves others alone", async () => {
     const website = { id: WEBSITE, name: "Website", description: "x" }
     expect(actionTypeName(website)).toBe("Website")
     await i18n.changeLanguage("pl")
@@ -139,7 +139,13 @@ describe("names in the window's language", () => {
     expect(actionTypeName({ id: CLOSE_APPLICATION, name: "Close Application" })).toBe(
       "Zamknij aplikację",
     )
-    expect(actionTypeDescription({ id: "general.log", description: "Logs" })).toBe("Logs")
+    // Every built-in module's type, by id; a plugin's keeps its own text.
+    expect(actionTypeName({ id: "deck.next-page", name: "Next page" })).toBe("Następna strona")
+    expect(actionTypeDescription({ id: "general.log", description: "Logs" })).toBe(
+      "Zapisuje komunikat w dzienniku wykonania.",
+    )
+    expect(actionTypeName({ id: "acme.weather.show", name: "Show weather" })).toBe("Show weather")
+    expect(actionTypeName({ id: "deck.unknown", name: "Unknown" })).toBe("Unknown")
     expect(parameterTexts(CLOSE_APPLICATION, { key: "force", label: "Force" }).label).toBe(
       "Wymuś zamknięcie, jeśli się nie zamknie",
     )

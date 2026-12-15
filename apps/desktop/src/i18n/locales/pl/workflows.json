@@ -325,6 +325,26 @@
       "enabled": "Włączony",
       "enabledHint": "Uruchamia się z klawiszy, wyzwalaczy i aplikacji.",
       "disabledHint": "Nie uruchamia się z klawiszy, wyzwalaczy ani aplikacji. Na wstrzymane przebiegi nadal można odpowiedzieć lub je anulować."
+    },
+    "a11y": {
+      "edge": "Połączenie od: {{from}} do: {{to}}",
+      "edgeHint": "Naciśnij Enter lub spację, aby zaznaczyć połączenie, a potem Delete, aby je usunąć, lub Escape, aby anulować.",
+      "node": "Naciśnij Enter lub spację, aby zaznaczyć krok, a potem Delete, aby go usunąć, lub Escape, aby anulować.",
+      "nodeMovable": "Naciśnij Enter lub spację, aby zaznaczyć krok; strzałki go wtedy przesuwają. Naciśnij Delete, aby go usunąć, lub Escape, aby anulować.",
+      "nodeMoved": "Przesunięto zaznaczony krok {{direction}}. Nowa pozycja: x {{x}}, y {{y}}",
+      "direction": {
+        "up": "w górę",
+        "down": "w dół",
+        "left": "w lewo",
+        "right": "w prawo"
+      },
+      "controls": "Sterowanie obszarem roboczym",
+      "zoomIn": "Powiększ",
+      "zoomOut": "Pomniejsz",
+      "fitView": "Dopasuj do widoku",
+      "interactive": "Przełącz interaktywność",
+      "minimap": "Mapa podglądu",
+      "handle": "Punkt połączenia"
     }
   },
   "catalog": {
@@ -1498,5 +1518,9 @@
     "permission-commands-off": "Uruchamianie poleceń jest wyłączone na tym komputerze (Ustawienia › Moduły › System).",
     "permission-consent-needed": "Program nie jest jeszcze dozwolony: przebieg najpierw zapyta.",
     "revision-incompatible": "Wstrzymany przebieg jest na wersji, której ten DeckPilot nie może uruchomić."
+  },
+  "variableOwner": {
+    "user": "Ty",
+    "module": "Moduł {{module}}"
   }
 }
