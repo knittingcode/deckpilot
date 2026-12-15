@@ -17,6 +17,14 @@ released either. 0.6.0 is the first version intended for publication.
 
 ### Fixed
 
+- After a save, the Device Editor and the workflow editor no longer say
+  *Unsaved* (*Unsaved changes*), and *Run workflow* is no longer kept
+  disabled with *Save first*. A key's gesture with overridden parameters,
+  or a workflow node with values of its own, came back from the agent with
+  its values in another order (and a node without empty ones), which the
+  editors took for a change until the page was opened again. The same
+  after adding a Set variable, Output, Sub-workflow or Wait for event node
+  that has no values yet. What was saved was right.
 - A *Run in terminal* workflow node whose Program is a shell, with
   Arguments written as they are in the node (*Value for this node*), runs
   again. Every value of a node was treated as if another step or a

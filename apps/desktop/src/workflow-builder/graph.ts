@@ -7,6 +7,7 @@ import { isIncompleteIssue } from "@/lib/action-completeness"
  */
 import { type TranslationKey, i18n } from "@/i18n"
 import { isUnset } from "@/lib/parameters"
+import { stableJson } from "@/lib/stable-json"
 import type {
   ActionInstance,
   ActionType,
@@ -19,6 +20,8 @@ import type {
   GraphPredicate,
   WorkflowGraph,
 } from "@/lib/types"
+
+import { storedGraph } from "./stored-form"
 
 /** The graph format written when nothing of format 2 is used (`GRAPH_VERSION_1`). */
 export const GRAPH_VERSION = 1
@@ -634,6 +637,20 @@ export function layoutOrder(graph: WorkflowGraph): Map<string, number> {
  */
 export function blockingIssues(issues: GraphIssue[]): GraphIssue[] {
   return issues.filter((issue) => issue.severity === "error" && !isIncompleteIssue(issue))
+}
+
+/**
+ * `graph` as JSON for telling whether it differs from the stored graph:
+ * as Save sends it (`withoutUnsetOverrides`, `withRequiredVersion`) and as
+ * the agent stores it (`storedGraph`: what serde leaves out or fills in),
+ * maps in key order. Two graphs that save the same are the same here.
+ */
+export function comparableGraph(
+  graph: WorkflowGraph | undefined,
+  lookup: { actions: ActionInstance[]; types: ActionType[] },
+): string {
+  if (!graph) return stableJson(null)
+  return stableJson(storedGraph(withRequiredVersion(withoutUnsetOverrides(graph, lookup))))
 }
 
 /**
