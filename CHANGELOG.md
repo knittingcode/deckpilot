@@ -135,6 +135,15 @@ released either. 0.6.0 is the first version intended for publication.
   plugin host's report when it stops, the agent's log and the error shown
   for the action. The messages themselves and every plugin are unchanged
   (#660).
+- A workflow run never has more than four node threads active at once,
+  counting the Loop and Sub-workflow runs nested in it. Before, each
+  nested run had four threads of its own, so two Sub-workflow nodes in
+  parallel branches could run eight actions at once, and deeper nesting
+  many more. A nested node that finds every thread taken now runs on its
+  parent's thread instead of waiting, so a run cannot wait on itself.
+  The parallel branches of a nested workflow may therefore run one after
+  another while other branches hold the threads, and that time counts
+  against the Sub-workflow node's timeout (#706).
 
 ### Security
 

@@ -139,12 +139,16 @@ profile once:
   converted to their kind by the Outputs node that sets them.
 - **Execution.** The callee runs with the node's project context, under a
   token that is cancelled when the run is cancelled or at the node's
-  timeout (default 10 minutes, at most 10). Its project changes continue
-  after the node, as with a Loop. Its own nodes are not reported; the node
-  reports its status, outputs and error. A failure of the callee fails the
-  node with `subworkflow.failed` ("Greet failed: hello: …"), a timeout
-  with `timeout`, a cancellation is `cancelled`. Failure handling works as
-  for actions (`error` port, *continue*); sub-workflows are never retried.
+  timeout (default 10 minutes, at most 10). The callee shares the run's
+  four node threads: when other branches hold them, its parallel branches
+  run one after another on the node's thread, and that time counts against
+  the timeout ("Concurrency and resource safety"). Its project changes
+  continue after the node, as with a Loop. Its own nodes are not reported;
+  the node reports its status, outputs and error. A failure of the callee
+  fails the node with `subworkflow.failed` ("Greet failed: hello: …"), a
+  timeout with `timeout`, a cancellation is `cancelled`. Failure handling
+  works as for actions (`error` port, *continue*); sub-workflows are never
+  retried.
 - **Running on its own.** A workflow with required inputs cannot be run
   directly (from the app or a deck); it is meant to be called. Optional
   inputs take their defaults when it runs on its own.
@@ -669,8 +673,13 @@ Each finished run records what happened (`project`): `unchanged`,
 
 - **Bounded.** At most four workflows run at a time, a workflow runs once at
   a time, and a run runs at most four nodes at a time; nested Loop and
-  Sub-workflow runs execute inside their node. A run never holds more than
-  four node threads.
+  Sub-workflow runs execute inside their node and share the run's four
+  node threads. A run never has more than four node threads active at
+  once, however deeply its workflows nest. A nested node that finds none
+  free runs on its parent's thread instead of waiting for one, so the
+  parallel branches of a nested workflow may run one after another while
+  other branches of the run hold the threads; that time counts against
+  the Sub-workflow node's timeout.
 - **Deterministic inputs.** A node's inputs come only from the nodes on its
   path and from Joins, which merge by fixed rules, so the order in which
   parallel branches finish never changes what a node sees. Only the order
