@@ -115,6 +115,20 @@ pub(crate) trait ScriptHost: Send + Sync + std::fmt::Debug {
     /// A project of the active profile with its repositories (`None`: the
     /// active project); `Ok(None)` when there is none.
     fn project(&self, id: Option<&str>) -> Result<Option<RunProject>, Refusal>;
+    /// Project `id` as the workflow run `execution` holds it (decision
+    /// OD-5): the repositories and folders the run captured, whatever the
+    /// active project is now; `Ok(None)` when there is none.
+    fn run_project(&self, execution: &str, id: &str) -> Result<Option<RunProject>, Refusal>;
+}
+
+/// The workflow run an invocation of `deckpilot.scripts` belongs to, and
+/// the run's project when the action ran (decision OD-5): the project a
+/// script of the run sees, never the application's active one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RunScope {
+    pub execution: String,
+    /// `None`: the run has no project.
+    pub project: Option<String>,
 }
 
 /// No script store (an agent without one, tests): nothing loads, nothing is
@@ -141,6 +155,10 @@ impl ScriptHost for NoScripts {
     fn project(&self, _id: Option<&str>) -> Result<Option<RunProject>, Refusal> {
         Ok(None)
     }
+
+    fn run_project(&self, _execution: &str, _id: &str) -> Result<Option<RunProject>, Refusal> {
+        Ok(None)
+    }
 }
 
 /// The script run of one invocation of `deckpilot.scripts`.
@@ -149,6 +167,9 @@ pub(crate) struct ScriptRun {
     /// The invocation's own `script` parameter: the only script this run
     /// may load and whose grants it uses.
     script: Option<String>,
+    /// The workflow run the invocation belongs to; `None` outside one (a
+    /// key's direct action, the app), which sees the active project.
+    scope: Option<RunScope>,
     /// A random id for the run (logs and `deckpilot.run.id`).
     id: String,
     started: Instant,
@@ -174,7 +195,8 @@ struct RunState {
     /// The SHA-256 of the loaded source: the grants asked for are this
     /// source's.
     loaded_hash: Option<String>,
-    /// The run's project, pinned by `script.load`: switching the active
+    /// The run's project, pinned by `script.load`: the workflow run's
+    /// (decision OD-5, #708), else the active one; switching the active
     /// project during the run changes nothing for it (security review of
     /// #469, L5).
     project: Option<String>,
@@ -203,12 +225,29 @@ impl ScriptRun {
         Self {
             host,
             script,
+            scope: None,
             id: random_hex(16).unwrap_or_else(|| "run".into()),
             started: Instant::now(),
             protected,
             state: Mutex::new(RunState::default()),
             #[cfg(test)]
             answer: Mutex::new(None),
+        }
+    }
+
+    /// The same run, within the workflow run `scope`.
+    #[must_use]
+    pub fn within(mut self, scope: Option<RunScope>) -> Self {
+        self.scope = scope;
+        self
+    }
+
+    /// Project `id` as this run sees it: as its workflow run holds it, or
+    /// the active profile's outside one.
+    fn project_of(&self, id: &str) -> Result<Option<RunProject>, ScriptFault> {
+        match &self.scope {
+            Some(scope) => self.host.run_project(&scope.execution, id),
+            None => self.host.project(Some(id)),
         }
     }
 
@@ -328,7 +367,7 @@ impl Call<'_> {
     pub fn project(&self) -> Result<Option<RunProject>, ScriptFault> {
         let pinned = self.run.state().project.clone();
         let project = match pinned {
-            Some(id) => self.run.host.project(Some(&id))?,
+            Some(id) => self.run.project_of(&id)?,
             None => None,
         };
         // One path form for every comparison (no `\\?\` on Windows).
@@ -367,13 +406,15 @@ fn origin(run: &deckpilot_plugin_abi::capability::RunContext) -> &'static str {
 
 /// The executor of an invocation of `plugin` with `params`: for
 /// `deckpilot.scripts`, with the run of the script its `script` parameter
-/// names, from `host` (the agent's store; [`NoScripts`] without one);
-/// every other plugin's unchanged.
+/// names, from `host` (the agent's store; [`NoScripts`] without one),
+/// within the workflow run `scope` (`None` outside one); every other
+/// plugin's unchanged.
 pub(crate) fn attach(
     executor: Executor,
     plugin: &str,
     params: &deckpilot_plugin_abi::Params,
     host: Option<Arc<dyn ScriptHost>>,
+    scope: Option<RunScope>,
 ) -> Executor {
     if plugin != SCRIPTS_PLUGIN {
         return executor;
@@ -382,15 +423,20 @@ pub(crate) fn attach(
         Some(deckpilot_plugin_abi::ParamValue::String(id)) => Some(id.clone()),
         _ => None,
     };
-    executor.with_scripts(host.unwrap_or_else(|| Arc::new(NoScripts)), script)
+    executor.with_scripts(host.unwrap_or_else(|| Arc::new(NoScripts)), script, scope)
 }
 
 impl Executor {
     /// A script run for this invocation of `deckpilot.scripts`, with the
-    /// invocation's own `script` parameter.
+    /// invocation's own `script` parameter, within the workflow run `scope`.
     #[must_use]
-    pub fn with_scripts(mut self, host: Arc<dyn ScriptHost>, script: Option<String>) -> Self {
-        self.scripts = Some(ScriptRun::new(host, script));
+    pub fn with_scripts(
+        mut self,
+        host: Arc<dyn ScriptHost>,
+        script: Option<String>,
+        scope: Option<RunScope>,
+    ) -> Self {
+        self.scripts = Some(ScriptRun::new(host, script).within(scope));
         self
     }
 

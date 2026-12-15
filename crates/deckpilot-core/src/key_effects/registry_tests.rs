@@ -443,12 +443,30 @@ fn an_ended_owner_keeps_only_completion_and_persistent_effects() {
         registry.set(running(&owner), Some(&f.key(3)), ms(200)),
         Err(EffectRefusal::OwnerEnded)
     );
-    // The flash and the persistent border end on their own.
-    registry.prune(ms(1_200));
+    // The flash and the persistent border end on their own, the flash
+    // first: the service wakes at each end and tells watchers, without
+    // letting go of them (`next_end_after`, `ending_between`).
+    assert_eq!(registry.next_end_after(ms(100)), Some(ms(1_200)));
+    assert!(registry.ending_between(ms(100), ms(1_199)).is_empty());
+    assert!(
+        registry
+            .ending_between(ms(100), ms(1_200))
+            .contains(&f.device)
+    );
+    assert_eq!(registry.on(&f.key(1)), [flash], "still there until pruned");
+    assert_eq!(registry.next_end_after(ms(1_200)), Some(ms(10_000)));
+    assert!(registry.ending_between(ms(1_200), ms(9_999)).is_empty());
+    assert!(registry.prune(ms(1_199)).is_empty());
+    assert!(registry.prune(ms(1_200)).contains(&f.device));
     assert_eq!(registry.on(&f.key(1)), []);
     assert_eq!(registry.on(&f.key(2)), [kept]);
     registry.prune(ms(10_000));
     assert!(registry.is_empty());
+    assert_eq!(
+        registry.next_end_after(ms(0)),
+        None,
+        "nothing ends by itself"
+    );
     assert_eq!(registry.owners(), 1, "the ended owner is remembered");
     assert_eq!(
         registry.set(running(&owner), Some(&f.key(3)), ms(20_000)),

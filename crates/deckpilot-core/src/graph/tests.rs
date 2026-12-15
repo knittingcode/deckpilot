@@ -3071,4 +3071,5 @@ fn a_node_output_never_chooses_a_script() {
 mod decision;
 mod interactive;
 mod model;
+mod nested_threads;
 mod terminal_wait;

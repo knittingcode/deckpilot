@@ -99,6 +99,9 @@ fn send_here(
 ) -> Result<Response, Failure> {
     // The TLS stack's cryptography; a no-op once installed. Without it the
     // client would panic, so it is ensured before every client is built.
+    // rustls 0.23.48 deprecates its ring provider (no post-quantum key
+    // exchange); ring stays the provider until a deliberate move.
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

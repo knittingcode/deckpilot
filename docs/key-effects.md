@@ -343,14 +343,17 @@ started, or ended unseen shows *failed* (`EffectState::of_terminal`).
 | `listEffectProfiles` | `effectProfiles{profiles}` | built-in first, then by name; each with `builtin`, `revision`, `useCount`, `uses` |
 | `saveEffectProfile{profile, expectedRevision}` | `effectProfile{profile}` | no revision: create (a new id); otherwise the revision it was edited from |
 | `deleteEffectProfile{id}` | `ok` | refused while used |
-| `watchKeyEffects{device, layout, page}` | `keyEffects{effects}` | desktop clients only; then `keyEffects{device, layout, page, effects}` messages with the whole list after every change |
+| `watchKeyEffects{device, layout, page}` | `keyEffects{effects}` | desktop clients only; then `keyEffects{device, layout, page, effects}` messages with the whole list after every change, an effect ending by itself included |
 
 Refusals carry the reason `effectProfile.<code>` (`nameTaken`, `revision`,
 `inUse`, `builtin`, `limit`, `unknown`, `nameEmpty`, `nameTooLong`,
 `nameInvalid`, `noEffects`, `invalidEffect`); messages name a parameter and
 its bounds, never a value. A watched entry is `{control, instance, layer,
 spec, elapsedMs, endsMs?}`: the effect drawn on that key now, with its
-clock; nothing of a run's inputs or outputs. The agent logs only the
+clock; nothing of a run's inputs or outputs. An effect that ends by itself
+(a completion flash, a persistent effect's timeout) is a change too: when
+it is over, the list is sent again, with the effect now drawn under it, if
+any, or empty. The agent logs only the
 operation, the revision and the refusal code. A client of protocol 27 has
 none of this (see [compatibility.md](compatibility.md)).
 

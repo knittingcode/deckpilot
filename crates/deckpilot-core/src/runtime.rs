@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::graph::executor::{Executor, NestedRun, RunServices, RunStatus};
+use crate::graph::executor::{Executor, NestedRun, NodeSlots, RunServices, RunStatus};
 use crate::graph::{
     CancellationToken, ExecutionEvent, ExecutionLimits, GraphReport, IssueSeverity, MAX_NESTING,
     WorkflowGraph,
@@ -677,7 +677,7 @@ impl Engine {
                 &inputs,
                 cancel,
                 on_event,
-                (0, services),
+                (0, services, None),
                 &invocation,
                 None,
             )
@@ -763,7 +763,7 @@ impl Engine {
             &inputs,
             cancel,
             on_event,
-            (0, services),
+            (0, services, None),
             &invocation,
             Some(crate::graph::executor::Resume { snapshot, answers }),
         )
@@ -948,7 +948,7 @@ impl Engine {
             &inputs,
             cancel,
             on_event,
-            (0, services),
+            (0, services, None),
             &Invocation::default().with_workflow(workflow),
             None,
         )
@@ -982,7 +982,7 @@ impl Engine {
             &inputs,
             cancel,
             on_event,
-            (0, services),
+            (0, services, None),
             &Invocation {
                 device: services.device.cloned(),
                 workflow: Some(workflow),
@@ -1007,7 +1007,7 @@ impl Engine {
         inputs: &std::collections::BTreeMap<String, String>,
         cancel: &CancellationToken,
         on_event: &(dyn Fn(ExecutionEvent) + Sync),
-        (depth, services): (usize, RunServices<'_>),
+        (depth, services, slots): (usize, RunServices<'_>, Option<&NodeSlots>),
         invocation: &Invocation,
         resume: Option<crate::graph::executor::Resume<'_>>,
     ) -> Result<GraphReport, EngineError> {
@@ -1026,6 +1026,14 @@ impl Engine {
                 "workflows are nested too deeply".into(),
             ));
         }
+        // The top-level run's node threads, shared by the runs nested in it.
+        let own_slots;
+        let slots = if let Some(slots) = slots {
+            slots
+        } else {
+            own_slots = NodeSlots::new(ExecutionLimits::default());
+            &own_slots
+        };
         // An action node runs as a workflow node.
         let node_invocation = invocation.clone().with_context(ActionContext::Workflow);
         let run_action = |instance: &ActionInstance,
@@ -1086,7 +1094,7 @@ impl Engine {
                     &values,
                     token,
                     &|_| {},
-                    (depth + 1, nested_services),
+                    (depth + 1, nested_services, Some(slots)),
                     &nested_invocation.clone().with_workflow(nested),
                     None,
                 )?;
@@ -1145,7 +1153,7 @@ impl Engine {
             inputs,
             on_event,
             cancel,
-            limits: ExecutionLimits::default(),
+            slots,
             services,
             summary: std::sync::Mutex::new(crate::RunSummary {
                 workflow: Some(workflow),
