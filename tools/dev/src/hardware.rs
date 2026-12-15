@@ -36,8 +36,8 @@ use deckpilot_storage::crypto::Password;
 use deckpilot_storage::vault::Vault;
 use deckpilot_storage::{ConfigStore as _, DatabaseKey, Encryption, SqliteStore};
 
-const PASSWORD: &str = "deckpilot-hardware-test";
-const MK2: &str = "elgato.streamdeck.mk2";
+pub(crate) const PASSWORD: &str = "deckpilot-hardware-test";
+pub(crate) const MK2: &str = "elgato.streamdeck.mk2";
 
 struct Options {
     dir: PathBuf,
@@ -89,7 +89,7 @@ impl Report {
     }
 }
 
-fn runtime() -> tokio::runtime::Runtime {
+pub(crate) fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -177,13 +177,24 @@ fn prepare(dir: &Path) -> Result<(DatabaseKey, Profile, Profile), String> {
     Ok((key, a, b))
 }
 
-struct Agent {
+pub(crate) struct Agent {
     child: Child,
-    paths: AgentPaths,
+    pub(crate) paths: AgentPaths,
 }
 
 impl Agent {
     fn start(root: &Path, dir: &Path, mock: bool) -> Result<Self, String> {
+        Self::start_with(root, dir, mock, &[])
+    }
+
+    /// [`Agent::start`] with `extra` arguments for the agent (e.g.
+    /// `--log-level debug`).
+    pub(crate) fn start_with(
+        root: &Path,
+        dir: &Path,
+        mock: bool,
+        extra: &[&str],
+    ) -> Result<Self, String> {
         let binary = root
             .join("target/debug")
             .join(format!("deckpilot-agent{}", std::env::consts::EXE_SUFFIX));
@@ -200,6 +211,7 @@ impl Agent {
             // the device the procedure finds.
             command.args(["--mock-devices", "mk2", "--no-usb"]);
         }
+        command.args(extra);
         let log = std::fs::File::create(dir.join("agent-output.log")).map_err(|e| e.to_string())?;
         let child = command
             .env(deckpilot_ipc::paths::DATA_DIR_ENV, dir)
@@ -216,7 +228,7 @@ impl Agent {
         Ok(agent)
     }
 
-    fn request(&self, request: Request) -> Result<Response, String> {
+    pub(crate) fn request(&self, request: Request) -> Result<Response, String> {
         runtime().block_on(async {
             let mut client = AgentClient::connect(&self.paths, ClientKind::Other)
                 .await
@@ -225,14 +237,14 @@ impl Agent {
         })
     }
 
-    fn status(&self) -> Result<AgentStatus, String> {
+    pub(crate) fn status(&self) -> Result<AgentStatus, String> {
         match self.request(Request::GetStatus)? {
             Response::Status { status } => Ok(*status),
             other => Err(format!("unexpected {other:?}")),
         }
     }
 
-    fn wait(
+    pub(crate) fn wait(
         &self,
         timeout: Duration,
         what: &str,
@@ -252,14 +264,19 @@ impl Agent {
         }
     }
 
-    fn unlock(&self, key: &DatabaseKey) -> Result<(), String> {
+    pub(crate) fn unlock(&self, key: &DatabaseKey) -> Result<(), String> {
         self.request(Request::Unlock {
             key: KeyMaterial::new(key.to_hex()),
         })
         .map(|_| ())
     }
 
-    fn stop(mut self) {
+    /// The agent's process id.
+    pub(crate) fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
+    pub(crate) fn stop(mut self) {
         let _ = self.request(Request::Shutdown);
         let deadline = Instant::now() + Duration::from_secs(10);
         while Instant::now() < deadline {
@@ -294,14 +311,14 @@ fn pause(instruction: &str, mock: bool) {
     let _ = std::io::stdin().read_line(&mut line);
 }
 
-fn first_device(status: &AgentStatus) -> Option<&deckpilot_ipc::DeviceInfo> {
+pub(crate) fn first_device(status: &AgentStatus) -> Option<&deckpilot_ipc::DeviceInfo> {
     status
         .devices
         .iter()
         .find(|d| d.state == ConnectionState::Connected)
 }
 
-fn shows_layout(status: &AgentStatus, profile: &Profile) -> bool {
+pub(crate) fn shows_layout(status: &AgentStatus, profile: &Profile) -> bool {
     let layout = profile.layouts[0].id;
     status.devices.iter().any(|d| {
         d.state == ConnectionState::Connected
@@ -634,7 +651,7 @@ fn run(root: &Path, options: &Options, report: &mut Report) -> Result<(), String
 }
 
 /// Other programs that may hold the device.
-fn competing_processes() -> Vec<String> {
+pub(crate) fn competing_processes() -> Vec<String> {
     let output = Command::new(if cfg!(windows) { "tasklist" } else { "ps" })
         .args(if cfg!(windows) {
             vec![]
