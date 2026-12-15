@@ -1531,6 +1531,16 @@ pub fn core_declarations() -> Vec<VariableDeclaration> {
                     DeclaredScope::Workflow,
                     Some(Requirement::Workflow),
                 ),
+                SystemVariable::WorkflowState => (
+                    "Run state",
+                    DeclaredScope::Execution,
+                    Some(Requirement::Execution),
+                ),
+                SystemVariable::WorkflowRevision => (
+                    "Workflow revision",
+                    DeclaredScope::Execution,
+                    Some(Requirement::Execution),
+                ),
                 trigger if trigger.is_trigger() => (
                     trigger_name(trigger),
                     DeclaredScope::Execution,

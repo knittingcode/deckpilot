@@ -17,6 +17,10 @@ released either. 0.6.0 is the first version intended for publication.
 
 ### Fixed
 
+- The variable picker and the Variables page name the run's state
+  (`workflow.state`) *Run state* and its workflow revision
+  (`workflow.revision`) *Workflow revision*: both were listed as a second
+  and a third *Run id*.
 - **Polish interface:** the modules built into DeckPilot show in Polish:
   their names (Settings shows *Powiadomienia*, not *Notifications*), their
   descriptions, the Terminals and Work Session entries of the sidebar,
