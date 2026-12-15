@@ -73,6 +73,13 @@ import { type Lookup, describeNode } from "./describe"
 import { type Panels, loadPanels, loadViewport, savePanels, saveViewport } from "./view-state"
 import { commit, history, redo, replace, settle, undo } from "@/lib/history"
 import { comparableGraph, withRequiredVersion, withoutUnsetOverrides } from "./graph"
+import {
+  storedInput,
+  storedOutput,
+  storedStates,
+  storedTrigger,
+  storedVariable,
+} from "./stored-form"
 
 import {
   type Clipboard,
@@ -447,36 +454,45 @@ function Builder({
     ],
   )
   // What Save would change: compared as the agent stores it (maps in key
-  // order, empty node values left out), so a saved workflow is not
-  // "unsaved" because its copy came back in another shape.
+  // order, what serde leaves out or fills in, `stored-form.ts`), so a
+  // saved workflow is not "unsaved" because its copy came back in another
+  // shape. The graphs are the costly part: once per change, not per render.
+  const parameterLookup = useMemo(() => ({ actions, types }), [actions, types])
+  const draftGraph = useMemo(
+    () => comparableGraph(graph, parameterLookup),
+    [graph, parameterLookup],
+  )
+  const savedGraph = useMemo(
+    () => comparableGraph(initial.graph, parameterLookup),
+    [initial.graph, parameterLookup],
+  )
   const edited =
     isNew ||
     notes.length > 0 ||
+    draftGraph !== savedGraph ||
     stableJson({
       n: workflow.name,
       d: workflow.description ?? "",
-      g: comparableGraph(graph, lookup),
       s: projectScope,
-      i: inputs,
-      o: outputs,
-      v: variables,
-      t: triggers,
+      i: inputs.map(storedInput),
+      o: outputs.map(storedOutput),
+      v: variables.map(storedVariable),
+      t: triggers.map(storedTrigger),
       p: triggersPaused,
       c: icon ?? "",
-      b: states ?? null,
+      b: states ? storedStates(states) : null,
     }) !==
       stableJson({
         n: initial.name,
         d: initial.description ?? "",
-        g: comparableGraph(initial.graph, lookup),
         s: initial.projectScope ?? projectScope,
-        i: initial.inputs ?? [],
-        o: initial.outputs ?? [],
-        v: initial.variables ?? [],
-        t: initial.triggers ?? [],
+        i: (initial.inputs ?? []).map(storedInput),
+        o: (initial.outputs ?? []).map(storedOutput),
+        v: (initial.variables ?? []).map(storedVariable),
+        t: (initial.triggers ?? []).map(storedTrigger),
         p: Boolean(initial.triggersPaused),
         c: initial.icon ?? "",
-        b: initial.states ?? null,
+        b: initial.states ? storedStates(initial.states) : null,
       })
   // An opened revision or draft differs from what runs: Save publishes it.
   const dirty = edited || opened !== null

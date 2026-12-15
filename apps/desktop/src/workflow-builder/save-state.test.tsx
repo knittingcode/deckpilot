@@ -72,7 +72,8 @@ const workflow: Workflow = { id: "w-save", name: "Save", description: "", steps:
 
 /**
  * `sent` as the agent stores it and the reloaded profile has it: a node's
- * overrides and mappings in key order (`BTreeMap`), left out when empty.
+ * overrides, mappings and values in key order (`BTreeMap`), left out when
+ * empty.
  */
 function asStored(sent: Workflow): Workflow {
   const sorted = <T,>(values: Record<string, T>) =>
@@ -82,6 +83,10 @@ function asStored(sent: Workflow): Workflow {
         .map((key) => [key, values[key] as T]),
     )
   const nodes = (sent.graph?.nodes ?? []).map((node): GraphNode => {
+    if (node.type === "setVariable" || node.type === "output") {
+      const { values, ...rest } = node
+      return values && Object.keys(values).length > 0 ? { ...rest, values: sorted(values) } : rest
+    }
     if (node.type !== "action") return node
     const { overrides, mappings, ...rest } = node
     return {
@@ -227,6 +232,50 @@ describe("saving a workflow", () => {
     rerender(ui(asStored(again)))
     await waitFor(() => {
       expect(screen.getByText("Saved")).toBeInTheDocument()
+    })
+  })
+
+  it("is saved, and can run, after a Set variable node is added", async () => {
+    // The node catalog open, as on a wide window.
+    localStorage.setItem(
+      "deckpilot.workflow-panels",
+      JSON.stringify({ catalog: true, inspector: true }),
+    )
+    api.saveWorkflow.mockImplementation((_profile: string, sent: Workflow) =>
+      Promise.resolve(savedByAgent(sent)),
+    )
+    const { rerender, titlebar, user } = renderWithApp(ui(workflow))
+    await waitFor(() => {
+      expect(document.querySelector('.react-flow__node[data-id="run"]')).toBeInTheDocument()
+    })
+    // A new Set variable node has no values yet (`values: {}`).
+    const entry = within(screen.getByRole("list", { name: "Nodes" }))
+      .getAllByRole("listitem")
+      .find((item) => item.textContent.startsWith("Set variable"))
+    if (!entry) throw new Error("no Set variable entry")
+    await user.click(entry)
+    expect(screen.getByText("Unsaved changes")).toBeInTheDocument()
+    await waitFor(() => {
+      expect(titlebar.action("workflows.save")?.disabled).toBe(false)
+    })
+    act(() => {
+      titlebar.action("workflows.save")?.onSelect?.()
+    })
+    await waitFor(() => {
+      expect(api.saveWorkflow).toHaveBeenCalledTimes(1)
+    })
+    const sent = api.saveWorkflow.mock.calls[0]?.[1] as Workflow
+    expect(sent.graph?.nodes.find((n) => n.type === "setVariable")).toMatchObject({ values: {} })
+    // The agent leaves the empty values out.
+    const stored = asStored(sent)
+    expect(stored.graph?.nodes.find((n) => n.type === "setVariable")).not.toHaveProperty("values")
+    rerender(ui(stored))
+    await waitFor(() => {
+      expect(screen.getByText("Saved")).toBeInTheDocument()
+    })
+    expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument()
+    await waitFor(() => {
+      expect(titlebar.action("workflows.run")?.disabled).toBe(false)
     })
   })
 })
