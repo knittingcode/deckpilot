@@ -43,6 +43,9 @@
       "title": "Rejestr jest nieaktualny",
       "text": "Zainstalowane wtyczki nadal działają. Instalowanie i uaktualnianie są wstrzymane."
     },
+    "offline": "DeckPilot nie może teraz połączyć się z rejestrem: jest niedostępny albo nie odpowiada.",
+    "nextAttempt": "DeckPilot spróbuje ponownie automatycznie o {{time}}.",
+    "retryingNow": "DeckPilot właśnie próbuje ponownie.",
     "retry": "Spróbuj ponownie"
   },
   "progress": {
@@ -471,6 +474,7 @@
     "seq": "Migawka",
     "expires": "Zweryfikowany do",
     "offline": "Offline",
+    "nextAttempt": "Następna próba",
     "error": "Ostatni błąd",
     "platform": "Agent",
     "freshness": {

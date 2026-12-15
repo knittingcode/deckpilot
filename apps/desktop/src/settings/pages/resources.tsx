@@ -32,6 +32,7 @@ import { PROJECTS_PLUGIN, useIsPluginActive } from "@/lib/plugin-features"
 import type { ResourceCheck, ResourceKind } from "@/lib/types"
 import { KIND_LABELS, STATUS } from "@/lib/resource-status"
 import { StatusIcon } from "@/components/resource-status-icon"
+import { LITERAL_TEXT } from "@/lib/literal-text"
 
 export function ResourcesSettings() {
   return <RequireProfile>{(profileId) => <Resources profileId={profileId} />}</RequireProfile>
@@ -247,6 +248,7 @@ function BindingForm({
         <div className="grid gap-2">
           <Label htmlFor="binding-key">{t("workspace:projects.form.resourceKey")}</Label>
           <Input
+            {...LITERAL_TEXT}
             id="binding-key"
             value={key}
             disabled={Boolean(check)}
@@ -281,6 +283,7 @@ function BindingForm({
         <Label htmlFor="binding-value">{t("workspace:projects.binding.value")}</Label>
         <div className="flex gap-2">
           <Input
+            {...LITERAL_TEXT}
             id="binding-value"
             value={value}
             aria-invalid={browseError ? true : undefined}

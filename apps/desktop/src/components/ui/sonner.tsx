@@ -7,12 +7,17 @@ import {
 } from "lucide-react"
 import { Toaster as Sonner, type ToasterProps } from "sonner"
 
+import { useTranslation } from "@/i18n"
 import { THEME } from "@/lib/theme"
 
 const Toaster = ({ ...props }: ToasterProps) => {
+  const { t } = useTranslation()
   return (
     <Sonner
       theme={THEME}
+      // The region of the toasts, named in the window's language (Sonner's own is English).
+      containerAriaLabel={t("notifications:toasts.region")}
+      toastOptions={{ closeButtonAriaLabel: t("notifications:toasts.close") }}
       className="toaster group"
       icons={{
         success: <CircleCheckIcon className="size-4" />,

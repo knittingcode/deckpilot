@@ -142,15 +142,11 @@ pub fn request_url(text: &str) -> Result<url::Url, (&'static str, String)> {
     Ok(url)
 }
 
-/// A URL as shown in messages and outputs: without query and fragment,
-/// which often carry tokens.
+/// A URL as shown in messages, logs and outputs: the scheme, host and
+/// port only, `/…` marking a path, query or fragment left out (a webhook
+/// carries its token in the path); see [`deckpilot_core::paths::shown_url`].
 pub fn shown_url(url: &url::Url) -> String {
-    let mut url = url.clone();
-    url.set_query(None);
-    url.set_fragment(None);
-    let _ = url.set_username("");
-    let _ = url.set_password(None);
-    url.to_string()
+    deckpilot_core::paths::shown_url(url)
 }
 
 /// `text` as shown in a message: a URL without what often carries a token,
@@ -355,11 +351,53 @@ mod tests {
             assert_eq!(request_url(bad).unwrap_err().0, code, "{bad}");
         }
         let url = url::Url::parse("https://example.com/a?token=s3cret#x").unwrap();
-        assert_eq!(shown_url(&url), "https://example.com/a");
+        assert_eq!(shown_url(&url), "https://example.com/…");
     }
 
-    /// The errors name a line by its number and a URL without its query,
-    /// never what may be a secret (#636).
+    /// A webhook carries its token in the path: a shown URL keeps the
+    /// scheme, host and port, and marks a path, query or fragment as
+    /// removed (#661).
+    #[test]
+    fn shown_urls_never_carry_a_path_query_fragment_or_user_info() {
+        let webhook = url::Url::parse(
+            "https://user:SYNTH-SECRET-PASS@hooks.example.test/services/T000/B000/\
+             SYNTH-SECRET-WEBHOOK-TOKEN?k=SYNTH-SECRET-QUERY#SYNTH-SECRET-FRAG",
+        )
+        .unwrap();
+        let shown = shown_url(&webhook);
+        assert!(!shown.contains("SYNTH-SECRET"), "{shown}");
+        assert_eq!(shown, "https://hooks.example.test/…");
+        for (text, expected) in [
+            (
+                "http://127.0.0.1:8080/SYNTH-SECRET-A",
+                "http://127.0.0.1:8080/…",
+            ),
+            ("https://example.com", "https://example.com/"),
+            ("https://example.com/", "https://example.com/"),
+            (
+                "https://example.com/?SYNTH-SECRET-B",
+                "https://example.com/…",
+            ),
+            ("https://example.com:443/x", "https://example.com/…"),
+            ("http://[::1]:9/SYNTH-SECRET-C", "http://[::1]:9/…"),
+        ] {
+            let url = url::Url::parse(text).unwrap();
+            assert_eq!(shown_url(&url), expected, "{text}");
+        }
+    }
+
+    /// A refused URL is named without its path either (#661).
+    #[test]
+    fn refused_urls_never_repeat_a_path_secret() {
+        let (_, error) =
+            request_url("ftp://hooks.example.test/services/SYNTH-SECRET-WEBHOOK-TOKEN")
+                .unwrap_err();
+        assert!(!error.contains("SYNTH-SECRET"), "{error}");
+        assert!(error.contains("hooks.example.test"), "{error}");
+    }
+
+    /// The errors name a line by its number and a URL without its path or
+    /// query, never what may be a secret (#636, #661).
     #[test]
     fn refusals_never_repeat_a_secret() {
         let (_, error) = request_url("hunter2 not a url").unwrap_err();

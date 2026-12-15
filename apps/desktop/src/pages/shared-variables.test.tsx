@@ -4,6 +4,7 @@ import "@testing-library/jest-dom/vitest"
 import { cleanup, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
+import { moduleInfo } from "@/lib/test-fixtures"
 import type { SharedVariable } from "@/lib/types"
 import { SharedVariablesSettings } from "@/pages/shared-variables"
 import { api, resetApi } from "@/test/api-mock"
@@ -177,6 +178,58 @@ describe("Shared Variables settings", () => {
       default: { type: "integer", value: 4 },
     })
     expect(toast.success).toHaveBeenCalledWith("Variable created")
+  })
+
+  it("brings the editor into view and focuses its first field when it opens", async () => {
+    const scrolled: Element[] = []
+    const scrollIntoView = vi
+      .spyOn(Element.prototype, "scrollIntoView")
+      .mockImplementation(function (this: Element) {
+        scrolled.push(this)
+      })
+    try {
+      const { user } = await renderPage()
+      await user.click(screen.getByRole("button", { name: "New variable" }))
+      const editor = screen.getByRole("group", { name: "New variable" })
+      expect(scrolled).toContain(editor)
+      expect(screen.getByLabelText("Key")).toHaveFocus()
+      // Smooth unless the system asks for reduced motion.
+      expect(scrollIntoView).toHaveBeenLastCalledWith({ behavior: "smooth", block: "start" })
+
+      // An existing variable's key is read-only: its label is the first field to change.
+      scrolled.length = 0
+      await user.click(screen.getByRole("button", { name: "Edit shared.paths.root" }))
+      expect(scrolled).toContain(screen.getByRole("group", { name: "shared.paths.root" }))
+      expect(screen.getByLabelText("Label")).toHaveFocus()
+
+      // Saving keeps the editor where it is.
+      api.saveSharedVariable.mockResolvedValue(null)
+      scrolled.length = 0
+      await user.click(screen.getByRole("button", { name: "Save" }))
+      expect(api.saveSharedVariable).toHaveBeenCalled()
+      expect(scrolled).toEqual([])
+    } finally {
+      scrollIntoView.mockRestore()
+    }
+  })
+
+  it("opens the editor without animation when the system asks for reduced motion", async () => {
+    const matchMedia = Object.getOwnPropertyDescriptor(window, "matchMedia")
+    window.matchMedia = (query: string) =>
+      ({
+        matches: query === "(prefers-reduced-motion: reduce)",
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      }) as unknown as MediaQueryList
+    const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView")
+    try {
+      const { user } = await renderPage()
+      await user.click(screen.getByRole("button", { name: "New variable" }))
+      expect(scrollIntoView).toHaveBeenLastCalledWith({ behavior: "auto", block: "start" })
+    } finally {
+      scrollIntoView.mockRestore()
+      if (matchMedia) Object.defineProperty(window, "matchMedia", matchMedia)
+    }
   })
 
   it("offers the project type and scope only while the Projects plugin is on", async () => {
@@ -518,7 +571,10 @@ describe("a plugin's variables view", () => {
         onEdit={() => undefined}
         namespace="plugins.acme.helloWeather"
       />,
-      { agent: agentConnection({ capabilities: ["variables", "variableRegistry"] }) },
+      {
+        agent: agentConnection({ capabilities: ["variables", "variableRegistry"] }),
+        pluginModules: [moduleInfo({ id: "acme.hello-weather", name: "Hello Weather" })],
+      },
     )
     await waitFor(() => {
       expect(rows()).toEqual(["plugins.acme.helloWeather.temperature"])
@@ -527,5 +583,8 @@ describe("a plugin's variables view", () => {
     await waitFor(() => {
       expect(row).toHaveTextContent("21 °C")
     })
+    // Its owner by the plugin's name, not its id.
+    expect(row).toHaveTextContent("Hello Weather module")
+    expect(row).not.toHaveTextContent("acme.hello-weather")
   })
 })

@@ -35,6 +35,7 @@ import { useAppContext } from "@/lib/app-context"
 import type { TerminalProgram, TerminalSession } from "@/lib/types"
 import { cn } from "@/lib/utils"
 import { formatArgv } from "@/lib/variables"
+import { LITERAL_TEXT } from "@/lib/literal-text"
 
 import {
   type SessionState,
@@ -405,10 +406,10 @@ function SecureInput({ session, prompting }: { session: number; prompting: boole
             {t("workspace:terminal.secure.label")}
           </Label>
           <Input
+            {...LITERAL_TEXT}
             id={`terminal-secure-${session}`}
             type="password"
             autoComplete="off"
-            spellCheck={false}
             value={value}
             placeholder={t("workspace:terminal.secure.placeholder")}
             onChange={(event) => {
@@ -519,19 +520,19 @@ function StartDialog({
           </DialogHeader>
           <div className="flex flex-col gap-1">
             <Label htmlFor="terminal-program">{t("workspace:terminal.program")}</Label>
-            <Input id="terminal-program" required spellCheck={false} {...field("program")} />
+            <Input {...LITERAL_TEXT} id="terminal-program" required {...field("program")} />
             <p className="text-caption text-muted-foreground">
               {t("workspace:terminal.programHint")}
             </p>
           </div>
           <div className="flex flex-col gap-1">
             <Label htmlFor="terminal-args">{t("workspace:terminal.args")}</Label>
-            <Textarea id="terminal-args" rows={3} spellCheck={false} {...field("args")} />
+            <Textarea {...LITERAL_TEXT} id="terminal-args" rows={3} {...field("args")} />
             <p className="text-caption text-muted-foreground">{t("workspace:terminal.argsHint")}</p>
           </div>
           <div className="flex flex-col gap-1">
             <Label htmlFor="terminal-cwd">{t("workspace:terminal.cwd")}</Label>
-            <Input id="terminal-cwd" spellCheck={false} {...field("cwd")} />
+            <Input {...LITERAL_TEXT} id="terminal-cwd" {...field("cwd")} />
             <p className="text-caption text-muted-foreground">{t("workspace:terminal.cwdHint")}</p>
           </div>
           <div className="flex flex-col gap-1">

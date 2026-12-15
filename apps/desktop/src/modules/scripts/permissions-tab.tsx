@@ -26,6 +26,7 @@ import { Switch } from "@/components/ui/switch"
 import { useTranslation } from "@/i18n"
 import { api } from "@/lib/api"
 import { toastFailure } from "@/lib/failure"
+import { LITERAL_TEXT } from "@/lib/literal-text"
 import type {
   ScriptCommandClass,
   ScriptFsAccess,
@@ -252,6 +253,7 @@ export function PermissionsTab({
         </ul>
         <div className="flex flex-wrap items-center gap-2">
           <Input
+            {...LITERAL_TEXT}
             className="w-48"
             aria-label={t("workspace:scripts.permissions.repositoryKey")}
             placeholder={t("workspace:scripts.permissions.repositoryKey")}
@@ -381,6 +383,7 @@ export function PermissionsTab({
         </ul>
         <div className="flex flex-wrap items-center gap-2">
           <Input
+            {...LITERAL_TEXT}
             className="w-48"
             aria-label={t("workspace:scripts.permissions.programName")}
             aria-invalid={refusal !== null}

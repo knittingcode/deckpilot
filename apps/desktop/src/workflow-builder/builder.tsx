@@ -1,6 +1,7 @@
 import "@xyflow/react/dist/style.css"
 
 import {
+  type AriaLabelConfig,
   Background,
   type Connection,
   Controls,
@@ -43,7 +44,7 @@ import { useEditorShortcuts } from "@/hooks/use-editor-shortcuts"
 import { useStatusItem } from "@/hooks/use-status"
 import { useTitlebar } from "@/hooks/use-titlebar"
 import { IS_MAC } from "@/hooks/use-navigation"
-import { useTranslation } from "@/i18n"
+import { i18n, useTranslation } from "@/i18n"
 import { api, errorMessage } from "@/lib/api"
 import { toastSaved } from "@/lib/agent-reload"
 import type {
@@ -64,6 +65,7 @@ import type {
   WorkflowVariable,
 } from "@/lib/types"
 import { shortcutLabel } from "@/lib/shortcuts"
+import { stableJson } from "@/lib/stable-json"
 import { cn } from "@/lib/utils"
 
 import { type CatalogEntry, DRAG_TYPE, actionEntry, flowEntries, moduleGroups } from "./catalog"
@@ -71,7 +73,14 @@ import { CatalogPanel } from "./catalog-panel"
 import { type Lookup, describeNode } from "./describe"
 import { type Panels, loadPanels, loadViewport, savePanels, saveViewport } from "./view-state"
 import { commit, history, redo, replace, settle, undo } from "@/lib/history"
-import { withRequiredVersion, withoutUnsetOverrides } from "./graph"
+import { comparableGraph, withRequiredVersion, withoutUnsetOverrides } from "./graph"
+import {
+  storedInput,
+  storedOutput,
+  storedStates,
+  storedTrigger,
+  storedVariable,
+} from "./stored-form"
 
 import {
   type Clipboard,
@@ -119,6 +128,40 @@ import { WorkflowInterfaceEditor } from "./workflow-interface"
 import { newActionIcon } from "@/lib/system-actions"
 
 const NODE_TYPES = { workflow: NodeView }
+
+/** A direction React Flow announces a moved step in, in the window's language. */
+function directionText(direction: string): string {
+  switch (direction) {
+    case "up":
+      return i18n.t("workflows:builder.a11y.direction.up")
+    case "down":
+      return i18n.t("workflows:builder.a11y.direction.down")
+    case "left":
+      return i18n.t("workflows:builder.a11y.direction.left")
+    case "right":
+      return i18n.t("workflows:builder.a11y.direction.right")
+    default:
+      return direction
+  }
+}
+
+/** React Flow's texts for assistive technologies, in the window's language. */
+function reactFlowLabels(): Partial<AriaLabelConfig> {
+  return {
+    "node.a11yDescription.default": i18n.t("workflows:builder.a11y.node"),
+    "node.a11yDescription.keyboardDisabled": i18n.t("workflows:builder.a11y.nodeMovable"),
+    "node.a11yDescription.ariaLiveMessage": ({ direction, x, y }) =>
+      i18n.t("workflows:builder.a11y.nodeMoved", { direction: directionText(direction), x, y }),
+    "edge.a11yDescription.default": i18n.t("workflows:builder.a11y.edgeHint"),
+    "controls.ariaLabel": i18n.t("workflows:builder.a11y.controls"),
+    "controls.zoomIn.ariaLabel": i18n.t("workflows:builder.a11y.zoomIn"),
+    "controls.zoomOut.ariaLabel": i18n.t("workflows:builder.a11y.zoomOut"),
+    "controls.fitView.ariaLabel": i18n.t("workflows:builder.a11y.fitView"),
+    "controls.interactive.ariaLabel": i18n.t("workflows:builder.a11y.interactive"),
+    "minimap.ariaLabel": i18n.t("workflows:builder.a11y.minimap"),
+    "handle.ariaLabel": i18n.t("workflows:builder.a11y.handle"),
+  }
+}
 
 /** A node's size before the canvas measured it (`w-56`, about two lines). */
 const NODE_SIZE = { width: 224, height: 72 }
@@ -445,34 +488,46 @@ function Builder({
       lookup,
     ],
   )
+  // What Save would change: compared as the agent stores it (maps in key
+  // order, what serde leaves out or fills in, `stored-form.ts`), so a
+  // saved workflow is not "unsaved" because its copy came back in another
+  // shape. The graphs are the costly part: once per change, not per render.
+  const parameterLookup = useMemo(() => ({ actions, types }), [actions, types])
+  const draftGraph = useMemo(
+    () => comparableGraph(graph, parameterLookup),
+    [graph, parameterLookup],
+  )
+  const savedGraph = useMemo(
+    () => comparableGraph(initial.graph, parameterLookup),
+    [initial.graph, parameterLookup],
+  )
   const edited =
     isNew ||
     notes.length > 0 ||
-    JSON.stringify({
+    draftGraph !== savedGraph ||
+    stableJson({
       n: workflow.name,
       d: workflow.description ?? "",
-      g: graph,
       s: projectScope,
-      i: inputs,
-      o: outputs,
-      v: variables,
-      t: triggers,
+      i: inputs.map(storedInput),
+      o: outputs.map(storedOutput),
+      v: variables.map(storedVariable),
+      t: triggers.map(storedTrigger),
       p: triggersPaused,
       c: icon ?? "",
-      b: states ?? null,
+      b: states ? storedStates(states) : null,
     }) !==
-      JSON.stringify({
+      stableJson({
         n: initial.name,
         d: initial.description ?? "",
-        g: initial.graph,
         s: initial.projectScope ?? projectScope,
-        i: initial.inputs ?? [],
-        o: initial.outputs ?? [],
-        v: initial.variables ?? [],
-        t: initial.triggers ?? [],
+        i: (initial.inputs ?? []).map(storedInput),
+        o: (initial.outputs ?? []).map(storedOutput),
+        v: (initial.variables ?? []).map(storedVariable),
+        t: (initial.triggers ?? []).map(storedTrigger),
         p: Boolean(initial.triggersPaused),
         c: initial.icon ?? "",
-        b: initial.states ?? null,
+        b: initial.states ? storedStates(initial.states) : null,
       })
   // An opened revision or draft differs from what runs: Save publishes it.
   const dirty = edited || opened !== null
@@ -859,6 +914,12 @@ function Builder({
       }),
     [graph.nodes, lookup, actions, types, selected, issues, run, sizes, t],
   )
+  // React Flow's own texts in the window's language: the connections are
+  // named by the steps they join, never by node ids. Again when `t` (the
+  // language) changes.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const ariaLabelConfig = useMemo(() => reactFlowLabels(), [t])
+  const titles = useMemo(() => new Map(nodes.map((n) => [n.id, n.data.title])), [nodes])
   const edges: Edge[] = useMemo(
     () =>
       graph.edges.map((edge) => {
@@ -876,6 +937,10 @@ function Builder({
           target: edge.to,
           targetHandle: "in",
           selected: selectedEdges.includes(id),
+          ariaLabel: t("workflows:builder.a11y.edge", {
+            from: titles.get(edge.from) ?? edge.from,
+            to: titles.get(edge.to) ?? edge.to,
+          }),
           label:
             edge.port === "out"
               ? undefined
@@ -903,7 +968,7 @@ function Builder({
           labelStyle: { fontSize: 11 },
         }
       }),
-    [graph.edges, graph.nodes, selectedEdges, run, brokenEdges, t],
+    [graph.edges, graph.nodes, selectedEdges, run, brokenEdges, titles, t],
   )
 
   // A deletion on the canvas reaches the builder as removed nodes and removed
@@ -1126,6 +1191,7 @@ function Builder({
             nodes={nodes}
             edges={edges}
             nodeTypes={NODE_TYPES}
+            ariaLabelConfig={ariaLabelConfig}
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}

@@ -11,7 +11,7 @@ import type {
   VariableScope,
   VariableType,
 } from "./types"
-import type { TranslationKey } from "@/i18n"
+import { type TranslationKey, i18n } from "@/i18n"
 
 /**
  * Legacy ids and the module-owned ids they resolve as. Mirrors
@@ -51,9 +51,11 @@ export function ownerLabel(owner: VariableOwner, names: Record<string, string> =
     case "core":
       return "DeckPilot"
     case "user":
-      return "You"
+      return i18n.t("workflows:variableOwner.user")
     case "module":
-      return `${names[owner.module] ?? owner.module} module`
+      return i18n.t("workflows:variableOwner.module", {
+        module: names[owner.module] ?? owner.module,
+      })
   }
 }
 

@@ -1245,9 +1245,20 @@ fn resolved_values_say_where_they_came_from() {
     .unwrap()
     .provenance;
     assert!(literal.is_literal("message"));
-    let mapped = literal.mapped(&message(ParameterValue::Text(
-        "https://example.com/".into(),
-    )));
+    // Written in a workflow node: `Node`, never `Literal`; only what
+    // resolution found written as it is becomes one.
+    let keys = ["message".to_owned(), "mode".to_owned(), "count".to_owned()];
+    let node = literal.clone().written_in_node(&keys);
+    assert_eq!(node.get("message"), Some(Provenance::Node));
+    assert!(!node.is_literal("message"));
+    let others = provenance.clone().written_in_node(&keys);
+    assert_eq!(others.get("mode"), Some(Provenance::Default));
+    assert_eq!(others.get("count"), Some(Provenance::Reference));
+    assert_eq!(
+        node.mapped(&keys[..1]).get("message"),
+        Some(Provenance::Mapped)
+    );
+    let mapped = literal.mapped(&["message".to_owned()]);
     assert_eq!(mapped.get("message"), Some(Provenance::Mapped));
     assert!(!mapped.is_literal("message"));
 }

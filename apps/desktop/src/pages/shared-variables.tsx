@@ -1,5 +1,5 @@
 import { Plus, Save, Trash2 } from "lucide-react"
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
 
 import { ConfirmDialog } from "@/components/confirm-dialog"
@@ -19,11 +19,13 @@ import {
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { useAsync } from "@/hooks/use-async"
+import { usePrefersReducedMotion } from "@/hooks/use-reduced-motion"
 import { useTranslation } from "@/i18n"
 import { VariablesTable } from "@/pages/variables-table"
 import { api, errorMessage } from "@/lib/api"
 import { useAppContext } from "@/lib/app-context"
 import { PROJECTS_PLUGIN, useIsPluginActive } from "@/lib/plugin-features"
+import { LITERAL_TEXT } from "@/lib/literal-text"
 import {
   RESOURCE_KINDS,
   STORED_SCOPES,
@@ -60,6 +62,10 @@ interface Data {
 
 const NEW = "__new__"
 
+/** The first field of the editor the user can type in (a saved key is read-only). */
+const FIRST_FIELD =
+  "input:not([readonly]):not([disabled]), textarea:not([readonly]):not([disabled])"
+
 /**
  * Variables: one table of every variable, whoever owns it (DeckPilot, a
  * module or the user), with search and owner, type and scope filters
@@ -87,6 +93,24 @@ export function SharedVariablesSettings() {
     `${profileId ?? ""}:${revision}:${generation}`,
   )
   const [selected, setSelected] = useState<string | null>(null)
+  // The editor is below the table, which may be taller than the window:
+  // opening it (not saving in it) brings it into view and focuses its
+  // first field, so the click visibly does something.
+  const [reveal, setReveal] = useState(0)
+  const editorRef = useRef<HTMLDivElement>(null)
+  const reducedMotion = usePrefersReducedMotion()
+  const open = (key: string) => {
+    setSelected(key)
+    setReveal((r) => r + 1)
+  }
+  useEffect(() => {
+    const editor = editorRef.current
+    if (reveal === 0 || !editor) return
+    editor.querySelector<HTMLElement>(FIRST_FIELD)?.focus({ preventScroll: true })
+    editor.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "start" })
+    // Only when it is opened; the motion preference is read then.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reveal])
   const reload = () => {
     setGeneration((g) => g + 1)
   }
@@ -106,7 +130,7 @@ export function SharedVariablesSettings() {
             type="button"
             size="sm"
             onClick={() => {
-              setSelected(NEW)
+              open(NEW)
             }}
           >
             <Plus /> {t("workflows:sharedVariables.new")}
@@ -118,12 +142,13 @@ export function SharedVariablesSettings() {
             {t("workflows:sharedVariables.empty.description")}
           </EmptyState>
         )}
-        <VariablesTable shared={variables} selected={selected} onEdit={setSelected} />
+        <VariablesTable shared={variables} selected={selected} onEdit={open} />
       </SettingsSection>
 
       {(current ?? selected === NEW) && (
         <VariableEditor
           key={current?.definition.key ?? NEW}
+          ref={editorRef}
           variable={current ?? null}
           existingKeys={variables.map((v) => v.definition.key)}
           profileId={profileId}
@@ -249,6 +274,7 @@ function ValueInput({
             </SelectContent>
           </Select>
           <Input
+            {...LITERAL_TEXT}
             id={id}
             aria-label={label}
             value={draft.text}
@@ -272,6 +298,7 @@ function ValueInput({
         />
       ) : (
         <Textarea
+          {...LITERAL_TEXT}
           id={id}
           aria-label={label}
           rows={3}
@@ -285,6 +312,7 @@ function ValueInput({
     default:
       return (
         <Input
+          {...LITERAL_TEXT}
           id={id}
           aria-label={label}
           type={sensitive ? "password" : "text"}
@@ -300,6 +328,7 @@ function ValueInput({
 }
 
 function VariableEditor({
+  ref,
   variable,
   existingKeys,
   profileId,
@@ -309,6 +338,7 @@ function VariableEditor({
   onSaved,
   onDeleted,
 }: {
+  ref?: React.Ref<HTMLDivElement>
   variable: SharedVariable | null
   existingKeys: string[]
   profileId: string | null
@@ -397,6 +427,8 @@ function VariableEditor({
 
   return (
     <Panel
+      ref={ref}
+      className="scroll-mt-4"
       title={saved ? `shared.${saved.key}` : t("workflows:sharedVariables.new")}
       description={
         saved?.module && t("workflows:sharedVariables.declaredBy", { module: saved.module })
@@ -408,6 +440,7 @@ function VariableEditor({
           <div className="grid gap-2">
             <Label htmlFor="variable-key">{t("workflows:sharedVariables.key")}</Label>
             <Input
+              {...LITERAL_TEXT}
               id="variable-key"
               value={key}
               readOnly={Boolean(saved)}

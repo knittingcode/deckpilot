@@ -41,6 +41,7 @@ import {
   installBlock,
   loadSnapshot,
   offeredVersion,
+  untilNextAttempt,
   updateCandidates,
   type UpdateCandidate,
 } from "./model"
@@ -83,6 +84,16 @@ export type PluginsVariant = "marketplace" | "diagnostics" | "permissions"
 
 /** Below this width the Marketplace's sidebar shows its icons only. */
 const COMPACT_WIDTH = 760
+
+/**
+ * How long after the agent's next registry attempt is due the page reads
+ * again (the read waits for an attempt still running), and the longest it
+ * waits for one.
+ */
+const NEXT_ATTEMPT_GRACE_MS = 1000
+const NEXT_ATTEMPT_MAX_WAIT_MS = 10 * 60 * 1000
+/** While the attempt the page knows of is already due: how often it reads again. */
+const NEXT_ATTEMPT_DUE_POLL_MS = 5000
 
 /** How long the search waits for the user to pause typing. */
 export const SEARCH_DELAY_MS = 180
@@ -350,6 +361,27 @@ export function PluginsSettings({ variant = "marketplace" }: { variant?: Plugins
       }),
     [client, reload],
   )
+
+  // The agent tries an unverified or stale registry again by itself
+  // (`nextAttempt`): read again once that attempt is due, so the page shows
+  // its outcome without Retry. One already due (a read during the attempt,
+  // a sleep): read again at a bounded interval. Every read plans anew.
+  useEffect(() => {
+    if (load.status !== "ready") return
+    const wait = untilNextAttempt(load.snapshot.registry?.nextAttempt)
+    if (wait === null) return
+    const timer = setTimeout(
+      () => {
+        void reload()
+      },
+      wait === 0
+        ? NEXT_ATTEMPT_DUE_POLL_MS
+        : Math.min(wait + NEXT_ATTEMPT_GRACE_MS, NEXT_ATTEMPT_MAX_WAIT_MS),
+    )
+    return () => {
+      clearTimeout(timer)
+    }
+  }, [load, reload])
 
   // A screen asked to open at a plugin while the Marketplace stayed
   // mounted (under the settings, or on screen): take it when it shows.

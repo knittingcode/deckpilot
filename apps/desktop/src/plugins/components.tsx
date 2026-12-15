@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Trans, type TranslationKey, useTranslation } from "@/i18n"
 import { cn } from "@/lib/utils"
 
-import { platformLabel, platformsText } from "./model"
+import { formatClock, platformLabel, platformsText, untilNextAttempt } from "./model"
 import { grantsByTier, type Grant } from "./permissions"
 import type {
   AvailableVersion,
@@ -178,12 +178,26 @@ export function RegistryNotice({
   } else {
     return null
   }
+  // The agent tries again by itself (agents that report `nextAttempt`).
+  const nextAttempt = registry?.nextAttempt
+  const wait = untilNextAttempt(nextAttempt)
+  const retrying = wait === null ? undefined : nextAttempt
   return (
     <Alert variant={error ? "destructive" : "default"} aria-label={t("marketplace:registry.label")}>
       <CircleAlert />
       <AlertTitle className="line-clamp-none">{title}</AlertTitle>
       <AlertDescription className="grid gap-2">
         <p>{text}</p>
+        {!error && registry?.offline && <p>{t("marketplace:registry.offline")}</p>}
+        {retrying !== undefined && (
+          <p role="status">
+            {wait === 0
+              ? t("marketplace:registry.retryingNow")
+              : t("marketplace:registry.nextAttempt", {
+                  time: formatClock(Date.parse(retrying) / 1000),
+                })}
+          </p>
+        )}
         <div>
           <Button variant="outline" size="sm" disabled={busy} onClick={onRetry}>
             <RefreshCw /> {t("marketplace:registry.retry")}

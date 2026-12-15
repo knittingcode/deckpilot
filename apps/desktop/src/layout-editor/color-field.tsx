@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { useTranslation } from "@/i18n"
 import { cn } from "@/lib/utils"
+import { LITERAL_TEXT } from "@/lib/literal-text"
 
 import { SWATCHES, type Shared, isAssetBackground, parseHex } from "./appearance"
 
@@ -131,6 +132,7 @@ export function ColorField({
           }}
         />
         <Input
+          {...LITERAL_TEXT}
           id={id}
           aria-label={t("editor:color.hex", { label })}
           aria-invalid={invalid}

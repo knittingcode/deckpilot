@@ -58,6 +58,25 @@ describe("mapping editor", () => {
     expect(template).toBe("{{ steps.wait.output.waitedMs }} ms")
   })
 
+  it("keeps text parts and an output's default as typed: no smart quotes, dashes or corrections", () => {
+    render(<Harness onTemplate={() => undefined} />)
+    fireEvent.click(screen.getByRole("button", { name: /Text/ }))
+    expectLiteral(screen.getByLabelText("Text 1"))
+    cleanup()
+    render(
+      <MappingEditor
+        id="m"
+        mapping={{ type: "output", reference: { node: "wait", output: "waitedMs" } }}
+        parameter={parameter}
+        outputs={outputs}
+        problem={() => null}
+        values={{}}
+        onChange={() => undefined}
+      />,
+    )
+    expectLiteral(screen.getByLabelText("Default value"))
+  })
+
   it("adds variables to the text and offers the picker beside them", () => {
     let template = ""
     const picked: string[] = []
@@ -144,4 +163,11 @@ function PickerHarness({
       }}
     />
   )
+}
+
+/** A field whose text reaches the program as typed (QA 2026-12, T3). */
+function expectLiteral(field: HTMLElement) {
+  expect(field.getAttribute("spellcheck")).toBe("false")
+  expect(field.getAttribute("autocorrect")).toBe("off")
+  expect(field.getAttribute("autocapitalize")).toBe("off")
 }

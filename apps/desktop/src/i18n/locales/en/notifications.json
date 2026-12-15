@@ -63,5 +63,9 @@
       "title": "An unencrypted copy of the configuration remains",
       "message": "Remove it under Settings → Security."
     }
+  },
+  "toasts": {
+    "region": "Notifications",
+    "close": "Close notification"
   }
 }

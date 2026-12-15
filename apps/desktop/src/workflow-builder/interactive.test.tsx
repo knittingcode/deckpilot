@@ -194,6 +194,13 @@ describe("the inspector of interactive nodes", () => {
     expect(latest()).toMatchObject({ prompt: "Attended?" })
   })
 
+  it("spell checks a question's prompt, which people read", () => {
+    inspect({ id: "q", type: "question", prompt: "", answer: { type: "yesNo" }, position: at })
+    const prompt = screen.getByLabelText("Question")
+    expect(prompt.getAttribute("spellcheck")).toBeNull()
+    expect(prompt.getAttribute("autocorrect")).toBeNull()
+  })
+
   it("removes an option together with its branch", () => {
     let changed: WorkflowGraph | undefined
     inspect(choice(), (graph) => {

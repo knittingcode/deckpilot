@@ -187,16 +187,23 @@ const onDirtyChange = vi.fn()
 function renderEditor() {
   const user = userEvent.setup({ applyAccept: false })
   onDirtyChange.mockReset()
-  render(
+  const ui = (saved: DeviceLayout) => (
     <LayoutEditor
       profileId="p"
       view={view}
       model={mk2}
-      saved={makeLayout()}
+      saved={saved}
       onDirtyChange={onDirtyChange}
-      onSaved={vi.fn()}
-    />,
+      onSaved={() => {
+        // The reloaded profile has what was saved, as after `refresh`.
+        const [, sent] = api.saveLayout.mock.calls.at(-1) as [string, DeviceLayout]
+        setTimeout(() => {
+          rerender(ui(sent))
+        })
+      }}
+    />
   )
+  const { rerender } = render(ui(makeLayout()))
   return user
 }
 
@@ -553,12 +560,10 @@ describe("Maximum lines", { timeout: 20_000 }, () => {
     await user.keyboard("{Escape}")
     await user.click(screen.getByRole("button", { name: "Redo" }))
     await user.click(screen.getByRole("button", { name: "Redo" }))
-    // Auto again: the other typography kept, nothing stored for the lines.
-    expect((await saved(user, 1))?.appearance).toEqual({
-      textColor: "#ff0000",
-      bold: true,
-      titleAlign: "top",
-    })
+    // Auto again: the other typography kept, nothing stored for the lines,
+    // which is the stored layout itself: nothing to save.
+    expect(screen.getByText("All changes saved")).toBeInTheDocument()
+    expect(api.saveLayout).not.toHaveBeenCalled()
     // Revert brings back what is saved.
     rows = await open(user, "Key 2")
     await user.click(lines(rows))

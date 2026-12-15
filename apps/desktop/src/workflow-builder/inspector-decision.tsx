@@ -21,6 +21,7 @@ import {
 import { Textarea } from "@/components/ui/textarea"
 import { type TranslationKey, useTranslation } from "@/i18n"
 import type { ChoiceDelimiter, ChoiceFormat, DynamicSource, GraphNode } from "@/lib/types"
+import { LITERAL_TEXT } from "@/lib/literal-text"
 
 import { MAX_WAIT_MINUTES } from "./graph"
 import { Field, Section } from "./inspector-fields"
@@ -97,6 +98,7 @@ export function DynamicSourceFields({
   ) => (
     <Field label={t(label)} htmlFor={`${id}-map-${key}`}>
       <Input
+        {...LITERAL_TEXT}
         id={`${id}-map-${key}`}
         className="font-mono"
         value={source.map[key] ?? ""}
@@ -213,6 +215,7 @@ export function DynamicSourceFields({
           hint={t("workflows:decision.source.itemsHint")}
         >
           <Input
+            {...LITERAL_TEXT}
             id={`${id}-items`}
             className="font-mono"
             value={format.items ?? ""}
@@ -269,6 +272,7 @@ export function DynamicSourceFields({
             hint={t("workflows:decision.source.columnsHint", { max: MAX_COLUMNS })}
           >
             <Input
+              {...LITERAL_TEXT}
               id={`${id}-columns`}
               className="font-mono"
               value={format.columns.join(", ")}
@@ -320,6 +324,7 @@ function SourcePreview({ id, source }: { id: string; source: DynamicSource }) {
         hint={t("workflows:decision.preview.sampleHint")}
       >
         <Textarea
+          {...LITERAL_TEXT}
           id={`${id}-sample`}
           rows={3}
           className="font-mono text-xs"
@@ -385,6 +390,7 @@ export function DynamicChoiceEditor(props: InspectorProps) {
         <ReferenceInput
           kind={TEXT_FIELD}
           id="choice-prompt"
+          literal={false}
           value={node.prompt}
           maxLength={500}
           fieldLabel={t("workflows:interactive.question.prompt")}
@@ -507,6 +513,7 @@ export function WaitEventEditor(props: InspectorProps) {
             aria-label={t("workflows:decision.event.matchRow", { number: index + 1 })}
           >
             <Input
+              {...LITERAL_TEXT}
               aria-label={t("workflows:decision.event.field")}
               value={key}
               onChange={(e) => {
@@ -514,6 +521,7 @@ export function WaitEventEditor(props: InspectorProps) {
               }}
             />
             <Input
+              {...LITERAL_TEXT}
               aria-label={t("workflows:decision.event.value")}
               value={value}
               onChange={(e) => {

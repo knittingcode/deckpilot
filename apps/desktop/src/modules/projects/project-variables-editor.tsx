@@ -29,6 +29,7 @@ import { api } from "@/lib/api"
 import { failureMessage } from "@/lib/failure"
 import { errorCode } from "@/lib/backend-error"
 import type { CredentialInfo, Project, ProjectVariableDefinition } from "@/lib/types"
+import { LITERAL_TEXT } from "@/lib/literal-text"
 
 import {
   type DefinitionDraft,
@@ -335,6 +336,7 @@ function DefinitionForm({
         <div className="grid content-start gap-1">
           <Label htmlFor={`${ids}-key`}>{t("workspace:projects.variables.key")}</Label>
           <Input
+            {...LITERAL_TEXT}
             id={`${ids}-key`}
             value={draft.key}
             className="font-mono"
@@ -343,7 +345,6 @@ function DefinitionForm({
             // A saved key stays: another key is another variable, and
             // replacing it would drop every project's value of it.
             disabled={draft.builtin || definition !== null}
-            spellCheck={false}
             aria-invalid={keyError ? true : undefined}
             aria-describedby={`${ids}-key-hint${keyError ? ` ${ids}-key-error` : ""}`}
             onChange={(e) => {
@@ -524,10 +525,10 @@ function ValidationFields({
           <div className="grid gap-1">
             <Label htmlFor={`${id}-pattern`}>{t("workspace:projects.variables.pattern")}</Label>
             <Input
+              {...LITERAL_TEXT}
               id={`${id}-pattern`}
               value={draft.pattern}
               className="font-mono"
-              spellCheck={false}
               placeholder="^[a-z-]+$"
               aria-describedby={`${id}-pattern-hint`}
               onChange={(e) => {
@@ -542,6 +543,7 @@ function ValidationFields({
         <div className="grid gap-1">
           <Label htmlFor={`${id}-choices`}>{t("workspace:projects.variables.choices")}</Label>
           <Textarea
+            {...LITERAL_TEXT}
             id={`${id}-choices`}
             rows={2}
             value={draft.choices}
@@ -678,11 +680,11 @@ export function ValueInput({
     if (kind === "argv") {
       return (
         <Textarea
+          {...LITERAL_TEXT}
           id={id}
           rows={3}
           value={text}
           disabled={disabled}
-          spellCheck={false}
           className="font-mono"
           placeholder={"bonprix\nstatus"}
           aria-invalid={invalid}
@@ -695,11 +697,11 @@ export function ValueInput({
     }
     return (
       <Input
+        {...LITERAL_TEXT}
         id={id}
         value={text}
         disabled={disabled}
         inputMode={kind === "integer" ? "numeric" : undefined}
-        spellCheck={false}
         aria-invalid={invalid}
         aria-describedby={describedBy}
         onChange={(e) => {

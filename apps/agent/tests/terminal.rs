@@ -1073,6 +1073,226 @@ async fn a_node_output_with_a_line_break_never_becomes_arguments() {
     assert_eq!(sessions, Vec::new(), "nothing started");
 }
 
+/// QA 2026-12 (W4/W5): what a workflow node passes to a shell, end to end.
+/// A node's own values are the user's, as a key's override is: a shell
+/// chosen as the node's Program with Arguments written as they are runs,
+/// and so does a Program a node maps from a variable with Arguments written
+/// as they are (still only an allowed executable). Values of a workflow
+/// variable or another step, written into the node's Arguments or mapped
+/// there, never reach the shell, whatever the settings; a shared variable
+/// written into them does only after the opt-in the refusal names.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::too_many_lines)] // One fixture, then each way in.
+async fn what_a_workflow_node_passes_to_a_shell() {
+    use deckpilot_core::graph::{ValueKind, WorkflowVariable};
+    use deckpilot_core::variables::{
+        ScopeKey, VariableDefinition, VariableKey, VariableScope, VariableType, VariableValue,
+    };
+    use deckpilot_core::{
+        ActionParameters, MachineConfig, MachineResourceBinding, Os, ResourceKey, ResourceKind,
+        ResourceRef,
+    };
+    use deckpilot_modules::terminal;
+    use deckpilot_storage::ConfigStore as _;
+    use serde_json::{Value, json};
+
+    const SETTING: &str = "Shells that may receive values from variables";
+    let dir = TempDir::new("deckpilot-terminal-node-values");
+    let mut profile = Profile::new("Work");
+    let instance = support::registry()
+        .create_instance(
+            "Run in terminal",
+            terminal::run_id(),
+            &ActionParameters::new(),
+        )
+        .unwrap();
+    let action = instance.id;
+    profile.actions.push(instance);
+    let text = |value: &str| json!({"type": "text", "value": value});
+    let template = |value: &str| json!({"type": "template", "value": value});
+    let shell = text("/bin/sh");
+    let mut workflow = |name: &str, overrides: Value, mappings: Value| {
+        let mut workflow = support::graph_workflow(
+            name,
+            support::graph(
+                &json!([
+                    {"id": "start", "type": "trigger"},
+                    {"id": "remember", "type": "setVariable", "values": {
+                        "script": {"type": "template", "template": "echo from-a-step"},
+                    }},
+                    {"id": "run", "type": "action", "action": action,
+                     "overrides": overrides, "mappings": mappings},
+                ]),
+                &json!([
+                    {"from": "start", "to": "remember"},
+                    {"from": "remember", "to": "run"},
+                ]),
+            ),
+        );
+        workflow.variables = vec![WorkflowVariable::new("script", ValueKind::Text)];
+        let id = workflow.id;
+        profile.workflows.push(workflow);
+        id
+    };
+    let written = workflow(
+        "Written in the node",
+        json!({"program": shell, "arguments": text("-c\necho \"node-written $0\"; exit 0")}),
+        json!({}),
+    );
+    let mapped_arguments = workflow(
+        "Arguments mapped from a step",
+        json!({"program": shell}),
+        json!({"arguments": {"type": "output", "reference": {"node": "vars", "output": "script"}}}),
+    );
+    let step_template = workflow(
+        "A workflow variable written into the Arguments",
+        json!({"program": shell, "arguments": template("-c\n{{ steps.vars.output.script }}")}),
+        json!({}),
+    );
+    let shared_template = workflow(
+        "A shared variable written into the Arguments",
+        json!({"program": shell, "arguments": template("-c\n{{ shared.qa.script }}")}),
+        json!({}),
+    );
+    let mapped_both = workflow(
+        "Program and Arguments mapped from variables",
+        json!({}),
+        json!({
+            "program": {"type": "variable", "reference": "shared.qa.shell"},
+            "arguments": {"type": "variable", "reference": "shared.qa.script"},
+        }),
+    );
+    let mapped_program = workflow(
+        "Program mapped, Arguments written",
+        json!({"arguments": text("-c\necho mapped-program; exit 0")}),
+        json!({"program": {"type": "variable", "reference": "shared.qa.shell"}}),
+    );
+    let mapped_unallowed = workflow(
+        "A mapped Program that is not allowed",
+        json!({"arguments": text("hi")}),
+        json!({"program": {"type": "variable", "reference": "shared.qa.echo"}}),
+    );
+    // Only /bin/sh is allowed; no shell may receive values of variables.
+    let (paths, key) = support::data_dir(&dir, &profile, &[terminal_settings(true)]);
+    let store = support::open_store(&paths, &key);
+    let mut machine = MachineConfig::new(Os::current());
+    for (name, value) in [("shell", "/bin/sh"), ("echo", "/bin/echo")] {
+        machine.set_binding(MachineResourceBinding {
+            key: ResourceKey::new(name).unwrap(),
+            kind: ResourceKind::Other,
+            value: value.into(),
+        });
+    }
+    store.save_machine_config(&machine).unwrap();
+    let shared = |name: &str, kind: VariableType, value: VariableValue| {
+        let variable = VariableKey::new(name).unwrap();
+        store
+            .save_shared_variable(&VariableDefinition::new(
+                variable.clone(),
+                kind,
+                &[VariableScope::Global],
+            ))
+            .unwrap();
+        store
+            .set_shared_variable_value(&variable, &ScopeKey::Global, &value)
+            .unwrap();
+    };
+    shared(
+        "qa.script",
+        VariableType::String,
+        VariableValue::String("echo shared".into()),
+    );
+    for (name, resource) in [("qa.shell", "shell"), ("qa.echo", "echo")] {
+        shared(
+            name,
+            VariableType::Resource { kind: None },
+            VariableValue::Resource(ResourceRef::Fixed {
+                key: ResourceKey::new(resource).unwrap(),
+            }),
+        );
+    }
+    drop(store);
+    let mock = MockBackend::new();
+    let agent = TestAgent::start_unlocked(&paths, &key, &mock, None).await;
+    let mut client = agent.client().await;
+    let run = async |workflow| {
+        let started = agent.start_workflow(workflow).await.unwrap();
+        let record = agent.wait_finished(started.id).await;
+        record
+            .nodes
+            .iter()
+            .find(|n| n.node.as_str() == "run")
+            .cloned()
+            .unwrap_or_else(|| panic!("{record:#?}"))
+    };
+    let mut sessions = async || {
+        let Response::TerminalSessions { sessions } =
+            client.request(Request::ListTerminals).await.unwrap()
+        else {
+            panic!()
+        };
+        sessions
+    };
+
+    // Never a workflow variable or another step's value, mapped or written
+    // into the node: the refusal does not offer the opt-in, which cannot help.
+    for (workflow, why) in [
+        (mapped_arguments, "whatever the settings"),
+        (step_template, "whatever the settings"),
+        (mapped_both, "never one named by a variable"),
+    ] {
+        let node = run(workflow).await;
+        let error = node.error.clone().unwrap_or_else(|| panic!("{node:#?}"));
+        assert_eq!(
+            error.action_code.as_deref(),
+            Some(terminal::codes::SHELL_INTERPOLATION),
+            "{error:?}"
+        );
+        assert!(error.message.contains(why), "{error:?}");
+        assert!(!error.message.contains(SETTING), "{error:?}");
+        assert!(
+            !error.message.contains(terminal::VARIABLE_SHELLS),
+            "{error:?}"
+        );
+    }
+    // A shared variable written into the node's Arguments: refused until the
+    // shell is opted in, and the message names that setting as Settings does.
+    let node = run(shared_template).await;
+    let error = node.error.clone().unwrap_or_else(|| panic!("{node:#?}"));
+    assert_eq!(
+        error.action_code.as_deref(),
+        Some(terminal::codes::SHELL_INTERPOLATION),
+        "{error:?}"
+    );
+    assert!(error.message.contains(SETTING), "{error:?}");
+    assert!(
+        !error.message.contains(terminal::VARIABLE_SHELLS),
+        "{error:?}"
+    );
+    // A mapped Program is still checked against the allowed executables.
+    let node = run(mapped_unallowed).await;
+    let error = node.error.clone().unwrap_or_else(|| panic!("{node:#?}"));
+    assert!(
+        error.message.contains("not an allowed executable"),
+        "{error:?}"
+    );
+    assert_eq!(sessions().await, Vec::new(), "nothing started");
+
+    // Arguments written as they are: the node's own Program, and a Program
+    // the node maps from a variable (as on a key's binding), both run.
+    for workflow in [written, mapped_program] {
+        let node = run(workflow).await;
+        assert!(node.error.is_none(), "{node:#?}");
+    }
+    let started = sessions().await;
+    assert_eq!(started.len(), 2, "{started:?}");
+    assert!(
+        started.iter().all(|s| s.program == "/bin/sh"),
+        "{started:?}"
+    );
+}
+
 /// The 0.19.1 review's M2: a value of a sensitive text variable never
 /// becomes an argument of a program, whether a key's action templates it
 /// into Arguments or a workflow node maps it there. Refused before
@@ -2208,8 +2428,15 @@ mod project_command {
             Some(terminal::codes::SHELL_INTERPOLATION),
             "{refused:?}"
         );
+        // Named as Settings shows it, never by its internal key.
         assert!(
-            refused.message.contains(terminal::VARIABLE_SHELLS),
+            refused
+                .message
+                .contains("Shells that may receive values from variables"),
+            "{refused:?}"
+        );
+        assert!(
+            !refused.message.contains(terminal::VARIABLE_SHELLS),
             "{refused:?}"
         );
         let mut client = app(&f).await;

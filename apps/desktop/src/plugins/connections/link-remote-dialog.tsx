@@ -21,6 +21,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { useTranslation } from "@/i18n"
+import { LITERAL_TEXT } from "@/lib/literal-text"
 
 import {
   type ConnectionPlugin,
@@ -290,10 +291,10 @@ export function LinkRemoteDialog({
             <Label htmlFor={`${id}-search`}>{t("plugins:connections.link.search")}</Label>
             <div className="flex gap-2">
               <Input
+                {...LITERAL_TEXT}
                 id={`${id}-search`}
                 value={search}
                 autoComplete="off"
-                spellCheck={false}
                 onChange={(e) => {
                   setSearch(e.target.value)
                 }}
@@ -358,11 +359,11 @@ export function LinkRemoteDialog({
             <div className="grid gap-2">
               <Label htmlFor={`${id}-name`}>{t("plugins:connections.link.remoteName")}</Label>
               <Input
+                {...LITERAL_TEXT}
                 id={`${id}-name`}
                 value={name}
                 maxLength={64}
                 autoComplete="off"
-                spellCheck={false}
                 onChange={(e) => {
                   setName(e.target.value)
                 }}
