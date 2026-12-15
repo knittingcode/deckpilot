@@ -8,9 +8,9 @@
 //!   node, at most [`ExecutionLimits::max_parallel`] at a time, each on its
 //!   own thread. Loop and Sub-workflow runs nested in a run share its
 //!   threads; a nested node that finds none free runs on its parent's
-//!   thread instead of waiting for one. A node is recorded (report, event) when it finishes, and a
-//!   branch moves on without waiting for its sibling branches; a Join waits
-//!   for all of them. What a node sees — outputs of the nodes before it, its
+//!   thread instead of waiting for one. A node is recorded (report, event)
+//!   when it finishes, and a branch moves on without waiting for its
+//!   sibling branches; a Join waits for all of them. What a node sees — outputs of the nodes before it, its
 //!   context and variables — depends only on the graph, not on timing.
 //! - **Activation.** A node runs if its incoming connection was taken: an
 //!   action took `out` or `error`, a condition `true` or `false`. Otherwise
@@ -190,6 +190,23 @@ impl Drop for NodeSlot<'_> {
         self.0
             .free
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    }
+}
+
+std::thread_local! {
+    /// The [`NodeSlots`] (by address; 0: none) whose node thread the current
+    /// thread is, holding one of its [`NodeSlot`]s. A run nested in a node
+    /// on such a thread may run its nodes on it while its own other nodes
+    /// run: the thread is counted already and would otherwise only wait.
+    /// The thread that starts a run holds none, and a thread of another run
+    /// does not count for this one.
+    static NODE_THREAD_OF: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+impl NodeSlots {
+    /// The current thread holds one of these node threads.
+    fn held_here(&self) -> bool {
+        NODE_THREAD_OF.get() == std::ptr::from_ref(self).addr()
     }
 }
 
@@ -673,7 +690,8 @@ impl Executor<'_> {
     /// are resolved — on its own thread when other nodes run or may run
     /// alongside it, at most `max_parallel` at a time across the run and the
     /// runs nested in it (on this thread when none is free and nothing of
-    /// this run's own is running) — and records each node when it finishes.
+    /// this run's own is running, or this thread holds one of them) — and
+    /// records each node when it finishes.
     #[allow(clippy::too_many_lines)] // One arm per kind of node or answer.
     fn schedule(&self, order: &[NodeId], state: &mut RunState) {
         std::thread::scope(|scope| {
@@ -749,10 +767,13 @@ impl Executor<'_> {
                         Some(Start::Here)
                     } else if let Some(slot) = self.slots.take() {
                         Some(Start::Thread(slot))
-                    } else if running.is_empty() {
+                    } else if running.is_empty() || self.slots.held_here() {
                         // Every node thread of the run is taken, some by
                         // the nodes this nested run is inside: waiting for
-                        // one could wait forever. It runs on this thread.
+                        // one could wait forever. It runs on this thread,
+                        // which is either idle otherwise (this nested run's
+                        // own nodes run elsewhere) or has nothing else
+                        // to do: it holds a node thread of the run already.
                         Some(Start::Here)
                     } else {
                         // It starts when a running node finishes.
@@ -806,7 +827,9 @@ impl Executor<'_> {
                         Some(Start::Thread(slot)) => {
                             let (done, node, start) = (done.clone(), id.clone(), state.start);
                             scope.spawn(move || {
+                                NODE_THREAD_OF.set(std::ptr::from_ref(self.slots).addr());
                                 let outcome = self.guarded(&node, &input, &outputs, start, go);
+                                NODE_THREAD_OF.set(0);
                                 // Free before the outcome arrives, so the
                                 // next node can take this thread.
                                 drop(slot);

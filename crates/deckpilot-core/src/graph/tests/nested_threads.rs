@@ -131,3 +131,77 @@ fn deeply_nested_parallel_runs_finish_while_every_thread_is_taken() {
     );
     assert_runs_within_the_bound(&f, outer, 4 * 2 * 4);
 }
+
+/// A probe node that sleeps `hold_ms`.
+fn sleeper(f: &mut Fixture, id: &str, hold_ms: i64) -> NodeKind {
+    let probe = f.probe(id, &[("sleep_ms", ParameterValue::Integer(hold_ms))]);
+    action(id, probe).kind
+}
+
+/// A probe node that waits until four probes met at `meeting`.
+fn meeter(f: &mut Fixture, id: &str, meeting: &str) -> NodeKind {
+    let probe = f.probe(
+        id,
+        &[
+            ("meet", ParameterValue::Text(meeting.into())),
+            ("meet_count", ParameterValue::Integer(4)),
+        ],
+    );
+    action(id, probe).kind
+}
+
+#[test]
+fn nested_ready_nodes_use_the_parent_thread_while_one_runs_long() {
+    // `b` and `c` take two node threads and `z` a third (ties start by node
+    // id, so `z` starts last); inside `z`, `long` takes the fourth. `short`
+    // finds none free while `long` runs, and runs on `z`'s thread, which
+    // holds one: all four meet. Waiting for `long` instead would keep them
+    // from meeting.
+    let mut f = Fixture::new();
+    let long = meeter(&mut f, "long", "four");
+    let short = meeter(&mut f, "short", "four");
+    let inner = fork_of(&mut f, vec![("long", long), ("short", short)]);
+    let b = meeter(&mut f, "b", "four");
+    let c = meeter(&mut f, "c", "four");
+    let outer = fork_of(&mut f, vec![("b", b), ("c", c), ("z", call(inner))]);
+    let issues = f.issues(outer);
+    assert!(
+        issues.iter().all(|i| i.severity != IssueSeverity::Error),
+        "{issues:?}"
+    );
+    let report = run_or_abort(&f, outer);
+    assert_eq!(report.status, RunStatus::Succeeded, "{:#?}", report.nodes);
+    assert_eq!(f.most_at_once(), ExecutionLimits::default().max_parallel);
+}
+
+#[test]
+fn a_nested_run_uses_its_parent_thread_within_the_call_timeout() {
+    // `b` and `c` hold two threads for 1.5 s, `z` a third, and `long` the
+    // fourth for 1 s. The three short nodes run one after another on `z`'s
+    // thread meanwhile (0.75 s), so the call ends after about 1 s, within
+    // its 1.4 s. Had they waited for a free thread, it would take 1.75 s.
+    //
+    // What still runs one after another: when the run's other threads are
+    // all held for longer than the call may take, a nested run has only its
+    // parent's thread, and its branches together count against the Call
+    // timeout.
+    let mut f = Fixture::new();
+    let mut inner_nodes = vec![("long", sleeper(&mut f, "long", 1000))];
+    for id in ["s0", "s1", "s2"] {
+        inner_nodes.push((id, sleeper(&mut f, id, 250)));
+    }
+    let inner = fork_of(&mut f, inner_nodes);
+    let z = NodeKind::Call {
+        workflow: inner,
+        inputs: BTreeMap::new(),
+        policy: ErrorPolicy {
+            timeout_ms: Some(1400),
+            ..ErrorPolicy::default()
+        },
+    };
+    let b = sleeper(&mut f, "b", 1500);
+    let c = sleeper(&mut f, "c", 1500);
+    let outer = fork_of(&mut f, vec![("b", b), ("c", c), ("z", z)]);
+    assert_runs_within_the_bound(&f, outer, 6);
+    assert_eq!(f.most_at_once(), ExecutionLimits::default().max_parallel);
+}
