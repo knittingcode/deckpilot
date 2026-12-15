@@ -212,11 +212,14 @@ impl KeyEffect {
     }
 
     /// Reads an effect in DeckPilot's own JSON (`{"type":"pulse",…}`), as
-    /// a parameter or a setting may hold it.
+    /// a parameter or a setting may hold it. The error never repeats the
+    /// value: serde's own message quotes what it refuses, and a parameter
+    /// or setting may hold a secret.
     pub fn from_json(value: serde_json::Value) -> Result<Self, String> {
-        serde_json::from_value(value)
-            .map(Self)
-            .map_err(|e| format!("not a key effect: {e}"))
+        serde_json::from_value(value).map(Self).map_err(|_| {
+            "not a key effect: a field is missing or not allowed, or a value has the wrong type"
+                .to_owned()
+        })
     }
 }
 
@@ -400,6 +403,17 @@ mod tests {
         .unwrap();
         assert_eq!(read, KeyEffect::solid("#9ca3af").thickness(2).radius(0));
         assert!(KeyEffect::from_json(json!({"type": "image"})).is_err());
+        // The error never repeats the value (#660).
+        for bad in [
+            json!({"type": "SYNTH-SECRET-TYPE-1"}),
+            json!({"type": "solid", "color": "SYNTH-SECRET-COLOR-2"}),
+            json!({"type": "solid", "color": "#9ca3af", "SYNTH-SECRET-FIELD-3": 1}),
+            json!("SYNTH-SECRET-STRING-4"),
+        ] {
+            let e = KeyEffect::from_json(bad).unwrap_err();
+            assert!(!e.contains("SYNTH-SECRET"), "{e}");
+            assert!(e.starts_with("not a key effect"), "{e}");
+        }
     }
 
     #[test]

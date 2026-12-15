@@ -722,6 +722,66 @@ fn malformed_frames_end_the_host() {
     );
 }
 
+/// The host's `fatal` detail after `bytes`, which the supervisor logs and
+/// shows; and the exit code.
+fn fatal_after(bytes: &[u8], load_first: bool) -> (Option<i32>, Option<(FatalReason, String)>) {
+    let mut child = raw_host();
+    read_ready(&mut child);
+    if load_first {
+        write_frame(
+            child.stdin.as_mut().unwrap(),
+            &ToHost::Load {
+                abi_version: 1,
+                module: TEST_GUEST.to_vec(),
+                limits: GuestLimits::default(),
+            },
+            32 << 20,
+        )
+        .unwrap();
+        let m: Option<ToSupervisor> = read_frame(child.stdout.as_mut().unwrap(), 1 << 20).unwrap();
+        assert!(matches!(m, Some(ToSupervisor::Loaded { .. })), "{m:?}");
+    }
+    let stdin = child.stdin.as_mut().unwrap();
+    let _ = stdin.write_all(bytes);
+    let _ = stdin.flush();
+    drop(child.stdin.take());
+    let fatal = match read_frame::<_, ToSupervisor>(child.stdout.as_mut().unwrap(), 1 << 20) {
+        Ok(Some(ToSupervisor::Fatal { reason, detail })) => Some((reason, detail)),
+        _ => None,
+    };
+    (child.wait().unwrap().code(), fatal)
+}
+
+/// A frame the host cannot read ends it with a `fatal` that says what kind
+/// of problem the frame has and where, never what it says: frames carry
+/// action parameters and settings (#660).
+#[test]
+fn a_malformed_frame_is_not_repeated_in_the_fatal_detail() {
+    for (body, load_first) in [
+        // wrong type
+        (&br#"{"type":"invoke","invocationId":"SYNTH-SECRET-ID-1","action":"a"}"#[..], true),
+        // unknown field
+        (br#"{"type":"invoke","invocationId":1,"action":"a","SYNTH-SECRET-FIELD-2":1}"#, true),
+        // a parameter value of a type no parameter has
+        (br#"{"type":"invoke","invocationId":1,"action":"a","params":{"token":{"SYNTH-SECRET-VALUE-3":1}}}"#, true),
+        // unknown message type
+        (br#"{"type":"SYNTH-SECRET-TYPE-4"}"#, false),
+        // not JSON
+        (br#"{"type":"invoke","invocationId":1,"action":SYNTH-SECRET-BARE-5}"#, true),
+        // cut short
+        (br#"{"type":"invoke","invocationId":1,"action":"SYNTH-SECRET-CUT-6"#, true),
+    ] {
+        let (code, fatal) = fatal_after(&frame(body), load_first);
+        let shown = String::from_utf8_lossy(body);
+        assert_eq!(code, Some(exit_code::PROTOCOL_VIOLATION), "{shown}");
+        let (reason, detail) = fatal.unwrap_or_else(|| panic!("no fatal for {shown}"));
+        assert_eq!(reason, FatalReason::ProtocolViolation, "{shown}");
+        assert!(!detail.contains("SYNTH-SECRET"), "{shown}: {detail}");
+        assert!(detail.starts_with("malformed frame: "), "{shown}: {detail}");
+        assert!(detail.contains(&format!("{} bytes", body.len())), "{shown}: {detail}");
+    }
+}
+
 #[test]
 fn unknown_arguments_are_refused() {
     let status = Command::new(HOST)
