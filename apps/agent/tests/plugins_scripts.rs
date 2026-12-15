@@ -28,6 +28,11 @@
 //!   carried out once with the token.
 //! * `stopping_the_run_ends_the_script`: cancelling the workflow run ends
 //!   the script's wait at once.
+//! * `a_paused_run_s_script_keeps_the_run_s_project` (#708, decision
+//!   OD-5): a Scripts step after a question sees the project, and the
+//!   repository folder, the run started with, like the run's templates,
+//!   although the user switched the project and moved the folder while it
+//!   waited.
 //! * `an_agent_of_1_13_refuses_scripts`: with the test-only
 //!   `DECKPILOT_TEST_PLUGIN_API` at 1.13, the copy is not seeded and the
 //!   catalog lists it `incompatible`.
@@ -253,6 +258,26 @@ fn script_code(reply: &Value) -> &str {
         .pointer("/error/script/code")
         .and_then(Value::as_str)
         .unwrap_or_else(|| panic!("not a refusal with a script code: {reply}"))
+}
+
+/// The `ok` value of the script's last reply, from the Scripts node's
+/// `result` output in a run's record. The record keeps the start of a long
+/// output only; `last` comes first (the output's keys are sorted).
+fn last_reply(run: &deckpilot_core::ExecutionRecord) -> Value {
+    let result = &first_party::node(run, "run").output["result"];
+    let mut stream = serde_json::Deserializer::from_str(
+        result
+            .strip_prefix(r#"{"last":"#)
+            .unwrap_or_else(|| panic!("not the fixture's result: {result}")),
+    )
+    .into_iter::<Value>();
+    let last = stream
+        .next()
+        .unwrap_or_else(|| panic!("no last reply: {result}"))
+        .unwrap_or_else(|e| panic!("{e}: {result}"));
+    last.get("ok")
+        .cloned()
+        .unwrap_or_else(|| panic!("not a success: {result}"))
 }
 
 async fn run(agent: &first_party::Agent, script: ScriptId) -> Outcome {
@@ -574,6 +599,216 @@ async fn stopping_the_run_ends_the_script() {
         record.summary.state,
         deckpilot_core::ExecutionState::Cancelled,
         "{record:#?}"
+    );
+    agent.stop().await;
+}
+
+/// #708 (decision OD-5): a workflow run captures its project when it
+/// starts. A Scripts step after a question sees that project and its
+/// repository's folder as the run captured them, like the run's own
+/// templates, although the user switched to another project and moved
+/// the folder while the run waited. A new run sees the new project.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::too_many_lines)] // One scenario, in order.
+async fn a_paused_run_s_script_keeps_the_run_s_project() {
+    use deckpilot_core::graph::{Answer, NodeId};
+    use deckpilot_core::{
+        MachineConfig, MachineResourceBinding, Os, Project, ProjectKey, Repository, RepositoryId,
+        RepositoryKey, ResourceKey, ResourceKind,
+    };
+
+    let mut profile = Profile::new("Work");
+    for code in ["FRG", "PLG"] {
+        let mut project = Project::new(ProjectKey::new(code).unwrap(), code);
+        project.repositories.push(Repository {
+            id: RepositoryId::new(),
+            key: RepositoryKey::new("cms").unwrap(),
+            name: "CMS".into(),
+            resource: ResourceKey::new(format!("{}.cms", code.to_lowercase())).unwrap(),
+            description: None,
+            remotes: Vec::new(),
+            ide: None,
+            working_directory: None,
+            commands: Vec::new(),
+        });
+        profile.projects.push(project);
+    }
+    let frg = profile.projects[0].id;
+    let plg = profile.projects[1].id;
+    profile.default_project = Some(frg);
+    let script = Script::new(
+        "Current project",
+        // Sent as `repeat` once: its reply is the result's `last`, which
+        // the run's record keeps (the start of the output).
+        json!({"calls": [], "repeat": {
+            "request": {"op": "project.repositories", "args": {}}, "times": 1,
+        }})
+        .to_string(),
+    );
+    let script_id = script.id;
+    let action = first_party::instance(
+        &mut profile,
+        SCRIPTS.id,
+        "run",
+        &[(
+            "script",
+            deckpilot_core::ParameterValue::Text(script_id.to_string()),
+        )],
+    );
+    let log = first_party::instance(
+        &mut profile,
+        "general",
+        "log",
+        &[(
+            "message",
+            deckpilot_core::ParameterValue::Template("{{ projects.current.key }}".into()),
+        )],
+    );
+    let workflow = support::graph_workflow(
+        "Ask, then script",
+        support::graph(
+            &json!([
+                {"id": "start", "type": "trigger"},
+                {"id": "ask", "type": "question", "label": "Go?",
+                 "prompt": "Go on?", "answer": {"type": "yesNo"}},
+                {"id": "run", "type": "action", "action": action},
+                {"id": "log", "type": "action", "action": log},
+            ]),
+            &json!([
+                {"from": "start", "to": "ask"},
+                {"from": "ask", "port": "true", "to": "run"},
+                {"from": "run", "to": "log"},
+            ]),
+        ),
+    );
+    let workflow_id = workflow.id;
+    profile.workflows.push(workflow);
+
+    let staging = support::TempDir::new("plugins-scripts-run-project-bundle");
+    let env = Env::fixture(
+        "plugins-scripts-run-project",
+        SCRIPTS,
+        &bundle(staging.path()),
+        BundleClass::Default,
+        Some((&profile, Some(frg))),
+        None,
+    )
+    .with_projects(BundleClass::Default);
+    let root = env.dir.path().join("files");
+    for dir in ["frg-cms", "frg-moved", "plg-cms"] {
+        std::fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    let root = plain(root.canonicalize().unwrap());
+    let bind = |machine: &mut MachineConfig, key: &str, folder: &str| {
+        machine.set_binding(MachineResourceBinding {
+            key: ResourceKey::new(key).unwrap(),
+            kind: ResourceKind::Directory,
+            value: root.join(folder).display().to_string(),
+        });
+    };
+    let mut machine = MachineConfig::new(Os::current());
+    bind(&mut machine, "frg.cms", "frg-cms");
+    bind(&mut machine, "plg.cms", "plg-cms");
+    let store = support::open_store(&env.paths, &env.key);
+    store.save_machine_config(&machine).unwrap();
+    store.create_script(profile.id, &script).unwrap();
+    store
+        .set_script_grants(
+            profile.id,
+            script_id,
+            &ScriptGrants {
+                projects_read: true,
+                repositories_paths: true,
+                ..ScriptGrants::default()
+            },
+        )
+        .unwrap();
+    drop(store);
+
+    let agent = env.start().await;
+    agent.seeded().await;
+    agent.enable().await;
+    agent.enable_plugin(first_party::PROJECTS.id).await;
+    let Response::ExecutionStarted { execution } = agent
+        .ok(Request::StartWorkflow {
+            workflow: workflow_id,
+        })
+        .await
+    else {
+        panic!("startWorkflow")
+    };
+    let execution = execution.id;
+    let waiting = agent.finished(execution).await;
+    assert_eq!(
+        waiting.summary.state,
+        deckpilot_core::ExecutionState::Waiting,
+        "{waiting:#?}"
+    );
+
+    // While the run waits: another project, and FRG's folder moved.
+    agent.ok(Request::SelectProject { project: plg }).await;
+    let store = support::open_store(&env.paths, &env.key);
+    bind(&mut machine, "frg.cms", "frg-moved");
+    store.save_machine_config(&machine).unwrap();
+    drop(store);
+    agent.ok(Request::ReloadConfiguration).await;
+
+    let mut app =
+        deckpilot_ipc::AgentClient::connect(&env.paths, deckpilot_ipc::ClientKind::Desktop)
+            .await
+            .unwrap();
+    app.request(Request::AnswerInteraction {
+        execution,
+        node: NodeId::new("ask").unwrap(),
+        answer: Answer::YesNo { value: true },
+    })
+    .await
+    .unwrap();
+    let run = agent.finished(execution).await;
+    assert_eq!(
+        run.summary.state,
+        deckpilot_core::ExecutionState::Succeeded,
+        "{run:#?}\n{}",
+        agent.log()
+    );
+    // The run's template: the project it started with.
+    assert_eq!(first_party::node(&run, "log").message, "FRG", "{run:#?}");
+    // The script: the same project, its repository's folder as captured.
+    let reply = last_reply(&run);
+    assert_eq!(reply["project"]["key"], "FRG", "{reply}");
+    assert_eq!(reply["project"]["id"], frg.to_string(), "{reply}");
+    assert_eq!(
+        reply["repositories"][0]["path"],
+        root.join("frg-cms").display().to_string(),
+        "{reply}"
+    );
+
+    // A new run started now: today's project, with its own folder.
+    let Response::ExecutionStarted { execution } = agent
+        .ok(Request::StartWorkflow {
+            workflow: workflow_id,
+        })
+        .await
+    else {
+        panic!("startWorkflow")
+    };
+    let execution = execution.id;
+    agent.finished(execution).await;
+    app.request(Request::AnswerInteraction {
+        execution,
+        node: NodeId::new("ask").unwrap(),
+        answer: Answer::YesNo { value: true },
+    })
+    .await
+    .unwrap();
+    let run = agent.finished(execution).await;
+    assert_eq!(first_party::node(&run, "log").message, "PLG", "{run:#?}");
+    let reply = last_reply(&run);
+    assert_eq!(reply["project"]["key"], "PLG", "{reply}");
+    assert_eq!(
+        reply["repositories"][0]["path"],
+        root.join("plg-cms").display().to_string(),
+        "{reply}"
     );
     agent.stop().await;
 }

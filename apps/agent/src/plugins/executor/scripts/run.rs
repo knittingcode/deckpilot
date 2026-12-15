@@ -128,7 +128,16 @@ pub(super) fn load(
         .grants(call.script, &hash)
         .filter(|g| g.validate().is_ok())
         .unwrap_or_default();
-    let project = call.run.host.project(None)?.map(|p| p.id);
+    // A workflow run's project as the run holds it (decision OD-5, #708),
+    // never the one active in the app now; outside a run, the active one.
+    let project = match &call.run.scope {
+        Some(scope) => match &scope.project {
+            Some(id) => call.run.host.run_project(&scope.execution, id)?,
+            None => None,
+        },
+        None => call.run.host.project(None)?,
+    }
+    .map(|p| p.id);
     let mut settings = stored.settings;
     settings.timeout_ms = settings
         .timeout_ms
