@@ -151,21 +151,25 @@ function SlotDrops({
   confirm: (gesture: Gesture | "release") => Promise<boolean>
   onDrop: (gesture: Gesture | "release", target: BindingTarget) => void
 }) {
-  const onDragEnd = (event: DragEndEvent) => {
+  /** Whether the drop put something on a slot of `control`. */
+  const place = async (event: DragEndEvent): Promise<boolean> => {
     const gesture =
       event.over?.id === releaseSlotId(control) ? "release" : slotGesture(control, event.over?.id)
-    if (!gesture) return
+    if (!gesture) return false
     const dragged = event.active.data.current
-    void confirm(gesture).then((ok) => {
-      if (!ok) return
-      void Promise.resolve(resolve(dragged, gesture)).then((target) => {
-        if (target) onDrop(gesture, target)
-      })
-    })
+    if (!(await confirm(gesture))) return false
+    const target = await resolve(dragged, gesture)
+    if (!target) return false
+    onDrop(gesture, target)
+    return true
   }
-  useDndMonitor({ onDragEnd })
+  useDndMonitor({
+    onDragEnd: (event) => {
+      void place(event)
+    },
+  })
   // Placed from the library with the keyboard (Enter), as dropped.
-  useKeyboardPlacements(onDragEnd)
+  useKeyboardPlacements(place)
   return null
 }
 

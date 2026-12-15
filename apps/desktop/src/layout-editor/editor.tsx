@@ -17,6 +17,8 @@ import {
   useEffect,
   useMemo,
   useEffectEvent,
+  useId,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
@@ -115,7 +117,12 @@ import {
   type LabelSelection,
   nextSelection,
 } from "./key-look-context"
-import { KeyboardPlacementContext, type KeyboardPlacement, placementEvent } from "./keyboard-place"
+import {
+  KeyboardPlacementContext,
+  type KeyboardPlacement,
+  type PlacementListener,
+  placementEvent,
+} from "./keyboard-place"
 import { LabelOutlines } from "./label-outlines"
 import { labelMovedTo, nudge } from "./labels"
 import { useExpectedBoxes } from "./use-expected-boxes"
@@ -136,6 +143,7 @@ import { ControlMenu } from "./control-menu"
 import { DeletePageDialog } from "./delete-page-dialog"
 import {
   boundControls,
+  createFolder,
   folderOf,
   isFree,
   opensFolderBesides,
@@ -926,10 +934,16 @@ export function LayoutEditor({
     }
   }
 
-  const placeType = async (typeId: string, control: ControlId, preset?: ActionPreset) => {
+  /** Whether it was placed (not when the action could not be made). */
+  const placeType = async (
+    typeId: string,
+    control: ControlId,
+    preset?: ActionPreset,
+  ): Promise<boolean> => {
     const target = await actionOfType(typeId, preset)
     // On the latest draft: edits made while the action was being created stay.
     if (target) commands.dropLater({ type: "target", target }, control)
+    return target !== null
   }
 
   /** What planning a gesture preset for `control` reads of the editor. */
@@ -992,20 +1006,20 @@ export function LayoutEditor({
    * as one change of the draft (one undo step), or nothing. Its look is
    * kept; only the gestures the preset declares change.
    */
-  const placeGesturePreset = async (id: string, control: ControlId) => {
+  const placeGesturePreset = async (id: string, control: ControlId): Promise<boolean> => {
     const preset = gesturePresetsById.get(id)
-    if (!preset) return
+    if (!preset) return false
     const plan = planPreset({ ...presetContext(control), preset })
     if (!plan.ok) {
       reject(control, { type: "gesturePreset", preset: id, name: presetName(preset) }, plan.reason)
-      return
+      return false
     }
     const targets = await presetTargets(
       preset,
       plan.items.map((item) => item.assignment),
       control,
     )
-    if (!targets) return
+    if (!targets) return false
     // Applied to the latest draft: edits made while the actions were being
     // created stay. The preset is planned again there and applied only if
     // the control still takes the same gestures; otherwise nothing changes.
@@ -1037,6 +1051,7 @@ export function LayoutEditor({
         },
       )
     }
+    return true
   }
 
   /**
@@ -1137,9 +1152,10 @@ export function LayoutEditor({
         ]
       })
 
-  const placeMultiAction = async (control: ControlId) => {
+  const placeMultiAction = async (control: ControlId): Promise<boolean> => {
     const target = await multiAction()
     if (target) commands.drop({ type: "target", target }, control)
+    return target !== null
   }
 
   /**
@@ -1295,32 +1311,47 @@ export function LayoutEditor({
   const onDragStart = (event: DragStartEvent) => {
     setDragging((event.active.data.current as DragSource | undefined) ?? null)
   }
-  const onDragEnd = (event: DragEndEvent) => {
-    setDragging(null)
+  /** A drop on a control: whether something was put there (`false` when refused or failed). */
+  const dropOnControl = async (event: DragEndEvent): Promise<boolean> => {
     const source = event.active.data.current as DragSource | undefined
     const target = event.over ? parseControlKey(String(event.over.id)) : null
-    if (!source || !target) return
+    if (!source || !target) return false
     const why = dropRejection(target, source)
     if (why) {
       reject(target, source, why)
-      return
+      return false
     }
-    if (source.type === "actionType") void placeType(source.actionType, target, source.preset)
-    else if (source.type === "gesturePreset") void placeGesturePreset(source.preset, target)
-    else if (source.type === "newMultiAction") void placeMultiAction(target)
-    else commands.drop(source, target)
+    if (source.type === "actionType") return placeType(source.actionType, target, source.preset)
+    if (source.type === "gesturePreset") return placeGesturePreset(source.preset, target)
+    if (source.type === "newMultiAction") return placeMultiAction(target)
+    // A folder goes only where one can be made (else the drop says why).
+    const placed =
+      source.type !== "newFolder" || createFolder(model, draft, pageId, target, "") !== null
+    commands.drop(source, target)
+    return placed
+  }
+  const onDragEnd = (event: DragEndEvent) => {
+    setDragging(null)
+    void dropOnControl(event)
   }
 
   // Without dragging: Enter on a library entry puts it on the gesture whose
   // "Add action" opened the library (while its control stays selected),
   // else on the selected control, as a drop there would (keyboard-place.ts).
+  // While the gesture action editor replaces the device, only a gesture
+  // can be chosen: only its cards take drops there.
   const [chosenSlot, setChosenSlot] = useState<{
     slot: string
     name: string
     control: string
   } | null>(null)
-  const [placedNote, setPlacedNote] = useState("")
-  const placementListeners = useRef(new Set<(event: DragEndEvent) => void>())
+  // What the live region says about the last placement; `count` makes the
+  // same words be said again.
+  const [placedNote, setPlacedNote] = useState({ text: "", count: 0 })
+  const announcePlacement = (text: string) => {
+    setPlacedNote((note) => ({ text, count: note.count + 1 }))
+  }
+  const placementListeners = useRef(new Set<PlacementListener>())
   const placementControl = selected.length === 1 ? (selected[0] ?? null) : null
   const placementSlot =
     chosenSlot && placementControl && chosenSlot.control === controlKey(placementControl)
@@ -1332,32 +1363,75 @@ export function LayoutEditor({
           gesture: placementSlot.name,
           control: controlLabel(placementControl),
         })
-      : controlLabel(placementControl)
+      : actionEdit.edit
+        ? null
+        : controlLabel(placementControl)
     : null
-  const subscribePlacements = useCallback((listener: (event: DragEndEvent) => void) => {
+  // Why Enter assigns nothing now.
+  const placementBlocked =
+    selected.length > 1 ? "many" : placementControl && actionEdit.edit ? "editing" : "none"
+  const subscribePlacements = useCallback((listener: PlacementListener) => {
     placementListeners.current.add(listener)
     return () => {
       placementListeners.current.delete(listener)
     }
   }, [])
-  const placement: KeyboardPlacement = {
-    target: placementTarget,
-    place: (source, id, name) => {
-      if (!placementControl || !placementTarget) {
-        setPlacedNote(t("editor:library.keyboard.noTarget"))
-        return
-      }
-      const event = placementEvent(source, id, placementSlot?.slot ?? controlKey(placementControl))
-      setChosenSlot(null)
-      setPlacedNote(t("editor:library.keyboard.placed", { name, target: placementTarget }))
-      onDragEnd(event)
-      for (const listener of placementListeners.current) listener(event)
-    },
-    chooseSlot: (slot, name) => {
-      if (placementControl) setChosenSlot({ slot, name, control: controlKey(placementControl) })
-    },
-    subscribe: subscribePlacements,
+  const placeNow = async (source: DragSource, id: string, name: string) => {
+    if (!placementControl || !placementTarget) {
+      announcePlacement(
+        placementBlocked === "many"
+          ? t("editor:library.keyboard.noTargetMany")
+          : placementBlocked === "editing"
+            ? t("editor:library.keyboard.noTargetEditing")
+            : t("editor:library.keyboard.noTarget"),
+      )
+      return
+    }
+    const target = placementTarget
+    const event = placementEvent(source, id, placementSlot?.slot ?? controlKey(placementControl))
+    setChosenSlot(null)
+    announcePlacement("")
+    // As dnd-kit delivers a drop: to the controls and to every slot listening.
+    const outcomes = await Promise.all([
+      dropOnControl(event),
+      ...[...placementListeners.current].map((listener) => listener(event)),
+    ])
+    // Only once it is there: a refusal, a cancelled question or a failure says so itself.
+    if (outcomes.some(Boolean)) {
+      announcePlacement(t("editor:library.keyboard.placed", { name, target }))
+    }
   }
+  // The latest of what Enter does, for the memoised context value.
+  const placeRef = useRef(placeNow)
+  const chooseRef = useRef<(slot: string, name: string) => void>(() => undefined)
+  useLayoutEffect(() => {
+    placeRef.current = placeNow
+    chooseRef.current = (slot, name) => {
+      if (placementControl) setChosenSlot({ slot, name, control: controlKey(placementControl) })
+    }
+  })
+  const placementHintId = useId()
+  const placement = useMemo<KeyboardPlacement>(
+    () => ({
+      target: placementTarget,
+      hintId: placementHintId,
+      place: (source, id, name) => {
+        void placeRef.current(source, id, name)
+      },
+      chooseSlot: (slot, name) => {
+        chooseRef.current(slot, name)
+      },
+      subscribe: subscribePlacements,
+    }),
+    [placementTarget, placementHintId, subscribePlacements],
+  )
+  const placementHint = placementTarget
+    ? t("editor:library.keyboard.hint", { target: placementTarget })
+    : placementBlocked === "many"
+      ? t("editor:library.keyboard.hintMany")
+      : placementBlocked === "editing"
+        ? t("editor:library.keyboard.hintEditing")
+        : t("editor:library.keyboard.hintNoTarget")
 
   const onControlKeyDown = (event: KeyboardEvent<HTMLButtonElement>, control: ControlId) => {
     const mod = IS_MAC ? event.metaKey : event.ctrlKey
@@ -1840,8 +1914,11 @@ export function LayoutEditor({
               aria-live="assertive"
               data-slot="drop-announcement"
             >
-              {rejected?.message ?? placedNote}
+              <span key={placedNote.count}>{rejected?.message ?? placedNote.text}</span>
             </p>
+            <span id={placementHintId} className="sr-only" data-slot="library-keyboard-hint">
+              {placementHint}
+            </span>
             {actionEdit.edit ? (
               // The gesture action editor, in the device preview's place.
               <GestureActionEditor

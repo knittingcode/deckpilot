@@ -1,4 +1,4 @@
-import { useDraggable } from "@dnd-kit/core"
+import { useDndContext, useDraggable } from "@dnd-kit/core"
 import {
   ArrowLeft,
   ChevronDown,
@@ -73,13 +73,15 @@ function useLibraryDraggable(
   args: { id: string; data: DragSource; disabled?: boolean },
   name: string,
 ) {
-  const { t } = useTranslation()
   const drag = useDraggable(args)
   const placement = useKeyboardPlacement()
-  if (!placement || args.disabled) return { ...drag, description: undefined }
+  // During a keyboard drag (started with Space), Enter ends that drag and
+  // drops where it is: never a placement as well.
+  const { active } = useDndContext()
+  if (!placement || args.disabled) return { ...drag, describedBy: undefined }
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const plain = !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
-    if (event.key === "Enter" && plain && !event.repeat) {
+    if (event.key === "Enter" && plain && !event.repeat && active === null) {
       event.preventDefault()
       placement.place(args.data, args.id, name)
       return
@@ -91,16 +93,14 @@ function useLibraryDraggable(
   return {
     ...drag,
     listeners: { ...drag.listeners, onKeyDown },
-    description: placement.target
-      ? t("editor:library.keyboard.hint", { target: placement.target })
-      : t("editor:library.keyboard.hintNoTarget"),
+    describedBy: placement.hintId,
   }
 }
 
 function LibraryEntry({ option }: { option: TargetOption }) {
   const { t } = useTranslation()
   const source: DragSource = { type: "target", target: option.target }
-  const { attributes, listeners, setNodeRef, isDragging, description } = useLibraryDraggable(
+  const { attributes, listeners, setNodeRef, isDragging, describedBy } = useLibraryDraggable(
     {
       id: `library:${option.value}`,
       data: source,
@@ -149,7 +149,7 @@ function LibraryEntry({ option }: { option: TargetOption }) {
       {...attributes}
       {...listeners}
       aria-label={t("editor:library.drag", { name: option.label })}
-      aria-description={description}
+      aria-describedby={describedBy}
     >
       <EntryIcon>
         <OptionIcon option={option} />
@@ -203,7 +203,7 @@ export const NEW_FOLDER_DRAG_ID = "library:new-folder"
 function NewFolderEntry() {
   const { t } = useTranslation()
   const source: DragSource = { type: "newFolder" }
-  const { attributes, listeners, setNodeRef, isDragging, description } = useLibraryDraggable(
+  const { attributes, listeners, setNodeRef, isDragging, describedBy } = useLibraryDraggable(
     { id: NEW_FOLDER_DRAG_ID, data: source },
     t("editor:library.newFolder"),
   )
@@ -214,7 +214,7 @@ function NewFolderEntry() {
       {...attributes}
       {...listeners}
       aria-label={t("editor:library.newFolderDrag")}
-      aria-description={description}
+      aria-describedby={describedBy}
       title={t("editor:library.newFolderTitle")}
     >
       <EntryIcon>
@@ -235,7 +235,7 @@ export const NEW_MULTI_ACTION_DRAG_ID = "library:new-multi-action"
 function NewMultiActionEntry() {
   const { t } = useTranslation()
   const source: DragSource = { type: "newMultiAction" }
-  const { attributes, listeners, setNodeRef, isDragging, description } = useLibraryDraggable(
+  const { attributes, listeners, setNodeRef, isDragging, describedBy } = useLibraryDraggable(
     { id: NEW_MULTI_ACTION_DRAG_ID, data: source },
     t("editor:library.multiAction"),
   )
@@ -246,7 +246,7 @@ function NewMultiActionEntry() {
       {...attributes}
       {...listeners}
       aria-label={t("editor:library.multiActionDrag")}
-      aria-description={description}
+      aria-describedby={describedBy}
       title={t("editor:library.multiActionTitle")}
     >
       <EntryIcon>
@@ -264,7 +264,7 @@ function NewMultiActionEntry() {
 function CatalogItem({ entry, incompatible }: { entry: CatalogEntry; incompatible?: string }) {
   const { t } = useTranslation()
   const source: DragSource = { type: "actionType", actionType: entry.type.id }
-  const { attributes, listeners, setNodeRef, isDragging, description } = useLibraryDraggable(
+  const { attributes, listeners, setNodeRef, isDragging, describedBy } = useLibraryDraggable(
     {
       id: catalogDragId(entry.type.id),
       data: source,
@@ -316,7 +316,7 @@ function CatalogItem({ entry, incompatible }: { entry: CatalogEntry; incompatibl
       {...attributes}
       {...listeners}
       aria-label={t("editor:library.drag", { name: actionTypeName(entry.type) })}
-      aria-description={description}
+      aria-describedby={describedBy}
       title={t("editor:library.typeTitle", {
         description: actionTypeDescription(entry.type),
         module: entry.module,
@@ -406,7 +406,7 @@ export interface PresetEntry {
 function PresetItem({ entry, incompatible }: { entry: PresetEntry; incompatible?: string }) {
   const { t } = useTranslation()
   const source: DragSource = { type: "actionType", actionType: entry.type.id, preset: entry.preset }
-  const { attributes, listeners, setNodeRef, isDragging, description } = useLibraryDraggable(
+  const { attributes, listeners, setNodeRef, isDragging, describedBy } = useLibraryDraggable(
     { id: presetDragId(entry.key), data: source, disabled: incompatible !== undefined },
     entry.label,
   )
@@ -421,7 +421,7 @@ function PresetItem({ entry, incompatible }: { entry: PresetEntry; incompatible?
       {...attributes}
       {...listeners}
       aria-label={t("editor:library.drag", { name: entry.label })}
-      aria-description={description}
+      aria-describedby={describedBy}
       title={entry.description}
     >
       <EntryIcon>{icon}</EntryIcon>
@@ -458,7 +458,7 @@ function GesturePresetItem({ entry }: { entry: LibraryGesturePreset }) {
     name: entry.label,
     icon: entry.icon ?? null,
   }
-  const { attributes, listeners, setNodeRef, isDragging, description } = useLibraryDraggable(
+  const { attributes, listeners, setNodeRef, isDragging, describedBy } = useLibraryDraggable(
     {
       id: gesturePresetDragId(entry.id),
       data: source,
@@ -509,7 +509,7 @@ function GesturePresetItem({ entry }: { entry: LibraryGesturePreset }) {
       {...attributes}
       {...listeners}
       aria-label={t("editor:gesturePreset.drag", { name: entry.label })}
-      aria-description={description}
+      aria-describedby={describedBy}
       title={entry.summary}
       data-gesture-preset={entry.id}
     >

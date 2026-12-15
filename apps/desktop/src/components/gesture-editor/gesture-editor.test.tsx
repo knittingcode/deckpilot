@@ -1463,8 +1463,7 @@ describe("assigning from the Action Library without dragging", () => {
     )
     expect(screen.getByRole("searchbox", { name: "Search the library" })).toHaveFocus()
     const log = entry("Log message")
-    expect(log).toHaveAttribute(
-      "aria-description",
+    expect(log).toHaveAccessibleDescription(
       "Enter assigns it to Long press of Key 3. Space starts a drag.",
     )
     log.focus()
@@ -1473,8 +1472,7 @@ describe("assigning from the Action Library without dragging", () => {
     expect(row("Long press")).toHaveTextContent("Mail")
     expect(announcement()).toBe("Log message assigned to Long press of Key 3.")
     // The chosen gesture was used once: Enter now assigns to the key itself.
-    expect(entry("Log message")).toHaveAttribute(
-      "aria-description",
+    expect(entry("Log message")).toHaveAccessibleDescription(
       "Enter assigns it to Key 3. Space starts a drag.",
     )
   })
@@ -1492,8 +1490,7 @@ describe("assigning from the Action Library without dragging", () => {
   it("says what to do first while no control is selected, and assigns nothing", async () => {
     const user = renderEditor()
     const log = entry("Log message")
-    expect(log).toHaveAttribute(
-      "aria-description",
+    expect(log).toHaveAccessibleDescription(
       "Select a control, then press Enter to assign it. Space starts a drag.",
     )
     log.focus()
@@ -1501,6 +1498,81 @@ describe("assigning from the Action Library without dragging", () => {
     await settle()
     expect(announcement()).toBe(
       "Select a control first, then press Enter on an action to assign it.",
+    )
+    expect(api.createAction).not.toHaveBeenCalled()
+  })
+  it("never places an entry when Enter ends a keyboard drag started with Space", async () => {
+    const user = renderEditor()
+    await user.click(key("Key 3"))
+    entry("Log message").focus()
+    // Space starts dnd-kit's keyboard drag; Enter ends it where it is (nowhere here).
+    await user.keyboard(" ")
+    await user.keyboard("{Enter}")
+    await settle()
+    expect(row("Single press")).not.toHaveTextContent("Mail")
+    expect(announcement()).not.toMatch(/assigned/)
+  })
+
+  it("announces nothing as assigned when the control refuses it", async () => {
+    const user = renderEditor()
+    // The Work Session controller goes on a gesture, never on the key itself.
+    await user.click(key("Key 3"))
+    entry("Work Session controller").focus()
+    await user.keyboard("{Enter}")
+    await settle()
+    expect(announcement()).not.toMatch(/assigned/)
+    expect(announcement()).not.toBe("")
+    // Once the refusal is gone, nothing stale is said instead.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 2600))
+    })
+    expect(announcement()).toBe("")
+  })
+
+  it("announces nothing as assigned when what Enter places cannot be made", async () => {
+    api.saveWorkflow.mockRejectedValueOnce(new Error("disk full"))
+    const user = renderEditor()
+    await user.click(key("Key 3"))
+    await user.click(
+      within(card("Long press")).getByRole("button", { name: "Add an action to Long press" }),
+    )
+    screen.getByRole("button", { name: "Drag Multi Action onto a control" }).focus()
+    await user.keyboard("{Enter}")
+    await settle()
+    expect(row("Long press")).not.toHaveTextContent("Multi")
+    expect(announcement()).toBe("")
+  })
+
+  it("asks for one control while several are selected", async () => {
+    const user = renderEditor()
+    await user.click(key("Key 3"))
+    await user.keyboard("{Shift>}")
+    await user.click(key("Key 4"))
+    await user.keyboard("{/Shift}")
+    const log = entry("Log message")
+    expect(log).toHaveAccessibleDescription(
+      "Select only one control, then press Enter to assign it. Space starts a drag.",
+    )
+    log.focus()
+    await user.keyboard("{Enter}")
+    await settle()
+    expect(announcement()).toBe(
+      "Select only one control, then press Enter on an action to assign it.",
+    )
+  })
+
+  it("assigns only to a chosen gesture while the gesture's action editor is open", async () => {
+    const user = renderEditor()
+    await user.click(key("Key 2"))
+    await user.dblClick(row("Long press"))
+    expect(entry("Log message")).toHaveAccessibleDescription(
+      "Choose Add action on a gesture card, then press Enter to assign it there. Space starts a drag.",
+    )
+    entry("Log message").focus()
+    await user.keyboard("{Enter}")
+    await settle()
+    expect(announcement()).toBe(
+      "Choose Add action on a gesture card first, then press Enter on an action to assign it there.",
     )
     expect(api.createAction).not.toHaveBeenCalled()
   })

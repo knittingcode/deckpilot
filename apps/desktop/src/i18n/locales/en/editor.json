@@ -147,7 +147,11 @@
       "hintNoTarget": "Select a control, then press Enter to assign it. Space starts a drag.",
       "gestureTarget": "{{gesture}} of {{control}}",
       "placed": "{{name}} assigned to {{target}}.",
-      "noTarget": "Select a control first, then press Enter on an action to assign it."
+      "noTarget": "Select a control first, then press Enter on an action to assign it.",
+      "hintMany": "Select only one control, then press Enter to assign it. Space starts a drag.",
+      "hintEditing": "Choose Add action on a gesture card, then press Enter to assign it there. Space starts a drag.",
+      "noTargetMany": "Select only one control, then press Enter on an action to assign it.",
+      "noTargetEditing": "Choose Add action on a gesture card first, then press Enter on an action to assign it there."
     }
   },
   "targets": {
