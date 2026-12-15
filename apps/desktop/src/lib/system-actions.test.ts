@@ -16,6 +16,7 @@ import {
   machinePick,
   parameterTexts,
   randomSuffix,
+  shownTypeNames,
   slug,
 } from "./system-actions"
 
@@ -131,7 +132,7 @@ describe("machine-local bindings", () => {
 })
 
 describe("names in the window's language", () => {
-  it("translates the System actions and leaves others alone", async () => {
+  it("translates the built-in actions and leaves others alone", async () => {
     const website = { id: WEBSITE, name: "Website", description: "x" }
     expect(actionTypeName(website)).toBe("Website")
     await i18n.changeLanguage("pl")
@@ -139,7 +140,18 @@ describe("names in the window's language", () => {
     expect(actionTypeName({ id: CLOSE_APPLICATION, name: "Close Application" })).toBe(
       "Zamknij aplikację",
     )
+    // Every built-in module's type, by id; a plugin's keeps its own text.
+    expect(actionTypeName({ id: "deck.next-page", name: "Next page" })).toBe("Następna strona")
+    expect(
+      actionTypeDescription({
+        id: "general.log",
+        description: "Writes a message to the execution log.",
+      }),
+    ).toBe("Zapisuje komunikat w dzienniku wykonania.")
+    // A manifest English the catalog does not have (changed since): as it is.
     expect(actionTypeDescription({ id: "general.log", description: "Logs" })).toBe("Logs")
+    expect(actionTypeName({ id: "acme.weather.show", name: "Show weather" })).toBe("Show weather")
+    expect(actionTypeName({ id: "deck.unknown", name: "Unknown" })).toBe("Unknown")
     expect(parameterTexts(CLOSE_APPLICATION, { key: "force", label: "Force" }).label).toBe(
       "Wymuś zamknięcie, jeśli się nie zamknie",
     )
@@ -153,5 +165,36 @@ describe("names in the window's language", () => {
     expect(executionError("protected-process")).toMatch(/never closed/)
     expect(executionError("something-else")).toBeNull()
     expect(executionError(undefined)).toBeNull()
+  })
+})
+
+describe("action types that read the same", () => {
+  const offers = [
+    { type: { id: "key-effects.set", name: "Set Key Effect" }, plugin: null },
+    { type: { id: "official.key-effects.set", name: "Set key effect" }, plugin: "Key Effects" },
+    { type: { id: "deck.next-page", name: "Next page" }, plugin: null },
+  ]
+
+  it("say who provides each, ignoring case; other names stay as they are", () => {
+    expect([...shownTypeNames(offers).values()]).toEqual([
+      "Set Key Effect · built-in",
+      "Set key effect · Key Effects plugin",
+      "Next page",
+    ])
+  })
+
+  it("compare the names as shown, in the window's language", async () => {
+    await i18n.changeLanguage("pl")
+    // The plugin's own Polish name, as its locale gives it.
+    const polish = offers.map((offer) =>
+      offer.plugin
+        ? { type: { ...offer.type, name: "Ustaw efekt klawisza" }, plugin: "Efekty klawiszy" }
+        : offer,
+    )
+    expect([...shownTypeNames(polish).values()]).toEqual([
+      "Ustaw efekt klawisza · wbudowane",
+      "Ustaw efekt klawisza · wtyczka Efekty klawiszy",
+      "Następna strona",
+    ])
   })
 })

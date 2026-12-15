@@ -4,6 +4,9 @@ import "@testing-library/jest-dom/vitest"
 import { act, renderHook, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import { i18n } from "@/i18n"
+import { moduleInfo } from "@/lib/test-fixtures"
+import type { ModuleInfo } from "@/lib/types"
 import { DATA_CHANGED_EVENT, EDITING_PROFILE_EVENT, WINDOW_INSTANCE } from "@/lib/window-sync"
 import { api, resetApi } from "@/test/api-mock"
 import { agentConnection, profiles } from "@/test/fixtures"
@@ -100,5 +103,74 @@ describe("app data across windows", () => {
       id: "home",
       source: WINDOW_INSTANCE,
     })
+  })
+})
+
+describe("the built-in modules' texts", () => {
+  afterEach(async () => {
+    await i18n.changeLanguage("en")
+  })
+
+  it("follow the window's language, the manifests' English otherwise", async () => {
+    api.listModules.mockResolvedValue([
+      moduleInfo({
+        id: "terminal",
+        name: "Terminal",
+        description:
+          "Runs programs in interactive terminal sessions that you see and answer in Terminals.",
+        pages: [{ id: "terminals", title: "Terminals", order: 30 } as ModuleInfo["pages"][number]],
+        config: [
+          {
+            key: "allowSessions",
+            label: "Allow keys to start terminal sessions",
+            description: "Lets “Run in terminal” start the allowed programs on this computer.",
+            kind: { type: "boolean" },
+            required: true,
+          },
+        ],
+        actionTypes: [
+          {
+            id: "terminal.run",
+            name: "Run in terminal",
+            description: "Runs a program.",
+            category: "Terminal",
+            requiresProject: false,
+            parameters: [],
+          },
+        ],
+      }),
+      moduleInfo({ id: "notifications", name: "Notifications" }),
+      // A plugin's module keeps the plugin's own texts.
+      moduleInfo({
+        id: "system",
+        name: "Acme System",
+        plugin: { state: "enabled" } as ModuleInfo["plugin"],
+      }),
+    ])
+    const { result } = renderHook(() => useAppData())
+    await waitFor(() => {
+      expect(result.current.modules?.length).toBe(3)
+    })
+    expect(result.current.modules?.[0]?.pages[0]?.title).toBe("Terminals")
+
+    await act(async () => {
+      await i18n.changeLanguage("pl")
+    })
+    const [terminal, notifications, plugin] = result.current.modules ?? []
+    expect(terminal?.name).toBe("Terminal")
+    expect(terminal?.description).toBe(
+      "Uruchamia programy w interaktywnych sesjach terminala, które widzisz i obsługujesz w widoku Terminale.",
+    )
+    expect(terminal?.pages[0]?.title).toBe("Terminale")
+    expect(terminal?.config[0]?.label).toBe("Zezwól klawiszom na uruchamianie sesji terminala")
+    // A manifest text whose English is not the catalog's (the manifest
+    // changed, its translation did not): the manifest's, never a stale one.
+    expect(terminal?.config[0]?.description).toBe(
+      "Lets “Run in terminal” start the allowed programs on this computer.",
+    )
+    expect(terminal?.actionTypes[0]?.description).toBe("Runs a program.")
+    expect(terminal?.actionTypes[0]?.name).toBe("Uruchom w terminalu")
+    expect(notifications?.name).toBe("Powiadomienia")
+    expect(plugin?.name).toBe("Acme System")
   })
 })

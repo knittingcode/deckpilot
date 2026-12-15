@@ -140,8 +140,14 @@ function render(plugin: ModuleInfo) {
 // `hidden`: also while the dialog is open (it hides the page behind it).
 const grantButton = (name: string) =>
   screen.findByRole("button", { name: `Grant permission for ${name} (Docker)`, hidden: true })
+// The fixtures' built-in Docker module has types of the same names: the
+// plugin's are listed as "Docker status · Docker plugin".
 const dragHandles = (name: string) =>
-  screen.queryAllByRole("button", { name: `Drag ${name} onto a control` })
+  screen.queryAllByRole("button", {
+    name: (label) =>
+      label === `Drag ${name} onto a control` ||
+      label === `Drag ${name} · Docker plugin onto a control`,
+  })
 
 beforeAll(() => {
   installDomStubs()

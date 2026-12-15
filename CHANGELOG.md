@@ -25,6 +25,20 @@ released either. 0.6.0 is the first version intended for publication.
   nothing running until the second run ended. Likewise, the mirror was
   never told that a lone flash was over. An effect that ends by itself is
   now reported like any other change (#703).
+- **Polish interface:** the modules built into DeckPilot show in Polish:
+  their names (Settings shows *Powiadomienia*, not *Notifications*), their
+  descriptions, the Terminals and Work Session entries of the sidebar,
+  the settings of the HTTP, Notifications, System and Terminal pages, and
+  the names and descriptions of their actions in the Action Library, the
+  workflow palette and wherever an action type is named. On the Variables
+  page, *You* and *… module* are translated, and a plugin's variables
+  name the plugin, not its id (*deckpilot.projects module*). In the workflow builder,
+  screen readers hear connections named by their steps (not by internal
+  ids), with React Flow's hints and controls in the app's language.
+  Built-in actions are still found by their English names, and where a
+  built-in action and a plugin's have the same name, the library, the
+  palette and the type chooser say which is which (*· built-in*,
+  *· Key Effects plugin*).
 - Quotes typed into a program's arguments stay straight on macOS. With the
   system's *Use smart quotes and dashes* on, `echo "x"` typed into *Run in
   terminal* › Arguments was saved as `echo „x”` (or with “ ”), which the

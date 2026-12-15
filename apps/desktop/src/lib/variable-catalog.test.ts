@@ -1,3 +1,4 @@
+import { i18n } from "@/i18n"
 import { describe, expect, it } from "vitest"
 
 import type { CatalogEntry, SharedVariable } from "./types"
@@ -57,6 +58,20 @@ describe("owners", () => {
     expect(ownerLabel({ kind: "module", module: "projects" }, { projects: "Projects" })).toBe(
       "Projects module",
     )
+    expect(ownerLabel({ kind: "user" })).toBe("You")
+  })
+
+  it("names owners in the window's language", async () => {
+    await i18n.changeLanguage("pl")
+    try {
+      expect(ownerLabel({ kind: "user" })).toBe("Ty")
+      expect(ownerLabel({ kind: "module", module: "projects" }, { projects: "Projekty" })).toBe(
+        "Moduł Projekty",
+      )
+      expect(ownerLabel({ kind: "core" })).toBe("DeckPilot")
+    } finally {
+      await i18n.changeLanguage("en")
+    }
   })
 })
 
