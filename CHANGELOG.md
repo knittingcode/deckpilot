@@ -17,6 +17,14 @@ released either. 0.6.0 is the first version intended for publication.
 
 ### Fixed
 
+- A **Scripts** step of a workflow works on the run's project. A run keeps
+  the project it started with (and its repositories' folders), but a
+  Scripts step took the project active in the app when it ran: switching
+  to another project while the run waited at a question, a delay or a wait
+  made the script read (and, if granted, change) the other project's
+  repositories while the run's other steps used the first. Run from a key
+  outside a workflow, or from the app, a script still uses the active
+  project, and it still needs its `projects.read` grant.
 - The variable picker and the Variables page name the run's state
   (`workflow.state`) *Run state* and its workflow revision
   (`workflow.revision`) *Workflow revision*: both were listed as a second
@@ -119,6 +127,16 @@ released either. 0.6.0 is the first version intended for publication.
   plugin host's report when it stops, the agent's log and the error shown
   for the action. The messages themselves and every plugin are unchanged
   (#660).
+
+### Security
+
+- The plugin sandbox uses Wasmtime 50.0.4 (was 50.0.2), which fixes the
+  Wasmtime advisories RUSTSEC-2026-0633 to 0644 and 0646 to 0648 (fixed in
+  Wasmtime's releases of 2026-12-04). Each plugin still runs in its own
+  sandboxed host process.
+- serde_json 1.0.157 (was 1.0.154) in the app, the agent and the plugin
+  runtime, which fixes RUSTSEC-2026-0649, RUSTSEC-2026-0650 (parsing a
+  deeply nested value could overflow the stack) and RUSTSEC-2026-0659.
 
 ## [0.22.1] - 2026-12-05
 

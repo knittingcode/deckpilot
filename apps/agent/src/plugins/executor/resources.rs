@@ -74,6 +74,10 @@ pub(crate) struct InvocationResources {
     /// The key that started the run and the run, for key effects (plugin
     /// API 1.15, `key_effects.rs`).
     pub effects: super::key_effects::EffectContext,
+    /// The id of the run's project, from the run's context (no profile
+    /// read): the project a Scripts run sees within a workflow run
+    /// (decision OD-5, `scripts::RunScope`).
+    pub run_project: Option<String>,
 }
 
 /// One `resource` parameter's binding.
@@ -121,6 +125,7 @@ impl InvocationResources {
                 // Given its own owner when the executor is attached.
                 invocation: None,
             },
+            run_project: resolution.and_then(|r| r.project).map(|p| p.to_string()),
             ..Self::default()
         };
         for (key, value) in parameters.iter() {
@@ -159,6 +164,7 @@ impl InvocationResources {
     #[must_use]
     pub fn without_projects(mut self) -> Self {
         self.project = None;
+        self.run_project = None;
         self.named.clear();
         self.projects_off = true;
         for param in self.params.values_mut() {

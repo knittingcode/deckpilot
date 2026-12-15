@@ -461,7 +461,28 @@ moved"). Every operation then works relative to that open folder:
   file descriptors).
 
 A run keeps the project it had at `script.load`: switching the active
-project during the run changes nothing for it. On Windows the root is
+project during the run changes nothing for it. Which project that is
+depends on where the action runs (decision OD-5, #708):
+
+- **within a workflow run** (a node of any workflow, a key or schedule
+  that starts one): the **run's** project, the one it captured when it
+  started (or a `project.select` of the run chose), never the one active
+  in the app now. Its repositories and their folders are the ones the run
+  captured, as for the run's templates, `terminal.run` steps and resource
+  roles: a project switch, or a folder moved, while the run waits at a
+  question, a delay or a wait changes nothing for the script. A run with
+  no project gives the script none. A workflow run passes the script only
+  its own execution id and project id (`scripts::RunScope`, from the
+  node's resolution context); the agent answers from the run it holds
+  (`captured_run_project` in `service/plugin_scripts.rs`);
+- **outside a run** (a key's direct action, *Run* in the app): the
+  active project at `script.load`, as before.
+
+Either way the grants decide as before: `projects.read` for the project
+and its repositories, `repositories.paths` for their folders, and a
+`repository` folder scope resolves in that project only. `project.list`,
+and `project.repositories` with another project's id, answer the active
+profile as it is now. On Windows the root is
 checked by its canonical path only (no file id), and paths are compared
 without the verbatim prefix `canonicalize` adds; the window between that
 check and the open is the residual the design documents.
