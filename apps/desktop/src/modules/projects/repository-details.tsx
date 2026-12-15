@@ -33,6 +33,7 @@ import { useAppContext } from "@/lib/app-context"
 import { failureDetail, failureMessage, toastFailure } from "@/lib/failure"
 import type { DetectedIdes, IdeKind, TerminalProgram } from "@/lib/types"
 import { TERMINAL_MODULE, refusalReason, withAllowed } from "@/modules/terminal/model"
+import { LITERAL_TEXT } from "@/lib/literal-text"
 
 import {
   type CommandRow,
@@ -163,9 +164,9 @@ export function IdeFields({
             <Label htmlFor={`${id}-executable`}>{t("workspace:projects.ide.executable")}</Label>
             <div className="flex gap-2">
               <Input
+                {...LITERAL_TEXT}
                 id={`${id}-executable`}
                 value={value.executable}
-                spellCheck={false}
                 className="font-mono"
                 placeholder={found ?? undefined}
                 aria-invalid={executableError ? true : undefined}
@@ -194,9 +195,9 @@ export function IdeFields({
           <div className="grid gap-1">
             <Label htmlFor={`${id}-args`}>{t("workspace:projects.ide.args")}</Label>
             <Textarea
+              {...LITERAL_TEXT}
               id={`${id}-args`}
               rows={2}
-              spellCheck={false}
               className="font-mono"
               value={value.args}
               aria-invalid={argsError ? true : undefined}
@@ -431,9 +432,9 @@ function CommandItem({
         <div className="grid gap-1">
           <Label htmlFor={`${ids}-program`}>{t("workspace:projects.commands.program")}</Label>
           <Input
+            {...LITERAL_TEXT}
             id={`${ids}-program`}
             value={command.program}
-            spellCheck={false}
             className="font-mono"
             placeholder="composer"
             aria-invalid={programError ? true : undefined}
@@ -451,9 +452,9 @@ function CommandItem({
         <div className="grid gap-1">
           <Label htmlFor={`${ids}-args`}>{t("workspace:projects.commands.args")}</Label>
           <Textarea
+            {...LITERAL_TEXT}
             id={`${ids}-args`}
             rows={2}
-            spellCheck={false}
             className="font-mono"
             value={command.args}
             aria-invalid={argsError ? true : undefined}
@@ -467,9 +468,9 @@ function CommandItem({
         <div className="grid content-start gap-1">
           <Label htmlFor={`${ids}-cwd`}>{t("workspace:projects.commands.workingDirectory")}</Label>
           <Input
+            {...LITERAL_TEXT}
             id={`${ids}-cwd`}
             value={command.workingDirectory}
-            spellCheck={false}
             className="font-mono"
             placeholder={place.workingDirectory || "."}
             aria-invalid={directoryError ? true : undefined}

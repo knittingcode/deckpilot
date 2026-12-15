@@ -5,6 +5,7 @@
 // bind, and the localized names of the built-in System actions.
 
 import { i18n, type TranslationKey } from "@/i18n"
+import { builtInTypeEnglishName, builtInTypeText } from "@/lib/built-in-texts"
 import type {
   ActionInstance,
   ActionType,
@@ -246,13 +247,63 @@ export function shownActionIcon(
 /** A built-in action type's name in the window's language; others as they are. */
 export function actionTypeName(type: Pick<ActionType, "id" | "name">): string {
   const names = NAMES[type.id]
-  return names ? i18n.t(names.name) : type.name
+  return names ? i18n.t(names.name) : builtInTypeText(type.id, "name", type.name)
 }
 
 /** A built-in action type's description in the window's language; others as they are. */
 export function actionTypeDescription(type: Pick<ActionType, "id" | "description">): string {
   const names = NAMES[type.id]
-  return names ? i18n.t(names.description) : type.description
+  return names
+    ? i18n.t(names.description)
+    : builtInTypeText(type.id, "description", type.description)
+}
+
+/**
+ * The texts an action type is found by in a search: its name and
+ * description as shown, and its English (manifest) name, so "Next page"
+ * finds Następna strona in a Polish window.
+ */
+export function actionTypeSearchTexts(
+  type: Pick<ActionType, "id" | "name" | "description">,
+): string[] {
+  return [
+    actionTypeName(type),
+    actionTypeDescription(type),
+    type.name,
+    builtInTypeEnglishName(type),
+  ]
+}
+
+/** Who provides an action type, as `shownTypeNames` tells them apart. */
+export interface TypeOffer {
+  type: Pick<ActionType, "id" | "name">
+  /** The plugin's name for a plugin's type; `null` for DeckPilot's own. */
+  plugin: string | null
+}
+
+/**
+ * The names `offers` are shown with, by type id: `actionTypeName`, and
+ * where two of them read the same (ignoring case) who provides each, as
+ * "Set key effect · built-in" and "Set key effect · Key Effects plugin".
+ */
+export function shownTypeNames(offers: TypeOffer[]): Map<string, string> {
+  const named = offers.map((offer) => ({ ...offer, name: actionTypeName(offer.type) }))
+  const counts = new Map<string, number>()
+  for (const { name } of named) {
+    const key = name.toLocaleLowerCase()
+    counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
+  return new Map(
+    named.map(({ type, plugin, name }) => {
+      if ((counts.get(name.toLocaleLowerCase()) ?? 0) < 2) return [type.id, name]
+      return [
+        type.id,
+        plugin === null
+          ? i18n.t("actions:typeOwner.builtIn", { name })
+          : i18n.t("actions:typeOwner.plugin", { name, plugin }),
+      ]
+    }),
+  )
 }
 
 type Texts = { label: TranslationKey; description: TranslationKey }

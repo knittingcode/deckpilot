@@ -13,6 +13,7 @@ import type { ActionInstance, ActionType, GraphNodeKind, ModuleInfo } from "@/li
 import { DEFAULT_POLICY, type NodeType } from "./graph"
 import { supportsContext } from "@/lib/action-context"
 import { matchesWords, searchWords } from "@/lib/search"
+import { actionTypeSearchTexts, shownTypeNames } from "@/lib/system-actions"
 
 export interface CatalogEntry {
   key: string
@@ -35,6 +36,11 @@ export interface CatalogGroup {
   types: ActionType[]
   /** Plugin action types that cannot get a new action now, with the reason. */
   unavailableTypes?: { type: ActionType; reason: string }[]
+  /**
+   * The names its types are listed with, by id, where another group's type
+   * reads the same (`shownTypeNames`); else `actionTypeName`.
+   */
+  typeNames?: ReadonlyMap<string, string>
 }
 
 /** Translation keys of the flow nodes' titles (`t(FLOW_TITLE[type])`). */
@@ -245,7 +251,7 @@ export function actionEntry(action: ActionInstance, type: ActionType | undefined
  * now are listed with the reason and cannot be placed.
  */
 export function moduleGroups(modules: ModuleInfo[], actions: ActionInstance[]): CatalogGroup[] {
-  return modules
+  const groups = modules
     .filter((module) => (module.enabled || module.plugin) && module.actionTypes.length > 0)
     .map((module) => {
       const types = new Map(module.actionTypes.map((t) => [t.id, t]))
@@ -277,6 +283,16 @@ export function moduleGroups(modules: ModuleInfo[], actions: ActionInstance[]): 
       })
       return unavailableTypes.length > 0 ? { ...group, unavailableTypes } : group
     })
+  const plugins = new Map(modules.map((m) => [m.id, m.plugin ? m.name : null]))
+  const typeNames = shownTypeNames(
+    groups.flatMap((group) =>
+      [...group.types, ...(group.unavailableTypes ?? []).map((u) => u.type)].map((type) => ({
+        type,
+        plugin: plugins.get(group.id) ?? null,
+      })),
+    ),
+  )
+  return groups.map((group) => ({ ...group, typeNames }))
 }
 
 /**
@@ -292,11 +308,11 @@ export function searchCatalog(groups: CatalogGroup[], query: string): CatalogGro
       return {
         ...group,
         entries: group.entries.filter((e) => matches(e.title, e.description)),
-        types: group.types.filter((t) => matches(t.name, t.description)),
+        types: group.types.filter((t) => matches(...actionTypeSearchTexts(t))),
         ...(group.unavailableTypes
           ? {
               unavailableTypes: group.unavailableTypes.filter(({ type: t }) =>
-                matches(t.name, t.description),
+                matches(...actionTypeSearchTexts(t)),
               ),
             }
           : {}),

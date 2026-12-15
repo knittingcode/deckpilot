@@ -33,6 +33,7 @@ import { api } from "@/lib/api"
 import { AppContext } from "@/lib/app-context"
 import { failureDetail } from "@/lib/failure"
 import type { MachineResourceBinding, ParameterValue, Project, TerminalProgram } from "@/lib/types"
+import { LITERAL_TEXT } from "@/lib/literal-text"
 
 import { ALLOWED_EXECUTABLES, TERMINAL_MODULE, settingLines, withAllowed } from "./model"
 import {
@@ -255,11 +256,11 @@ export function LocalResourceField({
       {value.type === "resource" && value.value.type === "projectRole" && (
         <div className="grid gap-1">
           <Input
+            {...LITERAL_TEXT}
             id={id}
             aria-label={t("workspace:terminal.programModes.role")}
             value={value.value.role}
             list={`${listId}-roles`}
-            spellCheck={false}
             placeholder={t("workspace:terminal.programModes.rolePlaceholder")}
             onChange={(e) => {
               onChange({ type: "resource", value: { type: "projectRole", role: e.target.value } })
@@ -279,11 +280,11 @@ export function LocalResourceField({
       {value.type === "resource" && value.value.type === "fixed" && (
         <div className="grid gap-1">
           <Input
+            {...LITERAL_TEXT}
             id={id}
             aria-label={t("workspace:terminal.programModes.key")}
             value={value.value.key}
             list={`${listId}-keys`}
-            spellCheck={false}
             placeholder={t("workspace:terminal.programModes.keyPlaceholder")}
             onChange={(e) => {
               onChange({ type: "resource", value: { type: "fixed", key: e.target.value } })

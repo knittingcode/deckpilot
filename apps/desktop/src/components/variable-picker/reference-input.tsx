@@ -2,6 +2,7 @@ import { useId, useLayoutEffect, useRef, useState } from "react"
 
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
+import { LITERAL_TEXT } from "@/lib/literal-text"
 import type { ParameterKind } from "@/lib/types"
 import { cn } from "@/lib/utils"
 import { insertedReference } from "@/lib/variable-catalog"
@@ -31,6 +32,7 @@ export function ReferenceInput({
   maxLength,
   placeholder,
   className,
+  literal = true,
   "aria-label": ariaLabel,
   "aria-invalid": ariaInvalid,
 }: {
@@ -45,6 +47,13 @@ export function ReferenceInput({
   maxLength?: number
   placeholder?: string
   className?: string
+  /**
+   * The text is passed on as typed (a program, an argument, a path, a URL,
+   * a key): no spell checking, smart quotes, dashes or corrections. `false`
+   * for prose people read (a prompt, a message, a title), which keeps the
+   * system's spell checking.
+   */
+  literal?: boolean
   "aria-label"?: string
   "aria-invalid"?: boolean
 }) {
@@ -88,6 +97,7 @@ export function ReferenceInput({
   }
 
   const props = {
+    ...(literal && LITERAL_TEXT),
     id,
     ref: (element: Field | null) => {
       field.current = element

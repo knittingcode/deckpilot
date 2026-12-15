@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it } from "vitest"
+
+import { i18n } from "@/i18n"
+import { localizeModules } from "@/lib/built-in-texts"
 
 import { moduleInfo } from "@/lib/test-fixtures"
 import type { ActionInstance, ActionType, GraphNode } from "@/lib/types"
@@ -198,5 +201,65 @@ describe("Interactive Terminal in the palette", () => {
     )
     // Not offered by an agent that cannot run graph format 2.
     expect(flowEntries(undefined, true, false).some((e) => e.kind.type === "terminal")).toBe(false)
+  })
+})
+
+describe("the palette's module groups", () => {
+  afterEach(async () => {
+    await i18n.changeLanguage("en")
+  })
+  const keyEffects = (plugin: boolean) =>
+    moduleInfo({
+      id: plugin ? "official.key-effects" : "key-effects",
+      name: "Key Effects",
+      enabled: true,
+      ...(plugin ? { plugin: { state: "enabled", unavailable: {} } } : {}),
+      actionTypes: [
+        {
+          id: plugin ? "official.key-effects.set" : "key-effects.set",
+          name: plugin ? "Set key effect" : "Set Key Effect",
+          description: "Shows an effect on a key.",
+          category: "Key Effects",
+          parameters: [],
+          requiresProject: false,
+        },
+      ],
+    })
+
+  it("tell a built-in type and a plugin's of the same name apart", () => {
+    const groups = moduleGroups([keyEffects(false), keyEffects(true)], [])
+    expect(groups.map((g) => g.typeNames?.get(g.types[0]?.id ?? ""))).toEqual([
+      "Set Key Effect · built-in",
+      "Set key effect · Key Effects plugin",
+    ])
+  })
+
+  it("find a built-in type by its English name in a Polish window", async () => {
+    await i18n.changeLanguage("pl")
+    const modules = localizeModules([
+      moduleInfo({
+        id: "deck",
+        name: "Deck",
+        enabled: true,
+        actionTypes: [
+          {
+            id: "deck.next-page",
+            name: "Next page",
+            description: "Shows the next page of the layout on the device.",
+            category: "Navigation",
+            parameters: [],
+            requiresProject: false,
+          },
+        ],
+      }),
+    ])
+    expect(modules[0]?.actionTypes[0]?.name).toBe("Następna strona")
+    for (const query of ["next page", "następna"]) {
+      const found = searchCatalog(moduleGroups(modules, []), query)
+      expect(
+        found.flatMap((g) => g.types.map((t) => t.id)),
+        query,
+      ).toEqual(["deck.next-page"])
+    }
   })
 })

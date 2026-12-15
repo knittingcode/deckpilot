@@ -16,6 +16,7 @@ import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { type TranslationKey, useTranslation } from "@/i18n"
+import { LITERAL_TEXT } from "@/lib/literal-text"
 
 import {
   type ConnectionDeployment,
@@ -189,12 +190,12 @@ export function AddConnectionDialog({
           <div className="grid gap-2">
             <Label htmlFor={`${id}-server`}>{t("plugins:connections.addDialog.server")}</Label>
             <Input
+              {...LITERAL_TEXT}
               id={`${id}-server`}
               value={server}
               placeholder="https://git.example.com"
               inputMode="url"
               autoComplete="off"
-              spellCheck={false}
               onChange={(e) => {
                 setServer(e.target.value)
                 // Another server: its private network is asked again.

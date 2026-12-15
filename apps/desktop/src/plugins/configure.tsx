@@ -30,6 +30,7 @@ import { AppContext } from "@/lib/app-context"
 import { PROJECTS_PLUGIN } from "@/lib/plugin-features"
 import { cn } from "@/lib/utils"
 import { PROJECTS_PAGE } from "@/modules/projects"
+import { LITERAL_TEXT } from "@/lib/literal-text"
 
 import { pluginErrorText, type PluginClient, type PluginErrorText } from "./api"
 import { Notice } from "./components"
@@ -407,11 +408,11 @@ function SettingRow({
     case "text":
       input = (
         <Input
+          {...LITERAL_TEXT}
           {...common}
           value={text}
           placeholder={placeholder}
           autoComplete="off"
-          spellCheck={false}
           onChange={(e) => {
             onChange(e.target.value)
           }}
@@ -421,10 +422,10 @@ function SettingRow({
     case "multiline":
       input = (
         <Textarea
+          {...LITERAL_TEXT}
           {...common}
           value={text}
           placeholder={placeholder}
-          spellCheck={false}
           className={cn(control.monospace && "font-mono")}
           onChange={(e) => {
             onChange(e.target.value)
@@ -702,6 +703,7 @@ function CredentialRow({
             {t("plugins:credentials.inputLabel", { label: slot.label, plugin })}
           </label>
           <Input
+            {...LITERAL_TEXT}
             ref={input}
             id={`${id}-secret`}
             type="password"
@@ -709,7 +711,6 @@ function CredentialRow({
             autoComplete="off"
             autoCorrect="off"
             autoCapitalize="off"
-            spellCheck={false}
             data-1p-ignore
             data-lpignore="true"
             defaultValue=""
