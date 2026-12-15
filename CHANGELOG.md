@@ -17,6 +17,12 @@ released either. 0.6.0 is the first version intended for publication.
 
 ### Fixed
 
+- **Device editor:** an action from the library can be assigned without
+  dragging it. Enter on a library entry assigns it to the gesture whose
+  *Add action* button opened the library, or else to the selected key or
+  dial, as a drop there would; screen readers hear where it goes and that
+  it was assigned. With nothing selected, Enter says to select a control
+  first. Space still starts a keyboard drag.
 - A URL in a message, a log line or execution history is now shown as
   its scheme, host and port only, with `/…` where a path, query or
   fragment was left out (`https://hooks.example.test/…`). The path was
