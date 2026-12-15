@@ -108,6 +108,14 @@ function RegistryFacts({
         ...(registry.offline
           ? [[t("marketplace:diagnostics.offline"), registry.offline] as [string, string]]
           : []),
+        ...(registry.nextAttempt && !Number.isNaN(Date.parse(registry.nextAttempt))
+          ? [
+              [
+                t("marketplace:diagnostics.nextAttempt"),
+                formatTime(Date.parse(registry.nextAttempt) / 1000),
+              ] as [string, string],
+            ]
+          : []),
         ...(snapshot.registryError
           ? [
               [t("marketplace:diagnostics.error"), snapshot.registryError.message] as [

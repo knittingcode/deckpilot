@@ -213,7 +213,24 @@ pub(super) struct HttpsSource {
     config: HttpsConfig,
     documents: Url,
     /// Why the last document fetch found the registry unreachable.
-    unavailable: Mutex<Option<String>>,
+    unavailable: Mutex<Option<Unavailable>>,
+}
+
+/// Why a document fetch found the registry unreachable.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Unavailable {
+    /// The document's URL as shown (origin and path, [`shown`]).
+    url: String,
+    /// The document's path below the registry's documents (`timestamp.json`).
+    pub document: String,
+    /// What went wrong, without any URL.
+    pub why: String,
+}
+
+impl std::fmt::Display for Unavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.url, self.why)
+    }
 }
 
 impl std::fmt::Debug for HttpsSource {
@@ -267,8 +284,13 @@ impl HttpsSource {
         shown(&self.config.site)
     }
 
+    /// The registry's origin (scheme, host and port), for the log.
+    pub fn origin(&self) -> String {
+        self.config.site.origin().ascii_serialization()
+    }
+
     /// Why the last document fetch found the registry unreachable (taken).
-    pub fn take_unavailable(&self) -> Option<String> {
+    pub fn take_unavailable(&self) -> Option<Unavailable> {
         self.unavailable.lock().ok().and_then(|mut u| u.take())
     }
 
@@ -563,7 +585,11 @@ impl RegistrySource for HttpsSource {
         if let Err(FetchError::Unavailable(why)) = &result
             && let Ok(mut unavailable) = self.unavailable.lock()
         {
-            *unavailable = Some(format!("{}: {why}", shown(&url)));
+            *unavailable = Some(Unavailable {
+                url: shown(&url),
+                document: relative.to_owned(),
+                why: why.clone(),
+            });
         }
         result
     }

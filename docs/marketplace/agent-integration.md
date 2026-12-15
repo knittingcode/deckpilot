@@ -467,8 +467,22 @@ never counts, and no key is ever taken from the network.
 - **Revocations.** Every refresh that verifies a new index applies its
   revocations to the installed plugins (a `disable` quarantines the
   version and stops its host), not only the one at start and in
-  `listAvailablePlugins`. A refresh is still only done at unlock and on
-  request (browse with `refresh`, install, update); there is no timer.
+  `listAvailablePlugins`. A refresh is done at unlock and on request
+  (browse with `refresh`, install, update).
+- **Retry in the background** (`registry_retry.rs`). A refresh that could
+  not reach the registry (offline, a 5xx, a timeout) or was refused while
+  the verified state cannot be used for installs (never verified, or
+  stale) is tried again by the plugin worker after 5 s, 15 s, 1 min,
+  3 min, then every 5 min (each plus up to 10 % jitter), until a refresh
+  verifies the registry. It is the same refresh with the same
+  verification; the worker runs one refresh at a time, so a Retry while a
+  background attempt runs waits for it and never overlaps it. A fresh
+  verified state is not retried. `registry.nextAttempt` (RFC 3339,
+  additive) says when the next attempt is due, and the Marketplace reads
+  again then. Locking the configuration or stopping the agent ends the
+  wait at once. Each unreachable refresh is logged with the registry's
+  origin and the reason (a warning while it is retried, otherwise for
+  information).
 - **Refresh from the app.** Already there: `list_available_plugins
   { refresh: true }` (Tauri) and `listAvailablePlugins(true)` (TS client).
 
@@ -569,7 +583,7 @@ older clients ignore.
 
 | Request (`type`) | Fields | Answer |
 | --- | --- | --- |
-| `getPluginRuntime` | — | `pluginRuntime { status }`: `available`, `built`, `enabled`, `executionSupported`, `platform`, `reason`, `registry { source, freshness, seq, staleReason?, expires?, offline? }`, `features?: [name]` (answered even when plugins are off) |
+| `getPluginRuntime` | — | `pluginRuntime { status }`: `available`, `built`, `enabled`, `executionSupported`, `platform`, `reason`, `registry { source, freshness, seq, staleReason?, expires?, offline?, nextAttempt? }`, `features?: [name]` (answered even when plugins are off) |
 | `listPlugins` | — | `plugins { plugins: [PluginSummary] }` (each action with its `definition`; `health` once an invocation failed) |
 | `getPlugin` | `plugin` | `plugin { plugin: PluginDetails }` (with `icon` when the installed icon checks out) |
 | `listPluginsPaged` | — | `plugins`, each summary without `actions` and with `actionCount` (feature `pagedAnswers`, [below](#answers-of-any-size)) |

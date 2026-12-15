@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 use chrono::{TimeDelta, Utc};
 use deckpilot_ipc::plugins::{
     PluginActionOutcome, PluginInstallSource, PluginRuntimeStatus, PluginState,
-    PluginUpdateOutcome, RegistryFreshness, RegistryStaleReason, reason,
+    PluginUpdateOutcome, RegistryFreshness, RegistryStaleReason, RegistryStatus, reason,
 };
 use deckpilot_ipc::{
     AgentClient, AgentPaths, ClientError, ClientKind, KeyMaterial, Request, Response,
@@ -39,6 +39,10 @@ const HELLO: &str = "acme.hello-weather";
 const OTHER: &str = "acme.other-weather";
 const NETWORK: &str = "network:api.open-meteo.com";
 const STARTUP: Duration = Duration::from_secs(30);
+/// The agent's registry retry schedule in milliseconds (feature
+/// `test-hooks`), so the tests do not wait for the real one.
+const RETRY_ENV: &str = "DECKPILOT_TEST_REGISTRY_RETRY_MS";
+const TIMESTAMP: &str = "/site/v1/timestamp.json";
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -480,8 +484,14 @@ impl Env {
         self.paths.data_dir.join("plugin-registry")
     }
 
-    /// The agent with the registry at `server` (`/site/`, `/releases/`).
-    fn start(&self, registry: &Registry, server: &HttpsServer) -> Agent {
+    /// The agent with the registry at `server` (`/site/`, `/releases/`),
+    /// with more environment variables `vars` (test hooks).
+    fn start_with(
+        &self,
+        registry: &Registry,
+        server: &HttpsServer,
+        vars: &[(&str, &str)],
+    ) -> Agent {
         let ca = self.dir.path().join("test-ca.pem");
         server.write_ca(&ca);
         let log = std::fs::File::create(self.dir.path().join(format!(
@@ -515,6 +525,7 @@ impl Env {
             .env_remove("DECKPILOT_PLUGIN_REGISTRY_URL")
             .env_remove("DECKPILOT_PLUGIN_REGISTRY_RELEASES_URL")
             .env_remove("DECKPILOT_PLUGIN_REGISTRY_ROOTS")
+            .envs(vars.iter().copied())
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(log)
@@ -528,7 +539,16 @@ impl Env {
     }
 
     async fn started(&self, registry: &Registry, server: &HttpsServer) -> Agent {
-        let agent = self.start(registry, server);
+        self.started_with(registry, server, &[]).await
+    }
+
+    async fn started_with(
+        &self,
+        registry: &Registry,
+        server: &HttpsServer,
+        vars: &[(&str, &str)],
+    ) -> Agent {
+        let agent = self.start_with(registry, server, vars);
         agent
             .request(Request::Unlock {
                 key: KeyMaterial::new(agent.key.to_hex()),
@@ -635,6 +655,34 @@ impl Agent {
             panic!("an action result")
         };
         outcome
+    }
+}
+
+/// Waits until `check` holds, polling every 50 ms.
+async fn until(what: &str, within: Duration, mut check: impl FnMut() -> bool) {
+    let deadline = Instant::now() + within;
+    while !check() {
+        assert!(Instant::now() < deadline, "{what}: not within {within:?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+impl Agent {
+    /// The registry status once it is fresh, asking only `getPluginRuntime`
+    /// (never a refresh); panics after `within`.
+    async fn until_fresh(&self, within: Duration) -> RegistryStatus {
+        let deadline = Instant::now() + within;
+        loop {
+            let status = self.runtime().await.registry.expect("a registry");
+            if status.freshness == RegistryFreshness::Fresh {
+                return status;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "not fresh within {within:?} without a manual refresh: {status:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
     }
 }
 
@@ -1201,5 +1249,181 @@ async fn first_party_plugins_need_the_root_authorization_and_a_verified_publishe
     // Not a revocation: nothing vouches for it (accurate reason).
     assert_eq!(reason_of(&refused), reason::INVALID_PACKAGE, "{refused:?}");
     assert!(message_of(&refused).contains("no record"), "{refused:?}");
+    agent.stop().await;
+}
+
+// ------------------------------------------- unreachable at the first start
+
+/// How many times `path` was requested.
+fn requests(server: &HttpsServer, path: &str) -> usize {
+    server.log().iter().filter(|p| *p == path).count()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn offline_at_the_first_start_recovers_by_itself() {
+    let registry = Registry::create();
+    let server = HttpsServer::start(&registry.work());
+    server.set_offline(true);
+    let env = Env::new("plugins-https-retry-offline");
+    let agent = env
+        .started_with(&registry, &server, &[(RETRY_ENV, "300,600,1200")])
+        .await;
+    let status = agent.runtime().await.registry.unwrap();
+    assert_eq!(
+        status.freshness,
+        RegistryFreshness::NeverVerified,
+        "{status:?}"
+    );
+    assert!(status.offline.is_some(), "{status:?}");
+    // The status says that it is tried again, and when.
+    let next = status.next_attempt.expect("a next attempt");
+    assert!(
+        chrono::DateTime::parse_from_rfc3339(&next).is_ok(),
+        "{next}"
+    );
+    let refused = agent.install(HELLO, "1.0.0").await;
+    assert!(refused.is_err(), "{refused:?}");
+    // Tried again while still offline, by itself.
+    let so_far = server.refused();
+    until("a retry while offline", Duration::from_secs(10), || {
+        server.refused() > so_far
+    })
+    .await;
+
+    // The network is back: verified with no Retry from the user.
+    server.set_offline(false);
+    let status = agent.until_fresh(Duration::from_secs(15)).await;
+    assert!(status.offline.is_none(), "{status:?}");
+    assert!(status.next_attempt.is_none(), "{status:?}");
+    assert_eq!(status.seq, Some(1));
+    let Response::AvailablePlugins { plugins, .. } = agent.available(false).await.unwrap() else {
+        panic!("available")
+    };
+    assert!(plugins.iter().any(|p| p.id == HELLO), "{plugins:?}");
+    agent.install(HELLO, "1.0.0").await.unwrap();
+    // Verified: no more retries.
+    let before = requests(&server, TIMESTAMP);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(requests(&server, TIMESTAMP), before, "{:?}", server.log());
+    agent.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_server_error_at_the_first_start_recovers_by_itself() {
+    let registry = Registry::create();
+    let server = HttpsServer::start(&registry.work());
+    server.route(TIMESTAMP, Route::Status(503));
+    let env = Env::new("plugins-https-retry-503");
+    let agent = env
+        .started_with(&registry, &server, &[(RETRY_ENV, "300")])
+        .await;
+    let status = agent.runtime().await.registry.unwrap();
+    assert_eq!(
+        status.freshness,
+        RegistryFreshness::NeverVerified,
+        "{status:?}"
+    );
+    assert!(status.offline.is_some(), "{status:?}");
+    until("a retry after the 503", Duration::from_secs(10), || {
+        requests(&server, TIMESTAMP) >= 2
+    })
+    .await;
+    server.clear_routes();
+    let status = agent.until_fresh(Duration::from_secs(15)).await;
+    assert!(status.offline.is_none(), "{status:?}");
+    agent.install(HELLO, "1.0.0").await.unwrap();
+    agent.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_timeout_at_the_first_start_recovers_by_itself() {
+    let registry = Registry::create();
+    let server = HttpsServer::start(&registry.work());
+    // Longer than the agent waits for the next bytes of an answer (20 s).
+    server.route(TIMESTAMP, Route::Delayed(Duration::from_secs(40)));
+    let env = Env::new("plugins-https-retry-timeout");
+    let agent = env
+        .started_with(&registry, &server, &[(RETRY_ENV, "300")])
+        .await;
+    let status = agent.runtime().await.registry.unwrap();
+    assert_eq!(
+        status.freshness,
+        RegistryFreshness::NeverVerified,
+        "{status:?}"
+    );
+    assert!(status.offline.is_some(), "{status:?}");
+    server.clear_routes();
+    let status = agent.until_fresh(Duration::from_secs(15)).await;
+    assert!(status.offline.is_none(), "{status:?}");
+    agent.install(HELLO, "1.0.0").await.unwrap();
+    agent.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shutdown_while_waiting_to_retry_is_prompt() {
+    let registry = Registry::create();
+    let server = HttpsServer::start(&registry.work());
+    server.set_offline(true);
+    let env = Env::new("plugins-https-retry-shutdown");
+    let agent = env
+        .started_with(&registry, &server, &[(RETRY_ENV, "300,60000")])
+        .await;
+    // The start and one retry; the next one is a minute away.
+    until("the first retry", Duration::from_secs(10), || {
+        server.refused() >= 2
+    })
+    .await;
+    let status = agent.runtime().await.registry.unwrap();
+    assert_eq!(
+        status.freshness,
+        RegistryFreshness::NeverVerified,
+        "{status:?}"
+    );
+    assert!(status.next_attempt.is_some(), "{status:?}");
+    let started = Instant::now();
+    agent.stop().await;
+    let took = started.elapsed();
+    assert!(
+        took < Duration::from_secs(5),
+        "the agent took {took:?} to stop"
+    );
+    assert_eq!(server.refused(), 2, "a retry after the shutdown");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_manual_refresh_during_a_retry_does_not_overlap_it() {
+    let registry = Registry::create();
+    let server = HttpsServer::start(&registry.work());
+    server.set_offline(true);
+    let env = Env::new("plugins-https-retry-overlap");
+    let agent = env
+        .started_with(&registry, &server, &[(RETRY_ENV, "500")])
+        .await;
+    let status = agent.runtime().await.registry.unwrap();
+    assert_eq!(
+        status.freshness,
+        RegistryFreshness::NeverVerified,
+        "{status:?}"
+    );
+    // Back, but slow: the next background retry is in flight for 3 s.
+    server.route(TIMESTAMP, Route::Delayed(Duration::from_secs(3)));
+    server.set_offline(false);
+    until(
+        "a background retry in flight",
+        Duration::from_secs(10),
+        || requests(&server, TIMESTAMP) >= 1,
+    )
+    .await;
+    // The user presses Retry meanwhile: answered after the retry, one
+    // refresh after the other.
+    let Response::AvailablePlugins {
+        registry: status, ..
+    } = agent.available(true).await.unwrap()
+    else {
+        panic!("available")
+    };
+    assert_eq!(status.freshness, RegistryFreshness::Fresh, "{status:?}");
+    assert_eq!(server.max_in_flight(), 1, "{:?}", server.log());
+    assert_eq!(requests(&server, TIMESTAMP), 2, "{:?}", server.log());
     agent.stop().await;
 }

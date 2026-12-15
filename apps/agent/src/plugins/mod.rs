@@ -58,6 +58,8 @@ mod origins;
 #[cfg(feature = "plugins")]
 mod registry;
 #[cfg(feature = "plugins")]
+mod registry_retry;
+#[cfg(feature = "plugins")]
 mod service;
 #[cfg(feature = "plugins")]
 mod storefront;

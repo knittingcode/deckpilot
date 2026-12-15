@@ -405,6 +405,14 @@ pub struct RegistryStatus {
     /// verified state above is then the stored one (offline).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offline: Option<String>,
+    /// When the agent tries the registry again by itself (RFC 3339): set
+    /// while a refresh failed (unreachable or refused) and the verified
+    /// state cannot be used for installs (`neverVerified`, `stale`); gone
+    /// once a refresh verifies it. A refresh asked for meanwhile is not
+    /// held back. Additive: older agents leave it out (they retry only on
+    /// request).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_attempt: Option<String>,
     /// Why Discover shows the catalog only although the registry is
     /// verified: the storefront was refused or could not be fetched
     /// ("editorial unavailable: …"; feature [`feature::STOREFRONT`]).

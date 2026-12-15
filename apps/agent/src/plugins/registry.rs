@@ -29,10 +29,15 @@
 //! The registry's storefront (editorial placements, listings and their
 //! images) is fetched after each refresh and kept beside the state
 //! (`storefront.rs`); it never changes what a refresh or an install does.
+//!
+//! A refresh that could not reach the registry or was refused while the
+//! verified state cannot be used for installs is tried again by the plugin
+//! worker on a bounded backoff (`registry_retry.rs`); it is this same
+//! refresh, and the status says when (`nextAttempt`).
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use deckpilot_ipc::plugins::{RegistryFreshness, RegistryStaleReason, RegistryStatus, reason};
@@ -49,6 +54,7 @@ use tracing::{debug, info, warn};
 
 use super::PluginSettings;
 use super::fetch::{DownloadError, HttpsConfig, HttpsSource, TlsRoots};
+use super::registry_retry::{Backoff, Retry};
 use super::storefront::{Current, Storefronts};
 
 /// The official registry site (GitHub Pages of `knittingcode/deckpilot-plugins`,
@@ -192,6 +198,8 @@ pub(super) struct Registry {
     /// retried: until a retry fails too, then not before the next refresh
     /// (so a registry that is down costs one retry, not one per plugin).
     retry_details: AtomicBool,
+    /// When the registry is tried again by itself (`registry_retry.rs`).
+    retry: Retry,
 }
 
 impl std::fmt::Debug for Registry {
@@ -286,6 +294,7 @@ impl Registry {
             offline: None,
             storefront: Storefronts::new(state_dir),
             retry_details: AtomicBool::new(true),
+            retry: Retry::new(Backoff::configured()),
         }
         .with_cached_storefront())
     }
@@ -305,6 +314,7 @@ impl Registry {
             offline: None,
             storefront: Storefronts::new(state_dir),
             retry_details: AtomicBool::new(true),
+            retry: Retry::new(Backoff::configured()),
         }
         .with_cached_storefront())
     }
@@ -368,6 +378,7 @@ impl Registry {
             let _ = https.take_unavailable();
         }
         self.retry_details.store(true, Ordering::Relaxed);
+        self.retry.started();
         let result = self.client.refresh(self.source.documents(), Utc::now());
         // The storefront of whatever the client now trusts; it cannot
         // change `result`.
@@ -375,17 +386,41 @@ impl Registry {
             self.storefront
                 .sync(&mut self.client, self.source.documents(), refresh);
         }
-        self.offline = match (&result, &self.source) {
-            (Ok(Refresh::Offline(_)), Source::Https(https)) => Some(
-                https
-                    .take_unavailable()
-                    .unwrap_or_else(|| "the registry could not be reached".to_owned()),
-            ),
+        // Why it was unreachable: the document and what went wrong, for
+        // the log (no URL), and as shown in the status.
+        let unreachable = match (&result, &self.source) {
+            (Ok(Refresh::Offline(_)), Source::Https(https)) => {
+                Some(https.take_unavailable().map_or_else(
+                    || {
+                        (
+                            "the registry could not be reached".to_owned(),
+                            "the registry could not be reached".to_owned(),
+                        )
+                    },
+                    |u| (format!("{}: {}", u.document, u.why), u.to_string()),
+                ))
+            }
             (Ok(Refresh::Offline(_)), Source::Directory { .. }) => {
-                Some("the registry directory could not be read".to_owned())
+                let why = "the registry directory could not be read".to_owned();
+                Some((why.clone(), why))
             }
             _ => None,
         };
+        let failures = self.retry.failures();
+        // Tried again by itself while what it has cannot be used for
+        // installs: never verified, or stale.
+        let freshness = self.client.freshness(Utc::now());
+        let failed = !matches!(
+            result,
+            Ok(Refresh::Updated { .. } | Refresh::Unchanged { .. })
+        );
+        let retry_in = self.retry.after_refresh(
+            failed && freshness != Freshness::Fresh,
+            Instant::now(),
+            Utc::now(),
+        );
+        let (logged, shown) = unreachable.unzip();
+        self.offline = shown;
         match &result {
             Ok(Refresh::Updated { seq }) => {
                 info!(registry = %self.name, seq, "plugin registry verified: a new index");
@@ -396,7 +431,36 @@ impl Registry {
             }
             Ok(Refresh::Offline(_)) | Err(_) => {}
         }
+        if !failed && failures > 0 {
+            info!(origin = %self.origin(), failures, "the plugin registry was reached again");
+        }
+        if let Some(why) = logged {
+            // Not usable for installs: a warning, with when it is tried
+            // again; still usable from its verified state: for information.
+            let retry_in_s = retry_in.map(|wait| wait.as_secs_f32());
+            if retry_in.is_some() {
+                warn!(origin = %self.origin(), %why, ?freshness, ?retry_in_s,
+                    "the plugin registry could not be reached; it is tried again by itself");
+            } else {
+                info!(origin = %self.origin(), %why, ?freshness,
+                    "the plugin registry could not be reached; working from the verified state");
+            }
+        }
         result
+    }
+
+    /// The registry's origin for the log: scheme, host and port of an https
+    /// registry (never a path or query), or that it is a directory.
+    fn origin(&self) -> String {
+        match &self.source {
+            Source::Https(https) => https.origin(),
+            Source::Directory { .. } => "local directory".to_owned(),
+        }
+    }
+
+    /// When the registry is due to be tried again by itself, if it is.
+    pub fn retry_due(&self) -> Option<Instant> {
+        self.retry.due()
     }
 
     pub fn status(&self) -> RegistryStatus {
@@ -428,6 +492,10 @@ impl Registry {
                 .as_ref()
                 .map(|t| t.expires.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
             offline: self.offline.clone(),
+            next_attempt: self
+                .retry
+                .next_attempt()
+                .map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
             storefront_problem: self
                 .storefront
                 .problem()

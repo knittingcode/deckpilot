@@ -46,6 +46,11 @@ struct State {
     routes: BTreeMap<String, Route>,
     offline: bool,
     log: Vec<String>,
+    /// Connections dropped while offline.
+    refused: usize,
+    /// Requests read and not yet answered, and the most at any time.
+    in_flight: usize,
+    max_in_flight: usize,
 }
 
 /// A running server; stopped when dropped.
@@ -153,6 +158,8 @@ fn serve(
     let (route, file) = {
         let mut state = state.lock().unwrap();
         state.log.push(path.clone());
+        state.in_flight += 1;
+        state.max_in_flight = state.max_in_flight.max(state.in_flight);
         (state.routes.get(&path).cloned(), below(&state.root, &path))
     };
     let file = file.and_then(|f| std::fs::read(f).ok());
@@ -189,6 +196,9 @@ fn serve(
             None => answer.extend(head(404, Some(0), &[])),
         },
     }
+    // Answered from here on: a client that sends its next request only
+    // after this answer never overlaps it.
+    state.lock().unwrap().in_flight -= 1;
     let _ = stream.write_all(&answer);
     let _ = stream.flush();
     stream.conn.send_close_notify();
@@ -232,11 +242,15 @@ impl HttpsServer {
                         }
                         Err(_) => continue,
                     };
-                    if state.lock().unwrap().offline {
-                        // Unreachable: the connection is dropped before
-                        // any TLS.
-                        let _ = socket.shutdown(Shutdown::Both);
-                        continue;
+                    {
+                        let mut state = state.lock().unwrap();
+                        if state.offline {
+                            // Unreachable: the connection is dropped
+                            // before any TLS.
+                            state.refused += 1;
+                            let _ = socket.shutdown(Shutdown::Both);
+                            continue;
+                        }
                     }
                     let _ = socket.set_nonblocking(false);
                     let _ = socket.set_read_timeout(Some(Duration::from_secs(10)));
@@ -296,6 +310,17 @@ impl HttpsServer {
     /// Every requested path so far.
     pub fn log(&self) -> Vec<String> {
         self.state.lock().unwrap().log.clone()
+    }
+
+    /// How many connections were dropped while offline.
+    pub fn refused(&self) -> usize {
+        self.state.lock().unwrap().refused
+    }
+
+    /// The most requests that were read and not yet answered at the same
+    /// time (one client that never overlaps its requests: at most 1).
+    pub fn max_in_flight(&self) -> usize {
+        self.state.lock().unwrap().max_in_flight
     }
 
     /// Writes the CA certificate to `path` (for the agent).

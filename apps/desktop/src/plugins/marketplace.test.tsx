@@ -181,6 +181,46 @@ describe("registry", () => {
     })
   })
 
+  it("says when the agent cannot reach the registry and tries again by itself, then reads again", async () => {
+    const nextAttempt = new Date(Date.now() + 1200).toISOString()
+    const { client } = renderMarketplace({
+      runtime: readyRuntime({
+        registry: {
+          source: "https://registry.example/",
+          freshness: "neverVerified",
+          offline: "https://registry.example/v1/keys/1.json: no answer",
+          nextAttempt,
+        },
+      }),
+    })
+    expect(await screen.findByText("Registry not verified yet")).toBeInTheDocument()
+    expect(screen.getByText(/cannot reach the registry right now/)).toBeInTheDocument()
+    expect(
+      screen.getByText(/tries again by itself at .+\. Press Retry to try now\./),
+    ).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled()
+    const reads = vi.mocked(client.listAvailablePlugins).mock.calls.length
+    // Once the attempt is due, the page reads again without a refresh of its own.
+    await waitFor(
+      () => {
+        expect(vi.mocked(client.listAvailablePlugins).mock.calls.length).toBeGreaterThan(reads)
+      },
+      { timeout: 5000 },
+    )
+    expect(client.listAvailablePlugins).toHaveBeenLastCalledWith(false)
+  })
+
+  it("says nothing about a next attempt for an agent that does not report one", async () => {
+    renderMarketplace({
+      runtime: readyRuntime({
+        registry: { source: "/tmp/registry", freshness: "neverVerified", offline: "unreadable" },
+      }),
+    })
+    expect(await screen.findByText("Registry not verified yet")).toBeInTheDocument()
+    expect(screen.getByText(/cannot reach the registry right now/)).toBeInTheDocument()
+    expect(screen.queryByText(/tries again by itself/)).not.toBeInTheDocument()
+  })
+
   it("says when no registry is configured", async () => {
     renderMarketplace({ runtime: { ...readyRuntime(), registry: undefined }, available: [] })
     expect(await screen.findByText("No plugin registry configured")).toBeInTheDocument()

@@ -15,6 +15,17 @@ released either. 0.6.0 is the first version intended for publication.
 
 ## [Unreleased]
 
+### Fixed
+
+- The Marketplace no longer stays at *Registry not verified yet* after a
+  start without network. When the registry cannot be reached (no network
+  yet, a server error or a timeout) while it has never been verified or
+  is stale, DeckPilot tries again by itself after 5 s, 15 s, 1 min, 3 min
+  and then every 5 minutes, until it is verified; before, only Retry did.
+  The Marketplace says that the registry cannot be reached and when the
+  next attempt is, and updates once it succeeds. Every attempt is the same
+  verified refresh as before: nothing about what is trusted changed.
+
 ## [0.22.1] - 2026-12-05
 
 **Before you upgrade.** 0.22.1 is a patch release of 0.22.0. There is no

@@ -128,6 +128,12 @@ export interface RegistryStatus {
   expires?: string
   /** Why the last refresh could not reach the registry (working offline). */
   offline?: string
+  /**
+   * When the agent tries the registry again by itself (RFC 3339): while the
+   * registry is not verified or stale after a refresh that failed. Absent
+   * from older agents.
+   */
+  nextAttempt?: string
 }
 
 /** `getPluginRuntime`: whether plugins can be used, and why not. */

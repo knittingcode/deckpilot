@@ -556,7 +556,7 @@ fn an_untrusted_certificate_is_unreachable() {
         client.refresh(&source, at(1)),
         Ok(Refresh::Offline(Freshness::NeverVerified))
     );
-    let why = source.take_unavailable().unwrap();
+    let why = source.take_unavailable().unwrap().to_string();
     assert!(why.contains("timestamp") || why.contains("keys"), "{why}");
     assert_eq!(server.log(), Vec::<String>::new());
 }

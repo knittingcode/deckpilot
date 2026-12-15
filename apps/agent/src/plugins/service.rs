@@ -47,7 +47,7 @@ use deckpilot_plugin_supervisor::{
 };
 use semver::Version;
 use tokio::sync::oneshot;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use super::bundled::{self, Bundle};
 use super::convert;
@@ -1205,11 +1205,30 @@ impl PluginService {
                 Ok(refresh)
             }
             Err(e) => {
-                warn!(error = %e, "the plugin registry was refused");
+                let retry_in_s = registry.retry_due().map(|due| {
+                    due.saturating_duration_since(std::time::Instant::now())
+                        .as_secs_f32()
+                });
+                warn!(error = %e, ?retry_in_s, "the plugin registry was refused");
                 self.registry_problem = Some(format!("the plugin registry was refused: {e}"));
                 Err(registry_error(&e))
             }
         }
+    }
+
+    /// When the registry is due to be tried again in the background
+    /// (`registry_retry.rs`), if it is.
+    pub fn registry_retry_due(&self) -> Option<std::time::Instant> {
+        self.registry.as_ref()?.retry_due()
+    }
+
+    /// The background attempt [`Self::registry_retry_due`] planned: the
+    /// same refresh as every other (one at a time, on the worker), then
+    /// the storefront icons it queued.
+    pub fn retry_registry(&mut self) {
+        debug!("trying the plugin registry again");
+        let _ = self.refresh();
+        self.after_reply();
     }
 
     /// The installed versions of official registry copies this agent does
