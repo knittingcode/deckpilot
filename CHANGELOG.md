@@ -27,6 +27,10 @@ released either. 0.6.0 is the first version intended for publication.
   name the plugin, not its id (*deckpilot.projects module*). In the workflow builder,
   screen readers hear connections named by their steps (not by internal
   ids), with React Flow's hints and controls in the app's language.
+  Built-in actions are still found by their English names, and where a
+  built-in action and a plugin's have the same name, the library, the
+  palette and the type chooser say which is which (*· built-in*,
+  *· Key Effects plugin*).
 
 ## [0.22.1] - 2026-12-05
 

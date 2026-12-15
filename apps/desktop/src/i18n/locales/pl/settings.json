@@ -817,6 +817,10 @@
         "executableAllowList": {
           "label": "Dozwolone programy",
           "description": "Jedyne programy, które sesje terminala mogą uruchamiać na tym komputerze, po jednej ścieżce bezwzględnej w wierszu. Programy działające jako inny użytkownik (sudo, su, runas, …) i środowiska uruchomieniowe kontenerów nigdy nie są uruchamiane, nawet jeśli są na liście. Nigdy nie jest eksportowane ani importowane."
+        },
+        "variableShellAllowList": {
+          "label": "Powłoki, które mogą otrzymywać wartości zmiennych",
+          "description": "Domyślnie wyłączone. Powłoka podana tutaj (i w Dozwolonych programach), wybrana jako Program, wykonuje jako polecenia wartości zmiennych przekazane jej jako Argumenty, np. polecenie uruchamiające projekt: każdy, kto może zmienić te wartości, może uruchomić cokolwiek jako Ty. Każda wartość jest przekazywana jako jeden cały argument. W systemie Windows cmd.exe i PowerShell nigdy nie otrzymują wartości (odczytują cały wiersz polecenia ponownie według własnych reguł). Po jednej ścieżce bezwzględnej w wierszu; nigdy nie jest eksportowane ani importowane."
         }
       }
     },

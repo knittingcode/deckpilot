@@ -472,8 +472,8 @@
       "description": "Ustawia jasność wyświetlacza podłączonych urządzeń na wybrany poziom albo rozjaśnia lub przyciemnia je o krok."
     },
     "deck_random": {
-      "name": "Losowa akcja",
-      "description": "Uruchamia jedną z kilku akcji lub jeden z kilku przepływów pracy, wybrany losowo."
+      "name": "Akcja losowa",
+      "description": "Uruchamia losowo wybraną akcję lub przepływ pracy."
     },
     "deck_multi-switch": {
       "name": "Przełącznik wielu akcji",
@@ -481,7 +481,7 @@
     },
     "deck_switch-layout": {
       "name": "Przełącz układ",
-      "description": "Pokazuje na tym urządzeniu inny układ aktywnego profilu. Profil, jego projekty i zmienne pozostają bez zmian; Wróć do poprzedniego układu przywraca poprzedni."
+      "description": "Pokazuje na tym urządzeniu inny układ aktywnego profilu. Profil, jego projekty i zmienne pozostają bez zmian; „Wróć do poprzedniego układu” przywraca poprzedni."
     },
     "deck_previous-layout": {
       "name": "Wróć do poprzedniego układu",
@@ -533,7 +533,7 @@
     },
     "system_process-status": {
       "name": "Stan programu",
-      "description": "Sprawdza, czy działa program o tej nazwie, i ile razy. Odczytuje tylko nazwy i identyfikatory procesów, nigdy wiersze poleceń ani środowiska."
+      "description": "Sprawdza, czy działa program o tej nazwie, i ile jego procesów działa. Odczytuje tylko nazwy i identyfikatory procesów, nigdy wiersze poleceń ani środowiska."
     },
     "system_cpu": {
       "name": "Użycie procesora",
@@ -555,5 +555,9 @@
       "name": "Uruchom w terminalu",
       "description": "Uruchamia program z argumentami, bez powłoki, w sesji terminala, w której możesz pisać w DeckPilot. Program musi być dozwolony w ustawieniach modułu Terminal."
     }
+  },
+  "typeOwner": {
+    "builtIn": "{{name}} · wbudowane",
+    "plugin": "{{name}} · wtyczka {{plugin}}"
   }
 }

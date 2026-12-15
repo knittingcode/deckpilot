@@ -21,9 +21,15 @@ const BUILT_IN_MODULES: ReadonlySet<string> = new Set([
   "work-session",
 ])
 
-/** `key`'s text in the window's language, or `fallback` (English, or not translated). */
+/**
+ * `key`'s text in the window's language, or `fallback`, the manifest's
+ * English: in English, when not translated, and when the catalog's English
+ * is not the manifest's (a manifest changed and its translation did not:
+ * tests/locale_catalog.rs in crates/deckpilot-modules fails CI on it).
+ */
 function text(key: TranslationKey, fallback: string): string {
   if (i18n.resolvedLanguage === "en") return fallback
+  if (i18n.t(key, { lng: "en", defaultValue: "" }) !== fallback) return fallback
   return i18n.t(key, { defaultValue: fallback })
 }
 
@@ -47,6 +53,16 @@ const typeKey = (id: string, field: "name" | "description") =>
  */
 export function builtInTypeText(id: string, field: "name" | "description", fallback: string) {
   return isBuiltInType(id) ? text(typeKey(id, field), fallback) : fallback
+}
+
+/**
+ * The English (manifest) name of the action type `type` as the catalog
+ * holds it, for finding a type by its English name in any language.
+ */
+export function builtInTypeEnglishName(type: { id: string; name: string }): string {
+  return isBuiltInType(type.id)
+    ? i18n.t(typeKey(type.id, "name"), { lng: "en", defaultValue: type.name })
+    : type.name
 }
 
 const moduleKey = (module: string, path: string) =>

@@ -32,7 +32,7 @@ import {
 import type { ActionPreset, DragSource } from "./editing"
 import { gesturePresetDragId } from "./gesture-presets"
 import type { TargetGroup, TargetOption } from "./targets"
-import { actionTypeDescription, actionTypeName } from "@/lib/system-actions"
+import { actionTypeDescription, actionTypeName, actionTypeSearchTexts } from "@/lib/system-actions"
 import { matchesWords } from "@/lib/search"
 
 /** A 16px icon in a small neutral square, the same for every row. */
@@ -221,6 +221,7 @@ function NewMultiActionEntry() {
  * settings is created (or the one that exists is reused) and bound.
  */
 function CatalogItem({ entry, incompatible }: { entry: CatalogEntry; incompatible?: string }) {
+  const name = entry.name ?? actionTypeName(entry.type)
   const { t } = useTranslation()
   const source: DragSource = { type: "actionType", actionType: entry.type.id }
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
@@ -238,7 +239,7 @@ function CatalogItem({ entry, incompatible }: { entry: CatalogEntry; incompatibl
       <li
         className={DISABLED_ENTRY}
         aria-label={t("editor:library.unavailable", {
-          name: entry.type.name,
+          name: name,
           reason: entry.unavailable,
         })}
         aria-disabled
@@ -248,8 +249,8 @@ function CatalogItem({ entry, incompatible }: { entry: CatalogEntry; incompatibl
           <EntryIcon>
             <ActionIcon name={entry.type.node?.icon} />
           </EntryIcon>
-          <span className="min-w-0 flex-1 truncate" title={entry.type.name}>
-            {entry.type.name}
+          <span className="min-w-0 flex-1 truncate" title={name}>
+            {name}
           </span>
         </span>
         <span className="pl-8 text-xs">{entry.unavailable}</span>
@@ -259,7 +260,7 @@ function CatalogItem({ entry, incompatible }: { entry: CatalogEntry; incompatibl
   if (incompatible !== undefined) {
     return (
       <IncompatibleEntry
-        label={actionTypeName(entry.type)}
+        label={name}
         reason={incompatible}
         icon={<ActionIcon name={entry.type.node?.icon} />}
       />
@@ -271,7 +272,7 @@ function CatalogItem({ entry, incompatible }: { entry: CatalogEntry; incompatibl
       className={cn(ENTRY, isDragging && "opacity-60")}
       {...attributes}
       {...listeners}
-      aria-label={t("editor:library.drag", { name: actionTypeName(entry.type) })}
+      aria-label={t("editor:library.drag", { name: name })}
       title={t("editor:library.typeTitle", {
         description: actionTypeDescription(entry.type),
         module: entry.module,
@@ -280,7 +281,7 @@ function CatalogItem({ entry, incompatible }: { entry: CatalogEntry; incompatibl
       <EntryIcon>
         <ActionIcon name={entry.type.node?.icon} />
       </EntryIcon>
-      <span className="min-w-0 flex-1 truncate">{actionTypeName(entry.type)}</span>
+      <span className="min-w-0 flex-1 truncate">{name}</span>
     </li>
   )
 }
@@ -630,7 +631,7 @@ export function LibraryPanel({
   const shownDisplays = {
     options: (displays?.options ?? []).filter((o) => matches(o.label, needle)),
     catalog: (displays?.catalog ?? []).filter((e) =>
-      matches(`${e.type.name} ${e.type.description} ${e.type.category}`, needle),
+      matches(`${actionTypeSearchTexts(e.type).join(" ")} ${e.type.category}`, needle),
     ),
   }
   const displayCount = shownDisplays.options.length + shownDisplays.catalog.length

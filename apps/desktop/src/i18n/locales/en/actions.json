@@ -539,5 +539,9 @@
       "name": "Run in terminal",
       "description": "Runs a program with arguments, without a shell, in a terminal session you can type into in DeckPilot. The program must be allowed in the Terminal settings."
     }
+  },
+  "typeOwner": {
+    "builtIn": "{{name}} · built-in",
+    "plugin": "{{name}} · {{plugin}} plugin"
   }
 }

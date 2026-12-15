@@ -163,6 +163,12 @@ describe("the built-in modules' texts", () => {
     )
     expect(terminal?.pages[0]?.title).toBe("Terminale")
     expect(terminal?.config[0]?.label).toBe("Zezwól klawiszom na uruchamianie sesji terminala")
+    // A manifest text whose English is not the catalog's (the manifest
+    // changed, its translation did not): the manifest's, never a stale one.
+    expect(terminal?.config[0]?.description).toBe(
+      "Lets “Run in terminal” start the allowed programs on this computer.",
+    )
+    expect(terminal?.actionTypes[0]?.description).toBe("Runs a program.")
     expect(terminal?.actionTypes[0]?.name).toBe("Uruchom w terminalu")
     expect(notifications?.name).toBe("Powiadomienia")
     expect(plugin?.name).toBe("Acme System")

@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import type { ActionInput } from "@/lib/api"
 import { i18n } from "@/i18n"
+import { localizeModules } from "@/lib/built-in-texts"
 import { moduleInfo } from "@/lib/test-fixtures"
 import type {
   ActionInstance,
@@ -479,6 +480,71 @@ describe("the library's categories", { timeout: 20_000 }, () => {
           expect.objectContaining({ actionType: "system.lock" }),
         )
       })
+    } finally {
+      await act(async () => {
+        await i18n.changeLanguage("en")
+      })
+    }
+  })
+})
+
+describe("the library's names of built-in and plugin types", () => {
+  const type = (id: string, name: string, description = "") => ({
+    id,
+    name,
+    description,
+    category: "Key Effects",
+    parameters: [],
+    requiresProject: false,
+  })
+
+  it("say who provides each type when two read the same", () => {
+    const groups = catalogGroups([
+      moduleInfo({
+        id: "key-effects",
+        name: "Key Effects",
+        actionTypes: [type("key-effects.set", "Set Key Effect")],
+      }),
+      moduleInfo({
+        id: "official.key-effects",
+        name: "Key Effects",
+        plugin: { state: "enabled", unavailable: {} } as never,
+        actionTypes: [type("official.key-effects.set", "Set key effect")],
+      }),
+    ])
+    expect(groups.flatMap((g) => g.entries.map((e) => e.name))).toEqual([
+      "Set Key Effect · built-in",
+      "Set key effect · Key Effects plugin",
+    ])
+  })
+
+  it("find a built-in type by its English name in a Polish window", async () => {
+    await act(async () => {
+      await i18n.changeLanguage("pl")
+    })
+    try {
+      const groups = catalogGroups(
+        localizeModules([
+          moduleInfo({
+            id: "deck",
+            name: "Deck",
+            actionTypes: [
+              type(
+                "deck.page-indicator",
+                "Page indicator",
+                "Shows the page the device is on, such as 2/5. A label with {page.number}, {page.count} or {page.name} replaces it.",
+              ),
+            ],
+          }),
+        ]),
+      )
+      expect(groups[0]?.entries[0]?.name).toBe("Wskaźnik strony")
+      for (const query of ["page indicator", "wskaźnik"]) {
+        expect(
+          filterCatalog(groups, query).flatMap((g) => g.entries),
+          query,
+        ).toHaveLength(1)
+      }
     } finally {
       await act(async () => {
         await i18n.changeLanguage("en")

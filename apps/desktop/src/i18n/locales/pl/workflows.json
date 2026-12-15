@@ -327,7 +327,7 @@
       "disabledHint": "Nie uruchamia się z klawiszy, wyzwalaczy ani aplikacji. Na wstrzymane przebiegi nadal można odpowiedzieć lub je anulować."
     },
     "a11y": {
-      "edge": "Połączenie od: {{from}} do: {{to}}",
+      "edge": "Połączenie: {{from}} → {{to}}",
       "edgeHint": "Naciśnij Enter lub spację, aby zaznaczyć połączenie, a potem Delete, aby je usunąć, lub Escape, aby anulować.",
       "node": "Naciśnij Enter lub spację, aby zaznaczyć krok, a potem Delete, aby go usunąć, lub Escape, aby anulować.",
       "nodeMovable": "Naciśnij Enter lub spację, aby zaznaczyć krok; strzałki go wtedy przesuwają. Naciśnij Delete, aby go usunąć, lub Escape, aby anulować.",
@@ -338,12 +338,12 @@
         "left": "w lewo",
         "right": "w prawo"
       },
-      "controls": "Sterowanie obszarem roboczym",
+      "controls": "Sterowanie płótnem",
       "zoomIn": "Powiększ",
       "zoomOut": "Pomniejsz",
       "fitView": "Dopasuj do widoku",
       "interactive": "Przełącz interaktywność",
-      "minimap": "Mapa podglądu",
+      "minimap": "Minimapa",
       "handle": "Punkt połączenia"
     }
   },

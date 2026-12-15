@@ -361,7 +361,7 @@ describe("workflow canvas", () => {
     })
     try {
       await waitFor(() => {
-        expect(edgeElement(id)).toHaveAttribute("aria-label", "Połączenie od: Start do: Say hello")
+        expect(edgeElement(id)).toHaveAttribute("aria-label", "Połączenie: Start → Say hello")
       })
       expect(screen.getByRole("button", { name: "Powiększ" })).toBeInTheDocument()
       expect(document.body).toHaveTextContent("Naciśnij Enter lub spację, aby zaznaczyć połączenie")

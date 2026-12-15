@@ -765,6 +765,10 @@
         "executableAllowList": {
           "label": "Allowed executables",
           "description": "The only programs terminal sessions may run on this computer, one absolute path per line. Programs that act as another user (sudo, su, runas, …) and container runtimes never run, even when listed. Never exported or imported."
+        },
+        "variableShellAllowList": {
+          "label": "Shells that may receive values from variables",
+          "description": "Off by default. A shell listed here (and in Allowed executables), chosen as the Program, runs the values of variables it is given as Arguments as commands, such as a project's start command: whoever can change those values can run anything as you. Each value is passed as one whole argument. On Windows, cmd.exe and PowerShell never receive values (they read their whole command line again by their own rules). One absolute path per line; never exported or imported."
         }
       }
     },
