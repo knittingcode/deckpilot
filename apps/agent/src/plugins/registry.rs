@@ -29,10 +29,15 @@
 //! The registry's storefront (editorial placements, listings and their
 //! images) is fetched after each refresh and kept beside the state
 //! (`storefront.rs`); it never changes what a refresh or an install does.
+//!
+//! A refresh that could not reach the registry or was refused while the
+//! verified state cannot be used for installs is tried again by the plugin
+//! worker on a bounded backoff (`registry_retry.rs`); it is this same
+//! refresh, and the status says when (`nextAttempt`).
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use deckpilot_ipc::plugins::{RegistryFreshness, RegistryStaleReason, RegistryStatus, reason};
@@ -49,6 +54,7 @@ use tracing::{debug, info, warn};
 
 use super::PluginSettings;
 use super::fetch::{DownloadError, HttpsConfig, HttpsSource, TlsRoots};
+use super::registry_retry::{Backoff, Retry};
 use super::storefront::{Current, Storefronts};
 
 /// The official registry site (GitHub Pages of `knittingcode/deckpilot-plugins`,
@@ -56,6 +62,14 @@ use super::storefront::{Current, Storefronts};
 /// (embedded, or `--plugin-registry-roots`) and no other registry is
 /// named.
 pub const DEFAULT_REGISTRY_URL: &str = "https://knittingcode.github.io/deckpilot-plugins/";
+
+/// Longest one document may take in a background attempt.
+pub(super) const BACKGROUND_DOCUMENT_TIMEOUT: Duration = Duration::from_secs(4);
+/// Longest all documents of a background attempt may take together, and
+/// (in a later turn of the worker) all documents of its storefront; its
+/// icon prefetch is a third turn within the prefetch budget (5 s). Each
+/// turn stays below the 10 s a key state waits.
+pub(super) const BACKGROUND_BUDGET: Duration = Duration::from_secs(6);
 
 /// Largest package read (the package limit).
 const MAX_PACKAGE_READ: u64 = deckpilot_plugin_manifest::MAX_PACKAGE_BYTES;
@@ -85,6 +99,17 @@ fn fetch_retrying(
             (source.fetch(path, max_bytes), true)
         }
         other => (other, false),
+    }
+}
+
+/// A background attempt's bounded view of an https source (`None`: the
+/// source as it is).
+fn bounded(source: &Source, background: bool) -> Option<super::fetch::BudgetSource<'_>> {
+    match source {
+        Source::Https(https) if background => {
+            Some(https.with_budget(BACKGROUND_DOCUMENT_TIMEOUT, BACKGROUND_BUDGET))
+        }
+        _ => None,
     }
 }
 
@@ -192,6 +217,14 @@ pub(super) struct Registry {
     /// retried: until a retry fails too, then not before the next refresh
     /// (so a registry that is down costs one retry, not one per plugin).
     retry_details: AtomicBool,
+    /// When the registry is tried again by itself (`registry_retry.rs`).
+    retry: Retry,
+    /// The last failure, to log a repeat at the capped wait as
+    /// information only.
+    last_failure: Option<String>,
+    /// The verified refresh whose storefront a background attempt left
+    /// for a later turn of the worker.
+    storefront_due: Option<Refresh>,
 }
 
 impl std::fmt::Debug for Registry {
@@ -286,6 +319,9 @@ impl Registry {
             offline: None,
             storefront: Storefronts::new(state_dir),
             retry_details: AtomicBool::new(true),
+            retry: Retry::new(Backoff::configured()),
+            last_failure: None,
+            storefront_due: None,
         }
         .with_cached_storefront())
     }
@@ -305,6 +341,9 @@ impl Registry {
             offline: None,
             storefront: Storefronts::new(state_dir),
             retry_details: AtomicBool::new(true),
+            retry: Retry::new(Backoff::configured()),
+            last_failure: None,
+            storefront_due: None,
         }
         .with_cached_storefront())
     }
@@ -352,8 +391,10 @@ impl Registry {
         match &self.source {
             // Each fetch bounded by its own short timeout, so one slow
             // image cannot hold the plugin worker for long.
+            // Each fetch also ends within the prefetch's budget, so the
+            // whole prefetch holds the worker at most that long.
             Source::Https(https) => {
-                let timed = https.with_timeout(timeout);
+                let timed = https.with_timeout_within(timeout, budget);
                 self.storefront.prefetch(&timed, seq, max, budget);
             }
             Source::Directory { site, .. } => self.storefront.prefetch(site, seq, max, budget),
@@ -364,28 +405,81 @@ impl Registry {
     /// Unreachable: the verified state is used as it is
     /// ([`Refresh::Offline`]). A refused document changes nothing stored.
     pub fn refresh(&mut self) -> Result<Refresh, RegistryError> {
+        self.refresh_with(false)
+    }
+
+    /// The background attempt (`registry_retry.rs`): the same refresh and
+    /// verification, with each document within
+    /// [`BACKGROUND_DOCUMENT_TIMEOUT`] and the whole check within
+    /// [`BACKGROUND_BUDGET`], so a network that drops packets holds the
+    /// plugin worker (and the plugin actions and key states queued behind
+    /// it) only that long. The storefront is left for a later turn
+    /// ([`Self::sync_deferred_storefront`]).
+    pub fn refresh_in_background(&mut self) -> Result<Refresh, RegistryError> {
+        self.refresh_with(true)
+    }
+
+    fn refresh_with(&mut self, background: bool) -> Result<Refresh, RegistryError> {
         if let Source::Https(https) = &self.source {
             let _ = https.take_unavailable();
         }
         self.retry_details.store(true, Ordering::Relaxed);
-        let result = self.client.refresh(self.source.documents(), Utc::now());
+        self.retry.started();
+        let result = {
+            let budget = bounded(&self.source, background);
+            let documents: &dyn RegistrySource = match &budget {
+                Some(budget) => budget,
+                None => self.source.documents(),
+            };
+            self.client.refresh(documents, Utc::now())
+        };
         // The storefront of whatever the client now trusts; it cannot
-        // change `result`.
+        // change `result`. In the background it is a later turn of the
+        // worker ([`Self::sync_deferred_storefront`]), behind whatever
+        // waits meanwhile.
+        self.storefront_due = None;
         if let Ok(refresh) = &result {
-            self.storefront
-                .sync(&mut self.client, self.source.documents(), refresh);
+            if background {
+                self.storefront_due = Some(refresh.clone());
+            } else {
+                self.storefront
+                    .sync(&mut self.client, self.source.documents(), refresh);
+            }
         }
-        self.offline = match (&result, &self.source) {
-            (Ok(Refresh::Offline(_)), Source::Https(https)) => Some(
-                https
-                    .take_unavailable()
-                    .unwrap_or_else(|| "the registry could not be reached".to_owned()),
-            ),
+        // Why it failed: the document and what went wrong, for the log (no
+        // URL), and as shown in the status (unreachable only).
+        let unreachable = match (&result, &self.source) {
+            (Ok(Refresh::Offline(_)), Source::Https(https)) => {
+                Some(https.take_unavailable().map_or_else(
+                    || {
+                        (
+                            "the registry could not be reached".to_owned(),
+                            "the registry could not be reached".to_owned(),
+                        )
+                    },
+                    |u| (format!("{}: {}", u.document, u.why), u.to_string()),
+                ))
+            }
             (Ok(Refresh::Offline(_)), Source::Directory { .. }) => {
-                Some("the registry directory could not be read".to_owned())
+                let why = "the registry directory could not be read".to_owned();
+                Some((why.clone(), why))
             }
             _ => None,
         };
+        let failures = self.retry.failures();
+        let was_at_cap = self.retry.at_cap();
+        // Tried again by itself while what it has cannot be used for
+        // installs: never verified, or stale.
+        let freshness = self.client.freshness(Utc::now());
+        let failed = !matches!(
+            result,
+            Ok(Refresh::Updated { .. } | Refresh::Unchanged { .. })
+        );
+        let retry_in = self
+            .retry
+            .after_refresh(failed && freshness != Freshness::Fresh, Instant::now());
+        let (logged, shown) = unreachable.unzip();
+        self.offline = shown;
         match &result {
             Ok(Refresh::Updated { seq }) => {
                 info!(registry = %self.name, seq, "plugin registry verified: a new index");
@@ -396,7 +490,90 @@ impl Registry {
             }
             Ok(Refresh::Offline(_)) | Err(_) => {}
         }
+        if !failed && failures > 0 {
+            info!(origin = %self.origin(), failures, "the plugin registry was reached again");
+        }
+        // The same failure again once the waits stopped growing: logged
+        // for information only, so a registry that stays away does not
+        // warn every five minutes. The first one, and every change, warns.
+        let failure = match (&result, &logged) {
+            (Err(e), _) => Some(format!("refused: {e}")),
+            (_, Some(why)) => Some(format!("unreachable: {why} ({freshness:?})")),
+            _ => None,
+        };
+        let repeated = was_at_cap && failure.is_some() && failure == self.last_failure;
+        self.last_failure = failure;
+        let retry_in_s = retry_in.map(|wait| wait.as_secs_f32());
+        let origin = self.origin();
+        match (&result, logged) {
+            (Err(e), _) if repeated => {
+                info!(%origin, error = %e, ?retry_in_s, "the plugin registry was refused again");
+            }
+            (Err(e), _) => {
+                warn!(%origin, error = %e, ?retry_in_s, "the plugin registry was refused");
+            }
+            (_, Some(why)) if retry_in.is_some() && !repeated => {
+                warn!(%origin, %why, ?freshness, ?retry_in_s, background,
+                    "the plugin registry could not be reached; it is tried again by itself");
+            }
+            (_, Some(why)) if retry_in.is_some() => {
+                info!(%origin, %why, ?freshness, ?retry_in_s, background,
+                    "the plugin registry could still not be reached; it is tried again by itself");
+            }
+            (_, Some(why)) => {
+                info!(%origin, %why, ?freshness,
+                    "the plugin registry could not be reached; working from the verified state");
+            }
+            _ => {}
+        }
         result
+    }
+
+    /// Whether a background refresh left its storefront for a later turn.
+    pub fn storefront_deferred(&self) -> bool {
+        self.storefront_due.is_some()
+    }
+
+    /// The storefront a background refresh left for later, within
+    /// [`BACKGROUND_BUDGET`]; `true` if there was one (its icons are
+    /// then queued). A refresh since then did it itself.
+    pub fn sync_deferred_storefront(&mut self) -> bool {
+        let Some(refresh) = self.storefront_due.take() else {
+            return false;
+        };
+        let budget = bounded(&self.source, true);
+        let documents: &dyn RegistrySource = match &budget {
+            Some(budget) => budget,
+            None => self.source.documents(),
+        };
+        self.storefront.sync(&mut self.client, documents, &refresh);
+        true
+    }
+
+    /// A refresh ended in a panic (caught by the worker): its outcome is
+    /// unknown, so it counts as a failure and the next attempt is
+    /// planned, unless the verified state is usable. Says so in the log.
+    pub fn refresh_aborted(&mut self) {
+        let freshness = self.client.freshness(Utc::now());
+        let retry_in = self
+            .retry
+            .after_refresh(freshness != Freshness::Fresh, Instant::now());
+        warn!(origin = %self.origin(), ?freshness, retry_in_s = ?retry_in.map(|w| w.as_secs_f32()),
+            "a plugin registry refresh failed unexpectedly");
+    }
+
+    /// The registry's origin for the log: scheme, host and port of an https
+    /// registry (never a path or query), or that it is a directory.
+    fn origin(&self) -> String {
+        match &self.source {
+            Source::Https(https) => https.origin(),
+            Source::Directory { .. } => "local directory".to_owned(),
+        }
+    }
+
+    /// When the registry is due to be tried again by itself, if it is.
+    pub fn retry_due(&self) -> Option<Instant> {
+        self.retry.due()
     }
 
     pub fn status(&self) -> RegistryStatus {
@@ -428,6 +605,12 @@ impl Registry {
                 .as_ref()
                 .map(|t| t.expires.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
             offline: self.offline.clone(),
+            // From the monotonic due, read now: a sleep or a clock change
+            // never shows a past or far-away time.
+            next_attempt: self
+                .retry
+                .next_attempt(Instant::now(), Utc::now())
+                .map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
             storefront_problem: self
                 .storefront
                 .problem()

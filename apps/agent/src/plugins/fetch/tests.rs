@@ -556,7 +556,7 @@ fn an_untrusted_certificate_is_unreachable() {
         client.refresh(&source, at(1)),
         Ok(Refresh::Offline(Freshness::NeverVerified))
     );
-    let why = source.take_unavailable().unwrap();
+    let why = source.take_unavailable().unwrap().to_string();
     assert!(why.contains("timestamp") || why.contains("keys"), "{why}");
     assert_eq!(server.log(), Vec::<String>::new());
 }
@@ -850,4 +850,55 @@ fn embedded_roots_trust_the_registry_they_signed() {
         .expect("a registry");
     assert!(matches!(registry.refresh(), Ok(Refresh::Updated { .. })));
     assert_eq!(registry.client().keys_version(), 2);
+}
+
+#[test]
+fn a_background_attempt_is_bounded_in_time_and_verifies_the_same() {
+    let site = Site::new("budget");
+    let server = HttpsServer::start(&site.work());
+    let source = source(&server);
+    let mut client = site.client();
+    // A stalled document: given up after the per-document bound, not the
+    // source's 20 s, and recorded as unreachable.
+    server.route(
+        "/site/v1/timestamp.json",
+        Route::Delayed(Duration::from_secs(10)),
+    );
+    let started = std::time::Instant::now();
+    let budget = source.with_budget(Duration::from_millis(500), Duration::from_secs(5));
+    assert_eq!(
+        client.refresh(&budget, at(1)),
+        Ok(Refresh::Offline(Freshness::NeverVerified))
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        started.elapsed()
+    );
+    let why = source.take_unavailable().unwrap();
+    assert_eq!(why.document, "timestamp.json");
+    // A spent budget: unreachable at once, without a request.
+    let spent = source.with_budget(Duration::from_secs(1), Duration::ZERO);
+    let before = server.log().len();
+    assert!(matches!(
+        spent.fetch("timestamp.json", 1024),
+        Err(FetchError::Unavailable(_))
+    ));
+    assert_eq!(server.log().len(), before);
+    // Answering again: the same verification as the source itself.
+    server.clear_routes();
+    let budget = source.with_budget(Duration::from_secs(5), Duration::from_secs(10));
+    assert_eq!(
+        client.refresh(&budget, at(1)),
+        Ok(Refresh::Updated { seq: 1 })
+    );
+    // A tampered timestamp is refused through it as well.
+    let mut tampered = std::fs::read(site.work().join("site/v1/timestamp.json")).unwrap();
+    tampered[10] ^= 0x01;
+    server.route("/site/v1/timestamp.json", Route::Body(tampered));
+    let result = client.refresh(&budget, at(1));
+    assert!(
+        result.is_err() && !matches!(result, Ok(Refresh::Offline(_))),
+        "{result:?}"
+    );
 }

@@ -213,7 +213,24 @@ pub(super) struct HttpsSource {
     config: HttpsConfig,
     documents: Url,
     /// Why the last document fetch found the registry unreachable.
-    unavailable: Mutex<Option<String>>,
+    unavailable: Mutex<Option<Unavailable>>,
+}
+
+/// Why a document fetch found the registry unreachable.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Unavailable {
+    /// The document's URL as shown (origin and path, [`shown`]).
+    url: String,
+    /// The document's path below the registry's documents (`timestamp.json`).
+    pub document: String,
+    /// What went wrong, without any URL.
+    pub why: String,
+}
+
+impl std::fmt::Display for Unavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.url, self.why)
+    }
 }
 
 impl std::fmt::Debug for HttpsSource {
@@ -267,8 +284,13 @@ impl HttpsSource {
         shown(&self.config.site)
     }
 
+    /// The registry's origin (scheme, host and port), for the log.
+    pub fn origin(&self) -> String {
+        self.config.site.origin().ascii_serialization()
+    }
+
     /// Why the last document fetch found the registry unreachable (taken).
-    pub fn take_unavailable(&self) -> Option<String> {
+    pub fn take_unavailable(&self) -> Option<Unavailable> {
         self.unavailable.lock().ok().and_then(|mut u| u.take())
     }
 
@@ -511,27 +533,49 @@ async fn read_body(mut response: reqwest::Response, limit: u64) -> Result<Vec<u8
 }
 
 /// An [`HttpsSource`] whose document fetches each take at most `timeout`
-/// ([`HttpsSource::with_timeout`]).
+/// and none ends after its deadline ([`HttpsSource::with_timeout_within`]).
 pub(super) struct TimedSource<'a> {
     source: &'a HttpsSource,
     timeout: Duration,
+    deadline: std::time::Instant,
 }
 
 impl HttpsSource {
-    /// The same source with another (shorter) timeout per document, for
-    /// background work such as the storefront's icon prefetch.
-    pub(super) fn with_timeout(&self, timeout: Duration) -> TimedSource<'_> {
+    /// The same source with another (shorter) timeout per document, and
+    /// every fetch also ending within `budget` from now (none starts after
+    /// it), for background work such as the storefront's icon prefetch.
+    pub(super) fn with_timeout_within(
+        &self,
+        timeout: Duration,
+        budget: Duration,
+    ) -> TimedSource<'_> {
         TimedSource {
             source: self,
             timeout,
+            deadline: std::time::Instant::now() + budget,
         }
     }
 
+    /// A source for one background attempt: every document within
+    /// `per_document`, and all of them within `budget` from now (once it
+    /// is spent, every fetch is unavailable at once). Unreachable answers
+    /// are recorded as by the source itself.
+    pub(super) fn with_budget(&self, per_document: Duration, budget: Duration) -> BudgetSource<'_> {
+        BudgetSource {
+            source: self,
+            per_document,
+            deadline: std::time::Instant::now() + budget,
+        }
+    }
+
+    /// `path` below the documents within `timeout`; with `record`, an
+    /// unreachable answer is kept for [`Self::take_unavailable`].
     fn document(
         &self,
         path: &str,
         max_bytes: usize,
         timeout: Duration,
+        record: bool,
     ) -> Result<Vec<u8>, FetchError> {
         let relative = plain_path(path)
             .ok_or_else(|| FetchError::Refused(format!("`{path}` is not a registry path")))?;
@@ -540,32 +584,58 @@ impl HttpsSource {
             .join(relative)
             .map_err(|e| FetchError::Refused(format!("{path}: {e}")))?;
         let limit = u64::try_from(max_bytes).unwrap_or(u64::MAX);
-        self.get(&url, limit, Redirects::SameOrigin, timeout)
+        let result = if timeout.is_zero() {
+            Err(FetchError::Unavailable(
+                "no time left in this background attempt".to_owned(),
+            ))
+        } else {
+            self.get(&url, limit, Redirects::SameOrigin, timeout)
+        };
+        if record
+            && let Err(FetchError::Unavailable(why)) = &result
+            && let Ok(mut unavailable) = self.unavailable.lock()
+        {
+            *unavailable = Some(Unavailable {
+                url: shown(&url),
+                document: relative.to_owned(),
+                why: why.clone(),
+            });
+        }
+        result
     }
 }
 
 impl RegistrySource for TimedSource<'_> {
     fn fetch(&self, path: &str, max_bytes: usize) -> Result<Vec<u8>, FetchError> {
-        self.source.document(path, max_bytes, self.timeout)
+        let left = self
+            .deadline
+            .saturating_duration_since(std::time::Instant::now());
+        let timeout = self.timeout.min(left);
+        self.source.document(path, max_bytes, timeout, false)
+    }
+}
+
+/// An [`HttpsSource`] bounded for one background attempt
+/// ([`HttpsSource::with_budget`]).
+pub(super) struct BudgetSource<'a> {
+    source: &'a HttpsSource,
+    per_document: Duration,
+    deadline: std::time::Instant,
+}
+
+impl RegistrySource for BudgetSource<'_> {
+    fn fetch(&self, path: &str, max_bytes: usize) -> Result<Vec<u8>, FetchError> {
+        let left = self
+            .deadline
+            .saturating_duration_since(std::time::Instant::now());
+        self.source
+            .document(path, max_bytes, self.per_document.min(left), true)
     }
 }
 
 impl RegistrySource for HttpsSource {
     fn fetch(&self, path: &str, max_bytes: usize) -> Result<Vec<u8>, FetchError> {
-        let relative = plain_path(path)
-            .ok_or_else(|| FetchError::Refused(format!("`{path}` is not a registry path")))?;
-        let url = self
-            .documents
-            .join(relative)
-            .map_err(|e| FetchError::Refused(format!("{path}: {e}")))?;
-        let limit = u64::try_from(max_bytes).unwrap_or(u64::MAX);
-        let result = self.get(&url, limit, Redirects::SameOrigin, DOCUMENT_TIMEOUT);
-        if let Err(FetchError::Unavailable(why)) = &result
-            && let Ok(mut unavailable) = self.unavailable.lock()
-        {
-            *unavailable = Some(format!("{}: {why}", shown(&url)));
-        }
-        result
+        self.document(path, max_bytes, DOCUMENT_TIMEOUT, true)
     }
 }
 

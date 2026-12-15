@@ -47,7 +47,7 @@ use deckpilot_plugin_supervisor::{
 };
 use semver::Version;
 use tokio::sync::oneshot;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use super::bundled::{self, Bundle};
 use super::convert;
@@ -1192,10 +1192,19 @@ impl PluginService {
     /// Re-reads and verifies the registry. A refused document changes
     /// nothing stored and fails the operation that needed it.
     fn refresh(&mut self) -> Result<Refresh, IpcError> {
+        self.refresh_with(false)
+    }
+
+    fn refresh_with(&mut self, background: bool) -> Result<Refresh, IpcError> {
         let Some(registry) = self.registry.as_mut() else {
             return Err(self.registry().unwrap_err());
         };
-        match registry.refresh() {
+        let refreshed = if background {
+            registry.refresh_in_background()
+        } else {
+            registry.refresh()
+        };
+        match refreshed {
             Ok(refresh) => {
                 self.registry_problem = None;
                 // A new index may revoke an installed version.
@@ -1204,11 +1213,46 @@ impl PluginService {
                 }
                 Ok(refresh)
             }
+            // Logged by the registry (with when it is tried again).
             Err(e) => {
-                warn!(error = %e, "the plugin registry was refused");
                 self.registry_problem = Some(format!("the plugin registry was refused: {e}"));
                 Err(registry_error(&e))
             }
+        }
+    }
+
+    /// When the registry is due to be tried again in the background
+    /// (`registry_retry.rs`), if it is.
+    pub fn registry_retry_due(&self) -> Option<std::time::Instant> {
+        self.registry.as_ref()?.retry_due()
+    }
+
+    /// The background attempt [`Self::registry_retry_due`] planned: the
+    /// same refresh as every other (one at a time, on the worker), bounded
+    /// in time. `true` when it left its storefront for a later turn
+    /// ([`Self::registry_storefront`]).
+    pub fn retry_registry(&mut self) -> bool {
+        debug!("trying the plugin registry again");
+        let _ = self.refresh_with(true);
+        self.registry
+            .as_ref()
+            .is_some_and(Registry::storefront_deferred)
+    }
+
+    /// The storefront a background attempt left for later (bounded);
+    /// `true` when its icons are now queued for a turn of their own
+    /// ([`Self::after_reply`]).
+    pub fn registry_storefront(&mut self) -> bool {
+        self.registry
+            .as_mut()
+            .is_some_and(Registry::sync_deferred_storefront)
+    }
+
+    /// A background attempt panicked (caught by the worker): the next one
+    /// is planned all the same.
+    pub fn registry_retry_aborted(&mut self) {
+        if let Some(registry) = self.registry.as_mut() {
+            registry.refresh_aborted();
         }
     }
 
