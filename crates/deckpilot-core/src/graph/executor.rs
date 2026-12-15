@@ -291,10 +291,9 @@ pub(crate) type RunAction<'a> = dyn Fn(
     + 'a;
 
 /// Which parameters of an action node's [`RunAction`] parameters came from
-/// where. A value written in the node (its overrides) is the user's own,
-/// as a binding's override is ([`crate::resolution::Provenance::Literal`]
-/// when written as it is); only a key a mapping filled is
-/// [`crate::resolution::Provenance::Mapped`].
+/// where: a key a mapping filled is
+/// [`crate::resolution::Provenance::Mapped`]; a value written as it is in
+/// the node (its overrides) is [`crate::resolution::Provenance::Node`].
 pub(crate) struct NodeKeys<'k> {
     /// The keys the node's mappings filled (they replace an override of
     /// the same key).

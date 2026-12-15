@@ -1319,12 +1319,19 @@ impl Engine {
             summary: control.summary.clone(),
         });
         // A workflow node's mapped values, which a handler must not take
-        // for values the user typed; the values written in the node itself
-        // keep the provenance resolution gave them (a value written as it
-        // is stays `Literal`, as a binding's override does). A sensitive
-        // value mapped into one stays known as such.
+        // for values the user typed; a value written as it is in the node
+        // itself is `Node`, never `Literal`: only a handler that says so
+        // (`terminal.run`) takes it for the user's own. A sensitive value
+        // mapped into one stays known as such.
         let provenance = match run {
-            Some((_, keys)) => provenance.mapped(keys.mapped).sensitive(keys.sensitive),
+            Some((_, keys)) => provenance
+                .written_in_node(
+                    overrides
+                        .into_iter()
+                        .flat_map(|o| o.iter().map(|(key, _)| key)),
+                )
+                .mapped(keys.mapped)
+                .sensitive(keys.sensitive),
             None => provenance,
         };
         let base = base.with_provenance(&provenance);

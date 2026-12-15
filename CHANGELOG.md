@@ -22,16 +22,17 @@ released either. 0.6.0 is the first version intended for publication.
   again. Every value of a node was treated as if another step or a
   variable had filled it, so the run was refused, and the message pointed
   to *Shells that may receive values from variables*, which could not
-  help. Only the values a node's mappings fill count as mapped now, so a
-  node's own values are judged as a key's override is: Arguments written in
-  the node with project, shared or system variables can use that setting
-  once the shell is opted in; a Program the node maps from a variable runs
-  with Arguments written as they are (still only an allowed executable);
-  and a plugin's connection or URL parameter written in the node is taken
-  as the user's choice. A workflow variable's or another step's value
-  never reaches a shell, and a Program named by a variable never receives
-  values of variables. A refusal now says why, and names that setting only
-  where it can make the run work.
+  help. The terminal now tells a node's own values from the values its
+  mappings fill, and judges the node's own as a key's override: Arguments
+  written in the node with project, shared or system variables can use
+  that setting once the shell is opted in, and a Program the node maps from
+  a variable runs with Arguments written as they are (still only an
+  allowed executable). A workflow variable's or another step's value never
+  reaches a shell, and a Program named by a variable never receives values
+  of variables. A refusal now says why, and names that setting only where
+  it can make the run work. Nothing else changes: a plugin's `connection`
+  parameter or `url.openParam` written in a workflow node is still refused,
+  as before.
 
 ## [0.22.1] - 2026-12-05
 

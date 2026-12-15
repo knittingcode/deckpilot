@@ -899,7 +899,12 @@ impl Run {
         // offered only where it can make the run work.
         let provenance = context.provenance();
         let source = |key: &str| provenance.and_then(|p| p.get(key));
-        if !matches!(source("program"), Some(Provenance::Literal)) {
+        // A Program written in a workflow node is as much the user's own
+        // as one written in the action (`Node`, here only).
+        if !matches!(
+            source("program"),
+            Some(Provenance::Literal | Provenance::Node)
+        ) {
             return refused(
                 "values from variables are passed to it only when it is the Program written in \
                  the action, in a key's own override or in the workflow node itself, never one \
@@ -985,13 +990,14 @@ fn literal_reference(key: &str, text: &str) -> Result<(), ActionResult> {
 }
 
 /// Whether the parameter `key` came from a variable, a template or another
-/// node rather than as the user wrote it (or its default). Unknown counts
+/// node rather than as the user wrote it in the action, a key's override or
+/// the workflow node itself (or its default). Unknown counts
 /// as such: only what is known to be written as it is passes.
 fn interpolated(context: &ExecutionContext<'_>, key: &str) -> bool {
     use deckpilot_core::resolution::Provenance;
     !matches!(
         context.provenance().and_then(|p| p.get(key)),
-        Some(Provenance::Literal | Provenance::Default)
+        Some(Provenance::Literal | Provenance::Node | Provenance::Default)
     )
 }
 

@@ -495,14 +495,17 @@ The same rules as for the app apply, plus those of
   for a Program named by a variable or a mapping, nor for another step's
   output, which no setting lets through). A shell with arguments the user
   wrote keeps working as before, also when they are a workflow node's own
-  value: only a value a node's mapping filled counts as mapped. Since the
-  release after 0.22.1 a workflow node's own values are judged as a key's override is:
-  Arguments written in the node with a template of project, shared or
-  system variables can reach the opt-in below (a workflow variable's or
-  another step's value never does); a Program the node maps from a
-  variable runs with Arguments written as they are (still only an allowed
-  executable); and plugins' `connection` parameters and `url.openParam`
-  take a value written in the node as the user's own.
+  value (`Provenance::Node`): only a value a node's mapping filled counts
+  as mapped. Since the release after 0.22.1 the terminal judges a workflow
+  node's own values as a key's override: Arguments written in the node with
+  a template of project, shared or system variables can reach the opt-in
+  below (a workflow variable's or another step's value never does), and a
+  Program the node maps from a variable runs with Arguments written as
+  they are (still only an allowed executable). Only the terminal takes
+  `Provenance::Node` for the user's own value; everything else that needs
+  a value the user wrote (a plugin's `connection` parameter,
+  `url.openParam`) takes `Provenance::Literal` only and refuses a value
+  written in a workflow node, as before.
 - **Shells that may receive values from variables** (0.19.1,
   `variableShellAllowList`): the one, explicit exception. Settings ›
   Modules › Terminal lists them apart from the other settings; a shell is
@@ -514,9 +517,9 @@ The same rules as for the app apply, plus those of
   a run's consent allows a program): allowing it again never restores it. A run passes values of variables to a shell only when **all** of
   these hold, else it is refused as above:
   1. the shell is the **Program** the user chose (written in the action,
-     or as a workflow node's own value, *Value for this node*:
-     `Provenance::Literal`), never named by a variable, a node's mapping,
-     another step or `command`;
+     `Provenance::Literal`, or as a workflow node's own value, *Value for
+     this node*: `Provenance::Node`), never named by a variable, a node's
+     mapping, another step or `command`;
   2. the file the Program resolves to (links followed) is in **both** this
      list and the allowed executables; the agent applies the allow-list
      and the programs that never run to that resolved file again when the
