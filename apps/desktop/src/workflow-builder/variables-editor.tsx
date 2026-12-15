@@ -110,6 +110,7 @@ export function VariablesEditor({
             }}
           />
           <Input
+            {...LITERAL_TEXT}
             aria-label={t("workflows:variables.initial")}
             className="h-7 text-xs"
             placeholder={t("workflows:variables.initialPlaceholder")}

@@ -12,6 +12,7 @@ import type { CompareOp, GraphOperand, GraphPredicate, Project, WorkflowGraph } 
 import { Plus, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { ReferenceInput } from "@/components/variable-picker/reference-input"
+import { LITERAL_TEXT } from "@/lib/literal-text"
 import { useDecisionWorkflows } from "./decision-support"
 import {
   MAX_PREDICATE_DEPTH,
@@ -89,6 +90,7 @@ function OperandField({
           />
         ) : (
           <Input
+            {...LITERAL_TEXT}
             id={`${id}-input`}
             value={operand.value}
             onChange={(e) => {
@@ -201,6 +203,7 @@ export function PredicateFields({
       {predicate.type === "equals" && (
         <Field label={t("workflows:inspector.value")} htmlFor={`${idPrefix}-value`}>
           <Input
+            {...LITERAL_TEXT}
             id={`${idPrefix}-value`}
             value={predicate.value}
             onChange={(e) => {

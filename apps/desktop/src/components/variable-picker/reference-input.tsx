@@ -32,6 +32,7 @@ export function ReferenceInput({
   maxLength,
   placeholder,
   className,
+  literal = true,
   "aria-label": ariaLabel,
   "aria-invalid": ariaInvalid,
 }: {
@@ -46,6 +47,13 @@ export function ReferenceInput({
   maxLength?: number
   placeholder?: string
   className?: string
+  /**
+   * The text is passed on as typed (a program, an argument, a path, a URL,
+   * a key): no spell checking, smart quotes, dashes or corrections. `false`
+   * for prose people read (a prompt, a message, a title), which keeps the
+   * system's spell checking.
+   */
+  literal?: boolean
   "aria-label"?: string
   "aria-invalid"?: boolean
 }) {
@@ -89,9 +97,7 @@ export function ReferenceInput({
   }
 
   const props = {
-    // Values passed on as typed (programs, arguments, paths, URLs,
-    // templates): never smart quotes, dashes or corrections.
-    ...LITERAL_TEXT,
+    ...(literal && LITERAL_TEXT),
     id,
     ref: (element: Field | null) => {
       field.current = element

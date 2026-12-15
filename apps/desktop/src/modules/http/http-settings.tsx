@@ -13,6 +13,7 @@ import { toastFailure } from "@/lib/failure"
 import { useAppContext } from "@/lib/app-context"
 import type { CredentialInfo } from "@/lib/types"
 import { ModuleSettingsForm } from "@/settings/pages/module-settings"
+import { LITERAL_TEXT } from "@/lib/literal-text"
 
 /** Credential names: lower case letters, digits, `.`, `_` and `-`. */
 export const CREDENTIAL_ID = /^[a-z][a-z0-9._-]{0,63}$/
@@ -185,6 +186,7 @@ function NewCredential({
       <div className="grid gap-2">
         <Label htmlFor="credential-id">{t("workspace:http.credentials.name")}</Label>
         <Input
+          {...LITERAL_TEXT}
           id="credential-id"
           placeholder="github.token"
           value={id}

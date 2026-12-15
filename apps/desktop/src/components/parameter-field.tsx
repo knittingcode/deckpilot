@@ -21,7 +21,7 @@ import { useVariableScope } from "@/components/variable-picker/scope"
 import { VariablePicker } from "@/components/variable-picker/variable-picker"
 import { useTranslation } from "@/i18n"
 import { MachineResourceField } from "@/components/machine-resource-field"
-import { LITERAL_TEXT } from "@/lib/literal-text"
+import { LITERAL_TEXT, isProse } from "@/lib/literal-text"
 import { UNSET_NUMBER, initialValue, startsUnset } from "@/lib/parameters"
 import {
   WEBSITE,
@@ -341,6 +341,7 @@ function Control({
             fieldLabel={spec.label}
             multiline={kind.multiline}
             maxLength={kind.maxLength}
+            literal={!isProse(spec)}
             aria-invalid={invalid || undefined}
             onChange={edit}
           />

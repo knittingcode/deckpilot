@@ -543,6 +543,7 @@ function ValidationFields({
         <div className="grid gap-1">
           <Label htmlFor={`${id}-choices`}>{t("workspace:projects.variables.choices")}</Label>
           <Textarea
+            {...LITERAL_TEXT}
             id={`${id}-choices`}
             rows={2}
             value={draft.choices}

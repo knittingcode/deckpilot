@@ -189,6 +189,7 @@ export function WorkflowInterfaceEditor({
             }}
           />
           <Input
+            {...LITERAL_TEXT}
             aria-label={t("workflows:interface.input.default")}
             className="h-7 text-xs"
             placeholder={

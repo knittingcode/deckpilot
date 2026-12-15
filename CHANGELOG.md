@@ -21,9 +21,10 @@ released either. 0.6.0 is the first version intended for publication.
   system's *Use smart quotes and dashes* on, `echo "x"` typed into *Run in
   terminal* › Arguments was saved as `echo „x”` (or with “ ”), which the
   shell does not take for quotes. Fields whose text is passed on as typed
-  (programs, arguments, commands, paths, URLs, templates, variable keys
-  and values, headers, code) no longer get smart quotes, dashes, automatic
-  corrections or capitals.
+  (programs, arguments, commands, paths, URLs, templates and their parts,
+  values compared or matched, keys, allow-lists, headers, code) no longer
+  get smart quotes, dashes, automatic corrections or capitals. Prompts,
+  messages and titles people read keep the system's spell checking.
 
 ## [0.22.1] - 2026-12-05
 

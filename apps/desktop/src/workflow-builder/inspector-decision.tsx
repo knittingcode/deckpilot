@@ -390,6 +390,7 @@ export function DynamicChoiceEditor(props: InspectorProps) {
         <ReferenceInput
           kind={TEXT_FIELD}
           id="choice-prompt"
+          literal={false}
           value={node.prompt}
           maxLength={500}
           fieldLabel={t("workflows:interactive.question.prompt")}
@@ -512,6 +513,7 @@ export function WaitEventEditor(props: InspectorProps) {
             aria-label={t("workflows:decision.event.matchRow", { number: index + 1 })}
           >
             <Input
+              {...LITERAL_TEXT}
               aria-label={t("workflows:decision.event.field")}
               value={key}
               onChange={(e) => {
@@ -519,6 +521,7 @@ export function WaitEventEditor(props: InspectorProps) {
               }}
             />
             <Input
+              {...LITERAL_TEXT}
               aria-label={t("workflows:decision.event.value")}
               value={value}
               onChange={(e) => {

@@ -246,6 +246,7 @@ export function MappingEditor({
             }}
           />
           <Input
+            {...LITERAL_TEXT}
             aria-label={t("workflows:mapping.default")}
             placeholder={t("workflows:mapping.defaultPlaceholder")}
             value={mapping.default ?? ""}
@@ -279,6 +280,7 @@ export function MappingEditor({
                 />
               ) : segment.type === "text" ? (
                 <Input
+                  {...LITERAL_TEXT}
                   aria-label={t("workflows:mapping.textPart", { index: index + 1 })}
                   className="h-7 min-w-0 flex-1 text-xs"
                   value={segment.text}

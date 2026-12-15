@@ -69,6 +69,7 @@ import type { ProjectInput } from "@/lib/api"
 
 import { StatusIcon } from "@/components/resource-status-icon"
 import { STATUS } from "@/lib/resource-status"
+import { LITERAL_TEXT } from "@/lib/literal-text"
 
 import { ProjectSwitcher } from "./project-switcher"
 import {
@@ -812,6 +813,7 @@ function ProjectForm({
         <div className="grid gap-2">
           <Label htmlFor="project-key">{t("workspace:projects.form.key")}</Label>
           <Input
+            {...LITERAL_TEXT}
             id="project-key"
             value={key}
             placeholder="SHOP"
@@ -921,6 +923,7 @@ function ProjectForm({
                 className="grid grid-cols-[1fr_1fr_auto] gap-2"
               >
                 <Input
+                  {...LITERAL_TEXT}
                   aria-label={t("workspace:projects.form.role")}
                   value={row.role}
                   placeholder="repository"
@@ -929,6 +932,7 @@ function ProjectForm({
                   }}
                 />
                 <Input
+                  {...LITERAL_TEXT}
                   aria-label={t("workspace:projects.form.resourceKey")}
                   value={row.key}
                   placeholder="shop.repository"

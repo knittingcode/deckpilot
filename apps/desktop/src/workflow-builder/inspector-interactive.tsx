@@ -146,6 +146,7 @@ function QuestionEditor(props: InspectorProps) {
         <ReferenceInput
           kind={TEXT_FIELD}
           id="question-prompt"
+          literal={false}
           value={node.prompt}
           maxLength={500}
           fieldLabel={t("workflows:interactive.question.prompt")}

@@ -477,12 +477,16 @@ describe("Run in terminal: the Program in the action editor", () => {
     expect(onSaved).toHaveBeenCalled()
   })
 
-  it("keeps the Program, each argument and the title as typed in the action editor", async () => {
+  it("keeps the Program and each argument as typed in the action editor; the title is prose", async () => {
     const { user } = renderEditor(saved({}))
     await user.click(screen.getByRole("button", { name: "Add argument" }))
     expectLiteral(screen.getByLabelText("Program"))
     expectLiteral(screen.getByLabelText("Argument 1"))
-    expectLiteral(screen.getByLabelText(/^Session title/))
+    // People read the title: the system's spell checking stays on.
+    const title = screen.getByLabelText(/^Session title/)
+    expect(title).not.toHaveAttribute("spellcheck")
+    expect(title).not.toHaveAttribute("autocorrect")
+    expect(title).not.toHaveAttribute("autocapitalize")
   })
 
   it("shows the key's status only when the user turns it on, never changing an existing action", async () => {

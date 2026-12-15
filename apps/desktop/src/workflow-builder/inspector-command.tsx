@@ -94,6 +94,7 @@ export function ConfirmFields({
           <ReferenceInput
             kind={TEXT_FIELD}
             id={`${id}-confirm-prompt`}
+            literal={false}
             value={prompt}
             maxLength={500}
             fieldLabel={t("workflows:decision.confirm.prompt")}
@@ -335,6 +336,7 @@ function ExitCodesInput({
   }
   return (
     <Input
+      {...LITERAL_TEXT}
       id={id}
       value={text}
       placeholder="0"
@@ -538,6 +540,7 @@ export function BuildUrlEditor({ node, onChange }: InspectorProps) {
         {references.map((reference) => (
           <Field key={reference} label={reference} htmlFor={`url-sample-${reference}`}>
             <Input
+              {...LITERAL_TEXT}
               id={`url-sample-${reference}`}
               aria-label={t("workflows:decision.url.sampleFor", { reference })}
               value={samples[reference] ?? ""}
