@@ -8,7 +8,12 @@ import { useTranslation } from "@/i18n"
 import { creatableTypes } from "@/lib/modules"
 import { pluginTypeUnavailable } from "@/lib/plugin-actions"
 import type { ActionType, ModuleInfo } from "@/lib/types"
-import { actionTypeDescription, actionTypeName } from "@/lib/system-actions"
+import {
+  actionTypeDescription,
+  actionTypeName,
+  actionTypeSearchTexts,
+  shownTypeNames,
+} from "@/lib/system-actions"
 import { matchesWords } from "@/lib/search"
 
 /**
@@ -35,18 +40,27 @@ export function ActionTypeChooser({
       .map((m) => ({
         module: m,
         types: creatableTypes(m.actionTypes).filter((type) =>
-          matchesWords(
-            query,
-            type.name,
-            actionTypeName(type),
-            actionTypeDescription(type),
-            type.category,
-            m.name,
-          ),
+          matchesWords(query, ...actionTypeSearchTexts(type), type.category, m.name),
         ),
       }))
       .filter((g) => g.types.length > 0)
   }, [modules, query])
+  // Of everything offered, not only what the search shows: a name keeps its
+  // words while typing.
+  const names = useMemo(
+    () =>
+      shownTypeNames(
+        modules
+          .filter((m) => m.plugin || (m.enabled && m.supported))
+          .flatMap((m) =>
+            creatableTypes(m.actionTypes).map((type) => ({
+              type,
+              plugin: m.plugin ? m.name : null,
+            })),
+          ),
+      ),
+    [modules],
+  )
   const offered = modules.some((m) =>
     m.plugin
       ? creatableTypes(m.actionTypes).some((type) => !pluginTypeUnavailable(m, type.id))
@@ -102,7 +116,7 @@ export function ActionTypeChooser({
                   onChoose(type)
                 }}
               >
-                <span>{actionTypeName(type)}</span>
+                <span>{names.get(type.id) ?? actionTypeName(type)}</span>
                 <span className="text-xs text-muted-foreground">{actionTypeDescription(type)}</span>
                 {unavailable !== null && (
                   <span className="text-xs text-muted-foreground">

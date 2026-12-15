@@ -4,6 +4,7 @@ import "@testing-library/jest-dom/vitest"
 import { cleanup, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
+import { moduleInfo } from "@/lib/test-fixtures"
 import type { SharedVariable } from "@/lib/types"
 import { SharedVariablesSettings } from "@/pages/shared-variables"
 import { api, resetApi } from "@/test/api-mock"
@@ -570,7 +571,10 @@ describe("a plugin's variables view", () => {
         onEdit={() => undefined}
         namespace="plugins.acme.helloWeather"
       />,
-      { agent: agentConnection({ capabilities: ["variables", "variableRegistry"] }) },
+      {
+        agent: agentConnection({ capabilities: ["variables", "variableRegistry"] }),
+        pluginModules: [moduleInfo({ id: "acme.hello-weather", name: "Hello Weather" })],
+      },
     )
     await waitFor(() => {
       expect(rows()).toEqual(["plugins.acme.helloWeather.temperature"])
@@ -579,5 +583,8 @@ describe("a plugin's variables view", () => {
     await waitFor(() => {
       expect(row).toHaveTextContent("21 °C")
     })
+    // Its owner by the plugin's name, not its id.
+    expect(row).toHaveTextContent("Hello Weather module")
+    expect(row).not.toHaveTextContent("acme.hello-weather")
   })
 })

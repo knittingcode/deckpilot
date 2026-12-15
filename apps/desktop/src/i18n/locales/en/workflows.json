@@ -311,6 +311,26 @@
       "enabled": "Enabled",
       "enabledHint": "Starts from keys, triggers and the app.",
       "disabledHint": "Does not start from keys, triggers or the app. Paused runs can still be answered or cancelled."
+    },
+    "a11y": {
+      "edge": "Connection from {{from}} to {{to}}",
+      "edgeHint": "Press Enter or Space to select the connection, then Delete to remove it or Escape to cancel.",
+      "node": "Press Enter or Space to select the step, then Delete to remove it or Escape to cancel.",
+      "nodeMovable": "Press Enter or Space to select the step; the arrow keys then move it. Press Delete to remove it or Escape to cancel.",
+      "nodeMoved": "Moved the selected step {{direction}}. New position: x {{x}}, y {{y}}",
+      "direction": {
+        "up": "up",
+        "down": "down",
+        "left": "left",
+        "right": "right"
+      },
+      "controls": "Canvas controls",
+      "zoomIn": "Zoom in",
+      "zoomOut": "Zoom out",
+      "fitView": "Fit to view",
+      "interactive": "Toggle interactivity",
+      "minimap": "Overview map",
+      "handle": "Connection point"
     }
   },
   "catalog": {
@@ -1444,5 +1464,9 @@
     "permission-commands-off": "Running commands is turned off on this computer (Settings › Modules › System).",
     "permission-consent-needed": "The program is not allowed yet: the run will ask you first.",
     "revision-incompatible": "A paused run is on a revision this DeckPilot cannot run."
+  },
+  "variableOwner": {
+    "user": "You",
+    "module": "{{module}} module"
   }
 }
