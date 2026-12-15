@@ -131,7 +131,12 @@ kept), the writer (input, so a program that does not read never blocks a
 request) and the waiter (exit). After the program exits the waiter lets the
 reader take the last output (on Unix until every process holding the
 terminal closed it, at most 2 s, then what the program left running in its
-process group is killed; on Windows after closing the pseudo console,
+process group is killed, also what ignores `SIGHUP` and no longer holds
+the terminal; this happens before the program is reaped, while its zombie
+keeps the group's id from being reused, [#707](https://github.com/knittingcode/deckpilot/issues/707);
+when a process outside the group still holds the terminal, the terminal is
+closed after 2 s more, and the exit is recorded at most 6 s after the
+program exited; on Windows after closing the pseudo console,
 which ConPTY needs to end its output) and only then records the exit, so a
 window always receives the whole output before the exit.
 

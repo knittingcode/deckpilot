@@ -157,6 +157,12 @@ const INPUT_QUEUE: usize = 64;
 /// How long a program may take to end after `SIGHUP` before it is killed.
 #[cfg(unix)]
 const TERMINATE_GRACE: Duration = Duration::from_secs(2);
+/// How often what a program left in its group is killed once it exited,
+/// and how far apart (Unix, [`end_group`]).
+#[cfg(unix)]
+const GROUP_KILLS: usize = 3;
+#[cfg(unix)]
+const GROUP_KILL_INTERVAL: Duration = Duration::from_millis(10);
 /// How long the waiter lets the reader take the last output.
 const DRAIN: Duration = Duration::from_secs(2);
 
@@ -258,6 +264,11 @@ struct Session {
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
     pid: Option<u32>,
+    /// The program's process group (Unix), while the agent may signal it:
+    /// taken before the program is reaped, as its zombie keeps the group's
+    /// id from being reused only until then.
+    #[cfg(unix)]
+    group: Mutex<Option<rustix::process::Pid>>,
     /// The program's job (Windows): what it started ends with the session,
     /// also when the agent crashes.
     #[cfg(windows)]
@@ -341,23 +352,23 @@ impl Session {
         self.terminated.store(true, Ordering::SeqCst);
         #[cfg(unix)]
         {
-            if let Some(group) = self
-                .pid
-                .and_then(|pid| i32::try_from(pid).ok())
-                .and_then(rustix::process::Pid::from_raw)
-            {
+            if self.pid.is_some() {
                 use rustix::process::{Signal, kill_process_group};
-                let _ = kill_process_group(group, Signal::HUP);
-                let session = self.clone();
-                std::thread::spawn(move || {
-                    let deadline = Instant::now() + TERMINATE_GRACE;
-                    while session.running() && Instant::now() < deadline {
-                        std::thread::sleep(Duration::from_millis(20));
-                    }
-                    if session.running() {
-                        let _ = kill_process_group(group, Signal::KILL);
-                    }
-                });
+                // Signalled only while the group is still the program's;
+                // once it is reaped, `end_group` has ended the group.
+                if let Some(group) = *lock(&self.group) {
+                    let _ = kill_process_group(group, Signal::HUP);
+                    let session = self.clone();
+                    std::thread::spawn(move || {
+                        let deadline = Instant::now() + TERMINATE_GRACE;
+                        while session.running() && Instant::now() < deadline {
+                            std::thread::sleep(Duration::from_millis(20));
+                        }
+                        if let Some(group) = *lock(&session.group) {
+                            let _ = kill_process_group(group, Signal::KILL);
+                        }
+                    });
+                }
                 return;
             }
         }
@@ -877,6 +888,13 @@ impl Terminals {
             master: Mutex::new(Some(pair.master)),
             killer: Mutex::new(child.clone_killer()),
             pid: child.process_id(),
+            #[cfg(unix)]
+            group: Mutex::new(
+                child
+                    .process_id()
+                    .and_then(|pid| i32::try_from(pid).ok())
+                    .and_then(rustix::process::Pid::from_raw),
+            ),
             #[cfg(windows)]
             job: Mutex::new(child.process_id().and_then(|pid| {
                 deckpilot_apps::native_windows_job::KillOnCloseJob::for_process(pid)
@@ -917,6 +935,8 @@ impl Terminals {
         std::thread::Builder::new()
             .name(format!("terminal-{id}-waiter"))
             .spawn(move || {
+                #[cfg(unix)]
+                end_group(&session);
                 let status = child.wait();
                 let exit = finish(&session, status);
                 if let Some(terminals) = terminals.upgrade() {
@@ -1418,6 +1438,72 @@ fn close_terminal(session: &Session) {
     }
 }
 
+/// Once the program exited and before it is reaped (Unix): lets the reader
+/// take the last output, then kills what the program left in its process
+/// group, also what ignores `SIGHUP` or no longer holds the terminal, so
+/// nothing it started outlives the session. The unreaped program keeps the
+/// group's id from being reused, so the signal never reaches another
+/// group.
+#[cfg(unix)]
+fn end_group(session: &Session) {
+    use rustix::process::{Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
+    let Some(pid) = *lock(&session.group) else {
+        return;
+    };
+    loop {
+        match waitid(
+            WaitId::Pid(pid),
+            WaitIdOptions::EXITED | WaitIdOptions::NOWAIT,
+        ) {
+            Ok(Some(status)) if status.exited() || status.killed() || status.dumped() => break,
+            // macOS also reports a stop (and a continue) here, without
+            // `WSTOPPED`: the program still runs. The report is taken
+            // (never the exit: no `WEXITED`), so the next wait blocks
+            // until the next change.
+            Ok(_) => {
+                let taken = waitid(
+                    WaitId::Pid(pid),
+                    WaitIdOptions::STOPPED | WaitIdOptions::CONTINUED | WaitIdOptions::NOHANG,
+                );
+                if !matches!(taken, Ok(Some(_))) {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            }
+            Err(rustix::io::Errno::INTR) => {}
+            Err(error) => {
+                // Not signalled: the group may no longer be the program's.
+                warn!(%error, "waiting for a terminal session's program failed");
+                lock(&session.group).take();
+                return;
+            }
+        }
+    }
+    // A program that holds the terminal may still print; `finish` waits
+    // for the rest after the group ended. When a process outside the group
+    // holds the terminal, the session ends after at most 3 × `DRAIN`: here,
+    // then in `finish` before and after it closes the terminal.
+    session.wait_reader(DRAIN);
+    // Taken before the kills: Stop's signals are not held up by the
+    // pauses below, and find the group gone.
+    let group = lock(&session.group).take();
+    if let Some(group) = group {
+        // Repeated, as `deckpilot_core::process` does: on macOS one group
+        // kill can miss a child a member forks while the group is walked.
+        // Safe, since the program is not reaped yet: only this thread
+        // reaps it, after this.
+        for attempt in 0..GROUP_KILLS {
+            if attempt > 0 {
+                std::thread::sleep(GROUP_KILL_INTERVAL);
+            }
+            // Fails once the group is empty (on macOS also when only the
+            // program's zombie is left in it).
+            if kill_process_group(group, Signal::KILL).is_err() {
+                break;
+            }
+        }
+    }
+}
+
 /// After the program exited: lets the reader take the last output, closes
 /// the terminal and records the exit.
 fn finish(session: &Session, status: std::io::Result<portable_pty::ExitStatus>) -> TerminalExit {
@@ -1425,17 +1511,9 @@ fn finish(session: &Session, status: std::io::Result<portable_pty::ExitStatus>) 
     // closed; a PTY does once every process closed its side.
     let drained = !cfg!(windows) && session.wait_reader(DRAIN);
     if !drained {
+        // What still holds the terminal is outside the program's group
+        // (`end_group` ended the group): closing it hangs them up.
         close_terminal(session);
-        #[cfg(unix)]
-        if let Some(group) = session
-            .pid
-            .and_then(|pid| i32::try_from(pid).ok())
-            .and_then(rustix::process::Pid::from_raw)
-        {
-            // What the program left running in its group still holds the
-            // terminal: it ends with the session.
-            let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
-        }
         if !session.wait_reader(DRAIN) {
             warn!("a terminal session's output did not end after its program exited");
         }
