@@ -143,6 +143,54 @@ pub fn web_url(text: &str) -> Result<String, Failure> {
     }
 }
 
+/// `url` as shown in messages, logs and action results: the scheme, host
+/// and port, with `/…` in place of a path, query or fragment. User info,
+/// a path, a query and a fragment are never shown: each often carries a
+/// token (a webhook's is its path). A `mailto:` address shows only the
+/// domain of each recipient (`mailto:…@example.com`: a local part can be a
+/// token too); another scheme shows only itself. Only presentation: the
+/// URL itself is what is requested or opened.
+pub fn shown_url(url: &url::Url) -> String {
+    match url.scheme() {
+        "mailto" => {
+            let recipients: Vec<String> = url
+                .path()
+                .split(',')
+                .map(|recipient| match recipient.rsplit_once('@') {
+                    Some((_, domain)) if !domain.is_empty() => format!("…@{domain}"),
+                    _ => "…".to_owned(),
+                })
+                .collect();
+            format!("mailto:{}", recipients.join(","))
+        }
+        _ if !url.origin().is_tuple() => format!("{}:…", url.scheme()),
+        _ => {
+            let bare =
+                matches!(url.path(), "" | "/") && url.query().is_none() && url.fragment().is_none();
+            let marker = if bare { "/" } else { "/…" };
+            format!("{}{marker}", url.origin().ascii_serialization())
+        }
+    }
+}
+
+/// `url`'s origin as a value a later node can use (an output kept in
+/// history): `https://host[:port]`, no path, query, fragment or user info;
+/// for a URL without a host (such as `mailto:`), only its scheme
+/// (`mailto:`).
+pub fn url_origin(url: &url::Url) -> String {
+    let origin = url.origin();
+    if origin.is_tuple() {
+        origin.ascii_serialization()
+    } else {
+        format!("{}:", url.scheme())
+    }
+}
+
+/// `text` as shown when it is a URL ([`shown_url`]), or `None`.
+pub fn shown_url_text(text: &str) -> Option<String> {
+    url::Url::parse(text.trim()).ok().map(|url| shown_url(&url))
+}
+
 /// Longest URL that is opened, in bytes (the plugin host's
 /// `MAX_OPEN_URL_LEN` too).
 pub const MAX_URL_LEN: usize = 2048;
@@ -224,6 +272,46 @@ pub fn website_url(text: &str) -> Result<String, Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #661: a webhook's token is its path.
+    #[test]
+    fn shown_urls_keep_only_scheme_host_and_port() {
+        for (text, shown) in [
+            (
+                "https://user:SYNTH-SECRET-PASS@hooks.example.test/services/T000/B000/\
+                 SYNTH-SECRET-WEBHOOK-TOKEN?k=SYNTH-SECRET-QUERY#SYNTH-SECRET-FRAG",
+                "https://hooks.example.test/…",
+            ),
+            ("https://example.com", "https://example.com/"),
+            (
+                "https://example.com/#SYNTH-SECRET-FRAG",
+                "https://example.com/…",
+            ),
+            (
+                "http://localhost:3000/SYNTH-SECRET-A",
+                "http://localhost:3000/…",
+            ),
+            (
+                "mailto:reply+SYNTH-SECRET-LOCAL@example.com?body=SYNTH-SECRET-BODY",
+                "mailto:…@example.com",
+            ),
+            (
+                "mailto:a@example.com,SYNTH-SECRET-NOAT",
+                "mailto:…@example.com,…",
+            ),
+            ("data:text/plain,SYNTH-SECRET-DATA", "data:…"),
+        ] {
+            assert_eq!(shown_url_text(text).as_deref(), Some(shown), "{text}");
+        }
+        assert_eq!(shown_url_text("not a url"), None);
+        let origin = |text: &str| url_origin(&url::Url::parse(text).unwrap());
+        assert_eq!(
+            origin("https://u:SYNTH-SECRET-P@hooks.example.test:8443/SYNTH-SECRET-T?q#f"),
+            "https://hooks.example.test:8443"
+        );
+        assert_eq!(origin("https://example.com:443/x"), "https://example.com");
+        assert_eq!(origin("mailto:SYNTH-SECRET-L@example.com"), "mailto:");
+    }
 
     #[test]
     fn websites_are_validated_and_normalised() {
