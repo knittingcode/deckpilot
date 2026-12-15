@@ -15,13 +15,24 @@ import type {
   ModuleInfo,
   ParameterValue,
 } from "@/lib/types"
-import { actionTypeDescription, actionTypeName, newActionIcon } from "@/lib/system-actions"
+import {
+  actionTypeName,
+  actionTypeSearchTexts,
+  newActionIcon,
+  shownTypeNames,
+  type TypeOffer,
+} from "@/lib/system-actions"
 import { matchesWords, searchWords } from "@/lib/search"
 
 export interface CatalogEntry {
   type: ActionType
   /** The module or plugin that provides it. */
   module: string
+  /**
+   * Its name as listed: `actionTypeName`, and who provides it when another
+   * entry reads the same (`shownTypeNames`).
+   */
+  name?: string
   /** Why a plugin's type cannot be placed now (e.g. a permission it lacks). */
   unavailable?: string
   /**
@@ -52,6 +63,7 @@ export function catalogDragId(actionType: string): string {
 export function catalogGroups(modules: ModuleInfo[]): CatalogGroup[] {
   const groups = new Map<string, CatalogEntry[]>()
   const seen = new Set<string>()
+  const offers: TypeOffer[] = []
   for (const module of modules) {
     if (!module.enabled || !module.supported) continue
     for (const type of creatableTypes(module.actionTypes)) {
@@ -59,12 +71,17 @@ export function catalogGroups(modules: ModuleInfo[]): CatalogGroup[] {
       if (seen.has(type.id)) continue
       seen.add(type.id)
       const unavailable = module.plugin?.unavailable[type.id]
+      offers.push({ type, plugin: module.plugin ? module.name : null })
       const entries = groups.get(type.category) ?? []
       entries.push({ type, module: module.name, ...(unavailable ? { unavailable } : {}) })
       groups.set(type.category, entries)
     }
   }
-  return [...groups].map(([label, entries]) => ({ label, entries }))
+  const names = shownTypeNames(offers)
+  return [...groups].map(([label, entries]) => ({
+    label,
+    entries: entries.map((entry) => ({ ...entry, name: names.get(entry.type.id) })),
+  }))
 }
 
 /** The settings of a new action of the type: its declared defaults. */
@@ -139,9 +156,7 @@ export function filterCatalog(
       entries: group.entries.filter((entry) =>
         matchesWords(
           query,
-          entry.type.name,
-          actionTypeName(entry.type),
-          actionTypeDescription(entry.type),
+          ...actionTypeSearchTexts(entry.type),
           group.label,
           categoryLabel(group.label),
           entry.module,

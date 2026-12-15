@@ -38,6 +38,7 @@ import type { InspectorProps } from "./inspector"
 import { outputOptions } from "./mapping"
 import { PredicateFields, defaultPredicate } from "./predicate-fields"
 import { ReferenceInput } from "@/components/variable-picker/reference-input"
+import { LITERAL_TEXT } from "@/lib/literal-text"
 import { DynamicSourceFields } from "./inspector-decision"
 import { useDecisionWorkflows } from "./decision-support"
 import { TEXT_FIELD } from "./decision-model"
@@ -145,6 +146,7 @@ function QuestionEditor(props: InspectorProps) {
         <ReferenceInput
           kind={TEXT_FIELD}
           id="question-prompt"
+          literal={false}
           value={node.prompt}
           maxLength={500}
           fieldLabel={t("workflows:interactive.question.prompt")}
@@ -259,6 +261,7 @@ function QuestionEditor(props: InspectorProps) {
               hint={t("workflows:decision.question.patternHint")}
             >
               <Input
+                {...LITERAL_TEXT}
                 id="text-pattern"
                 className="font-mono"
                 maxLength={256}
@@ -624,6 +627,7 @@ function ChoiceFields({
                 }}
               />
               <Input
+                {...LITERAL_TEXT}
                 aria-label={t("workflows:interactive.question.optionKey", { n: index + 1 })}
                 value={option.key}
                 className="h-8 w-24 font-mono text-xs"
@@ -757,6 +761,7 @@ function ChecklistEditor(props: InspectorProps) {
                 }}
               />
               <Input
+                {...LITERAL_TEXT}
                 aria-label={t("workflows:interactive.checklist.itemKey", { n: index + 1 })}
                 value={item.key}
                 className="h-8 w-24 font-mono text-xs"

@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/select"
 import { useTranslation } from "@/i18n"
 import type { ValueKind, WorkflowInput, WorkflowOutput } from "@/lib/types"
+import { LITERAL_TEXT } from "@/lib/literal-text"
 
 import { MAX_WORKFLOW_VALUES } from "./graph"
 import { VALUE_KIND_LABEL } from "./mapping"
@@ -100,6 +101,7 @@ function KeyField({
 }) {
   return (
     <Input
+      {...LITERAL_TEXT}
       aria-label={label}
       aria-invalid={!isValueKey(value)}
       className="h-7 min-w-0 flex-1 font-mono text-xs"
@@ -187,6 +189,7 @@ export function WorkflowInterfaceEditor({
             }}
           />
           <Input
+            {...LITERAL_TEXT}
             aria-label={t("workflows:interface.input.default")}
             className="h-7 text-xs"
             placeholder={

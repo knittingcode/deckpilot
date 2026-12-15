@@ -60,6 +60,7 @@ import { baseName } from "@/lib/system-actions"
 import type { DetectedIdes, IdeKind, RepositoryRemote, ResourceCheck } from "@/lib/types"
 import { connectionsAvailable } from "@/plugins/connections/availability"
 import { LinkRemoteDialog } from "@/plugins/connections/link-remote-dialog"
+import { LITERAL_TEXT } from "@/lib/literal-text"
 
 import {
   ideLabel,
@@ -498,6 +499,7 @@ function RepositoryItem({
         <div className="grid gap-1">
           <Label htmlFor={`${ids}-key`}>{t("workspace:projects.repositories.key")}</Label>
           <Input
+            {...LITERAL_TEXT}
             id={`${ids}-key`}
             value={row.key}
             className="font-mono"
@@ -617,9 +619,9 @@ function RepositoryItem({
           {t("workspace:projects.repositories.remoteUrl")}
         </Label>
         <Input
+          {...LITERAL_TEXT}
           id={`${ids}-remote-url`}
           value={row.remoteUrl}
-          spellCheck={false}
           className="font-mono"
           placeholder="git@example.com:team/repository.git"
           aria-invalid={problems.remoteUrl ? true : undefined}
@@ -656,9 +658,9 @@ function RepositoryItem({
       <div className="grid gap-1">
         <Label htmlFor={`${ids}-cwd`}>{t("workspace:projects.workingDirectory.label")}</Label>
         <Input
+          {...LITERAL_TEXT}
           id={`${ids}-cwd`}
           value={row.workingDirectory}
-          spellCheck={false}
           className="font-mono"
           placeholder="."
           aria-invalid={problems.workingDirectory ? true : undefined}

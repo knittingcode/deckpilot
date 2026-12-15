@@ -17,6 +17,32 @@ released either. 0.6.0 is the first version intended for publication.
 
 ### Fixed
 
+- The variable picker and the Variables page name the run's state
+  (`workflow.state`) *Run state* and its workflow revision
+  (`workflow.revision`) *Workflow revision*: both were listed as a second
+  and a third *Run id*.
+- **Polish interface:** the modules built into DeckPilot show in Polish:
+  their names (Settings shows *Powiadomienia*, not *Notifications*), their
+  descriptions, the Terminals and Work Session entries of the sidebar,
+  the settings of the HTTP, Notifications, System and Terminal pages, and
+  the names and descriptions of their actions in the Action Library, the
+  workflow palette and wherever an action type is named. On the Variables
+  page, *You* and *… module* are translated, and a plugin's variables
+  name the plugin, not its id (*deckpilot.projects module*). In the workflow builder,
+  screen readers hear connections named by their steps (not by internal
+  ids), with React Flow's hints and controls in the app's language.
+  Built-in actions are still found by their English names, and where a
+  built-in action and a plugin's have the same name, the library, the
+  palette and the type chooser say which is which (*· built-in*,
+  *· Key Effects plugin*).
+- Quotes typed into a program's arguments stay straight on macOS. With the
+  system's *Use smart quotes and dashes* on, `echo "x"` typed into *Run in
+  terminal* › Arguments was saved as `echo „x”` (or with “ ”), which the
+  shell does not take for quotes. Fields whose text is passed on as typed
+  (programs, arguments, commands, paths, URLs, templates and their parts,
+  values compared or matched, keys, allow-lists, headers, code) no longer
+  get smart quotes, dashes, automatic corrections or capitals. Prompts,
+  messages and titles people read keep the system's spell checking.
 - The Marketplace no longer stays at *Registry not verified yet* after a
   start without network. When the registry cannot be reached (no network
   yet, a server error or a timeout) while it has never been verified or

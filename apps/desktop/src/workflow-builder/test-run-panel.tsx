@@ -9,6 +9,7 @@ import { useTranslation } from "@/i18n"
 import { api, errorMessage } from "@/lib/api"
 import type { LiveExecution } from "@/lib/executions"
 import type { ExecutionSummary, Workflow, WorkflowGraph } from "@/lib/types"
+import { LITERAL_TEXT } from "@/lib/literal-text"
 
 import type { Lookup } from "./describe"
 import { MockEditor } from "./mock-editor"
@@ -154,6 +155,7 @@ export function TestRunPanel({
                     {input.label || input.key}
                   </Label>
                   <Input
+                    {...LITERAL_TEXT}
                     id={`test-input-${input.key}`}
                     type={input.sensitive ? "password" : "text"}
                     className="h-7 text-xs"

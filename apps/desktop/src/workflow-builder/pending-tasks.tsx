@@ -19,6 +19,7 @@ import { currentLanguage, useTranslation } from "@/i18n"
 import { formatDateTime } from "@/i18n/format"
 import { api, errorMessage } from "@/lib/api"
 import { AppContext, useAppContext } from "@/lib/app-context"
+import { LITERAL_TEXT } from "@/lib/literal-text"
 import type { Interaction, InteractionAnswer, PendingItem, PendingRun } from "@/lib/types"
 
 import {
@@ -669,8 +670,12 @@ function QuestionAnswer({
               <Label htmlFor={id} className="sr-only">
                 {interaction.prompt}
               </Label>
+              {/* Answers go on to later nodes as typed (a branch, a key, a
+                  number); a long free-text answer is prose unless a
+                  pattern checks it. */}
               {spec.type === "text" && spec.multiline ? (
                 <Textarea
+                  {...(spec.pattern ? LITERAL_TEXT : {})}
                   id={id}
                   value={text}
                   maxLength={spec.maxLength}
@@ -681,6 +686,7 @@ function QuestionAnswer({
                 />
               ) : (
                 <Input
+                  {...LITERAL_TEXT}
                   id={id}
                   type={spec.type === "number" ? "number" : spec.sensitive ? "password" : "text"}
                   value={text}
