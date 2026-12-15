@@ -495,7 +495,14 @@ The same rules as for the app apply, plus those of
   for a Program named by a variable or a mapping, nor for another step's
   output, which no setting lets through). A shell with arguments the user
   wrote keeps working as before, also when they are a workflow node's own
-  value: only a value a node's mapping filled counts as mapped.
+  value: only a value a node's mapping filled counts as mapped. Since the
+  release after 0.22.1 a workflow node's own values are judged as a key's override is:
+  Arguments written in the node with a template of project, shared or
+  system variables can reach the opt-in below (a workflow variable's or
+  another step's value never does); a Program the node maps from a
+  variable runs with Arguments written as they are (still only an allowed
+  executable); and plugins' `connection` parameters and `url.openParam`
+  take a value written in the node as the user's own.
 - **Shells that may receive values from variables** (0.19.1,
   `variableShellAllowList`): the one, explicit exception. Settings ›
   Modules › Terminal lists them apart from the other settings; a shell is

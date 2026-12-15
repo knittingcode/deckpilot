@@ -902,8 +902,9 @@ impl Run {
         if !matches!(source("program"), Some(Provenance::Literal)) {
             return refused(
                 "values from variables are passed to it only when it is the Program written in \
-                 the action or in the workflow node itself, never one named by a variable, a \
-                 mapping or another step; choose it there, or run the program itself",
+                 the action, in a key's own override or in the workflow node itself, never one \
+                 named by a variable, a mapping or another step; choose it there, or run the \
+                 program itself",
             );
         }
         let from_variables = matches!(
@@ -913,9 +914,9 @@ impl Run {
         let interpolation = provenance.and_then(|p| p.interpolation("arguments"));
         if !matches!(interpolation, Some(i) if from_variables && !i.node_output) {
             return refused(
-                "values from other steps or from a workflow node's mappings are never passed to \
-                 it, whatever the settings; write its arguments as they are, or use only \
-                 variables in its Arguments",
+                "values from other steps, from workflow variables or from a workflow node's \
+                 mappings are never passed to it, whatever the settings; write its arguments as \
+                 they are, or use only project, shared or system variables in its own Arguments",
             );
         }
         if !self.shells.allows(program) {

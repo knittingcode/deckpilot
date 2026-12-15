@@ -274,12 +274,6 @@ pub enum ExecutionEvent {
     },
 }
 
-/// Runs one action instance with the given parameter overrides against a
-/// context. Effects are applied to that context.
-/// Runs one attempt of an action node: the instance, its overrides plus
-/// mapped values, the node's context, the attempt's control and the
-/// outputs of the nodes that ran before it (for `steps.` references in the
-/// instance's own parameters).
 /// Runs a node's action: the instance, the node's parameters (overrides
 /// and mapped values), the run's context, its control and outputs, and
 /// which of the parameters a mapping filled and a sensitive value went

@@ -2048,6 +2048,7 @@ fn sensitive_values_need_sensitive_inputs_and_outputs() {
 /// 2026-12, W4/W5: a shell chosen in the node with written arguments was
 /// refused as if a variable had named it).
 #[test]
+#[allow(clippy::too_many_lines)] // Written, templated, then each mapping.
 fn values_written_in_a_node_are_literal_and_mapped_ones_are_not() {
     let mut f = Fixture::new();
     let strict = f.probe(
@@ -2073,6 +2074,45 @@ fn values_written_in_a_node_are_literal_and_mapped_ones_are_not() {
         "{report:?}"
     );
     assert_eq!(f.ran(), ["typed in the node"]);
+
+    // A template written in the node is the user's, but what fills it is
+    // not: never `Literal`.
+    let first = f.probe("from a step", &[]);
+    let mut templated = action("templated", strict);
+    if let NodeKind::Action { overrides, .. } = &mut templated.kind {
+        *overrides = crate::ActionParameters::new().with(
+            "message",
+            ParameterValue::Template("{{ steps.first.output.value }}".into()),
+        );
+    }
+    let workflow = f.workflow(graph(
+        vec![
+            node("start", NodeKind::Trigger),
+            action("first", first),
+            templated,
+        ],
+        vec![
+            edge("start", Port::Out, "first"),
+            edge("first", Port::Out, "templated"),
+        ],
+    ));
+    let report = f.run(workflow);
+    assert_eq!(
+        status(&report, "templated"),
+        NodeStatus::Failed,
+        "{report:?}"
+    );
+    assert_eq!(
+        report
+            .node(&n("templated"))
+            .unwrap()
+            .error
+            .as_ref()
+            .unwrap()
+            .action_code
+            .as_deref(),
+        Some("not-literal")
+    );
 
     // A mapping of the same key replaces the written value and is never
     // taken for the user's own, whatever else the node writes.

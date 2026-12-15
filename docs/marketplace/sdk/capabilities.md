@@ -558,8 +558,10 @@ is a result, not an error. A refusal starts with its reason code:
   its host written exactly as parsed (no percent-encoded or numeric
   shorthand host, no backslash). Private and local hosts open. Only a
   value the user wrote as it is opens, in any run the user started (a
-  workflow's included); a default, a template, a variable or a workflow
-  node's mapped value is `url-param-not-literal`. Other refusals: `invalid-url`,
+  workflow's included), also one written in a key's override or in a
+  workflow node itself (*Value for this node*, since the release after 0.22.1); a default, a
+  template, a variable or a workflow node's mapped value is
+  `url-param-not-literal`. Other refusals: `invalid-url`,
   `url-param-missing`, `url-param-index`, `not-user-initiated`,
   `throttled`.
 - `repository.open` (plugin API 1.13, `REPOSITORY_OPEN_API_LEVEL`)
