@@ -15,6 +15,18 @@ released either. 0.6.0 is the first version intended for publication.
 
 ## [Unreleased]
 
+### Fixed
+
+- A *Run in terminal* workflow node whose Program is a shell, with
+  Arguments written as they are in the node (*Value for this node*), runs
+  again. Every value of a node was treated as if another step or a
+  variable had filled it, so the run was refused, and the message pointed
+  to *Shells that may receive values from variables*, which could not
+  help. Only the values a node's mappings fill count as mapped now; a
+  Program or Arguments from a variable, a mapping or another step are
+  refused as before. A refusal now says why, and names that setting only
+  where it can make the run work.
+
 ## [0.22.1] - 2026-12-05
 
 **Before you upgrade.** 0.22.1 is a patch release of 0.22.0. There is no

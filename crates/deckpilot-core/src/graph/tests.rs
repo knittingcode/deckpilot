@@ -105,6 +105,15 @@ impl ActionHandler for Probe {
         {
             return ActionResult::error("sensitive-value", "the message is sensitive");
         }
+        // As a handler that acts only on a value the user wrote (a shell's
+        // Program, a plugin's `url.openParam`).
+        if parameters.boolean("require_literal") == Some(true)
+            && !context
+                .provenance()
+                .is_some_and(|p| p.is_literal("message"))
+        {
+            return ActionResult::error("not-literal", "the message is not the user's own");
+        }
         let message = parameters.text("message").unwrap_or_default().to_owned();
         self.log.lock().unwrap().push(message.clone());
         if let Some(meeting) = parameters.text("meet")
@@ -204,6 +213,7 @@ impl Fixture {
                         ),
                         parameter("script", ParameterKind::Script),
                         parameter("refuse_sensitive", ParameterKind::Boolean),
+                        parameter("require_literal", ParameterKind::Boolean),
                     ],
                     requires_project: false,
                     deprecated: false,
@@ -2029,6 +2039,85 @@ fn sensitive_values_need_sensitive_inputs_and_outputs() {
         "{:?}",
         f.errors(parent)
     );
+}
+
+/// A value written in the node itself (its overrides, the editor's "Value
+/// for this node") is the user's own, as a binding's override is: it
+/// reaches the handler as `Literal`. Only a value a mapping filled is
+/// `Mapped`, also when the same node writes other values itself (QA
+/// 2026-12, W4/W5: a shell chosen in the node with written arguments was
+/// refused as if a variable had named it).
+#[test]
+fn values_written_in_a_node_are_literal_and_mapped_ones_are_not() {
+    let mut f = Fixture::new();
+    let strict = f.probe(
+        "from the action",
+        &[("require_literal", ParameterValue::Boolean(true))],
+    );
+    let fixed = |id: &str| {
+        let mut node = action(id, strict);
+        if let NodeKind::Action { overrides, .. } = &mut node.kind {
+            *overrides = crate::ActionParameters::new()
+                .with("message", ParameterValue::Text("typed in the node".into()));
+        }
+        node
+    };
+    let written = f.workflow(graph(
+        vec![node("start", NodeKind::Trigger), fixed("typed")],
+        vec![edge("start", Port::Out, "typed")],
+    ));
+    let report = f.run(written);
+    assert_eq!(
+        status(&report, "typed"),
+        NodeStatus::Succeeded,
+        "{report:?}"
+    );
+    assert_eq!(f.ran(), ["typed in the node"]);
+
+    // A mapping of the same key replaces the written value and is never
+    // taken for the user's own, whatever else the node writes.
+    for mapping in [
+        Mapping::Template {
+            template: "{{ steps.first.output.value }}".into(),
+        },
+        Mapping::Output {
+            reference: Reference {
+                node: n("first"),
+                output: "value".into(),
+            },
+            default: None,
+        },
+    ] {
+        let first = f.probe("from a step", &[]);
+        let mut both = fixed("both");
+        if let NodeKind::Action { mappings, .. } = &mut both.kind {
+            mappings.insert("message".into(), mapping);
+        }
+        let workflow = f.workflow(graph(
+            vec![
+                node("start", NodeKind::Trigger),
+                action("first", first),
+                both,
+            ],
+            vec![
+                edge("start", Port::Out, "first"),
+                edge("first", Port::Out, "both"),
+            ],
+        ));
+        let report = f.run(workflow);
+        assert_eq!(status(&report, "both"), NodeStatus::Failed, "{report:?}");
+        assert_eq!(
+            report
+                .node(&n("both"))
+                .unwrap()
+                .error
+                .as_ref()
+                .unwrap()
+                .action_code
+                .as_deref(),
+            Some("not-literal")
+        );
+    }
 }
 
 /// An earlier node's sensitive output mapped into an action's parameter

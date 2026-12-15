@@ -281,19 +281,33 @@ pub enum ExecutionEvent {
 /// outputs of the nodes that ran before it (for `steps.` references in the
 /// instance's own parameters).
 /// Runs a node's action: the instance, the node's parameters (overrides
-/// and mapped values), the run's context, its control and outputs, and the
-/// keys of the parameters a sensitive value was mapped into (the handler
-/// learns it through [`crate::resolution::Provenances`]).
+/// and mapped values), the run's context, its control and outputs, and
+/// which of the parameters a mapping filled and a sensitive value went
+/// into (the handler learns both through
+/// [`crate::resolution::Provenances`]).
 pub(crate) type RunAction<'a> = dyn Fn(
         &ActionInstance,
         &ActionParameters,
         &mut ActiveProjectContext,
         &crate::ExecutionControl<'_>,
         &dyn crate::resolution::StepOutputs,
-        &std::collections::BTreeSet<String>,
+        &NodeKeys<'_>,
     ) -> Result<ActionResult, EngineError>
     + Sync
     + 'a;
+
+/// Which parameters of an action node's [`RunAction`] parameters came from
+/// where. A value written in the node (its overrides) is the user's own,
+/// as a binding's override is ([`crate::resolution::Provenance::Literal`]
+/// when written as it is); only a key a mapping filled is
+/// [`crate::resolution::Provenance::Mapped`].
+pub(crate) struct NodeKeys<'k> {
+    /// The keys the node's mappings filled (they replace an override of
+    /// the same key).
+    pub mapped: &'k std::collections::BTreeSet<String>,
+    /// The keys a sensitive value was mapped into.
+    pub sensitive: &'k std::collections::BTreeSet<String>,
+}
 
 /// The run's node outputs as an action's own `steps.` references see
 /// them: with the executor's knowledge of which are sensitive.
@@ -2062,6 +2076,7 @@ impl Executor<'_> {
         // Sensitive mapped values are removed from what the node reports.
         let mut redactor = Redactor::default();
         let mut sensitive = std::collections::BTreeSet::new();
+        let mapped: std::collections::BTreeSet<String> = mappings.keys().cloned().collect();
         let parameters = match self.mapped_parameters(
             overrides,
             mappings,
@@ -2100,7 +2115,14 @@ impl Executor<'_> {
                 &parameters,
                 &mut working,
                 (timeout, spec.retry_safe),
-                (sources.outputs, &redactor, &sensitive),
+                (
+                    sources.outputs,
+                    &redactor,
+                    &NodeKeys {
+                        mapped: &mapped,
+                        sensitive: &sensitive,
+                    },
+                ),
             );
             let report = NodeReport {
                 node: id.clone(),
@@ -2214,7 +2236,7 @@ impl Executor<'_> {
         parameters: &ActionParameters,
         working: &mut ActiveProjectContext,
         (timeout, retry_safe): (Duration, bool),
-        (outputs, redactor, sensitive): (&Outputs, &Redactor, &std::collections::BTreeSet<String>),
+        (outputs, redactor, keys): (&Outputs, &Redactor, &NodeKeys<'_>),
     ) -> (Attempt, Option<crate::terminal::TerminalHandoff>) {
         let begun = Instant::now();
         let token = self.cancel.child_with_deadline(begun + timeout);
@@ -2240,9 +2262,8 @@ impl Executor<'_> {
             outputs,
             executor: self,
         };
-        let mut result =
-            (self.run_action)(instance, parameters, working, &control, &outputs, sensitive)
-                .map(|result| redactor.redact_result(result));
+        let mut result = (self.run_action)(instance, parameters, working, &control, &outputs, keys)
+            .map(|result| redactor.redact_result(result));
         let handoff = result
             .as_mut()
             .ok()

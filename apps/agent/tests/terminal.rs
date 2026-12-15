@@ -1073,6 +1073,110 @@ async fn a_node_output_with_a_line_break_never_becomes_arguments() {
     assert_eq!(sessions, Vec::new(), "nothing started");
 }
 
+/// QA 2026-12 (W4): a shell chosen as a workflow node's own Program, with
+/// Arguments written as they are in the node (no variable, no template),
+/// runs like a key's action with the same values: values written in a node
+/// are the user's own. The same shell with Arguments a node's mapping
+/// filled is still refused before anything starts.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shell_with_arguments_written_in_the_node_runs() {
+    use deckpilot_core::ActionParameters;
+    use deckpilot_core::graph::{ValueKind, WorkflowVariable};
+    use deckpilot_modules::terminal;
+    use serde_json::json;
+
+    let dir = TempDir::new("deckpilot-terminal-node-values");
+    let mut profile = Profile::new("Work");
+    let instance = support::registry()
+        .create_instance(
+            "Run in terminal",
+            terminal::run_id(),
+            &ActionParameters::new(),
+        )
+        .unwrap();
+    let action = instance.id;
+    profile.actions.push(instance);
+    let written = json!({
+        "program": {"type": "text", "value": "/bin/sh"},
+        "arguments": {"type": "text", "value": "-c\necho \"node-written $0\"; exit 0"},
+    });
+    let mut workflow = support::graph_workflow(
+        "Written in the node",
+        support::graph(
+            &json!([
+                {"id": "start", "type": "trigger"},
+                {"id": "run", "type": "action", "action": action, "overrides": written},
+            ]),
+            &json!([{"from": "start", "to": "run"}]),
+        ),
+    );
+    let written_id = workflow.id;
+    profile.workflows.push(workflow);
+    workflow = support::graph_workflow(
+        "Mapped in the node",
+        support::graph(
+            &json!([
+                {"id": "start", "type": "trigger"},
+                {"id": "remember", "type": "setVariable", "values": {
+                    "script": {"type": "template", "template": "echo mapped"},
+                }},
+                {"id": "run", "type": "action", "action": action,
+                 "overrides": {"program": {"type": "text", "value": "/bin/sh"}},
+                 "mappings": {
+                    "arguments": {"type": "output", "reference": {"node": "vars", "output": "script"}},
+                }},
+            ]),
+            &json!([
+                {"from": "start", "to": "remember"},
+                {"from": "remember", "to": "run"},
+            ]),
+        ),
+    );
+    workflow.variables = vec![WorkflowVariable::new("script", ValueKind::Text)];
+    let mapped_id = workflow.id;
+    profile.workflows.push(workflow);
+    let (paths, key) = support::data_dir(&dir, &profile, &[terminal_settings(true)]);
+    let mock = MockBackend::new();
+    let agent = TestAgent::start_unlocked(&paths, &key, &mock, None).await;
+    let node = |record: &deckpilot_core::ExecutionRecord| {
+        record
+            .nodes
+            .iter()
+            .find(|n| n.node.as_str() == "run")
+            .cloned()
+            .unwrap_or_else(|| panic!("{record:#?}"))
+    };
+
+    let started = agent.start_workflow(mapped_id).await.unwrap();
+    let record = agent.wait_finished(started.id).await;
+    let error = node(&record).error.unwrap_or_else(|| panic!("{record:#?}"));
+    assert_eq!(
+        error.action_code.as_deref(),
+        Some(terminal::codes::SHELL_INTERPOLATION),
+        "{error:?}"
+    );
+    let mut client = agent.client().await;
+    let Response::TerminalSessions { sessions } =
+        client.request(Request::ListTerminals).await.unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(sessions, Vec::new(), "nothing started");
+
+    let started = agent.start_workflow(written_id).await.unwrap();
+    let record = agent.wait_finished(started.id).await;
+    let run = node(&record);
+    assert!(run.error.is_none(), "{record:#?}");
+    let Response::TerminalSessions { sessions } =
+        client.request(Request::ListTerminals).await.unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(sessions.len(), 1, "{sessions:?}");
+    assert_eq!(sessions[0].program, "/bin/sh", "{sessions:?}");
+}
+
 /// The 0.19.1 review's M2: a value of a sensitive text variable never
 /// becomes an argument of a program, whether a key's action templates it
 /// into Arguments or a workflow node maps it there. Refused before
@@ -2208,8 +2312,15 @@ mod project_command {
             Some(terminal::codes::SHELL_INTERPOLATION),
             "{refused:?}"
         );
+        // Named as Settings shows it, never by its internal key.
         assert!(
-            refused.message.contains(terminal::VARIABLE_SHELLS),
+            refused
+                .message
+                .contains("Shells that may receive values from variables"),
+            "{refused:?}"
+        );
+        assert!(
+            !refused.message.contains(terminal::VARIABLE_SHELLS),
             "{refused:?}"
         );
         let mut client = app(&f).await;

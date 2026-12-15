@@ -490,9 +490,12 @@ The same rules as for the app apply, plus those of
   program is a shell or a program that runs any program it is given (an
   interpreter, `env`, `xargs`, …), its `command` or `arguments` must be
   written as they are; a value from a variable, a template or another
-  workflow step is refused before anything starts, and the message names
-  the setting below. A shell with arguments the user wrote keeps working
-  as before.
+  workflow step is refused before anything starts. The message says why,
+  and names the setting below only where it can make the run work (never
+  for a Program named by a variable or a mapping, nor for another step's
+  output, which no setting lets through). A shell with arguments the user
+  wrote keeps working as before, also when they are a workflow node's own
+  value: only a value a node's mapping filled counts as mapped.
 - **Shells that may receive values from variables** (0.19.1,
   `variableShellAllowList`): the one, explicit exception. Settings ›
   Modules › Terminal lists them apart from the other settings; a shell is
@@ -503,9 +506,10 @@ The same rules as for the app apply, plus those of
   too, on every write of the settings (the app's and the agent's own, when
   a run's consent allows a program): allowing it again never restores it. A run passes values of variables to a shell only when **all** of
   these hold, else it is refused as above:
-  1. the shell is the **Program** the user chose (a resource written in
-     the action, `Provenance::Literal`), never named by a variable or by
-     `command`;
+  1. the shell is the **Program** the user chose (written in the action,
+     or as a workflow node's own value, *Value for this node*:
+     `Provenance::Literal`), never named by a variable, a node's mapping,
+     another step or `command`;
   2. the file the Program resolves to (links followed) is in **both** this
      list and the allowed executables; the agent applies the allow-list
      and the programs that never run to that resolved file again when the

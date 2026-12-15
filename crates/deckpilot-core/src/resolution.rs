@@ -568,8 +568,9 @@ pub enum Provenance {
     Template,
     /// A reference to a variable.
     Reference,
-    /// A workflow node's value: a mapping from another node's output may
-    /// have produced it ([`Provenances::mapped`]).
+    /// A workflow node's mapped value: a mapping from another node's
+    /// output or a variable produced it ([`Provenances::mapped`]). A value
+    /// written in the node itself is not one.
     Mapped,
 }
 
@@ -645,11 +646,12 @@ impl Provenances {
         self
     }
 
-    /// The same with every key of `overrides` as [`Provenance::Mapped`]:
-    /// the overrides of a workflow node, which carry its mapped values.
+    /// The same with each of `keys` as [`Provenance::Mapped`]: the
+    /// parameters a workflow node's mappings filled. The values written in
+    /// the node itself are not among them.
     #[must_use]
-    pub fn mapped(mut self, overrides: &ActionParameters) -> Self {
-        for (key, _) in overrides.iter() {
+    pub fn mapped<'k>(mut self, keys: impl IntoIterator<Item = &'k String>) -> Self {
+        for key in keys {
             self.sources.insert(key.clone(), Provenance::Mapped);
         }
         self

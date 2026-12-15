@@ -1245,9 +1245,7 @@ fn resolved_values_say_where_they_came_from() {
     .unwrap()
     .provenance;
     assert!(literal.is_literal("message"));
-    let mapped = literal.mapped(&message(ParameterValue::Text(
-        "https://example.com/".into(),
-    )));
+    let mapped = literal.mapped(&["message".to_owned()]);
     assert_eq!(mapped.get("message"), Some(Provenance::Mapped));
     assert!(!mapped.is_literal("message"));
 }

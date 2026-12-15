@@ -1033,7 +1033,7 @@ impl Engine {
                           context: &mut ActiveProjectContext,
                           control: &crate::ExecutionControl<'_>,
                           outputs: &dyn StepOutputs,
-                          sensitive: &std::collections::BTreeSet<String>| {
+                          keys: &crate::graph::executor::NodeKeys<'_>| {
             let overrides = (!overrides.is_empty()).then_some(overrides);
             // The run's node outputs so far, for `steps.` references in the
             // instance's own parameters; mapped values arrive as literals.
@@ -1045,7 +1045,7 @@ impl Engine {
                 overrides,
                 Some(control),
                 &node_invocation,
-                Some((outputs, sensitive)),
+                Some((outputs, keys)),
             )
         };
         // A nested workflow of a test run is tested too, without the
@@ -1195,7 +1195,7 @@ impl Engine {
 
     /// [`Engine::execute`] with the outputs of the run so far, for `steps.`
     /// references in the instance's parameters, and the keys of the
-    /// overrides a sensitive value was mapped into.
+    /// overrides a mapping filled and a sensitive value was mapped into.
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     pub(crate) fn execute_with_outputs(
         &self,
@@ -1206,7 +1206,7 @@ impl Engine {
         overrides: Option<&ActionParameters>,
         control: Option<&crate::ExecutionControl<'_>>,
         invocation: &Invocation,
-        run: Option<(&dyn StepOutputs, &std::collections::BTreeSet<String>)>,
+        run: Option<(&dyn StepOutputs, &crate::graph::executor::NodeKeys<'_>)>,
     ) -> Result<ActionResult, EngineError> {
         let outputs = run.map(|(outputs, _)| outputs);
         let project = context.project(profile)?;
@@ -1318,14 +1318,14 @@ impl Engine {
             progress: &redact_progress,
             summary: control.summary.clone(),
         });
-        // A workflow node's overrides carry its mapped values, which a
-        // handler must not take for values the user typed.
-        // A sensitive value mapped into one stays known as such.
-        let provenance = match (run, overrides) {
-            (Some((_, sensitive)), Some(overrides)) => {
-                provenance.mapped(overrides).sensitive(sensitive)
-            }
-            _ => provenance,
+        // A workflow node's mapped values, which a handler must not take
+        // for values the user typed; the values written in the node itself
+        // keep the provenance resolution gave them (a value written as it
+        // is stays `Literal`, as a binding's override does). A sensitive
+        // value mapped into one stays known as such.
+        let provenance = match run {
+            Some((_, keys)) => provenance.mapped(keys.mapped).sensitive(keys.sensitive),
+            None => provenance,
         };
         let base = base.with_provenance(&provenance);
         let execution = match &redacted_control {

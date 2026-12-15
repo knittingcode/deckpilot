@@ -895,32 +895,36 @@ impl Run {
                  from variables”; run the program itself",
             );
         }
-        if !self.shells.allows(program) {
-            return refused(&format!(
-                "values from variables, templates or other steps are not passed to it; write its \
-                 arguments as they are, run the program itself, or add it to “Shells that may \
-                 receive values from variables” ({VARIABLE_SHELLS}) and “Allowed executables” in \
-                 Settings → Modules → Terminal"
-            ));
-        }
+        // What no setting changes is said first: the opt-in below is
+        // offered only where it can make the run work.
         let provenance = context.provenance();
         let source = |key: &str| provenance.and_then(|p| p.get(key));
         if !matches!(source("program"), Some(Provenance::Literal)) {
-            return refused("only a Program you chose yourself receives values from variables");
+            return refused(
+                "values from variables are passed to it only when it is the Program written in \
+                 the action or in the workflow node itself, never one named by a variable, a \
+                 mapping or another step; choose it there, or run the program itself",
+            );
         }
         let from_variables = matches!(
             source("arguments"),
             Some(Provenance::Template | Provenance::Reference)
         );
         let interpolation = provenance.and_then(|p| p.interpolation("arguments"));
-        match interpolation {
-            Some(i) if from_variables && !i.node_output => {}
-            _ => {
-                return refused(
-                    "values from other steps or mappings are never passed to it, only values \
-                     of variables",
-                );
-            }
+        if !matches!(interpolation, Some(i) if from_variables && !i.node_output) {
+            return refused(
+                "values from other steps or from a workflow node's mappings are never passed to \
+                 it, whatever the settings; write its arguments as they are, or use only \
+                 variables in its Arguments",
+            );
+        }
+        if !self.shells.allows(program) {
+            return refused(
+                "values from variables are not passed to it unless you allow that: write its \
+                 arguments as they are, run the program itself, or add it to “Shells that may \
+                 receive values from variables” and “Allowed executables” in Settings → \
+                 Modules → Terminal",
+            );
         }
         if !interpolation.is_some_and(|i| i.whole_items) {
             return refused(
@@ -1358,6 +1362,90 @@ mod tests {
         assert_eq!(launcher.runs(), Vec::new());
     }
 
+    /// How Settings › Modules › Terminal names [`VARIABLE_SHELLS`].
+    const SHELLS_SETTING: &str = "Shells that may receive values from variables";
+
+    /// A refusal offers the opt-in only where it can make the run work:
+    /// never for a Program that a variable, a mapping or another step named,
+    /// nor for Arguments from another step or a node's mapping, which no
+    /// setting lets through (QA 2026-12, W4/W5: the remedy the first
+    /// message gave led to a second refusal). Each message says why, never
+    /// the internal key of the setting.
+    #[test]
+    fn a_refusal_offers_the_opt_in_only_where_it_can_work() {
+        use deckpilot_core::resolution::Interpolation;
+        let p = programs();
+        let profile = Profile::new("Work");
+        let machine = machine(&p.posix_shell);
+        let launcher = Recorded::default();
+        let whole = Interpolation {
+            whole_items: true,
+            ..Interpolation::default()
+        };
+        let refusal =
+            |program: Provenance, arguments: Provenance, interpolation: &Interpolation| {
+                let provenance = Provenances::from_entries([
+                    ("program".to_owned(), program),
+                    ("arguments".to_owned(), arguments),
+                ])
+                .with_interpolation("arguments", interpolation.clone());
+                let context = ExecutionContext::new(&profile, None, &machine)
+                    .with_terminals(&launcher)
+                    .with_provenance(&provenance);
+                let refused = Run::new(true).execute(&bound("-lc\nbonprix start --plg"), &context);
+                assert_eq!(
+                    refused.code.as_deref(),
+                    Some(codes::SHELL_INTERPOLATION),
+                    "{refused:?}"
+                );
+                assert!(!refused.message.contains(VARIABLE_SHELLS), "{refused:?}");
+                refused.message
+            };
+        let message = refusal(Provenance::Literal, Provenance::Template, &whole);
+        assert!(message.contains(SHELLS_SETTING), "{message}");
+        let output = Interpolation {
+            node_output: true,
+            ..whole.clone()
+        };
+        for (program, arguments, interpolation, why) in [
+            (
+                Provenance::Mapped,
+                Provenance::Template,
+                &whole,
+                "never one named by",
+            ),
+            (
+                Provenance::Reference,
+                Provenance::Template,
+                &whole,
+                "never one named by",
+            ),
+            (
+                Provenance::Literal,
+                Provenance::Mapped,
+                &whole,
+                "whatever the settings",
+            ),
+            (
+                Provenance::Literal,
+                Provenance::Template,
+                &output,
+                "whatever the settings",
+            ),
+        ] {
+            let message = refusal(program, arguments, interpolation);
+            assert!(
+                !message.contains(SHELLS_SETTING),
+                "{program:?} {arguments:?}: {message}"
+            );
+            assert!(
+                message.contains(why),
+                "{program:?} {arguments:?}: {message}"
+            );
+        }
+        assert_eq!(launcher.runs(), Vec::new());
+    }
+
     /// The explicit opt-in: a shell the user listed in both the allowed
     /// executables and the shells that may receive values of variables,
     /// chosen as the Program, receives Arguments from variables, each a
@@ -1390,10 +1478,11 @@ mod tests {
         };
         let template = provenance(Provenance::Template, whole.clone());
 
-        // Not listed: refused, naming the setting.
+        // Not listed: refused, naming the setting as Settings shows it.
         let refused = run(&Run::new(true), &template);
         assert_eq!(refused.code.as_deref(), Some(codes::SHELL_INTERPOLATION));
-        assert!(refused.message.contains(VARIABLE_SHELLS), "{refused:?}");
+        assert!(refused.message.contains(SHELLS_SETTING), "{refused:?}");
+        assert!(!refused.message.contains(VARIABLE_SHELLS), "{refused:?}");
         // Listed as a shell but not as an allowed executable: refused.
         let only_shell = Run::new(true)
             .with_variable_shells(VariableShells::new(vec![shell.clone()], Vec::new()));
