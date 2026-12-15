@@ -105,6 +105,19 @@ impl ActionHandler for Probe {
         {
             return ActionResult::error("sensitive-value", "the message is sensitive");
         }
+        // As a handler that acts only on a value the user wrote: a plugin's
+        // `url.openParam` or `connection` (`Literal` only), or, with
+        // `accept_node`, a shell's Program (a workflow node's own value too).
+        if parameters.boolean("require_literal") == Some(true) {
+            use crate::resolution::Provenance;
+            let source = context.provenance().and_then(|p| p.get("message"));
+            let node_too = parameters.boolean("accept_node") == Some(true);
+            if !(source == Some(Provenance::Literal)
+                || node_too && source == Some(Provenance::Node))
+            {
+                return ActionResult::error("not-literal", "the message is not the user's own");
+            }
+        }
         let message = parameters.text("message").unwrap_or_default().to_owned();
         self.log.lock().unwrap().push(message.clone());
         if let Some(meeting) = parameters.text("meet")
@@ -204,6 +217,8 @@ impl Fixture {
                         ),
                         parameter("script", ParameterKind::Script),
                         parameter("refuse_sensitive", ParameterKind::Boolean),
+                        parameter("require_literal", ParameterKind::Boolean),
+                        parameter("accept_node", ParameterKind::Boolean),
                     ],
                     requires_project: false,
                     deprecated: false,
@@ -2029,6 +2044,153 @@ fn sensitive_values_need_sensitive_inputs_and_outputs() {
         "{:?}",
         f.errors(parent)
     );
+}
+
+/// A value written as it is in the node itself (its overrides, the
+/// editor's "Value for this node") reaches the handler as `Node`: never
+/// `Literal`, so what takes only `Literal` (a plugin's `connection` or
+/// `url.openParam`) refuses it as before, while a handler that takes the
+/// node's own values (`terminal.run`'s Program) can tell it from a value a
+/// mapping filled, which stays `Mapped` also when the same node writes
+/// other values itself (QA 2026-12, W4/W5: a shell chosen in the node with
+/// written arguments was refused as if a variable had named it).
+#[test]
+#[allow(clippy::too_many_lines)] // Written, templated, then each mapping.
+fn values_written_in_a_node_are_the_node_s_own_and_never_literal() {
+    let mut f = Fixture::new();
+    let literal_only = f.probe(
+        "from the action",
+        &[("require_literal", ParameterValue::Boolean(true))],
+    );
+    let node_too = f.probe(
+        "from the action too",
+        &[
+            ("require_literal", ParameterValue::Boolean(true)),
+            ("accept_node", ParameterValue::Boolean(true)),
+        ],
+    );
+    let code = |report: &GraphReport, id: &str| {
+        report
+            .node(&n(id))
+            .unwrap()
+            .error
+            .as_ref()
+            .and_then(|error| error.action_code.clone())
+    };
+    let fixed = |id: &str, instance| {
+        let mut node = action(id, instance);
+        if let NodeKind::Action { overrides, .. } = &mut node.kind {
+            *overrides = crate::ActionParameters::new()
+                .with("message", ParameterValue::Text("typed in the node".into()));
+        }
+        node
+    };
+
+    // The action's own value, not overridden in the node, stays `Literal`.
+    let plain = f.workflow(graph(
+        vec![
+            node("start", NodeKind::Trigger),
+            action("plain", literal_only),
+        ],
+        vec![edge("start", Port::Out, "plain")],
+    ));
+    let report = f.run(plain);
+    assert_eq!(
+        status(&report, "plain"),
+        NodeStatus::Succeeded,
+        "{report:?}"
+    );
+
+    // Written in the node: refused where only `Literal` is taken, as before.
+    let written = f.workflow(graph(
+        vec![
+            node("start", NodeKind::Trigger),
+            fixed("typed", literal_only),
+        ],
+        vec![edge("start", Port::Out, "typed")],
+    ));
+    let report = f.run(written);
+    assert_eq!(status(&report, "typed"), NodeStatus::Failed, "{report:?}");
+    assert_eq!(code(&report, "typed").as_deref(), Some("not-literal"));
+
+    // ... and taken by a handler that takes the node's own values.
+    let written = f.workflow(graph(
+        vec![node("start", NodeKind::Trigger), fixed("typed", node_too)],
+        vec![edge("start", Port::Out, "typed")],
+    ));
+    let report = f.run(written);
+    assert_eq!(
+        status(&report, "typed"),
+        NodeStatus::Succeeded,
+        "{report:?}"
+    );
+    assert_eq!(f.ran(), ["from the action", "typed in the node"]);
+
+    // A template written in the node is the user's, but what fills it is
+    // not: neither `Literal` nor `Node`.
+    for strict in [literal_only, node_too] {
+        let first = f.probe("from a step", &[]);
+        let mut templated = action("templated", strict);
+        if let NodeKind::Action { overrides, .. } = &mut templated.kind {
+            *overrides = crate::ActionParameters::new().with(
+                "message",
+                ParameterValue::Template("{{ steps.first.output.value }}".into()),
+            );
+        }
+        let workflow = f.workflow(graph(
+            vec![
+                node("start", NodeKind::Trigger),
+                action("first", first),
+                templated,
+            ],
+            vec![
+                edge("start", Port::Out, "first"),
+                edge("first", Port::Out, "templated"),
+            ],
+        ));
+        let report = f.run(workflow);
+        assert_eq!(
+            status(&report, "templated"),
+            NodeStatus::Failed,
+            "{report:?}"
+        );
+        assert_eq!(code(&report, "templated").as_deref(), Some("not-literal"));
+    }
+
+    // A mapping of the same key replaces the written value and is never
+    // taken for the user's own, whatever else the node writes.
+    for mapping in [
+        Mapping::Template {
+            template: "{{ steps.first.output.value }}".into(),
+        },
+        Mapping::Output {
+            reference: Reference {
+                node: n("first"),
+                output: "value".into(),
+            },
+            default: None,
+        },
+    ] {
+        let first = f.probe("from a step", &[]);
+        let mut both = fixed("both", node_too);
+        if let NodeKind::Action { mappings, .. } = &mut both.kind {
+            mappings.insert("message".into(), mapping);
+        }
+        let workflow = f.workflow(graph(
+            vec![
+                node("start", NodeKind::Trigger),
+                action("first", first),
+                both,
+            ],
+            vec![
+                edge("start", Port::Out, "first"),
+                edge("first", Port::Out, "both"),
+            ],
+        ));
+        let report = f.run(workflow);
+        assert_eq!(status(&report, "both"), NodeStatus::Failed, "{report:?}");
+        assert_eq!(code(&report, "both").as_deref(), Some("not-literal"));
+    }
 }
 
 /// An earlier node's sensitive output mapped into an action's parameter

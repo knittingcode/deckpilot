@@ -856,6 +856,7 @@ fn only_text_and_list_parameters_are_kept_for_urls() {
     manifest.parameters = serde_json::from_value(json!([
         {"key": "urls", "label": "URLs", "required": false, "kind": {"type": "lines"}},
         {"key": "page", "label": "Page", "required": false, "kind": {"type": "text"}},
+        {"key": "node", "label": "Node", "required": false, "kind": {"type": "text"}},
         {"key": "mode", "label": "Mode", "required": false,
          "kind": {"type": "choice", "options": ["a", "https://example.com/"]}},
         {"key": "count", "label": "Count", "required": false, "kind": {"type": "integer"}}
@@ -865,6 +866,7 @@ fn only_text_and_list_parameters_are_kept_for_urls() {
     let parameters = ActionParameters::new()
         .with("urls", ParameterValue::Text("https://a.example/".into()))
         .with("page", ParameterValue::Text("https://b.example/".into()))
+        .with("node", ParameterValue::Text("https://c.example/".into()))
         .with(
             "mode",
             ParameterValue::Choice("https://example.com/".into()),
@@ -873,6 +875,8 @@ fn only_text_and_list_parameters_are_kept_for_urls() {
     let provenance = Provenances::from_entries([
         ("urls".to_owned(), Provenance::Literal),
         ("page".to_owned(), Provenance::Template),
+        // Written in a workflow node: never `url.openParam`'s, as before.
+        ("node".to_owned(), Provenance::Node),
         ("mode".to_owned(), Provenance::Literal),
     ]);
     let param = |value: &str, literal| UrlParam {
@@ -884,6 +888,7 @@ fn only_text_and_list_parameters_are_kept_for_urls() {
     assert_eq!(
         resources.urls,
         BTreeMap::from([
+            ("node".to_owned(), param("https://c.example/", false)),
             ("page".to_owned(), param("https://b.example/", false)),
             ("urls".to_owned(), param("https://a.example/", true)),
         ])
