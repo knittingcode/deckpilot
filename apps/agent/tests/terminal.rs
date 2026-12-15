@@ -589,6 +589,167 @@ async fn terminate_stops_the_program_and_what_it_started() {
     assert_eq!(sessions, Vec::new());
 }
 
+/// A background program a session started that ignores `SIGHUP` and does
+/// not hold the terminal (`nohup … >/dev/null 2>&1 </dev/null &`), found by
+/// its pid and by a `sleep` duration no other process uses. Killed when
+/// dropped if it still runs, so a failing test leaves nothing behind.
+#[cfg(unix)]
+struct Orphan {
+    pid: String,
+    marker: String,
+}
+
+#[cfg(unix)]
+impl Orphan {
+    /// A `sleep` duration unique to this test run.
+    fn marker() -> String {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .subsec_nanos();
+        // Below 2^31: macOS `sleep` refuses longer durations.
+        format!(
+            "4{:04}{:04}",
+            std::process::id() % 10_000,
+            (nanos / 1000) % 10_000
+        )
+    }
+
+    /// The script: starts the orphan, writes its pid to `pid_file`, prints
+    /// the shell's pid (the session's process group) and the orphan's
+    /// group, then runs `then`.
+    fn script(marker: &str, pid_file: &std::path::Path, then: &str) -> String {
+        format!(
+            "nohup sleep {marker} >/dev/null 2>&1 </dev/null & echo $! > '{}'; \
+             echo \"self:$$\"; echo \"group:$(ps -o pgid= -p $!)\"; \
+             echo \"command:$(ps -o command= -p $!)\"; echo ready; {then}",
+            pid_file.display()
+        )
+    }
+
+    /// Whether the orphan still runs: its pid is alive and is still the
+    /// `sleep` started here (never a reused pid).
+    fn alive(&self) -> bool {
+        let out = std::process::Command::new("ps")
+            .args(["-o", "command=", "-p", &self.pid])
+            .output()
+            .unwrap();
+        out.status.success()
+            && String::from_utf8_lossy(&out.stdout).contains(&format!("sleep {}", self.marker))
+    }
+
+    /// Reads the pid the script wrote and checks the orphan ran, in the
+    /// session's process group, as the script saw it.
+    fn found(marker: String, pid_file: &std::path::Path, text: &str) -> Self {
+        let pid = std::fs::read_to_string(pid_file).unwrap().trim().to_owned();
+        let orphan = Self { pid, marker };
+        let field = |name: &str| {
+            text.lines()
+                .find_map(|l| l.strip_prefix(name))
+                .unwrap_or_else(|| panic!("no {name} in {text:?}"))
+                .trim()
+                .to_owned()
+        };
+        // `nohup sleep …` until `nohup` has started `sleep` in its place.
+        let command = field("command:");
+        assert!(
+            command.ends_with(&format!("sleep {}", orphan.marker)),
+            "the background program did not start: {command:?}"
+        );
+        assert_eq!(
+            field("group:"),
+            field("self:"),
+            "the background program is not in the session's process group"
+        );
+        orphan
+    }
+
+    /// Waits a little for the orphan to be gone.
+    async fn gone(&self) -> bool {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(6);
+        while tokio::time::Instant::now() < deadline {
+            if !self.alive() {
+                return true;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        false
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Orphan {
+    fn drop(&mut self) {
+        if self.alive() {
+            let _ = std::process::Command::new("kill")
+                .args(["-9", &self.pid])
+                .status();
+        }
+    }
+}
+
+/// Issue #707: Stop ends what the program started in its process group,
+/// also a program that ignores `SIGHUP` and does not hold the terminal.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn terminate_ends_children_that_ignore_hangup() {
+    let (dir, agent) = agent().await;
+    let mut client = agent.client().await;
+    let marker = Orphan::marker();
+    let pid_file = dir.path().join("orphan.pid");
+    let session = start(
+        &mut client,
+        shell(&Orphan::script(&marker, &pid_file, "wait"), ""),
+    )
+    .await;
+    attach(&mut client, session.id).await;
+    let mut seen = Seen::default();
+    until_text(&mut client, session.id, &mut seen, "ready").await;
+    let orphan = Orphan::found(marker, &pid_file, &seen.text());
+    assert!(orphan.alive());
+    ok(
+        &mut client,
+        Request::TerminateTerminal {
+            session: session.id,
+        },
+    )
+    .await;
+    let exit = until_exit(&mut client, session.id, &mut seen).await;
+    assert!(exit.terminated, "{exit:?}");
+    assert!(
+        orphan.gone().await,
+        "the background program that ignores SIGHUP was left running after Stop"
+    );
+}
+
+/// Issue #707: a session that ends by itself ends what it left running in
+/// its process group, also a program that ignores `SIGHUP` and does not
+/// hold the terminal; the exit is still the program's own.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_natural_exit_ends_children_that_ignore_hangup() {
+    let (dir, agent) = agent().await;
+    let mut client = agent.client().await;
+    let marker = Orphan::marker();
+    let pid_file = dir.path().join("orphan.pid");
+    let session = start(
+        &mut client,
+        shell(&Orphan::script(&marker, &pid_file, "sleep 0.2; exit 0"), ""),
+    )
+    .await;
+    attach(&mut client, session.id).await;
+    let mut seen = Seen::default();
+    let exit = until_exit(&mut client, session.id, &mut seen).await;
+    let orphan = Orphan::found(marker, &pid_file, &seen.text());
+    assert!(!exit.terminated, "{exit:?}");
+    assert_eq!(exit.code, Some(0), "{exit:?}");
+    assert!(
+        orphan.gone().await,
+        "the background program that ignores SIGHUP was left running after the session ended"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_session_outlives_its_window_and_is_reattached_with_its_scrollback() {
     let (_dir, agent) = agent().await;

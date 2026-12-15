@@ -17,6 +17,13 @@ released either. 0.6.0 is the first version intended for publication.
 
 ### Fixed
 
+- Stopping a terminal session, or its program ending by itself, on macOS
+  and Linux ends everything the program left running in its process
+  group. A program started in the background that ignores the hang-up and
+  no longer uses the terminal (`nohup sleep 600 >/dev/null 2>&1 </dev/null
+  &`) kept running after the session showed *Cancelled* or *Succeeded*;
+  it is now killed once the program has exited, before its process group
+  could be reused by another program (#707).
 - The variable picker and the Variables page name the run's state
   (`workflow.state`) *Run state* and its workflow revision
   (`workflow.revision`) *Workflow revision*: both were listed as a second
