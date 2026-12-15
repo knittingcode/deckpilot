@@ -6,7 +6,9 @@
 //!   are resolved; nodes ready at the same time start in topological order
 //!   (ties by node id). Several nodes run at once only after a Parallel
 //!   node, at most [`ExecutionLimits::max_parallel`] at a time, each on its
-//!   own thread. A node is recorded (report, event) when it finishes, and a
+//!   own thread. Loop and Sub-workflow runs nested in a run share its
+//!   threads; a nested node that finds none free runs on its parent's
+//!   thread instead of waiting for one. A node is recorded (report, event) when it finishes, and a
 //!   branch moves on without waiting for its sibling branches; a Join waits
 //!   for all of them. What a node sees — outputs of the nodes before it, its
 //!   context and variables — depends only on the graph, not on timing.
@@ -145,6 +147,58 @@ impl Default for ExecutionLimits {
     fn default() -> Self {
         Self { max_parallel: 4 }
     }
+}
+
+/// The node threads of a run, shared by the Loop and Sub-workflow runs
+/// nested in it: however deeply its workflows nest, a run has at most
+/// [`ExecutionLimits::max_parallel`] nodes on threads of their own.
+#[derive(Debug)]
+pub(crate) struct NodeSlots {
+    free: std::sync::atomic::AtomicUsize,
+}
+
+impl NodeSlots {
+    pub(crate) fn new(limits: ExecutionLimits) -> Self {
+        Self {
+            free: std::sync::atomic::AtomicUsize::new(limits.max_parallel.max(1)),
+        }
+    }
+
+    /// A free thread, held until the slot is dropped; `None` when every
+    /// thread of the run is taken. Never waits.
+    fn take(&self) -> Option<NodeSlot<'_>> {
+        use std::sync::atomic::Ordering;
+        let mut free = self.free.load(Ordering::Acquire);
+        loop {
+            let left = free.checked_sub(1)?;
+            match self
+                .free
+                .compare_exchange_weak(free, left, Ordering::AcqRel, Ordering::Acquire)
+            {
+                Ok(_) => return Some(NodeSlot(self)),
+                Err(now) => free = now,
+            }
+        }
+    }
+}
+
+/// One of the run's node threads, given back when dropped.
+struct NodeSlot<'a>(&'a NodeSlots);
+
+impl Drop for NodeSlot<'_> {
+    fn drop(&mut self) {
+        self.0
+            .free
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    }
+}
+
+/// Where a ready node runs.
+enum Start<'a> {
+    /// On the scheduling thread.
+    Here,
+    /// On a thread of its own, holding one of the run's node threads.
+    Thread(NodeSlot<'a>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -354,7 +408,8 @@ pub(crate) struct Executor<'a> {
     pub inputs: &'a BTreeMap<String, String>,
     pub on_event: &'a (dyn Fn(ExecutionEvent) + Sync),
     pub cancel: &'a CancellationToken,
-    pub limits: ExecutionLimits,
+    /// The node threads of the top-level run, shared with nested runs.
+    pub slots: &'a NodeSlots,
     /// Resolves references other than node outputs.
     pub services: RunServices<'a>,
     /// How the run is going, for actions that report on it.
@@ -616,8 +671,9 @@ impl Executor<'_> {
 
     /// Runs the graph: starts every node as soon as its incoming connections
     /// are resolved — on its own thread when other nodes run or may run
-    /// alongside it, at most `max_parallel` at a time — and records each node
-    /// when it finishes.
+    /// alongside it, at most `max_parallel` at a time across the run and the
+    /// runs nested in it (on this thread when none is free and nothing of
+    /// this run's own is running) — and records each node when it finishes.
     #[allow(clippy::too_many_lines)] // One arm per kind of node or answer.
     fn schedule(&self, order: &[NodeId], state: &mut RunState) {
         std::thread::scope(|scope| {
@@ -688,9 +744,21 @@ impl Executor<'_> {
                         progressed = true;
                         continue;
                     }
-                    let journalled = (running.is_empty() && ready.len() == 1
-                        || running.len() < self.limits.max_parallel.max(1))
-                        && self.journalled(id);
+                    let start = if running.is_empty() && ready.len() == 1 {
+                        // Nothing can run alongside it: no thread needed.
+                        Some(Start::Here)
+                    } else if let Some(slot) = self.slots.take() {
+                        Some(Start::Thread(slot))
+                    } else if running.is_empty() {
+                        // Every node thread of the run is taken, some by
+                        // the nodes this nested run is inside: waiting for
+                        // one could wait forever. It runs on this thread.
+                        Some(Start::Here)
+                    } else {
+                        // It starts when a running node finishes.
+                        None
+                    };
+                    let journalled = start.is_some() && self.journalled(id);
                     if journalled {
                         acting.insert(
                             id.clone(),
@@ -720,39 +788,34 @@ impl Executor<'_> {
                             continue;
                         }
                     }
-                    if running.is_empty() && ready.len() == 1 {
-                        // Nothing can run alongside it: no thread needed.
-                        let outcome = self.node(id, &input, &outputs, state.start, go);
-                        self.record(outcome, Some(carried), Some(variables), state);
-                        if acting.remove(id).is_some() {
-                            let _ = self.checkpoint(state, &acting);
+                    match start {
+                        Some(Start::Here) => {
+                            let outcome = if running.is_empty() && ready.len() == 1 {
+                                self.node(id, &input, &outputs, state.start, go)
+                            } else {
+                                // Run here instead of on a thread of its
+                                // own: a panic fails it the same way.
+                                self.guarded(id, &input, &outputs, state.start, go)
+                            };
+                            self.record(outcome, Some(carried), Some(variables), state);
+                            if acting.remove(id).is_some() {
+                                let _ = self.checkpoint(state, &acting);
+                            }
+                            progressed = true;
                         }
-                        progressed = true;
-                    } else if running.len() < self.limits.max_parallel.max(1) {
-                        let (done, node, start) = (done.clone(), id.clone(), state.start);
-                        scope.spawn(move || {
-                            let outcome =
-                                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                                    self.node(&node, &input, &outputs, start, go)
-                                }))
-                                .unwrap_or_else(|_| {
-                                    // A panicking node fails, and the run
-                                    // records it instead of waiting forever.
-                                    let mut report = idle(&node, NodeStatus::Failed, ms(start));
-                                    report.error = Some(StepError::new(
-                                        "action.failed",
-                                        "the node stopped unexpectedly",
-                                        false,
-                                    ));
-                                    let mut outcome = finished(report, vec![]);
-                                    outcome.fails_workflow = true;
-                                    outcome
-                                });
-                            let _ = done.send(outcome);
-                        });
-                        running.insert(id.clone(), (carried, variables));
+                        Some(Start::Thread(slot)) => {
+                            let (done, node, start) = (done.clone(), id.clone(), state.start);
+                            scope.spawn(move || {
+                                let outcome = self.guarded(&node, &input, &outputs, start, go);
+                                // Free before the outcome arrives, so the
+                                // next node can take this thread.
+                                drop(slot);
+                                let _ = done.send(outcome);
+                            });
+                            running.insert(id.clone(), (carried, variables));
+                        }
+                        None => {}
                     }
-                    // Otherwise it starts when a running node finishes.
                 }
                 if progressed {
                     continue;
@@ -782,6 +845,32 @@ impl Executor<'_> {
                 }
             }
         });
+    }
+
+    /// Runs a node that runs alongside others; a panicking node fails, and
+    /// the run records it instead of waiting forever.
+    fn guarded(
+        &self,
+        id: &NodeId,
+        context: &ActiveProjectContext,
+        outputs: &Outputs,
+        start: Instant,
+        go: Go,
+    ) -> Outcome {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.node(id, context, outputs, start, go)
+        }))
+        .unwrap_or_else(|_| {
+            let mut report = idle(id, NodeStatus::Failed, ms(start));
+            report.error = Some(StepError::new(
+                "action.failed",
+                "the node stopped unexpectedly",
+                false,
+            ));
+            let mut outcome = finished(report, vec![]);
+            outcome.fails_workflow = true;
+            outcome
+        })
     }
 
     /// An interactive node whose incoming connections are resolved: with an

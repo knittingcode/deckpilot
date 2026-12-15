@@ -669,8 +669,10 @@ Each finished run records what happened (`project`): `unchanged`,
 
 - **Bounded.** At most four workflows run at a time, a workflow runs once at
   a time, and a run runs at most four nodes at a time; nested Loop and
-  Sub-workflow runs execute inside their node. A run never holds more than
-  four node threads.
+  Sub-workflow runs execute inside their node and share the run's node
+  threads. A run never holds more than four node threads, however deeply
+  its workflows nest; a nested node that finds none free runs on its
+  parent's thread instead of waiting for one.
 - **Deterministic inputs.** A node's inputs come only from the nodes on its
   path and from Joins, which merge by fixed rules, so the order in which
   parallel branches finish never changes what a node sees. Only the order
