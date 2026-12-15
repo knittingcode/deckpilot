@@ -2625,7 +2625,7 @@ fn write_report(path: &Path, header: &str, results: &[StepResult]) -> std::io::R
 // The command
 // ---------------------------------------------------------------------
 
-#[allow(clippy::too_many_lines)] // The session from start to stop.
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)] // The session from start to stop.
 fn run(
     root: &Path,
     dir: &Path,
@@ -2750,7 +2750,7 @@ fn run(
             "H03" => session.h02(),
             "H02" => session.terminal_step("H02", "K3 OK: exit 0", OK, 0, ("green", SUCCESS_GREEN)),
             "H05" => {
-                session.terminal_step("H05", "K4 FAIL: exit 42", FAIL, 42, ("red", FAILURE_RED))
+                session.terminal_step("H05", "K4 FAIL: exit 42", FAIL, 42, ("red", FAILURE_RED));
             }
             "H06" => session.h06(),
             "H07" => session.h07(),
