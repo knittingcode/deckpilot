@@ -72,6 +72,17 @@ fn respond(mut stream: TcpStream, seen: &Seen, port: u16) {
             Vec::new(),
         ),
         "/loop" => ("302 Found", vec!["Location: /loop".into()], Vec::new()),
+        "/signed" => (
+            "302 Found",
+            vec![
+                "Location: /next?code=SYNTH-SECRET-CODE".into(),
+                "Content-Location: https://cdn.example.test/SYNTH-SECRET-PRESIGNED?sig=x".into(),
+                "Link: <https://cdn.example.test/SYNTH-SECRET-LINK>; rel=\"next\", </SYNTH-SECRET-REL>; rel=\"prev\"".into(),
+                "Refresh: 0; url=https://cdn.example.test/SYNTH-SECRET-REFRESH".into(),
+                "X-Request-Id: 42".into(),
+            ],
+            Vec::new(),
+        ),
         "/big" => (
             "200 OK",
             vec!["Content-Type: text/plain".into()],
@@ -389,8 +400,9 @@ fn json_responses_with_typed_outputs() {
         "{request}"
     );
     assert!(request.to_lowercase().contains("accept: application/json"));
-    // The query is not part of what is shown.
-    assert_eq!(result.data["url"], server.url("/json"));
+    // Neither the path nor the query is part of what is kept: the output
+    // is the final origin, a URL a later node can still use.
+    assert_eq!(result.data["url"], server.url(""));
     assert!(!result.message.contains("page=2"));
 }
 
@@ -762,4 +774,98 @@ fn the_network_capability_is_required() {
         &context,
     );
     assert_eq!(no_credentials.code.as_deref(), Some("not-permitted"));
+}
+
+/// A webhook carries its token in the path: the message, the `url`
+/// output, a health check's message and a refusal name only the scheme,
+/// host and port (#661). The request still goes to the whole URL.
+#[test]
+fn path_secrets_are_sent_but_never_shown() {
+    let server = server();
+    let fixture = fixture();
+    let settings = local_settings(&["127.0.0.1"]);
+    let path = "/services/T000/B000/SYNTH-SECRET-WEBHOOK-TOKEN";
+    let shown = format!("http://127.0.0.1:{}/…", server.port);
+    let leaks = |result: &ActionResult| {
+        format!("{} {:?}", result.message, result.data).contains("SYNTH-SECRET")
+    };
+
+    let posted = run_with(
+        REQUEST,
+        &settings,
+        &get(&server.url(&format!("{path}?k=SYNTH-SECRET-QUERY")))
+            .with("method", ParameterValue::Choice("POST".into())),
+        &fixture.context(),
+    );
+    assert_eq!(posted.code.as_deref(), Some(codes::HTTP_STATUS));
+    assert!(!leaks(&posted), "{} {:?}", posted.message, posted.data);
+    assert!(
+        posted.message.starts_with(&format!("POST {shown}: 404")),
+        "{}",
+        posted.message
+    );
+    assert_eq!(posted.data["url"], server.url(""));
+    let request = server.seen().pop().unwrap();
+    assert!(
+        request.starts_with(&format!("POST {path}?k=SYNTH-SECRET-QUERY ")),
+        "{request}"
+    );
+
+    let health = run_with(
+        HEALTH_CHECK,
+        &settings,
+        &get(&server.url(path)),
+        &fixture.context(),
+    );
+    assert_eq!(health.code.as_deref(), Some(codes::UNHEALTHY));
+    // The check still asked for the whole path.
+    let request = server.seen().pop().unwrap();
+    assert!(request.starts_with(&format!("GET {path} ")), "{request}");
+    assert!(!leaks(&health), "{} {:?}", health.message, health.data);
+    assert!(
+        health
+            .message
+            .starts_with(&format!("{shown} is not healthy")),
+        "{}",
+        health.message
+    );
+
+    // Credentials over plain http to another computer are refused, the
+    // URL named without its path.
+    let insecure = run_with(
+        REQUEST,
+        &local_settings(&["10.255.255.1"]),
+        &get(&format!("http://10.255.255.1{path}")).with("credential", text("api.token")),
+        &fixture.context(),
+    );
+    assert_eq!(insecure.code.as_deref(), Some(codes::INSECURE_CREDENTIALS));
+    assert!(!leaks(&insecure), "{}", insecure.message);
+}
+
+/// URL-valued response headers (`Location`, `Content-Location`, `Link`,
+/// `Refresh`) are kept like any URL shown: scheme, host and port only. A
+/// presigned link or an OAuth code travels in them (#661).
+#[test]
+fn url_headers_are_kept_without_path_or_query() {
+    let server = server();
+    let fixture = fixture();
+    let result = run_with(
+        REQUEST,
+        &local_settings(&["127.0.0.1"]),
+        &get(&server.url("/signed")).with("followRedirects", ParameterValue::Boolean(false)),
+        &fixture.context(),
+    );
+    assert!(result.is_success(), "{}", result.message);
+    let headers = &result.data["headers"];
+    assert!(!headers.contains("SYNTH-SECRET"), "{headers}");
+    let local = server.url("/…");
+    for line in [
+        format!("location: {local}"),
+        "content-location: https://cdn.example.test/…".to_owned(),
+        format!("link: <https://cdn.example.test/…>; rel=\"next\", <{local}>; rel=\"prev\""),
+        "refresh: 0; url=https://cdn.example.test/…".to_owned(),
+        "x-request-id: 42".to_owned(),
+    ] {
+        assert!(headers.lines().any(|l| l == line), "{line} in {headers}");
+    }
 }
