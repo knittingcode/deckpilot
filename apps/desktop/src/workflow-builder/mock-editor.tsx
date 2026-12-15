@@ -3,6 +3,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { useTranslation } from "@/i18n"
+import { LITERAL_TEXT } from "@/lib/literal-text"
 
 import type { MockDraft, MockTarget } from "./test-run-model"
 
@@ -72,6 +73,7 @@ export function MockEditor({
               </Label>
               {target.command ? (
                 <Textarea
+                  {...LITERAL_TEXT}
                   id={`${id}-${output.key}`}
                   className="min-h-14 font-mono text-xs"
                   value={draft.outputs[output.key] ?? ""}
@@ -84,6 +86,7 @@ export function MockEditor({
                 />
               ) : (
                 <Input
+                  {...LITERAL_TEXT}
                   id={`${id}-${output.key}`}
                   className="h-7 font-mono text-xs"
                   value={draft.outputs[output.key] ?? ""}
@@ -102,6 +105,7 @@ export function MockEditor({
               {t("runs:test.fail")}
             </Label>
             <Input
+              {...LITERAL_TEXT}
               id={`${id}-fail`}
               className="h-7 font-mono text-xs"
               placeholder={t("runs:test.failPlaceholder")}

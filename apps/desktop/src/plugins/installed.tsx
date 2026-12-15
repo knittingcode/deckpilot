@@ -20,6 +20,7 @@ import { Switch } from "@/components/ui/switch"
 import { i18n, useTranslation } from "@/i18n"
 import { useFormat } from "@/i18n/format"
 import { translateErrorCode } from "@/lib/backend-error"
+import { LITERAL_TEXT } from "@/lib/literal-text"
 
 import { pluginErrorText, type PluginErrorText } from "./api"
 import { errorSentence } from "./dialog-error"
@@ -740,6 +741,7 @@ function ActionRow({
             <label key={p.key} className="grid gap-1 text-xs">
               <span>{p.label}</span>
               <Input
+                {...LITERAL_TEXT}
                 value={values[p.key] ?? ""}
                 type={p.type === "number" ? "number" : "text"}
                 placeholder={p.options ? p.options.join(" / ") : undefined}

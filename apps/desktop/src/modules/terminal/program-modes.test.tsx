@@ -477,6 +477,18 @@ describe("Run in terminal: the Program in the action editor", () => {
     expect(onSaved).toHaveBeenCalled()
   })
 
+  it("keeps the Program and each argument as typed in the action editor; the title is prose", async () => {
+    const { user } = renderEditor(saved({}))
+    await user.click(screen.getByRole("button", { name: "Add argument" }))
+    expectLiteral(screen.getByLabelText("Program"))
+    expectLiteral(screen.getByLabelText("Argument 1"))
+    // People read the title: the system's spell checking stays on.
+    const title = screen.getByLabelText(/^Session title/)
+    expect(title).not.toHaveAttribute("spellcheck")
+    expect(title).not.toHaveAttribute("autocorrect")
+    expect(title).not.toHaveAttribute("autocapitalize")
+  })
+
   it("shows the key's status only when the user turns it on, never changing an existing action", async () => {
     const program = { type: "text", value: "/usr/bin/bash" } as const
     const { user } = renderEditor(saved({ program }))
@@ -833,6 +845,17 @@ function GestureEditorHarness({
   )
 }
 
+/**
+ * A field whose text reaches the program as typed: macOS (WKWebView) never
+ * turns its quotes into typographic ones, its `--` into a dash or its words
+ * into corrections (QA 2026-12, T3: `echo "x"` was saved as `echo „x”`).
+ */
+function expectLiteral(field: HTMLElement) {
+  expect(field).toHaveAttribute("spellcheck", "false")
+  expect(field).toHaveAttribute("autocorrect", "off")
+  expect(field).toHaveAttribute("autocapitalize", "off")
+}
+
 describe("Run in terminal: overridden on a gesture", () => {
   beforeEach(() => {
     resetApi()
@@ -893,5 +916,26 @@ describe("Run in terminal: overridden on a gesture", () => {
         title: { type: "text", value: "Shop" },
       },
     })
+  })
+
+  it("keeps the Program and each argument as typed: no smart quotes, dashes or corrections", async () => {
+    const modules = [terminalModule(["/usr/bin/bash"])]
+    api.listModules.mockResolvedValue(modules)
+    api.getProfile.mockResolvedValue(profileView({ projects: [plg, frg] }))
+    const { user } = renderWithApp(
+      <DialogProvider>
+        <GestureEditorHarness action={saved({})} onValues={vi.fn()} />
+      </DialogProvider>,
+      { modules },
+    )
+    await user.click(screen.getByRole("checkbox", { name: "Override “Program”" }))
+    await user.click(screen.getByRole("checkbox", { name: "Override “Arguments”" }))
+    await user.click(screen.getByRole("button", { name: "Add argument" }))
+    await user.click(screen.getByRole("button", { name: "Add argument" }))
+    expectLiteral(screen.getByLabelText("Program"))
+    expectLiteral(screen.getByLabelText("Argument 1"))
+    expectLiteral(screen.getByLabelText("Argument 2"))
+    await user.type(screen.getByLabelText("Argument 2"), 'echo "x"; read -p "Type: " x')
+    expect(screen.getByLabelText("Argument 2")).toHaveValue('echo "x"; read -p "Type: " x')
   })
 })
