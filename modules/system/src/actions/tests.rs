@@ -719,6 +719,38 @@ fn bind(fixture: &mut Fixture, k: &str, kind: ResourceKind, value: &str) {
     });
 }
 
+/// The message names the page by its scheme and host only: a webhook or
+/// a shared link carries its token in the path or query (#661). The
+/// `url` output stays the address that was opened, for later nodes.
+#[test]
+fn opened_pages_are_named_without_path_or_query() {
+    let fixture = fixture();
+    let launcher = Arc::new(RecordingLauncher::new());
+    let handler = OpenUrl::new(launcher.clone());
+    let url = "https://hooks.example.test/services/T000/B000/SYNTH-SECRET-WEBHOOK-TOKEN\
+               ?k=SYNTH-SECRET-QUERY#SYNTH-SECRET-FRAG";
+    let result = run(
+        &handler,
+        ActionParameters::new().with("url", text(url)),
+        &fixture.context(),
+    );
+    assert!(result.is_success(), "{}", result.message);
+    assert_eq!(result.message, "opened https://hooks.example.test/…");
+    assert_eq!(result.data["url"], url);
+    assert!(launcher.plans()[0].args.contains(&url.to_owned()));
+
+    let mail = run(
+        &handler,
+        ActionParameters::new().with(
+            "url",
+            text("mailto:team@example.com?subject=SYNTH-SECRET-SUBJECT&body=SYNTH-SECRET-BODY"),
+        ),
+        &fixture.context(),
+    );
+    assert!(mail.is_success(), "{}", mail.message);
+    assert_eq!(mail.message, "opened mailto:team@example.com");
+}
+
 #[test]
 fn websites_are_normalised_and_other_schemes_refused() {
     let fixture = fixture();

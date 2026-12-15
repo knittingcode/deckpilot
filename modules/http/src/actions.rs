@@ -256,7 +256,8 @@ fn request_definition() -> ActionType {
                     .private_data(),
                 out("size", "Body size (bytes)", ValueKind::Integer),
                 out("truncated", "Body truncated", ValueKind::Boolean),
-                out("url", "Final URL (without query)", ValueKind::Url),
+                // Shown, not requested: scheme, host and port only (#661).
+                out("url", "Final address (scheme, host, port)", ValueKind::Url),
                 out("redirects", "Redirects", ValueKind::Integer),
                 out("durationMs", "Duration (ms)", ValueKind::Integer),
             ],

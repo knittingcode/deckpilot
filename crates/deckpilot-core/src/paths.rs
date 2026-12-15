@@ -143,6 +143,30 @@ pub fn web_url(text: &str) -> Result<String, Failure> {
     }
 }
 
+/// `url` as shown in messages, logs and action results: the scheme, host
+/// and port, with `/…` in place of a path, query or fragment. User info,
+/// a path, a query and a fragment are never shown: each often carries a
+/// token (a webhook's is its path). A `mailto:` address keeps its
+/// recipients without the query; another scheme shows only itself. Only
+/// presentation: the URL itself is what is requested or opened.
+pub fn shown_url(url: &url::Url) -> String {
+    match url.scheme() {
+        "mailto" => format!("mailto:{}", url.path()),
+        _ if !url.origin().is_tuple() => format!("{}:…", url.scheme()),
+        _ => {
+            let bare =
+                matches!(url.path(), "" | "/") && url.query().is_none() && url.fragment().is_none();
+            let marker = if bare { "/" } else { "/…" };
+            format!("{}{marker}", url.origin().ascii_serialization())
+        }
+    }
+}
+
+/// `text` as shown when it is a URL ([`shown_url`]), or `None`.
+pub fn shown_url_text(text: &str) -> Option<String> {
+    url::Url::parse(text.trim()).ok().map(|url| shown_url(&url))
+}
+
 /// Longest URL that is opened, in bytes (the plugin host's
 /// `MAX_OPEN_URL_LEN` too).
 pub const MAX_URL_LEN: usize = 2048;
@@ -224,6 +248,35 @@ pub fn website_url(text: &str) -> Result<String, Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #661: a webhook's token is its path.
+    #[test]
+    fn shown_urls_keep_only_scheme_host_and_port() {
+        for (text, shown) in [
+            (
+                "https://user:SYNTH-SECRET-PASS@hooks.example.test/services/T000/B000/\
+                 SYNTH-SECRET-WEBHOOK-TOKEN?k=SYNTH-SECRET-QUERY#SYNTH-SECRET-FRAG",
+                "https://hooks.example.test/…",
+            ),
+            ("https://example.com", "https://example.com/"),
+            (
+                "https://example.com/#SYNTH-SECRET-FRAG",
+                "https://example.com/…",
+            ),
+            (
+                "http://localhost:3000/SYNTH-SECRET-A",
+                "http://localhost:3000/…",
+            ),
+            (
+                "mailto:team@example.com?body=SYNTH-SECRET-BODY",
+                "mailto:team@example.com",
+            ),
+            ("data:text/plain,SYNTH-SECRET-DATA", "data:…"),
+        ] {
+            assert_eq!(shown_url_text(text).as_deref(), Some(shown), "{text}");
+        }
+        assert_eq!(shown_url_text("not a url"), None);
+    }
 
     #[test]
     fn websites_are_validated_and_normalised() {

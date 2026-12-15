@@ -389,8 +389,8 @@ fn json_responses_with_typed_outputs() {
         "{request}"
     );
     assert!(request.to_lowercase().contains("accept: application/json"));
-    // The query is not part of what is shown.
-    assert_eq!(result.data["url"], server.url("/json"));
+    // Neither the path nor the query is part of what is shown.
+    assert_eq!(result.data["url"], server.url("/…"));
     assert!(!result.message.contains("page=2"));
 }
 
@@ -762,4 +762,67 @@ fn the_network_capability_is_required() {
         &context,
     );
     assert_eq!(no_credentials.code.as_deref(), Some("not-permitted"));
+}
+
+/// A webhook carries its token in the path: the message, the `url`
+/// output, a health check's message and a refusal name only the scheme,
+/// host and port (#661). The request still goes to the whole URL.
+#[test]
+fn path_secrets_are_sent_but_never_shown() {
+    let server = server();
+    let fixture = fixture();
+    let settings = local_settings(&["127.0.0.1"]);
+    let path = "/services/T000/B000/SYNTH-SECRET-WEBHOOK-TOKEN";
+    let shown = format!("http://127.0.0.1:{}/…", server.port);
+    let leaks = |result: &ActionResult| {
+        format!("{} {:?}", result.message, result.data).contains("SYNTH-SECRET")
+    };
+
+    let posted = run_with(
+        REQUEST,
+        &settings,
+        &get(&server.url(&format!("{path}?k=SYNTH-SECRET-QUERY")))
+            .with("method", ParameterValue::Choice("POST".into())),
+        &fixture.context(),
+    );
+    assert_eq!(posted.code.as_deref(), Some(codes::HTTP_STATUS));
+    assert!(!leaks(&posted), "{} {:?}", posted.message, posted.data);
+    assert!(
+        posted.message.starts_with(&format!("POST {shown}: 404")),
+        "{}",
+        posted.message
+    );
+    assert_eq!(posted.data["url"], shown);
+    let request = server.seen().pop().unwrap();
+    assert!(
+        request.starts_with(&format!("POST {path}?k=SYNTH-SECRET-QUERY ")),
+        "{request}"
+    );
+
+    let health = run_with(
+        HEALTH_CHECK,
+        &settings,
+        &get(&server.url(path)),
+        &fixture.context(),
+    );
+    assert_eq!(health.code.as_deref(), Some(codes::UNHEALTHY));
+    assert!(!leaks(&health), "{} {:?}", health.message, health.data);
+    assert!(
+        health
+            .message
+            .starts_with(&format!("{shown} is not healthy")),
+        "{}",
+        health.message
+    );
+
+    // Credentials over plain http to another computer are refused, the
+    // URL named without its path.
+    let insecure = run_with(
+        REQUEST,
+        &local_settings(&["10.255.255.1"]),
+        &get(&format!("http://10.255.255.1{path}")).with("credential", text("api.token")),
+        &fixture.context(),
+    );
+    assert_eq!(insecure.code.as_deref(), Some(codes::INSECURE_CREDENTIALS));
+    assert!(!leaks(&insecure), "{}", insecure.message);
 }

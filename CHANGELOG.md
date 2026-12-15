@@ -15,6 +15,19 @@ released either. 0.6.0 is the first version intended for publication.
 
 ## [Unreleased]
 
+### Fixed
+
+- A URL in a message, a log line or an action result is now shown as its
+  scheme, host and port only, with `/…` where a path, query or fragment
+  was left out (`https://hooks.example.test/…`). The path was shown
+  before, and a webhook (Slack, Discord, …) carries its token in the
+  path. This applies to the HTTP Request and Health Check actions (their
+  messages, progress, errors and the HTTP Request's `url` output, now
+  *Final address*), to errors about a refused URL or redirect, including
+  a plugin's requests, and to the message of the Website action. The
+  request still goes to the whole URL, and the Website action's `url`
+  output is still the address it opened, for later nodes (#661).
+
 ## [0.22.1] - 2026-12-05
 
 **Before you upgrade.** 0.22.1 is a patch release of 0.22.0. There is no

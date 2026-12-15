@@ -146,6 +146,13 @@ The credential parameters are `credential` (a stored credential's name),
 `authName` (header or parameter name; `X-API-Key`, `api_key`).
 \* sensitive: available to later nodes, not kept.
 
+A URL is shown (in messages, progress, errors, logs and the `url` output)
+as its scheme, host and port only, with `/…` where a path, query or
+fragment was left out (`https://hooks.example.test/…`): a webhook carries
+its token in the path. The request goes to the whole URL. The Website
+action's message is shown the same way; its `url` output is the address it
+opened, for later nodes.
+
 A JSON body is checked before sending and sent as `application/json`;
 `extract` reads one value from a JSON response with a JSON pointer (RFC
 6901, e.g. `/data/0/id`), so later nodes can use it without any expression

@@ -350,6 +350,19 @@ pub struct OpenUrl {
     opener: Opener,
 }
 
+/// `url` as named in a result's message: its scheme and host, never a
+/// path, query or fragment, which may carry a token (#661).
+fn shown(url: &str) -> String {
+    deckpilot_core::paths::shown_url_text(url).unwrap_or_else(|| "the page".to_owned())
+}
+
+/// The result of opening `url`. The message names it as [`shown`] does;
+/// the `url` output is the address itself, which later nodes of a
+/// workflow read (it is the action's own parameter, normalised).
+fn opened(url: &str) -> ActionResult {
+    ActionResult::success(format!("opened {}", shown(url))).with_data("url", url)
+}
+
 /// A saved mail address: opened as before (`paths::web_url`).
 fn is_mail(text: &str) -> bool {
     text.trim().to_ascii_lowercase().starts_with("mailto:")
@@ -413,7 +426,7 @@ impl OpenUrl {
                 context,
                 &OpenTarget::Url(url.clone()),
             )?;
-            return Ok(ActionResult::success(format!("opened {url}")).with_data("url", url));
+            return Ok(opened(&url));
         }
         let url = deckpilot_core::paths::website_url(text)?;
         let default = |context: &ExecutionContext<'_>| {
@@ -425,7 +438,7 @@ impl OpenUrl {
         };
         let Some(reference) = browser else {
             default(context)?;
-            return Ok(ActionResult::success(format!("opened {url}")).with_data("url", url));
+            return Ok(opened(&url));
         };
         let chosen = support::resolve(
             context,
@@ -437,14 +450,15 @@ impl OpenUrl {
             .opener
             .application(context, &chosen, With::Url(url.clone()))
         {
-            Ok(()) => Ok(ActionResult::success(format!("opened {url}")).with_data("url", url)),
+            Ok(()) => Ok(opened(&url)),
             // The chosen browser was uninstalled or moved: the page still
             // opens, in the default browser, and the result says so.
             Err(failure) if failure.code.as_deref() == Some(codes::NOT_FOUND) => {
                 default(context)?;
                 Ok(ActionResult::success(format!(
-                    "opened {url} in the default browser: the chosen browser is not \
+                    "opened {} in the default browser: the chosen browser is not \
                      installed any more ({})",
+                    shown(&url),
                     failure.message
                 ))
                 .with_data("url", url)
