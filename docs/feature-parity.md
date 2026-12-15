@@ -153,7 +153,7 @@ component tests). Nothing here has physical evidence yet.
 | One searchable catalog with categories | verified (simulated) | The editor's library offers the profile's actions and workflows, navigation and, under "New: …", the action types that need no settings (#296, `layout-editor/catalog.test.tsx`) | — |
 | Expand and collapse, search | verified (simulated) | Groups that fold; search in the editor's library, the Action Library and the type chooser (#296) | — |
 | Drag and drop | verified (simulated) | Saved actions, workflows, navigation targets and action types onto keys and gesture slots; a type creates its action or reuses the one that is exactly it (#296) | — |
-| Keyboard navigation | incomplete | Canvas and library entries are focusable; `KeyboardSensor` | Arrow keys in the catalog |
+| Keyboard navigation | incomplete | Canvas and library entries are focusable; Enter on a library entry assigns it without a drag, to the gesture whose *Add action* opened the library or else to the selected control (`layout-editor/keyboard-place.ts`); Space starts a `KeyboardSensor` drag | Arrow keys in the catalog |
 | Platform and permission indicators, disabled states | incomplete | Plugin actions that cannot run are shown disabled with the reason | The same for built-in types (unsupported platform, permission not given) |
 | Inspector adapts to the action; nested actions editable in place | incomplete | Parameter overrides per binding; the gesture editor | Editing the action's own parameters from the key |
 
