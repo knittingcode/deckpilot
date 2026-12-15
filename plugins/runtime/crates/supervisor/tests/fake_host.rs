@@ -109,6 +109,16 @@ fn fake(script: &str) {
     match script {
         "no-ready" => sleep_forever(),
         "garbage-ready" => out_raw(b"hello"),
+        // A `ready` whose values and field names look like secrets (#660).
+        "secret-ready" => out_raw(
+            br#"{"type":"ready","protocol":"SYNTH-SECRET-READY-1","hostVersion":"x","engine":"x","sandbox":{"mechanism":"x","enforcement":"full","notes":[]}}"#,
+        ),
+        "secret-loaded" => {
+            ready(Enforcement::Full, 1);
+            let _ = recv();
+            out_raw(br#"{"type":"loaded","abiVersion":1,"SYNTH-SECRET-LOADED-2":true}"#);
+            sleep_forever()
+        }
         "huge-frame" => {
             io::stdout()
                 .lock()
@@ -195,6 +205,25 @@ fn fake(script: &str) {
                     let _ = next_invoke();
                 }
                 "result-wrong-id" => result(id + 7, ActionOutcome::ok()),
+                // Frames a host cannot send, quoting secret-looking text.
+                "secret-result-type" => out_raw(
+                    format!(
+                        r#"{{"type":"result","invocationId":{id},"outcome":{{"status":"SYNTH-SECRET-STATUS-3"}}}}"#
+                    )
+                    .as_bytes(),
+                ),
+                "secret-call-field" => out_raw(
+                    format!(
+                        r#"{{"type":"call","invocationId":{id},"callId":1,"SYNTH-SECRET-FIELD-4":1,"request":{{"op":"log","args":{{"level":"info","message":"m"}}}}}}"#
+                    )
+                    .as_bytes(),
+                ),
+                "secret-call-value" => out_raw(
+                    format!(
+                        r#"{{"type":"call","invocationId":{id},"callId":"SYNTH-SECRET-VALUE-5","request":{{"op":"log","args":{{"level":"info","message":"m"}}}}}}"#
+                    )
+                    .as_bytes(),
+                ),
                 "invalid-outcome" => result(id, ActionOutcome::failed("Not A Code", "x")),
                 "exit-42" => std::process::exit(42),
                 // Answers the first invocation after 300 ms, then hangs.
@@ -480,6 +509,41 @@ fn protocol_violations_kill_the_host() {
     }
 }
 
+/// A frame the supervisor cannot read from a host is a handshake or
+/// protocol error that says what kind of problem the frame has and where,
+/// never what it says (#660): the error reaches the agent's log and the
+/// app.
+fn malformed_frames_are_not_repeated() {
+    let quiet = |what: &str, e: &HostError| {
+        for shown in [e.to_string(), format!("{e:?}")] {
+            assert!(!shown.contains("SYNTH-SECRET"), "{what}: {shown}");
+            assert!(shown.contains("malformed frame"), "{what}: {shown}");
+            assert!(shown.contains("bytes"), "{what}: {shown}");
+        }
+    };
+    match spawn("secret-ready") {
+        Err(e @ HostError::Handshake(_)) => quiet("secret-ready", &e),
+        other => panic!("secret-ready: {other:?}"),
+    }
+    match spawn("secret-loaded") {
+        Err(e @ HostError::Protocol { .. }) => quiet("secret-loaded", &e),
+        other => panic!("secret-loaded: {other:?}"),
+    }
+    for script in [
+        "secret-result-type",
+        "secret-call-field",
+        "secret-call-value",
+    ] {
+        let (r, ex, h) = invoke(script);
+        match r {
+            Err(e @ HostError::Protocol { .. }) => quiet(script, &e),
+            other => panic!("{script}: {other:?}"),
+        }
+        assert_eq!(ex.executed, 0, "{script}");
+        assert!(!h.is_running(), "{script}");
+    }
+}
+
 fn call_flood_is_cut_off() {
     let (r, ex, _h) = invoke("call-flood");
     assert!(matches!(r, Err(HostError::Protocol { .. })), "{r:?}");
@@ -662,6 +726,10 @@ fn main() {
         (
             "protocol_violations_kill_the_host",
             protocol_violations_kill_the_host,
+        ),
+        (
+            "malformed_frames_are_not_repeated",
+            malformed_frames_are_not_repeated,
         ),
         ("call_flood_is_cut_off", call_flood_is_cut_off),
         (
