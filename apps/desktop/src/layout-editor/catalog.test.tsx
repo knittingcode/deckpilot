@@ -508,7 +508,7 @@ describe("the library's names of built-in and plugin types", () => {
       moduleInfo({
         id: "official.key-effects",
         name: "Key Effects",
-        plugin: { state: "enabled", unavailable: {} } as never,
+        plugin: { state: "enabled", unavailable: {} },
         actionTypes: [type("official.key-effects.set", "Set key effect")],
       }),
     ])

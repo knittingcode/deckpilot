@@ -213,7 +213,7 @@ describe("the palette's module groups", () => {
       id: plugin ? "official.key-effects" : "key-effects",
       name: "Key Effects",
       enabled: true,
-      ...(plugin ? { plugin: { state: "enabled", unavailable: {} } as never } : {}),
+      ...(plugin ? { plugin: { state: "enabled", unavailable: {} } } : {}),
       actionTypes: [
         {
           id: plugin ? "official.key-effects.set" : "key-effects.set",
