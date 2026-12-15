@@ -1,7 +1,12 @@
 // Pure helpers of the marketplace screens.
 
 import { type TranslationKey, currentLanguage, i18n } from "@/i18n"
-import { compareText, formatDate as formatLocalDate, formatDateTime } from "@/i18n/format"
+import {
+  compareText,
+  formatDate as formatLocalDate,
+  formatDateTime,
+  formatTime as formatLocalTime,
+} from "@/i18n/format"
 
 import { toPluginError, type PluginClient } from "./api"
 import {
@@ -403,6 +408,25 @@ export function formatDate(seconds: number): string {
     month: "short",
     day: "numeric",
   })
+}
+
+/** A time of day of the agent (seconds since the epoch) for people, with seconds. */
+export function formatClock(seconds: number): string {
+  return formatLocalTime(currentLanguage(), seconds * 1000, { timeStyle: "medium" })
+}
+
+/**
+ * How long until the agent's next registry attempt (`nextAttempt`) is due,
+ * in milliseconds from `now`: `null` without one (or an unreadable one).
+ */
+export function untilNextAttempt(
+  nextAttempt: string | undefined,
+  now: number = Date.now(),
+): number | null {
+  if (!nextAttempt) return null
+  const at = Date.parse(nextAttempt)
+  if (Number.isNaN(at)) return null
+  return Math.max(0, at - now)
 }
 
 /** A time of the agent (seconds since the epoch) for people. */

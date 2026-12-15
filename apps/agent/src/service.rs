@@ -1857,21 +1857,10 @@ impl Agent {
         ) {
             tracing::trace!(?request, "request");
         } else {
-            if matches!(
-                request,
-                Request::AnswerInteraction { .. }
-                    | Request::StartWorkflowTest { .. }
-                    | Request::AnswerPluginDialog { .. }
-                    | Request::SaveWorkflowDraft { .. }
-                    | Request::ImportWorkflowFile { .. }
-            ) {
-                // What the user typed (an answer, a test run's inputs, a
-                // workflow's initial values and input defaults) may be
-                // sensitive: only which request it was is logged.
-                debug!(request = request.name(), "request");
-            } else {
-                debug!(?request, "request");
-            }
+            // Only which request it was is logged: what it carries (an
+            // answer, a test run's inputs, a plugin setting, a connection's
+            // or an action's URL, a workflow's values) may be sensitive.
+            debug!(request = request.name(), "request");
             self.last_activity = self.now_seconds();
         }
         if self.security != SecurityState::Unlocked

@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -192,7 +192,8 @@ fn urls_open_through_the_platform_launcher() {
         &fixture.context(),
     );
     assert!(result.is_success(), "{}", result.message);
-    assert_eq!(result.data["url"], "https://example.com/x");
+    assert_eq!(result.data["url"], "https://example.com");
+    assert_eq!(result.data["fullUrl"], "https://example.com/x");
     let plans = launcher.plans();
     assert_eq!(plans.len(), 1);
     assert!(plans[0].args.contains(&"https://example.com/x".to_owned()));
@@ -719,6 +720,58 @@ fn bind(fixture: &mut Fixture, k: &str, kind: ResourceKind, value: &str) {
     });
 }
 
+/// The message names the page by its scheme and host only: a webhook or
+/// a shared link carries its token in the path or query (#661). The
+/// `url` output stays the address that was opened, for later nodes.
+#[test]
+fn opened_pages_are_named_without_path_or_query() {
+    let fixture = fixture();
+    let launcher = Arc::new(RecordingLauncher::new());
+    let handler = OpenUrl::new(launcher.clone());
+    let url = "https://hooks.example.test/services/T000/B000/SYNTH-SECRET-WEBHOOK-TOKEN\
+               ?k=SYNTH-SECRET-QUERY#SYNTH-SECRET-FRAG";
+    let result = run(
+        &handler,
+        ActionParameters::new().with("url", text(url)),
+        &fixture.context(),
+    );
+    assert!(result.is_success(), "{}", result.message);
+    assert_eq!(result.message, "opened https://hooks.example.test/…");
+    // The origin is kept and shown; the full address only goes to later
+    // nodes, as private data out of history.
+    assert_eq!(result.data["url"], "https://hooks.example.test");
+    assert_eq!(result.data["fullUrl"], url);
+    let full = handler
+        .definition()
+        .node
+        .outputs
+        .iter()
+        .find(|o| o.key == "fullUrl")
+        .unwrap();
+    assert!(full.sensitive && full.sensitivity == deckpilot_core::graph::Sensitivity::PrivateData);
+    let shown = handler
+        .definition()
+        .node
+        .outputs
+        .iter()
+        .find(|o| o.key == "url")
+        .unwrap();
+    assert!(!shown.sensitive);
+    assert!(launcher.plans()[0].args.contains(&url.to_owned()));
+
+    let mail = run(
+        &handler,
+        ActionParameters::new().with(
+            "url",
+            text("mailto:reply+SYNTH-SECRET-LOCAL@example.com?subject=SYNTH-SECRET-SUBJECT"),
+        ),
+        &fixture.context(),
+    );
+    assert!(mail.is_success(), "{}", mail.message);
+    assert_eq!(mail.message, "opened mailto:…@example.com");
+    assert_eq!(mail.data["url"], "mailto:");
+}
+
 #[test]
 fn websites_are_normalised_and_other_schemes_refused() {
     let fixture = fixture();
@@ -730,7 +783,7 @@ fn websites_are_normalised_and_other_schemes_refused() {
         &fixture.context(),
     );
     assert!(result.is_success(), "{}", result.message);
-    assert_eq!(result.data["url"], "https://example.com/docs");
+    assert_eq!(result.data["fullUrl"], "https://example.com/docs");
     for bad in [
         "javascript:alert(1)",
         "file:///etc/passwd",
@@ -1279,4 +1332,130 @@ fn open_folder_is_kept_for_saved_actions_only() {
     );
     // Open is the one offered.
     assert!(!OpenFile::new(launcher).definition().deprecated);
+}
+
+/// In a workflow, a later node gets the whole address from `fullUrl`,
+/// while what history and live events keep (the run panel shows every
+/// output kept) carries no part of its path or query (#661).
+#[test]
+#[allow(clippy::too_many_lines)] // The workflow is built in place.
+fn a_later_node_gets_the_full_url_and_history_keeps_only_the_site() {
+    use deckpilot_core::graph::{
+        Edge, ErrorPolicy, GRAPH_VERSION, Mapping, Node, NodeId, NodeKind, Port, Position,
+        WorkflowGraph,
+    };
+    use deckpilot_core::{ActionRegistry, ActiveProjectContext, Engine, Workflow};
+
+    let launcher = Arc::new(RecordingLauncher::new());
+    let mut registry = ActionRegistry::default();
+    registry
+        .register(Box::new(OpenUrl::new(launcher.clone())))
+        .unwrap();
+    let webhook = "https://hooks.example.test/services/T000/B000/SYNTH-SECRET-WEBHOOK-TOKEN\
+                   ?k=SYNTH-SECRET-QUERY";
+    let mut profile = Profile::new("Work");
+    let mut instance = |name: &str, url: &str| {
+        let instance = registry
+            .create_instance(
+                name,
+                deckpilot_core::ActionTypeId::new(OPEN_URL).unwrap(),
+                &ActionParameters::new().with("url", text(url)),
+            )
+            .unwrap();
+        let id = instance.id;
+        profile.actions.push(instance);
+        id
+    };
+    let first = instance("Webhook", webhook);
+    let second = instance("Again", "https://example.com");
+    let id = |text: &str| NodeId::new(text).unwrap();
+    let action = |name: &str, action, mappings| Node {
+        id: id(name),
+        kind: NodeKind::Action {
+            confirm: None,
+            action,
+            overrides: ActionParameters::new(),
+            mappings,
+            policy: ErrorPolicy::default(),
+        },
+        label: String::new(),
+        position: Position::default(),
+    };
+    let mut workflow = Workflow::new("Open twice");
+    workflow.graph = Some(WorkflowGraph {
+        version: GRAPH_VERSION,
+        nodes: vec![
+            Node {
+                id: id("start"),
+                kind: NodeKind::Trigger,
+                label: String::new(),
+                position: Position::default(),
+            },
+            action("open", first, BTreeMap::new()),
+            action(
+                "again",
+                second,
+                BTreeMap::from([(
+                    "url".to_owned(),
+                    Mapping::Template {
+                        template: "{{ steps.open.output.fullUrl }}".into(),
+                    },
+                )]),
+            ),
+        ],
+        edges: vec![
+            Edge {
+                from: id("start"),
+                port: Port::Out,
+                to: id("open"),
+            },
+            Edge {
+                from: id("open"),
+                port: Port::Out,
+                to: id("again"),
+            },
+        ],
+    });
+    let workflow_id = workflow.id;
+    profile.workflows.push(workflow);
+    let engine = Engine::new(registry);
+    let events = std::sync::Mutex::new(Vec::new());
+    let mut context = ActiveProjectContext::new(&profile);
+    let report = engine
+        .run_graph(
+            &profile,
+            &MachineConfig::new(Os::current()),
+            &mut context,
+            workflow_id,
+            &CancellationToken::new(),
+            &|event| events.lock().unwrap().push(event),
+        )
+        .unwrap();
+
+    // The later node opened the whole address.
+    let plans = launcher.plans();
+    assert_eq!(plans.len(), 2, "{report:?}");
+    assert!(
+        plans[1].args.contains(&webhook.to_owned()),
+        "{:?}",
+        plans[1]
+    );
+    // History and live events keep the site only.
+    let safe: Vec<_> = report
+        .nodes
+        .iter()
+        .map(|node| deckpilot_core::safe_report(node, &profile, engine.registry()))
+        .collect();
+    let opened = safe.iter().find(|node| node.node == id("open")).unwrap();
+    assert_eq!(opened.output["url"], "https://hooks.example.test");
+    assert!(!opened.output.contains_key("fullUrl"));
+    let stored = format!("{safe:?}");
+    assert!(!stored.contains("SYNTH-SECRET"), "{stored}");
+    for event in events.into_inner().unwrap() {
+        let live = format!(
+            "{:?}",
+            deckpilot_core::safe_event(event, &profile, engine.registry())
+        );
+        assert!(!live.contains("SYNTH-SECRET"), "{live}");
+    }
 }

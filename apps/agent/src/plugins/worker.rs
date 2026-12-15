@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use deckpilot_core::alias::LegacyRouting;
 use deckpilot_ipc::plugins::PluginEvent;
@@ -109,6 +109,9 @@ pub(super) enum Message {
     },
     /// The app's language (protocol 13).
     Locale(String),
+    /// The rest of a background registry attempt that verified the
+    /// registry, each a turn of its own behind what waits meanwhile.
+    RegistryFollowUp(FollowUp),
     /// A lane ended by itself (crash loop, weak sandbox, panic).
     LaneEnded {
         plugin: String,
@@ -116,6 +119,13 @@ pub(super) enum Message {
         why: LaneEnd,
     },
     Stop,
+}
+
+/// What is left of a background registry attempt (each step bounded).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum FollowUp {
+    Storefront,
+    Icons,
 }
 
 /// Hands engine invocations to the worker. Cheap to clone; held by every
@@ -400,12 +410,48 @@ impl State {
                 }
                 self.locale = Some(locale);
             }
+            Message::RegistryFollowUp(step) => self.follow_up(step),
             Message::LaneEnded { plugin, lane, why } => {
                 if let Some(service) = &mut self.service {
                     service.lane_ended(&plugin, lane, why);
                 }
             }
             Message::Stop => {}
+        }
+    }
+
+    /// When the open store's registry is due to be tried again.
+    fn registry_retry_due(&self) -> Option<Instant> {
+        self.service.as_ref()?.registry_retry_due()
+    }
+
+    fn retry_registry(&mut self) {
+        if let Some(service) = &mut self.service
+            && service.retry_registry()
+        {
+            let _ = self
+                .tx
+                .send(Message::RegistryFollowUp(FollowUp::Storefront));
+        }
+    }
+
+    fn follow_up(&mut self, step: FollowUp) {
+        let Some(service) = &mut self.service else {
+            return;
+        };
+        match step {
+            FollowUp::Storefront => {
+                if service.registry_storefront() {
+                    let _ = self.tx.send(Message::RegistryFollowUp(FollowUp::Icons));
+                }
+            }
+            FollowUp::Icons => service.after_reply(),
+        }
+    }
+
+    fn retry_aborted(&mut self) {
+        if let Some(service) = &mut self.service {
+            service.registry_retry_aborted();
         }
     }
 
@@ -481,7 +527,37 @@ impl PluginWorker {
         let thread = std::thread::Builder::new()
             .name("plugins".into())
             .spawn(move || {
-                while let Ok(message) = rx.recv() {
+                loop {
+                    // A background registry attempt that is due runs
+                    // before the next message (so a busy worker cannot put
+                    // it off); waiting for one is waiting for a message
+                    // with a deadline, so `Stop` ends the wait at once.
+                    let due = state.registry_retry_due();
+                    if due.is_some_and(|due| due <= Instant::now()) {
+                        if catch_unwind(AssertUnwindSafe(|| state.retry_registry())).is_err() {
+                            warn!("the plugin worker caught a panic in a registry retry");
+                            // Planned again (or, if that panics too, no
+                            // more automatic retries until a refresh).
+                            if catch_unwind(AssertUnwindSafe(|| state.retry_aborted())).is_err() {
+                                warn!("automatic registry retries stopped until the next refresh");
+                            }
+                        }
+                        state.publish();
+                        continue;
+                    }
+                    let message = match due {
+                        Some(due) => {
+                            match rx.recv_timeout(due.saturating_duration_since(Instant::now())) {
+                                Ok(message) => message,
+                                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                            }
+                        }
+                        None => match rx.recv() {
+                            Ok(message) => message,
+                            Err(mpsc::RecvError) => break,
+                        },
+                    };
                     if matches!(message, Message::Stop) {
                         break;
                     }
