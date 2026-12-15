@@ -9,7 +9,7 @@ use deckpilot_storage::{ConfigStore, SqliteStore};
 
 use deckpilot_core::script::source_sha256;
 
-use super::{AgentScripts, grants_in, load_of, run_project_of, view_in};
+use super::{AgentScripts, captured_project_of, grants_in, load_of, run_project_of, view_in};
 use crate::plugins::script_host::ScriptHost;
 
 fn store() -> (SqliteStore, Profile) {
@@ -152,4 +152,64 @@ fn an_unanswered_question_fails_closed() {
     assert_eq!(host.load("s").unwrap_err().code, codes::UNAVAILABLE);
     assert_eq!(host.projects().unwrap_err().code, codes::UNAVAILABLE);
     assert_eq!(host.project(None).unwrap_err().code, codes::UNAVAILABLE);
+}
+
+/// #708 (decision OD-5): a workflow run's project is the one the run holds,
+/// with the repositories and folders it captured, whatever changed since;
+/// a run without a capture (snapshot 1) sees today's.
+#[test]
+fn a_run_s_project_comes_from_what_the_run_captured() {
+    let folders = tempfile::tempdir().unwrap();
+    for dir in ["frg-cms", "frg-moved", "plg-cms"] {
+        std::fs::create_dir(folders.path().join(dir)).unwrap();
+    }
+    let bind = |machine: &mut MachineConfig, key: &str, dir: &str| {
+        machine.set_binding(MachineResourceBinding {
+            key: ResourceKey::new(key).unwrap(),
+            kind: ResourceKind::Directory,
+            value: folders.path().join(dir).display().to_string(),
+        });
+    };
+    let mut profile = Profile::new("Work");
+    for code in ["FRG", "PLG"] {
+        let mut project = Project::new(ProjectKey::new(code).unwrap(), code);
+        project.repositories.push(Repository {
+            id: RepositoryId::new(),
+            key: RepositoryKey::new("cms").unwrap(),
+            name: "CMS".into(),
+            resource: ResourceKey::new(format!("{}.cms", code.to_lowercase())).unwrap(),
+            description: None,
+            remotes: Vec::new(),
+            ide: None,
+            working_directory: None,
+            commands: Vec::new(),
+        });
+        profile.projects.push(project);
+    }
+    let frg = profile.projects[0].id.to_string();
+    let mut machine = MachineConfig::new(Os::current());
+    bind(&mut machine, "frg.cms", "frg-cms");
+    bind(&mut machine, "plg.cms", "plg-cms");
+    let captured = deckpilot_core::graph::CapturedContext::capture(&profile, &machine, 0);
+    // Since the run started: FRG's folder moved, its repository renamed.
+    bind(&mut machine, "frg.cms", "frg-moved");
+    let mut today = profile.clone();
+    today.projects[0].repositories[0].name = "Renamed".into();
+    let folder = |dir: &str| {
+        Some(crate::plugins::script_host::canonical(&folders.path().join(dir)).unwrap())
+    };
+
+    let held = captured_project_of(&today, Some(&captured), &machine, &frg).unwrap();
+    assert_eq!(held.key, "FRG");
+    assert_eq!(held.repositories[0].name, "CMS");
+    assert_eq!(held.repositories[0].folder, folder("frg-cms"));
+    // Without a capture: today's.
+    let now = captured_project_of(&today, None, &machine, &frg).unwrap();
+    assert_eq!(now.repositories[0].name, "Renamed");
+    assert_eq!(now.repositories[0].folder, folder("frg-moved"));
+    // A project the run's profile does not have is none.
+    assert_eq!(
+        captured_project_of(&today, Some(&captured), &machine, "unknown"),
+        None
+    );
 }

@@ -43,9 +43,11 @@ pub(super) fn repositories(
 ) -> Result<Value, ScriptFault> {
     granted(call)?;
     let paths = call.grants.repositories_paths;
+    let pinned = call.run.state().project.clone();
     let project = match request.project.as_deref() {
-        Some(id) => call.run.host.project(Some(id))?,
-        None => call.project()?,
+        // The run's own project, named: as the run sees it.
+        Some(id) if pinned.as_deref() != Some(id) => call.run.host.project(Some(id))?,
+        _ => call.project()?,
     };
     let Some(project) = project else {
         return to_value(&ProjectRepositoriesReply {
