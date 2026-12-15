@@ -42,6 +42,11 @@ released either. 0.6.0 is the first version intended for publication.
 - The agent's debug log names an app request only by its kind. Before, it
   logged the whole request, which can include a plugin setting or a
   connection's URL.
+- **Settings › Variables:** *New variable* and a row's *Edit* bring the
+  editor into view and put the cursor in its first field. The editor is
+  below the table of every variable, often out of the window, so the click
+  seemed to do nothing. The scroll is instant when the system asks for
+  reduced motion.
 - An error about a malformed message between the agent and a plugin host
   no longer repeats what the message says, which may be an action
   parameter or a plugin setting: it names the kind of problem (not valid

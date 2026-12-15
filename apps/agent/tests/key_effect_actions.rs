@@ -9,12 +9,16 @@
 //! - the example workflow: key → Set Key Effect (running) → Run in
 //!   terminal (wait) → conditions on its status → Set Key Effect
 //!   (succeeded, failed or cancelled);
+//! - the QA journeys, recorded from the tap: the pulse only before the
+//!   result, then only the result's flashes, then the key's own image
+//!   (exits 0, 1 and 42, a stop, a launch failure that never pulses), and
+//!   the exit code a key-started workflow's run reports (42, 0, 1);
 //! - ownership: concurrent runs on one key, and an effect of another owner
 //!   that no result clears.
 //!
 //! Every program is a harmless `bash -lc` fixture (`exit 0`, `exit 3`,
-//! `kill -TERM $$`, `read`), a fake `bonprix` script in a temporary folder,
-//! or a program that does not exist. These are not a test of a physical
+//! `exit 42`, `kill -TERM $$`, `read`), a fake `bonprix` script in a
+//! temporary folder, or a program that does not exist. These are not a test of a physical
 //! MK.2.
 
 // Terminal sessions do not run on Windows (`WINDOWS_SESSIONS`).
@@ -24,6 +28,8 @@ mod support;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use deckpilot_core::key_effects::{
@@ -565,6 +571,312 @@ async fn the_example_workflow_branches_on_the_real_terminal_result() {
         assert!(Instant::now() < deadline, "effects left");
         std::thread::sleep(Duration::from_millis(20));
     }
+    restored(&mock, &device, key(1), &own);
+    agent.shutdown().await;
+}
+
+/// What a key showed while it was recorded, each change once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Look {
+    /// Its own image, byte for byte.
+    Own,
+    /// The yellow pulse at (near) full strength.
+    Pulse,
+    /// A result flash of exactly this colour.
+    Flash(Rgb),
+    /// Anything else (a dim phase of the pulse).
+    Other,
+}
+
+fn look(frame: &Frame, own: &Frame) -> Look {
+    if frame == own {
+        return Look::Own;
+    }
+    let colour = edge(frame);
+    if let Some(result) = [SUCCESS_GREEN, FAILURE_RED, CANCELLED_GREY]
+        .into_iter()
+        .find(|c| c.0 == colour)
+    {
+        Look::Flash(result)
+    } else if yellowish(colour) {
+        Look::Pulse
+    } else {
+        Look::Other
+    }
+}
+
+/// Records what one key shows, on a thread woken by every image the
+/// device gets (`MockBackend::wait_for`), not by a timer. A wake may
+/// cover several images, so it can miss one, never invent one: the
+/// checks below hold whether or not every image is seen.
+struct Recording {
+    looks: Arc<Mutex<Vec<Look>>>,
+    stop: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Recording {
+    fn start(mock: &MockBackend, device: &DeviceId, control: ControlId, own: &Frame) -> Self {
+        let looks = Arc::new(Mutex::new(Vec::new()));
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread = std::thread::spawn({
+            let (mock, device, own) = (mock.clone(), device.clone(), own.clone());
+            let (looks, stop) = (looks.clone(), stop.clone());
+            move || {
+                loop {
+                    let stopping = stop.load(Ordering::SeqCst);
+                    mock.wait_for(&device, Duration::from_millis(50), |frames, _| {
+                        if let Some(frame) = frames.get(&control) {
+                            let now = look(frame, &own);
+                            let mut looks = looks.lock().unwrap();
+                            if looks.last() != Some(&now) {
+                                looks.push(now);
+                            }
+                        }
+                        false
+                    });
+                    if stopping {
+                        break;
+                    }
+                }
+            }
+        });
+        Self {
+            looks,
+            stop,
+            thread: Some(thread),
+        }
+    }
+
+    /// Waits until the recording holds `wanted`.
+    fn waits_for(&self, wanted: Look) {
+        let deadline = Instant::now() + TIMEOUT;
+        while !self.looks.lock().unwrap().contains(&wanted) {
+            assert!(
+                Instant::now() < deadline,
+                "never recorded {wanted:?}: {:?}",
+                self.looks.lock().unwrap()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn finish(mut self) -> Vec<Look> {
+        self.stop.store(true, Ordering::SeqCst);
+        self.thread.take().unwrap().join().unwrap();
+        self.looks.lock().unwrap().clone()
+    }
+}
+
+impl Drop for Recording {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
+}
+
+/// `looks` is one journey: the key's own image; when `pulsed`, the pulse
+/// (and only then, never after the result); then only `result`'s flashes,
+/// at most `flashes` of them, between images of its own; then its own
+/// image again. Without a pulse, nothing but its own image and the flashes.
+fn journey(what: &str, looks: &[Look], pulsed: bool, result: Rgb, flashes: usize) {
+    assert_eq!(looks.first(), Some(&Look::Own), "{what}: {looks:?}");
+    assert_eq!(looks.last(), Some(&Look::Own), "{what}: {looks:?}");
+    let first = looks
+        .iter()
+        .position(|l| *l == Look::Flash(result))
+        .unwrap_or_else(|| panic!("{what}: no {result} flash: {looks:?}"));
+    let (before, after) = looks.split_at(first);
+    if pulsed {
+        assert!(before.contains(&Look::Pulse), "{what}: no pulse: {looks:?}");
+        assert!(
+            before
+                .iter()
+                .all(|l| matches!(l, Look::Own | Look::Pulse | Look::Other)),
+            "{what}: another result before {result}: {looks:?}"
+        );
+    } else {
+        assert!(
+            before.iter().all(|l| *l == Look::Own),
+            "{what}: something showed before the flash: {looks:?}"
+        );
+    }
+    assert!(
+        after
+            .iter()
+            .all(|l| matches!(l, Look::Own) || *l == Look::Flash(result)),
+        "{what}: only {result} and the key's own image after the result: {looks:?}"
+    );
+    let seen = after.iter().filter(|l| **l == Look::Flash(result)).count();
+    assert!(
+        (1..=flashes).contains(&seen),
+        "{what}: {seen} flashes of {result}, at most {flashes}: {looks:?}"
+    );
+}
+
+/// Waits until the agent keeps no effect (every flash ended by itself).
+fn no_effects_left(agent: &TestAgent) {
+    let deadline = Instant::now() + TIMEOUT;
+    while live_effects(agent) != 0 {
+        assert!(Instant::now() < deadline, "effects left");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The QA journeys of the built-in feedback, each recorded from the tap
+/// to the end: exits 0, 1 and 42 and a stop pulse first, then flash only
+/// their result's colour (green, red, red, grey) and end on the key's own
+/// image; a program that does not exist starts no session and never
+/// pulses: red flashes, then its own image. (Which colour each ends with
+/// is also in `run_in_terminal_shows_its_state_on_its_key`; this one
+/// checks the order, that nothing else shows, and other exit codes.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn each_terminal_result_shows_in_order_and_ends_on_the_keys_own_image() {
+    let dir = TempDir::new("deckpilot-key-feedback-journeys");
+    let bash = bash();
+    let mut profile = Profile::new("Work");
+    let journeys: Vec<(u16, &str, Option<&str>, Rgb, usize)> = vec![
+        (1, "read line; exit 0", Some("go"), SUCCESS_GREEN, 5),
+        (2, "read line; exit 1", Some("go"), FAILURE_RED, 5),
+        (3, "read line; exit 42", Some("go"), FAILURE_RED, 5),
+        (4, "read line", None, CANCELLED_GREY, 2),
+    ];
+    let mut keys: Vec<_> = journeys
+        .iter()
+        .map(|(index, script, ..)| {
+            let id = run_in_terminal(&mut profile, &bash, &["-lc", script], true, None);
+            (*index, BindingTarget::action(id))
+        })
+        .collect();
+    let missing = run_in_terminal(
+        &mut profile,
+        Path::new("/nonexistent/deckpilot-fixture"),
+        &[],
+        true,
+        None,
+    );
+    keys.push((5, BindingTarget::action(missing)));
+    let profile = with_keys(profile, &keys);
+    let (paths, key_material) = support::data_dir(&dir, &profile, &[terminal_settings(&[&bash])]);
+    let mock = MockBackend::new();
+    let device = mock.plug(&models::stream_deck_mk2(), "MK2-JOURNEYS");
+    let agent = TestAgent::start_unlocked(&paths, &key_material, &mock, None).await;
+    connected(&agent).await;
+    let bases: BTreeMap<u16, Frame> = (1..=5).map(|i| (i, base(&mock, &device, key(i)))).collect();
+
+    for (started, (index, script, line, result, flashes)) in journeys.into_iter().enumerate() {
+        let recording = Recording::start(&mock, &device, key(index), &bases[&index]);
+        mock.tap(&device, key(index));
+        let session = new_session(&agent, started).await;
+        // Pulsing while the program waits for its line, as recorded.
+        pulses(&mock, &device, key(index));
+        recording.waits_for(Look::Pulse);
+        match line {
+            Some(line) => answer(&agent, session, line).await,
+            None => assert_eq!(
+                agent
+                    .request(Request::TerminateTerminal { session })
+                    .await
+                    .unwrap(),
+                Response::Ok
+            ),
+        }
+        sees_colour(&mock, &device, key(index), result);
+        restored(&mock, &device, key(index), &bases[&index]);
+        no_effects_left(&agent);
+        journey(script, &recording.finish(), true, result, flashes);
+        assert_eq!(mock.frames(&device)[&key(index)], bases[&index], "{script}");
+    }
+
+    // A program that does not exist: no session, no pulse, red.
+    let recording = Recording::start(&mock, &device, key(5), &bases[&5]);
+    mock.tap(&device, key(5));
+    sees_colour(&mock, &device, key(5), FAILURE_RED);
+    restored(&mock, &device, key(5), &bases[&5]);
+    no_effects_left(&agent);
+    journey("launch failure", &recording.finish(), false, FAILURE_RED, 5);
+    assert_eq!(
+        sessions(&agent).await.len(),
+        4,
+        "the launch failure started one"
+    );
+    assert_eq!(mock.frames(&device)[&key(5)], bases[&5]);
+    agent.shutdown().await;
+}
+
+/// The example graph started from a key, for exits 42, 0 and 1 in turn:
+/// the run node reports the real status and exit code (not the previous
+/// run's), and the branch it takes shows its colour, then the key's own
+/// image. (`the_example_workflow_branches_on_the_real_terminal_result`
+/// checks the branches for 0, 3 and a stop; the outputs of a run started
+/// without a key are in `terminal.rs`.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_key_started_workflow_receives_the_exit_code_of_its_run() {
+    let dir = TempDir::new("deckpilot-key-effects-exit-codes");
+    let bash = bash();
+    let mut profile = Profile::new("Work");
+    let workflow = example(&mut profile, &bash);
+    let profile = with_keys(profile, &[(1, BindingTarget::Workflow { workflow })]);
+    let (paths, key_material) = support::data_dir(&dir, &profile, &[terminal_settings(&[&bash])]);
+    let mock = MockBackend::new();
+    let device = mock.plug(&models::stream_deck_mk2(), "MK2-EXIT-CODES");
+    let agent = TestAgent::start_unlocked(&paths, &key_material, &mock, None).await;
+    connected(&agent).await;
+    let own = base(&mock, &device, key(1));
+
+    for (started, (code, status, colour, branch)) in [
+        ("42", "failed", FAILURE_RED, "failed"),
+        ("0", "succeeded", SUCCESS_GREEN, "succeeded"),
+        ("1", "failed", FAILURE_RED, "failed"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        mock.tap(&device, key(1));
+        let session = new_session(&agent, started).await;
+        pulses(&mock, &device, key(1));
+        answer(&agent, session, code).await;
+        let runs = agent
+            .wait_for_runs(workflow, |runs| {
+                runs.len() == started + 1
+                    && runs.iter().all(|r| {
+                        !matches!(r.state, ExecutionState::Running | ExecutionState::Waiting)
+                    })
+            })
+            .await;
+        let record = agent.execution(runs[0].id).await;
+        assert_eq!(
+            record.summary.state,
+            ExecutionState::Succeeded,
+            "exit {code}: {record:#?}"
+        );
+        let run = record
+            .nodes
+            .iter()
+            .find(|n| n.node.as_str() == "run")
+            .unwrap_or_else(|| panic!("exit {code}: no run node: {record:#?}"));
+        let output = |key: &str| run.output.get(key).map(String::as_str);
+        assert_eq!(output("exitCode"), Some(code), "{record:#?}");
+        assert_eq!(output("status"), Some(status), "exit {code}: {record:#?}");
+        let error = (status == "failed").then_some("command-exit");
+        assert_eq!(output("errorCode"), error, "exit {code}: {record:#?}");
+        let session_output: u64 = output("session").unwrap().parse().unwrap();
+        assert_eq!(session_output, session, "exit {code}: {record:#?}");
+        let took = |id: &str| {
+            record.nodes.iter().any(|n| {
+                n.node.as_str() == id && n.status == deckpilot_core::graph::NodeStatus::Succeeded
+            })
+        };
+        for other in ["succeeded", "failed", "cancelled"] {
+            assert_eq!(
+                took(other),
+                other == branch,
+                "exit {code}, {other}: {record:#?}"
+            );
+        }
+        sees_colour(&mock, &device, key(1), colour);
+        restored(&mock, &device, key(1), &own);
+    }
+    no_effects_left(&agent);
     restored(&mock, &device, key(1), &own);
     agent.shutdown().await;
 }
