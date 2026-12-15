@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/select"
 import { useTranslation } from "@/i18n"
 import type { ValueKind, WorkflowVariable } from "@/lib/types"
+import { LITERAL_TEXT } from "@/lib/literal-text"
 
 import { MAX_WORKFLOW_VALUES } from "./graph"
 import { VALUE_KIND_LABEL } from "./mapping"
@@ -58,6 +59,7 @@ export function VariablesEditor({
         >
           <div className="flex items-center gap-1">
             <Input
+              {...LITERAL_TEXT}
               aria-label={t("workflows:variables.key")}
               aria-invalid={!/^[A-Za-z0-9_]{1,64}$/.test(variable.key)}
               className="h-7 min-w-0 flex-1 font-mono text-xs"
@@ -108,6 +110,7 @@ export function VariablesEditor({
             }}
           />
           <Input
+            {...LITERAL_TEXT}
             aria-label={t("workflows:variables.initial")}
             className="h-7 text-xs"
             placeholder={t("workflows:variables.initialPlaceholder")}

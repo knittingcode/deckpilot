@@ -26,6 +26,7 @@ import {
 import { useEditingProfile } from "@/hooks/use-profile"
 import { ReferenceInput } from "@/components/variable-picker/reference-input"
 import type { CredentialInfo, StoredScript } from "@/lib/types"
+import { LITERAL_TEXT } from "@/lib/literal-text"
 
 /**
  * An editable list whose items are kept exactly as typed (spaces included)
@@ -114,6 +115,7 @@ export function ListField({
                 </div>
               ) : (
                 <Input
+                  {...LITERAL_TEXT}
                   aria-label={t("actions:fields.numbered", { label: itemLabel, number: index + 1 })}
                   aria-invalid={tooLong || item.trim() === "" ? true : undefined}
                   className="font-mono"
@@ -269,6 +271,7 @@ export function PairsField({
           <div key={index} className="grid gap-1">
             <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_auto] items-center gap-1.5">
               <Input
+                {...LITERAL_TEXT}
                 aria-label={t("actions:fields.numbered", { label: nameLabel, number: index + 1 })}
                 aria-invalid={secret || duplicate ? true : undefined}
                 className="font-mono"
@@ -280,6 +283,7 @@ export function PairsField({
                 }}
               />
               <Input
+                {...LITERAL_TEXT}
                 aria-label={t("actions:fields.numbered", { label: valueLabel, number: index + 1 })}
                 className="font-mono"
                 value={row.value}
@@ -355,9 +359,9 @@ export function CodeField({
   return (
     <div className="grid gap-1.5">
       <Textarea
+        {...LITERAL_TEXT}
         id={id}
         className="min-h-32 font-mono text-xs"
-        spellCheck={false}
         maxLength={maxLength}
         value={value}
         aria-invalid={problem ? true : undefined}
