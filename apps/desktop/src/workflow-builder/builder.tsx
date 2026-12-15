@@ -64,6 +64,7 @@ import type {
   WorkflowVariable,
 } from "@/lib/types"
 import { shortcutLabel } from "@/lib/shortcuts"
+import { stableJson } from "@/lib/stable-json"
 import { cn } from "@/lib/utils"
 
 import { type CatalogEntry, DRAG_TYPE, actionEntry, flowEntries, moduleGroups } from "./catalog"
@@ -71,7 +72,7 @@ import { CatalogPanel } from "./catalog-panel"
 import { type Lookup, describeNode } from "./describe"
 import { type Panels, loadPanels, loadViewport, savePanels, saveViewport } from "./view-state"
 import { commit, history, redo, replace, settle, undo } from "@/lib/history"
-import { withRequiredVersion, withoutUnsetOverrides } from "./graph"
+import { comparableGraph, withRequiredVersion, withoutUnsetOverrides } from "./graph"
 
 import {
   type Clipboard,
@@ -445,13 +446,16 @@ function Builder({
       lookup,
     ],
   )
+  // What Save would change: compared as the agent stores it (maps in key
+  // order, empty node values left out), so a saved workflow is not
+  // "unsaved" because its copy came back in another shape.
   const edited =
     isNew ||
     notes.length > 0 ||
-    JSON.stringify({
+    stableJson({
       n: workflow.name,
       d: workflow.description ?? "",
-      g: graph,
+      g: comparableGraph(graph, lookup),
       s: projectScope,
       i: inputs,
       o: outputs,
@@ -461,10 +465,10 @@ function Builder({
       c: icon ?? "",
       b: states ?? null,
     }) !==
-      JSON.stringify({
+      stableJson({
         n: initial.name,
         d: initial.description ?? "",
-        g: initial.graph,
+        g: comparableGraph(initial.graph, lookup),
         s: initial.projectScope ?? projectScope,
         i: initial.inputs ?? [],
         o: initial.outputs ?? [],

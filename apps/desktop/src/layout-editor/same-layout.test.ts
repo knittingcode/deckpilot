@@ -32,4 +32,21 @@ describe("sameLayout", () => {
     const moved = { ...binding(null), control: { kind: "key", index: 2 } } as ControlBinding
     expect(sameLayout(layout(moved), layout(binding()))).toBe(false)
   })
+
+  it("does not depend on the order of a binding's overrides (the agent's is by key)", () => {
+    const overridden = (overrides: Record<string, string>) =>
+      layout({
+        ...binding(),
+        target: {
+          type: "action",
+          action: "a-1",
+          overrides: Object.fromEntries(
+            Object.entries(overrides).map(([key, value]) => [key, { type: "text", value }]),
+          ),
+        },
+      })
+    const edited = overridden({ program: "/bin/echo", arguments: "hi" })
+    expect(sameLayout(edited, overridden({ arguments: "hi", program: "/bin/echo" }))).toBe(true)
+    expect(sameLayout(edited, overridden({ arguments: "ho", program: "/bin/echo" }))).toBe(false)
+  })
 })

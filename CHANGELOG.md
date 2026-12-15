@@ -15,6 +15,16 @@ released either. 0.6.0 is the first version intended for publication.
 
 ## [Unreleased]
 
+### Fixed
+
+- After a save, the Device Editor and the workflow editor no longer say
+  *Unsaved* (*Unsaved changes*), and *Run workflow* is no longer kept
+  disabled with *Save first*. A key's gesture with overridden parameters,
+  or a workflow node with values of its own, came back from the agent with
+  its values in another order (and a node without empty ones), which the
+  editors took for a change until the page was opened again. What was
+  saved was right.
+
 ## [0.22.1] - 2026-12-05
 
 **Before you upgrade.** 0.22.1 is a patch release of 0.22.0. There is no
