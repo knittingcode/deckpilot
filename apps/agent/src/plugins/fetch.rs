@@ -244,6 +244,7 @@ impl std::fmt::Debug for HttpsSource {
 impl HttpsSource {
     pub fn new(config: HttpsConfig) -> Result<Self, String> {
         // rustls' cryptography (as deckpilot-net); a no-op once installed.
+        #[allow(deprecated)] // ring provider: see deckpilot-net's client.rs
         let _ = rustls::crypto::ring::default_provider().install_default();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()

@@ -634,6 +634,9 @@ async fn fetch_releases(
     // The updater's TLS stack (rustls) needs a crypto provider, as in the
     // updater plugin.
     if rustls::crypto::CryptoProvider::get_default().is_none() {
+        // rustls 0.23.48 deprecates its ring provider (no post-quantum key
+        // exchange); ring stays the provider until a deliberate move.
+        #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
     let client = reqwest::Client::builder()

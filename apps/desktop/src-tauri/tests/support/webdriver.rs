@@ -46,6 +46,7 @@ fn runtime() -> tokio::runtime::Runtime {
 }
 
 fn client() -> reqwest::Client {
+    #[allow(deprecated)] // rustls' ring provider, as the app's (src/updates.rs)
     let _ = rustls::crypto::ring::default_provider().install_default();
     reqwest::Client::builder()
         .no_proxy()
