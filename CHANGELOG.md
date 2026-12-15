@@ -25,6 +25,14 @@ released either. 0.6.0 is the first version intended for publication.
   values compared or matched, keys, allow-lists, headers, code) no longer
   get smart quotes, dashes, automatic corrections or capitals. Prompts,
   messages and titles people read keep the system's spell checking.
+- An error about a malformed message between the agent and a plugin host
+  no longer repeats what the message says, which may be an action
+  parameter or a plugin setting: it names the kind of problem (not valid
+  JSON, cut short, a value of the wrong type, a field not allowed or
+  missing), its line and column and the message's length. This covers the
+  plugin host's report when it stops, the agent's log and the error shown
+  for the action. The messages themselves and every plugin are unchanged
+  (#660).
 
 ## [0.22.1] - 2026-12-05
 
