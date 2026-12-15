@@ -554,13 +554,16 @@ pub struct Resolved {
 /// Where a resolved parameter value came from. Only a [`Literal`] is a
 /// value the user wrote into the configuration as it reaches the handler;
 /// what may only act on a value the user typed (a plugin's
-/// `url.openParam`, plugin API 1.9) accepts nothing else.
+/// `url.openParam`, plugin API 1.9, or `connection` parameter) accepts
+/// nothing else, and so never a [`Node`] value.
+///
+/// Internal to a run: never stored or sent to the app.
 ///
 /// [`Literal`]: Provenance::Literal
+/// [`Node`]: Provenance::Node
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Provenance {
-    /// Written as it is in the instance or in a binding's or step's
-    /// overrides.
+    /// Written as it is in the instance or in a binding's overrides.
     Literal,
     /// The parameter's default from the action's definition.
     Default,
@@ -568,9 +571,16 @@ pub enum Provenance {
     Template,
     /// A reference to a variable.
     Reference,
-    /// A workflow node's value: a mapping from another node's output may
-    /// have produced it ([`Provenances::mapped`]).
+    /// A workflow node's mapped value: a mapping from another node's
+    /// output or a variable produced it ([`Provenances::mapped`]). A value
+    /// written in the node itself is not one.
     Mapped,
+    /// Written as it is in a workflow node's own overrides
+    /// ([`Provenances::written_in_node`]). Not [`Provenance::Literal`]:
+    /// only a handler that says so takes it for the user's own value
+    /// (`terminal.run`, `docs/terminal.md`); every other one treats it
+    /// as it treats a mapped value.
+    Node,
 }
 
 /// What went into a parameter filled by a reference or a template, for
@@ -619,7 +629,9 @@ impl Provenances {
         self
     }
 
-    /// Whether the value of `key` is one the user wrote as it is.
+    /// Whether the value of `key` is one the user wrote as it is in the
+    /// instance or a binding's overrides. A value written in a workflow
+    /// node ([`Provenance::Node`]) is not.
     pub fn is_literal(&self, key: &str) -> bool {
         self.get(key) == Some(Provenance::Literal)
     }
@@ -645,11 +657,28 @@ impl Provenances {
         self
     }
 
-    /// The same with every key of `overrides` as [`Provenance::Mapped`]:
-    /// the overrides of a workflow node, which carry its mapped values.
+    /// The same with each of `keys` that resolution found written as it is
+    /// ([`Provenance::Literal`]) as [`Provenance::Node`]: the values
+    /// written in a workflow node's own overrides. A default, a template or
+    /// a reference keeps its provenance.
     #[must_use]
-    pub fn mapped(mut self, overrides: &ActionParameters) -> Self {
-        for (key, _) in overrides.iter() {
+    pub fn written_in_node<'k>(mut self, keys: impl IntoIterator<Item = &'k String>) -> Self {
+        for key in keys {
+            if let Some(source) = self.sources.get_mut(key)
+                && *source == Provenance::Literal
+            {
+                *source = Provenance::Node;
+            }
+        }
+        self
+    }
+
+    /// The same with each of `keys` as [`Provenance::Mapped`]: the
+    /// parameters a workflow node's mappings filled. The values written in
+    /// the node itself are not among them.
+    #[must_use]
+    pub fn mapped<'k>(mut self, keys: impl IntoIterator<Item = &'k String>) -> Self {
+        for key in keys {
             self.sources.insert(key.clone(), Provenance::Mapped);
         }
         self

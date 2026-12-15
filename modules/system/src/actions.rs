@@ -350,6 +350,25 @@ pub struct OpenUrl {
     opener: Opener,
 }
 
+/// `url` as named in a result's message: its scheme and host, never a
+/// path, query or fragment, which may carry a token (#661).
+fn shown(url: &str) -> String {
+    deckpilot_core::paths::shown_url_text(url).unwrap_or_else(|| "the page".to_owned())
+}
+
+/// The result of opening `url`. The message names it as [`shown`] does.
+/// The `url` output is its origin (kept in history and shown in a run);
+/// `fullUrl` is the address itself for later nodes, private data kept out
+/// of history and run events (#661).
+fn opened(url: &str) -> ActionResult {
+    let origin = url::Url::parse(url)
+        .map(|parsed| deckpilot_core::paths::url_origin(&parsed))
+        .unwrap_or_default();
+    ActionResult::success(format!("opened {}", shown(url)))
+        .with_data("url", origin)
+        .with_data("fullUrl", url)
+}
+
 /// A saved mail address: opened as before (`paths::web_url`).
 fn is_mail(text: &str) -> bool {
     text.trim().to_ascii_lowercase().starts_with("mailto:")
@@ -387,7 +406,18 @@ impl OpenUrl {
                         "A browser installed on this computer; the default browser when empty.",
                     ),
                 ],
-                opens("globe", vec![OutputSpec::new("url", "URL", ValueKind::Url)]),
+                opens(
+                    "globe",
+                    vec![
+                        // Kept in history and shown in a run: the origin
+                        // only, never a path or query that may carry a
+                        // token (#661).
+                        OutputSpec::new("url", "Site (scheme, host, port)", ValueKind::Url),
+                        // The address opened, for later nodes; kept out of
+                        // history and run events like a response body.
+                        OutputSpec::new("fullUrl", "Full URL", ValueKind::Url).private_data(),
+                    ],
+                ),
             ),
             opener,
         }
@@ -413,7 +443,7 @@ impl OpenUrl {
                 context,
                 &OpenTarget::Url(url.clone()),
             )?;
-            return Ok(ActionResult::success(format!("opened {url}")).with_data("url", url));
+            return Ok(opened(&url));
         }
         let url = deckpilot_core::paths::website_url(text)?;
         let default = |context: &ExecutionContext<'_>| {
@@ -425,7 +455,7 @@ impl OpenUrl {
         };
         let Some(reference) = browser else {
             default(context)?;
-            return Ok(ActionResult::success(format!("opened {url}")).with_data("url", url));
+            return Ok(opened(&url));
         };
         let chosen = support::resolve(
             context,
@@ -437,18 +467,19 @@ impl OpenUrl {
             .opener
             .application(context, &chosen, With::Url(url.clone()))
         {
-            Ok(()) => Ok(ActionResult::success(format!("opened {url}")).with_data("url", url)),
+            Ok(()) => Ok(opened(&url)),
             // The chosen browser was uninstalled or moved: the page still
             // opens, in the default browser, and the result says so.
             Err(failure) if failure.code.as_deref() == Some(codes::NOT_FOUND) => {
                 default(context)?;
-                Ok(ActionResult::success(format!(
-                    "opened {url} in the default browser: the chosen browser is not \
+                let mut result = opened(&url).with_data("fallback", "default-browser");
+                result.message = format!(
+                    "opened {} in the default browser: the chosen browser is not \
                      installed any more ({})",
+                    shown(&url),
                     failure.message
-                ))
-                .with_data("url", url)
-                .with_data("fallback", "default-browser"))
+                );
+                Ok(result)
             }
             Err(failure) => Err(failure),
         }

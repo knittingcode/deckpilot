@@ -1439,6 +1439,7 @@ mod tests {
         for provenance in [
             None,
             Some(Provenance::Mapped),
+            Some(Provenance::Node),
             Some(Provenance::Reference),
             Some(Provenance::Template),
             Some(Provenance::Default),
@@ -1449,6 +1450,104 @@ mod tests {
                 "{provenance:?}"
             );
         }
+    }
+
+    /// A `connection` written as it is in a workflow node (the editor's
+    /// "Value for this node") is refused as a mapped one is: only the
+    /// value the user chose for the saved action reaches the plugin
+    /// (`docs/marketplace/sdk/permissions.md`). The action's own value, in
+    /// the same workflow, passes the check; its node fails (no worker
+    /// runs here) and the run goes on through `error` to the other one.
+    #[test]
+    fn a_connection_written_in_a_workflow_node_is_refused() {
+        use deckpilot_core::graph::NodeId;
+        use deckpilot_core::{
+            ActionInstance, ActionInstanceId, ActionRegistry, ActiveProjectContext,
+            CancellationToken, Engine, MachineConfig, ParameterValue, Profile, Workflow,
+        };
+        use serde_json::json;
+        let manifest = deckpilot_plugin_manifest::Manifest::from_json(include_str!(
+            "../../../../crates/deckpilot-plugin-manifest/tests/fixtures/connections-manifest.json"
+        ))
+        .unwrap();
+        let action = manifest
+            .contributes
+            .actions()
+            .iter()
+            .find(|a| a.id == "pipeline-status")
+            .unwrap();
+        let handler = PluginActionHandler::new(
+            manifest.id.as_str(),
+            action,
+            super::super::worker::Invoker::detached(),
+        )
+        .unwrap();
+        let action_type = handler.definition().id.clone();
+        let mut registry = ActionRegistry::default();
+        registry.register(Box::new(handler)).unwrap();
+        let engine = Engine::new(registry);
+        let mut profile = Profile::new("P");
+        let instance = ActionInstance {
+            id: ActionInstanceId::new(),
+            name: "Pipeline".into(),
+            action_type,
+            parameters: ActionParameters::new()
+                .with(
+                    "connection",
+                    ParameterValue::Text("cn_01JD7Q0000000000000000000A".into()),
+                )
+                .with("repository", ParameterValue::Text("gl:4711".into())),
+            description: String::new(),
+            icon: None,
+            label: None,
+        };
+        let id = instance.id;
+        profile.actions.push(instance);
+        let mut workflow = Workflow::new("Pipelines");
+        workflow.graph = Some(
+            serde_json::from_value(json!({"version": 1, "nodes": [
+                {"id": "start", "type": "trigger"},
+                {"id": "own", "type": "action", "action": id},
+                {"id": "written", "type": "action", "action": id, "overrides": {
+                    "connection": {"type": "text", "value": "cn_01JD7Q0000000000000000000B"},
+                }},
+            ], "edges": [
+                {"from": "start", "to": "own"},
+                {"from": "own", "to": "written", "port": "error"},
+            ]}))
+            .unwrap(),
+        );
+        let workflow_id = workflow.id;
+        profile.workflows.push(workflow);
+        let machine = MachineConfig::new(deckpilot_core::Os::Linux);
+        let mut context = ActiveProjectContext::new(&profile);
+        let report = engine
+            .run_graph(
+                &profile,
+                &machine,
+                &mut context,
+                workflow_id,
+                &CancellationToken::new(),
+                &|_| {},
+            )
+            .unwrap();
+        let code = |node: &str| {
+            report
+                .node(&NodeId::new(node).unwrap())
+                .and_then(|node| node.error.as_ref())
+                .and_then(|error| error.action_code.clone())
+        };
+        // The action's own value passes the check (the worker is gone).
+        assert_eq!(
+            code("own").as_deref(),
+            Some("plugin-unavailable"),
+            "{report:?}"
+        );
+        assert_eq!(
+            code("written").as_deref(),
+            Some("invalid-parameters"),
+            "{report:?}"
+        );
     }
 
     #[test]

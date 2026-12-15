@@ -25,6 +25,58 @@ released either. 0.6.0 is the first version intended for publication.
   editors took for a change until the page was opened again. The same
   after adding a Set variable, Output, Sub-workflow or Wait for event node
   that has no values yet. What was saved was right.
+- A *Run in terminal* workflow node whose Program is a shell, with
+  Arguments written as they are in the node (*Value for this node*), runs
+  again. Every value of a node was treated as if another step or a
+  variable had filled it, so the run was refused, and the message pointed
+  to *Shells that may receive values from variables*, which could not
+  help. The terminal now tells a node's own values from the values its
+  mappings fill, and judges the node's own as a key's override: Arguments
+  written in the node with project, shared or system variables can use
+  that setting once the shell is opted in, and a Program the node maps from
+  a variable runs with Arguments written as they are (still only an
+  allowed executable). A workflow variable's or another step's value never
+  reaches a shell, and a Program named by a variable never receives values
+  of variables. A refusal now says why, and names that setting only where
+  it can make the run work. Nothing else changes: a plugin's `connection`
+  parameter or `url.openParam` written in a workflow node is still refused,
+  as before.
+- **Device editor:** an action from the library can be assigned without
+  dragging it. Enter on a library entry assigns it to the gesture whose
+  *Add action* button opened the library, or else to the selected key or
+  dial, as a drop there would; screen readers hear where it goes and that
+  it was assigned. With nothing selected, Enter says to select a control
+  first. Space still starts a keyboard drag.
+- A URL in a message, a log line or execution history is now shown as
+  its scheme, host and port only, with `/…` where a path, query or
+  fragment was left out (`https://hooks.example.test/…`). The path was
+  shown before, and a webhook (Slack, Discord, …) carries its token in
+  the path. This applies to the HTTP Request and Health Check actions
+  (their messages, progress and errors), to errors about a refused URL or
+  redirect, including a plugin's requests, and to the Website action's
+  message. A `mailto:` address shows only the domain of each recipient.
+  The request still goes to the whole URL and the page that opens is the
+  whole URL (#661).
+- **Changed outputs.** The `url` output of the HTTP Request action (now
+  *Final site*) and of the Website action (now *Site*) is the origin only,
+  such as `https://hooks.example.test`, since it is kept in history and
+  shown in a run. A workflow that maps it still validates and runs, but
+  gets the origin. The Website action has a new `fullUrl` output with the
+  address it opened. It is kept out of history like a response body, so
+  it can fill another action's parameter but cannot be shown in a
+  question or stored in a variable that is not sensitive (#661).
+- The URLs in the HTTP Request's `headers` output (`Location`,
+  `Content-Location`, `Link` and `Refresh`) are kept by their scheme,
+  host and port only. They can carry a presigned link or an OAuth code
+  (#661).
+- The agent's debug log names an app request only by its kind. Before, it
+  logged the whole request, which can include a plugin setting or a
+  connection's URL.
+- **Settings › Variables:** *New variable* and a row's *Edit* bring the
+  editor into view and put the cursor in its first field. The editor is
+  below the table of every variable, often out of the window, so the click
+  seemed to do nothing. The scroll is instant when the system asks for
+  reduced motion.
 - An error about a malformed message between the agent and a plugin host
   no longer repeats what the message says, which may be an action
   parameter or a plugin setting: it names the kind of problem (not valid
