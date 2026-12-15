@@ -109,6 +109,9 @@ pub(super) enum Message {
     },
     /// The app's language (protocol 13).
     Locale(String),
+    /// The rest of a background registry attempt that verified the
+    /// registry, each a turn of its own behind what waits meanwhile.
+    RegistryFollowUp(FollowUp),
     /// A lane ended by itself (crash loop, weak sandbox, panic).
     LaneEnded {
         plugin: String,
@@ -116,6 +119,13 @@ pub(super) enum Message {
         why: LaneEnd,
     },
     Stop,
+}
+
+/// What is left of a background registry attempt (each step bounded).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum FollowUp {
+    Storefront,
+    Icons,
 }
 
 /// Hands engine invocations to the worker. Cheap to clone; held by every
@@ -400,6 +410,7 @@ impl State {
                 }
                 self.locale = Some(locale);
             }
+            Message::RegistryFollowUp(step) => self.follow_up(step),
             Message::LaneEnded { plugin, lane, why } => {
                 if let Some(service) = &mut self.service {
                     service.lane_ended(&plugin, lane, why);
@@ -415,8 +426,26 @@ impl State {
     }
 
     fn retry_registry(&mut self) {
-        if let Some(service) = &mut self.service {
-            service.retry_registry();
+        if let Some(service) = &mut self.service
+            && service.retry_registry()
+        {
+            let _ = self
+                .tx
+                .send(Message::RegistryFollowUp(FollowUp::Storefront));
+        }
+    }
+
+    fn follow_up(&mut self, step: FollowUp) {
+        let Some(service) = &mut self.service else {
+            return;
+        };
+        match step {
+            FollowUp::Storefront => {
+                if service.registry_storefront() {
+                    let _ = self.tx.send(Message::RegistryFollowUp(FollowUp::Icons));
+                }
+            }
+            FollowUp::Icons => service.after_reply(),
         }
     }
 

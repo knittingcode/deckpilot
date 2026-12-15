@@ -533,19 +533,26 @@ async fn read_body(mut response: reqwest::Response, limit: u64) -> Result<Vec<u8
 }
 
 /// An [`HttpsSource`] whose document fetches each take at most `timeout`
-/// ([`HttpsSource::with_timeout`]).
+/// and none ends after its deadline ([`HttpsSource::with_timeout_within`]).
 pub(super) struct TimedSource<'a> {
     source: &'a HttpsSource,
     timeout: Duration,
+    deadline: std::time::Instant,
 }
 
 impl HttpsSource {
-    /// The same source with another (shorter) timeout per document, for
-    /// background work such as the storefront's icon prefetch.
-    pub(super) fn with_timeout(&self, timeout: Duration) -> TimedSource<'_> {
+    /// The same source with another (shorter) timeout per document, and
+    /// every fetch also ending within `budget` from now (none starts after
+    /// it), for background work such as the storefront's icon prefetch.
+    pub(super) fn with_timeout_within(
+        &self,
+        timeout: Duration,
+        budget: Duration,
+    ) -> TimedSource<'_> {
         TimedSource {
             source: self,
             timeout,
+            deadline: std::time::Instant::now() + budget,
         }
     }
 
@@ -600,7 +607,11 @@ impl HttpsSource {
 
 impl RegistrySource for TimedSource<'_> {
     fn fetch(&self, path: &str, max_bytes: usize) -> Result<Vec<u8>, FetchError> {
-        self.source.document(path, max_bytes, self.timeout, false)
+        let left = self
+            .deadline
+            .saturating_duration_since(std::time::Instant::now());
+        let timeout = self.timeout.min(left);
+        self.source.document(path, max_bytes, timeout, false)
     }
 }
 

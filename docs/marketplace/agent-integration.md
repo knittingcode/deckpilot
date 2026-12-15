@@ -475,10 +475,13 @@ never counts, and no key is ever taken from the network.
   stale) is tried again by the plugin worker after 5 s, 15 s, 1 min,
   3 min, then every 5 min (each plus up to 10 % jitter), until a refresh
   verifies the registry. It is the same refresh with the same
-  verification, but bounded in time (4 s per document, 6 s for the check
-  and 6 s for the storefront), so a network that drops packets holds the
-  plugin worker, and the plugin actions and key states queued behind it,
-  only that long. The worker runs one refresh at a time, so a Retry while
+  verification, but bounded in time: 4 s per document and 6 s for the
+  check. After an attempt that verified the registry, its storefront (also
+  within 6 s) and then its icon prefetch (within its 5 s budget, each icon
+  fetch included) are later turns of the worker, queued behind the plugin
+  actions and key states waiting meanwhile. No turn holds the worker
+  longer than that, so a network that drops packets or a slow storefront
+  never delays a queued key state past its 10 s. The worker runs one refresh at a time, so a Retry while
   a background attempt runs waits for it and never overlaps it. A fresh
   verified state is not retried. `registry.nextAttempt` (RFC 3339,
   additive) says when the next attempt is due, and the Marketplace reads

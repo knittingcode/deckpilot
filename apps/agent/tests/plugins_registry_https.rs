@@ -337,6 +337,58 @@ impl Registry {
         self.run(&["timestamp", "--key", &self.key("timestamp.key")]);
     }
 
+    /// Index, storefront (Hello Weather placed, with its icon), their
+    /// signatures and a timestamp.
+    fn publish_with_storefront(&self) {
+        let write = |path: &str, bytes: &[u8]| {
+            let path = self.work().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        };
+        write(
+            &format!("registry/plugins/{HELLO}/listing.json"),
+            &serde_json::to_vec(&json!({
+                "listing_version": 1, "id": HELLO,
+                "promo": { "en": "Weather on a key" },
+                "icon": { "file": "media/icon.png" }
+            }))
+            .unwrap(),
+        );
+        write(
+            &format!("registry/plugins/{HELLO}/media/icon.png"),
+            // Any 256×256 PNG (the storefront's smallest icon).
+            &std::fs::read(repo().join("apps/desktop/src-tauri/icons/128x128@2x.png")).unwrap(),
+        );
+        write(
+            "editorial/editorial.json",
+            &serde_json::to_vec(&json!({
+                "editorial_version": 1,
+                "sections": [
+                    { "id": "row", "status": "published", "kind": "collection_row", "order": 10,
+                      "title": { "en": "Weather" }, "plugins": [HELLO] }
+                ]
+            }))
+            .unwrap(),
+        );
+        self.run(&["build-index", "--source-commit", &"c".repeat(40)]);
+        self.run(&["sign-index", "--key", &self.key("index.key")]);
+        self.run(&["storefront", "build"]);
+        self.run(&["storefront", "sign", "--key", &self.key("index.key")]);
+        self.run(&["timestamp", "--key", &self.key("timestamp.key")]);
+    }
+
+    /// The served paths of the storefront's images.
+    fn storefront_media(&self) -> Vec<String> {
+        std::fs::read_dir(self.work().join("site/v1/media"))
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .map(|e| format!("/site/v1/media/{}", e.file_name().to_string_lossy()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// Re-signs the timestamp so that it expires `expires_in` from now
     /// (negative: in the past), signed an hour before that.
     fn timestamp_expiring(&self, expires_in: TimeDelta) {
@@ -1493,5 +1545,71 @@ async fn a_stalled_background_attempt_holds_plugin_actions_only_briefly() {
     server.clear_routes();
     let status = agent.until_fresh(Duration::from_secs(20)).await;
     assert!(status.next_attempt.is_none(), "{status:?}");
+    agent.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_slow_storefront_after_a_background_attempt_holds_plugin_actions_only_briefly() {
+    let registry = Registry::create();
+    let server = HttpsServer::start(&registry.work());
+    let env = Env::new("plugins-https-retry-storefront");
+    let agent = env.started(&registry, &server).await;
+    agent.install(HELLO, "1.0.0").await.unwrap();
+    agent
+        .request(Request::EnablePlugin {
+            plugin: HELLO.into(),
+            consent: vec![NETWORK.into()],
+        })
+        .await
+        .unwrap();
+    agent.stop().await;
+
+    // Stale and unreachable at the start; meanwhile seq 2 with a
+    // storefront whose document and icon are slow to arrive.
+    std::fs::remove_file(env.registry_state().join("registry-index.json")).unwrap();
+    registry.publish_with_storefront();
+    let icons = registry.storefront_media();
+    assert!(!icons.is_empty(), "the storefront has an icon");
+    server.set_offline(true);
+    let agent = env
+        .started_with(&registry, &server, &[(RETRY_ENV, "300")])
+        .await;
+    assert_eq!(
+        agent.runtime().await.registry.unwrap().freshness,
+        RegistryFreshness::Stale
+    );
+    let storefront = "/site/v1/storefront/2.json";
+    server.route(storefront, Route::Delayed(Duration::from_secs(3)));
+    for icon in &icons {
+        server.route(icon, Route::Delayed(Duration::from_secs(30)));
+    }
+    server.set_offline(false);
+
+    // While the storefront arrives, and while its icon does not: a plugin
+    // action queued behind either waits only briefly.
+    until("the storefront fetched", Duration::from_secs(15), || {
+        requests(&server, storefront) >= 1
+    })
+    .await;
+    let started = Instant::now();
+    assert!(greeted(&agent.greet().await));
+    let took = started.elapsed();
+    assert!(
+        took < Duration::from_secs(8),
+        "the action waited {took:?} (storefront)"
+    );
+    until("an icon prefetched", Duration::from_secs(15), || {
+        icons.iter().any(|icon| requests(&server, icon) >= 1)
+    })
+    .await;
+    let started = Instant::now();
+    assert!(greeted(&agent.greet().await));
+    let took = started.elapsed();
+    assert!(
+        took < Duration::from_secs(8),
+        "the action waited {took:?} (icon)"
+    );
+    let status = agent.until_fresh(Duration::from_secs(10)).await;
+    assert_eq!(status.seq, Some(2));
     agent.stop().await;
 }

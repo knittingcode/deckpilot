@@ -1372,7 +1372,7 @@ fn each_prefetch_fetch_has_its_own_short_timeout() {
     );
     // The prefetch gives up after its own timeout, well before the image
     // would arrive; the budget (5 s) alone would not have stopped it.
-    let timed = source.with_timeout(std::time::Duration::from_secs(1));
+    let timed = source.with_timeout_within(std::time::Duration::from_secs(1), PREFETCH_BUDGET);
     let started = std::time::Instant::now();
     let seq = agent.seq();
     agent
@@ -1385,4 +1385,30 @@ fn each_prefetch_fetch_has_its_own_short_timeout() {
     let bytes = agent.media(&source, &icon.sha256.to_string()).unwrap();
     assert_eq!(sha256(&bytes), icon.sha256);
     assert!(PREFETCH_FETCH_TIMEOUT < std::time::Duration::from_secs(30));
+}
+
+#[test]
+fn a_prefetch_fetch_ends_with_the_prefetch_budget() {
+    let site = Site::new("prefetch-budget");
+    let server = HttpsServer::start(&site.work());
+    let source = source(&server);
+    let mut agent = Agent::new(&site);
+    let refresh = agent.client.refresh(&source, at(1)).unwrap();
+    agent.storefronts.sync(&mut agent.client, &source, &refresh);
+    let icon = site.icon();
+    server.route(
+        &format!("/site/v1/{}", media_path(&icon)),
+        Route::Delayed(std::time::Duration::from_secs(8)),
+    );
+    // A fetch allowed 10 s by itself still ends when the budget does.
+    let budget = std::time::Duration::from_secs(1);
+    let timed = source.with_timeout_within(PREFETCH_FETCH_TIMEOUT, budget);
+    let started = std::time::Instant::now();
+    let seq = agent.seq();
+    agent
+        .storefronts
+        .prefetch(&timed, seq, MAX_PREFETCH, budget);
+    let elapsed = started.elapsed();
+    assert!(elapsed < std::time::Duration::from_secs(3), "{elapsed:?}");
+    assert_eq!(agent.cached_media(), Vec::<String>::new());
 }

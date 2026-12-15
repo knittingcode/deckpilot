@@ -1229,11 +1229,23 @@ impl PluginService {
 
     /// The background attempt [`Self::registry_retry_due`] planned: the
     /// same refresh as every other (one at a time, on the worker), bounded
-    /// in time, then the storefront icons it queued.
-    pub fn retry_registry(&mut self) {
+    /// in time. `true` when it left its storefront for a later turn
+    /// ([`Self::registry_storefront`]).
+    pub fn retry_registry(&mut self) -> bool {
         debug!("trying the plugin registry again");
         let _ = self.refresh_with(true);
-        self.after_reply();
+        self.registry
+            .as_ref()
+            .is_some_and(Registry::storefront_deferred)
+    }
+
+    /// The storefront a background attempt left for later (bounded);
+    /// `true` when its icons are now queued for a turn of their own
+    /// ([`Self::after_reply`]).
+    pub fn registry_storefront(&mut self) -> bool {
+        self.registry
+            .as_mut()
+            .is_some_and(Registry::sync_deferred_storefront)
     }
 
     /// A background attempt panicked (caught by the worker): the next one

@@ -65,8 +65,10 @@ pub const DEFAULT_REGISTRY_URL: &str = "https://knittingcode.github.io/deckpilot
 
 /// Longest one document may take in a background attempt.
 pub(super) const BACKGROUND_DOCUMENT_TIMEOUT: Duration = Duration::from_secs(4);
-/// Longest all documents of a background attempt may take together (and,
-/// separately, its storefront): below the 10 s a key state waits.
+/// Longest all documents of a background attempt may take together, and
+/// (in a later turn of the worker) all documents of its storefront; its
+/// icon prefetch is a third turn within the prefetch budget (5 s). Each
+/// turn stays below the 10 s a key state waits.
 pub(super) const BACKGROUND_BUDGET: Duration = Duration::from_secs(6);
 
 /// Largest package read (the package limit).
@@ -220,6 +222,9 @@ pub(super) struct Registry {
     /// The last failure, to log a repeat at the capped wait as
     /// information only.
     last_failure: Option<String>,
+    /// The verified refresh whose storefront a background attempt left
+    /// for a later turn of the worker.
+    storefront_due: Option<Refresh>,
 }
 
 impl std::fmt::Debug for Registry {
@@ -316,6 +321,7 @@ impl Registry {
             retry_details: AtomicBool::new(true),
             retry: Retry::new(Backoff::configured()),
             last_failure: None,
+            storefront_due: None,
         }
         .with_cached_storefront())
     }
@@ -337,6 +343,7 @@ impl Registry {
             retry_details: AtomicBool::new(true),
             retry: Retry::new(Backoff::configured()),
             last_failure: None,
+            storefront_due: None,
         }
         .with_cached_storefront())
     }
@@ -384,8 +391,10 @@ impl Registry {
         match &self.source {
             // Each fetch bounded by its own short timeout, so one slow
             // image cannot hold the plugin worker for long.
+            // Each fetch also ends within the prefetch's budget, so the
+            // whole prefetch holds the worker at most that long.
             Source::Https(https) => {
-                let timed = https.with_timeout(timeout);
+                let timed = https.with_timeout_within(timeout, budget);
                 self.storefront.prefetch(&timed, seq, max, budget);
             }
             Source::Directory { site, .. } => self.storefront.prefetch(site, seq, max, budget),
@@ -401,10 +410,11 @@ impl Registry {
 
     /// The background attempt (`registry_retry.rs`): the same refresh and
     /// verification, with each document within
-    /// [`BACKGROUND_DOCUMENT_TIMEOUT`] and the whole check (and then the
-    /// storefront) within [`BACKGROUND_BUDGET`], so a network that drops
-    /// packets holds the plugin worker (and the plugin actions and key
-    /// states queued behind it) only that long.
+    /// [`BACKGROUND_DOCUMENT_TIMEOUT`] and the whole check within
+    /// [`BACKGROUND_BUDGET`], so a network that drops packets holds the
+    /// plugin worker (and the plugin actions and key states queued behind
+    /// it) only that long. The storefront is left for a later turn
+    /// ([`Self::sync_deferred_storefront`]).
     pub fn refresh_in_background(&mut self) -> Result<Refresh, RegistryError> {
         self.refresh_with(true)
     }
@@ -424,14 +434,17 @@ impl Registry {
             self.client.refresh(documents, Utc::now())
         };
         // The storefront of whatever the client now trusts; it cannot
-        // change `result`. In the background with a budget of its own.
+        // change `result`. In the background it is a later turn of the
+        // worker ([`Self::sync_deferred_storefront`]), behind whatever
+        // waits meanwhile.
+        self.storefront_due = None;
         if let Ok(refresh) = &result {
-            let budget = bounded(&self.source, background);
-            let documents: &dyn RegistrySource = match &budget {
-                Some(budget) => budget,
-                None => self.source.documents(),
-            };
-            self.storefront.sync(&mut self.client, documents, refresh);
+            if background {
+                self.storefront_due = Some(refresh.clone());
+            } else {
+                self.storefront
+                    .sync(&mut self.client, self.source.documents(), refresh);
+            }
         }
         // Why it failed: the document and what went wrong, for the log (no
         // URL), and as shown in the status (unreachable only).
@@ -514,6 +527,27 @@ impl Registry {
             _ => {}
         }
         result
+    }
+
+    /// Whether a background refresh left its storefront for a later turn.
+    pub fn storefront_deferred(&self) -> bool {
+        self.storefront_due.is_some()
+    }
+
+    /// The storefront a background refresh left for later, within
+    /// [`BACKGROUND_BUDGET`]; `true` if there was one (its icons are
+    /// then queued). A refresh since then did it itself.
+    pub fn sync_deferred_storefront(&mut self) -> bool {
+        let Some(refresh) = self.storefront_due.take() else {
+            return false;
+        };
+        let budget = bounded(&self.source, true);
+        let documents: &dyn RegistrySource = match &budget {
+            Some(budget) => budget,
+            None => self.source.documents(),
+        };
+        self.storefront.sync(&mut self.client, documents, &refresh);
+        true
     }
 
     /// A refresh ended in a panic (caught by the worker): its outcome is
