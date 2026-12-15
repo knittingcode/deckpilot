@@ -1455,7 +1455,20 @@ fn end_group(session: &Session) {
             WaitId::Pid(pid),
             WaitIdOptions::EXITED | WaitIdOptions::NOWAIT,
         ) {
-            Ok(_) => break,
+            Ok(Some(status)) if status.exited() || status.killed() || status.dumped() => break,
+            // macOS also reports a stop (and a continue) here, without
+            // `WSTOPPED`: the program still runs. The report is taken
+            // (never the exit: no `WEXITED`), so the next wait blocks
+            // until the next change.
+            Ok(_) => {
+                let taken = waitid(
+                    WaitId::Pid(pid),
+                    WaitIdOptions::STOPPED | WaitIdOptions::CONTINUED | WaitIdOptions::NOHANG,
+                );
+                if !matches!(taken, Ok(Some(_))) {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            }
             Err(rustix::io::Errno::INTR) => {}
             Err(error) => {
                 // Not signalled: the group may no longer be the program's.
@@ -1466,12 +1479,18 @@ fn end_group(session: &Session) {
         }
     }
     // A program that holds the terminal may still print; `finish` waits
-    // for the rest after the group ended.
+    // for the rest after the group ended. When a process outside the group
+    // holds the terminal, the session ends after at most 3 × `DRAIN`: here,
+    // then in `finish` before and after it closes the terminal.
     session.wait_reader(DRAIN);
-    if let Some(group) = lock(&session.group).take() {
+    // Taken before the kills: Stop's signals are not held up by the
+    // pauses below, and find the group gone.
+    let group = lock(&session.group).take();
+    if let Some(group) = group {
         // Repeated, as `deckpilot_core::process` does: on macOS one group
         // kill can miss a child a member forks while the group is walked.
-        // Safe, since the program is not reaped yet.
+        // Safe, since the program is not reaped yet: only this thread
+        // reaps it, after this.
         for attempt in 0..GROUP_KILLS {
             if attempt > 0 {
                 std::thread::sleep(GROUP_KILL_INTERVAL);

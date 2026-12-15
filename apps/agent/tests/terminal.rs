@@ -589,41 +589,60 @@ async fn terminate_stops_the_program_and_what_it_started() {
     assert_eq!(sessions, Vec::new());
 }
 
+/// The value a script printed on a line `name…`.
+#[cfg(unix)]
+fn printed(text: &str, name: &str) -> String {
+    text.lines()
+        .find_map(|l| l.strip_prefix(name))
+        .unwrap_or_else(|| panic!("no {name} in {text:?}"))
+        .trim()
+        .to_owned()
+}
+
 /// A background program a session started that ignores `SIGHUP` and does
 /// not hold the terminal (`nohup … >/dev/null 2>&1 </dev/null &`), found by
-/// its pid and by a `sleep` duration no other process uses. Killed when
-/// dropped if it still runs, so a failing test leaves nothing behind.
+/// its pid and by a `sleep` duration no other process uses. Made before the
+/// session starts: when dropped, whatever still runs with that duration in
+/// its command line (the program, the session's shell) is killed, so a
+/// test that fails anywhere leaves nothing behind.
 #[cfg(unix)]
 struct Orphan {
-    pid: String,
     marker: String,
+    pid: Option<String>,
 }
 
 #[cfg(unix)]
 impl Orphan {
-    /// A `sleep` duration unique to this test run.
-    fn marker() -> String {
+    fn new() -> Self {
+        use std::sync::atomic::{AtomicU32, Ordering};
         use std::time::{SystemTime, UNIX_EPOCH};
+        // Tests run at once: each takes its own number, or one test's
+        // cleanup would kill another's processes.
+        static NEXT: AtomicU32 = AtomicU32::new(0);
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .subsec_nanos();
-        // Below 2^31: macOS `sleep` refuses longer durations.
-        format!(
-            "4{:04}{:04}",
+        // A `sleep` duration unique to this test, below 2^31: macOS
+        // `sleep` refuses longer durations.
+        let marker = format!(
+            "4{:04}{:02}{:02}",
             std::process::id() % 10_000,
-            (nanos / 1000) % 10_000
-        )
+            NEXT.fetch_add(1, Ordering::SeqCst) % 100,
+            (nanos / 1000) % 100
+        );
+        Self { marker, pid: None }
     }
 
     /// The script: starts the orphan, writes its pid to `pid_file`, prints
     /// the shell's pid (the session's process group) and the orphan's
     /// group, then runs `then`.
-    fn script(marker: &str, pid_file: &std::path::Path, then: &str) -> String {
+    fn script(&self, pid_file: &std::path::Path, then: &str) -> String {
         format!(
-            "nohup sleep {marker} >/dev/null 2>&1 </dev/null & echo $! > '{}'; \
+            "nohup sleep {} >/dev/null 2>&1 </dev/null & echo $! > '{}'; \
              echo \"self:$$\"; echo \"group:$(ps -o pgid= -p $!)\"; \
              echo \"command:$(ps -o command= -p $!)\"; echo ready; {then}",
+            self.marker,
             pid_file.display()
         )
     }
@@ -631,8 +650,9 @@ impl Orphan {
     /// Whether the orphan still runs: its pid is alive and is still the
     /// `sleep` started here (never a reused pid).
     fn alive(&self) -> bool {
+        let pid = self.pid.as_deref().expect("the orphan was not found");
         let out = std::process::Command::new("ps")
-            .args(["-o", "command=", "-p", &self.pid])
+            .args(["-o", "command=", "-p", pid])
             .output()
             .unwrap();
         out.status.success()
@@ -641,28 +661,19 @@ impl Orphan {
 
     /// Reads the pid the script wrote and checks the orphan ran, in the
     /// session's process group, as the script saw it.
-    fn found(marker: String, pid_file: &std::path::Path, text: &str) -> Self {
-        let pid = std::fs::read_to_string(pid_file).unwrap().trim().to_owned();
-        let orphan = Self { pid, marker };
-        let field = |name: &str| {
-            text.lines()
-                .find_map(|l| l.strip_prefix(name))
-                .unwrap_or_else(|| panic!("no {name} in {text:?}"))
-                .trim()
-                .to_owned()
-        };
+    fn found(&mut self, pid_file: &std::path::Path, text: &str) {
+        self.pid = Some(std::fs::read_to_string(pid_file).unwrap().trim().to_owned());
         // `nohup sleep …` until `nohup` has started `sleep` in its place.
-        let command = field("command:");
+        let command = printed(text, "command:");
         assert!(
-            command.ends_with(&format!("sleep {}", orphan.marker)),
+            command.ends_with(&format!("sleep {}", self.marker)),
             "the background program did not start: {command:?}"
         );
         assert_eq!(
-            field("group:"),
-            field("self:"),
+            printed(text, "group:"),
+            printed(text, "self:"),
             "the background program is not in the session's process group"
         );
-        orphan
     }
 
     /// Waits a little for the orphan to be gone.
@@ -681,11 +692,11 @@ impl Orphan {
 #[cfg(unix)]
 impl Drop for Orphan {
     fn drop(&mut self) {
-        if self.alive() {
-            let _ = std::process::Command::new("kill")
-                .args(["-9", &self.pid])
-                .status();
-        }
+        // Only processes of this test have the unique duration in their
+        // command line. `SIGKILL` also ends a stopped one.
+        let _ = std::process::Command::new("pkill")
+            .args(["-9", "-f", &format!("sleep {}", self.marker)])
+            .status();
     }
 }
 
@@ -694,19 +705,15 @@ impl Drop for Orphan {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn terminate_ends_children_that_ignore_hangup() {
+    let mut orphan = Orphan::new();
     let (dir, agent) = agent().await;
     let mut client = agent.client().await;
-    let marker = Orphan::marker();
     let pid_file = dir.path().join("orphan.pid");
-    let session = start(
-        &mut client,
-        shell(&Orphan::script(&marker, &pid_file, "wait"), ""),
-    )
-    .await;
+    let session = start(&mut client, shell(&orphan.script(&pid_file, "wait"), "")).await;
     attach(&mut client, session.id).await;
     let mut seen = Seen::default();
     until_text(&mut client, session.id, &mut seen, "ready").await;
-    let orphan = Orphan::found(marker, &pid_file, &seen.text());
+    orphan.found(&pid_file, &seen.text());
     assert!(orphan.alive());
     ok(
         &mut client,
@@ -729,25 +736,82 @@ async fn terminate_ends_children_that_ignore_hangup() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_natural_exit_ends_children_that_ignore_hangup() {
+    let mut orphan = Orphan::new();
     let (dir, agent) = agent().await;
     let mut client = agent.client().await;
-    let marker = Orphan::marker();
     let pid_file = dir.path().join("orphan.pid");
     let session = start(
         &mut client,
-        shell(&Orphan::script(&marker, &pid_file, "sleep 0.2; exit 0"), ""),
+        shell(&orphan.script(&pid_file, "sleep 0.2; exit 0"), ""),
     )
     .await;
     attach(&mut client, session.id).await;
     let mut seen = Seen::default();
     let exit = until_exit(&mut client, session.id, &mut seen).await;
-    let orphan = Orphan::found(marker, &pid_file, &seen.text());
+    orphan.found(&pid_file, &seen.text());
     assert!(!exit.terminated, "{exit:?}");
     assert_eq!(exit.code, Some(0), "{exit:?}");
     assert!(
         orphan.gone().await,
         "the background program that ignores SIGHUP was left running after the session ended"
     );
+}
+
+/// A stopped program (`SIGSTOP`) has not ended: its session keeps running
+/// and nothing in its group is killed (macOS reports a stop to the wait
+/// for the program's exit, #707's review). This test waits for time to
+/// pass: longer than the after-exit wait for the output, after which a
+/// session wrongly taken for ended would be killed.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_program_is_not_taken_for_ended() {
+    let guard = Orphan::new();
+    let (_dir, agent) = agent().await;
+    let mut client = agent.client().await;
+    let session = start(
+        &mut client,
+        shell(
+            &format!("echo \"self:$$\"; echo ready; sleep {}", guard.marker),
+            "",
+        ),
+    )
+    .await;
+    attach(&mut client, session.id).await;
+    let mut seen = Seen::default();
+    until_text(&mut client, session.id, &mut seen, "ready").await;
+    let leader = printed(&seen.text(), "self:");
+    let signal = |name: &str| {
+        std::process::Command::new("kill")
+            .args([name, &leader])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    };
+    assert!(signal("-STOP"));
+    tokio::time::sleep(std::time::Duration::from_millis(3500)).await;
+    assert!(signal("-0"), "the stopped program was killed");
+    let Response::TerminalSessions { sessions } =
+        client.request(Request::ListTerminals).await.unwrap()
+    else {
+        panic!()
+    };
+    let listed = sessions.iter().find(|s| s.id == session.id).unwrap();
+    assert!(
+        listed.running(),
+        "a stopped program ended its session: {listed:?}"
+    );
+    assert!(signal("-CONT"));
+    ok(
+        &mut client,
+        Request::TerminateTerminal {
+            session: session.id,
+        },
+    )
+    .await;
+    let exit = until_exit(&mut client, session.id, &mut seen).await;
+    assert!(exit.terminated, "{exit:?}");
+    assert_eq!(exit.code, None, "{exit:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
