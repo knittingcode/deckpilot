@@ -714,6 +714,31 @@ impl EffectRegistry {
         over.into_iter().map(|anchor| anchor.device).collect()
     }
 
+    /// When the next effect ends by itself (its spec or timeout) after
+    /// `after`, on the registry's clock; `None` when none does.
+    pub fn next_end_after(&self, after: Duration) -> Option<Duration> {
+        self.instances
+            .values()
+            .filter_map(|instance| instance.ends)
+            .filter(|ends| *ends > after)
+            .min()
+    }
+
+    /// The devices of the effects that end by themselves after `after`,
+    /// at `now` at the latest. Read only: the effects stay until the next
+    /// change lets go of them (or [`Self::prune`]), as before.
+    pub fn ending_between(&self, after: Duration, now: Duration) -> Changed {
+        self.instances
+            .values()
+            .filter(|instance| {
+                instance
+                    .ends
+                    .is_some_and(|ends| ends > after && ends <= now)
+            })
+            .map(|instance| instance.anchor.device.clone())
+            .collect()
+    }
+
     /// Stops every effect (shutdown).
     pub fn clear_all(&mut self) -> Changed {
         let devices = self

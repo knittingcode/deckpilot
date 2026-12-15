@@ -42,6 +42,7 @@ use deckpilot_core::{
 };
 use deckpilot_device::mock::MockBackend;
 use deckpilot_device::{ConnectionState, ControlId, DeviceId, Frame, models};
+use deckpilot_ipc::key_effects::{EffectLayerName, KeyEffectEntry};
 use deckpilot_ipc::terminal::TerminalSession;
 use deckpilot_ipc::{Request, Response};
 use deckpilot_modules::{key_effects, terminal};
@@ -455,6 +456,146 @@ async fn run_in_terminal_shows_its_state_on_its_key() {
     for argument in ["read line", "kill -TERM", "--allow-local-cert"] {
         assert!(!log.contains(argument), "{argument} logged:\n{log}");
     }
+    agent.shutdown().await;
+}
+
+/// The lists the watch (`watchKeyEffects`) sends, read until one
+/// satisfies `wanted`; returns every list read, that one last.
+async fn watch_until(
+    app: &mut deckpilot_ipc::AgentClient,
+    wanted: impl Fn(&[KeyEffectEntry]) -> bool,
+    what: &str,
+) -> Vec<Vec<KeyEffectEntry>> {
+    let mut seen = Vec::new();
+    loop {
+        let Ok(update) = tokio::time::timeout(TIMEOUT, app.next_key_effects()).await else {
+            panic!("the watch never reported {what}; it sent {seen:#?}");
+        };
+        let effects = update.unwrap().effects;
+        let done = wanted(&effects);
+        seen.push(effects);
+        if done {
+            return seen;
+        }
+    }
+}
+
+/// The one effect drawn on the watched key, if any.
+fn drawn(effects: &[KeyEffectEntry]) -> Option<&KeyEffectEntry> {
+    assert!(effects.len() <= 1, "{effects:?}");
+    effects.first()
+}
+
+/// A second run started from the key while the first run's green flash
+/// still shows (#703): when the flash is over the key pulses, on the
+/// device and in the watch (the app's mirror), until the second run ends;
+/// then its own flash, an empty list and the key's own image.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_second_run_started_during_the_first_runs_flash_pulses_after_it() {
+    let dir = TempDir::new("deckpilot-key-feedback-second-run");
+    let bash = bash();
+    let mut profile = Profile::new("Work");
+    let run = run_in_terminal(
+        &mut profile,
+        &bash,
+        &["-lc", "read line; exit 0"],
+        true,
+        None,
+    );
+    let profile = with_keys(profile, &[(1, BindingTarget::action(run))]);
+    let (layout, home) = (profile.layouts[0].id, profile.layouts[0].pages[0].id);
+    let (paths, key_material) = support::data_dir(&dir, &profile, &[terminal_settings(&[&bash])]);
+    let mock = MockBackend::new();
+    let device = mock.plug(&models::stream_deck_mk2(), "MK2-SECOND-RUN");
+    let agent = TestAgent::start_unlocked(&paths, &key_material, &mock, None).await;
+    connected(&agent).await;
+    let own = base(&mock, &device, key(1));
+    let mut app = agent.client().await;
+    let now = app
+        .watch_key_effects(device.clone(), layout, home)
+        .await
+        .unwrap();
+    assert!(now.is_empty(), "{now:?}");
+    let layer_of = |effects: &[KeyEffectEntry]| drawn(effects).map(|entry| entry.layer);
+
+    // The first run pulses while it waits for its line.
+    mock.tap(&device, key(1));
+    let first = new_session(&agent, 0).await;
+    pulses(&mock, &device, key(1));
+    let seen = watch_until(
+        &mut app,
+        |e| layer_of(e) == Some(EffectLayerName::Activity),
+        "the first run's pulse",
+    )
+    .await;
+    let first_pulse = drawn(seen.last().unwrap()).unwrap().instance.clone();
+
+    // It exits 0: its green flash (5 × 240 ms), which cannot start
+    // before the line is typed.
+    let answered = Instant::now();
+    answer(&agent, first, "go").await;
+    let seen = watch_until(
+        &mut app,
+        |e| layer_of(e) == Some(EffectLayerName::Completion),
+        "the first run's flash",
+    )
+    .await;
+    let flash = drawn(seen.last().unwrap()).unwrap().clone();
+    let flash_ms = flash.ends_ms.expect("a flash ends by itself");
+    assert_eq!(flash_ms, 1_200, "{flash:?}");
+    let flash_over = answered + Duration::from_millis(flash_ms);
+
+    // The second tap lands inside the flash: its session (and the pulse
+    // set as it starts) begins before the flash can be over.
+    mock.tap(&device, key(1));
+    let second = new_session(&agent, 1).await;
+    assert!(
+        Instant::now() < flash_over,
+        "the second run started after the flash; the test machine is too slow"
+    );
+
+    // The device pulses once the flash is over (the animator's own wake).
+    assert!(
+        mock.wait_for(&device, TIMEOUT, |frames, _| Instant::now() >= flash_over
+            && frames.get(&key(1)).is_some_and(|f| yellowish(edge(f)))),
+        "the key did not pulse after the flash"
+    );
+
+    // The watch reports the second run's pulse once the flash ends by
+    // itself, with no empty list in between (the flash was still drawn
+    // when the pulse was set).
+    let seen = watch_until(
+        &mut app,
+        |e| drawn(e).is_some_and(|entry| entry.instance != flash.instance),
+        "the second run's pulse after the flash",
+    )
+    .await;
+    let pulse = drawn(seen.last().unwrap()).unwrap().clone();
+    assert_eq!(pulse.layer, EffectLayerName::Activity, "{seen:#?}");
+    assert_ne!(pulse.instance, first_pulse, "{seen:#?}");
+    assert_eq!(pulse.ends_ms, None);
+    for earlier in &seen[..seen.len() - 1] {
+        assert_eq!(
+            drawn(earlier).map(|entry| &entry.instance),
+            Some(&flash.instance),
+            "{seen:#?}"
+        );
+    }
+
+    // The second run exits 0: its own flash, then nothing, and the key's
+    // own image.
+    answer(&agent, second, "go").await;
+    let seen = watch_until(
+        &mut app,
+        |e| layer_of(e) == Some(EffectLayerName::Completion),
+        "the second run's flash",
+    )
+    .await;
+    let last_flash = drawn(seen.last().unwrap()).unwrap().instance.clone();
+    assert_ne!(last_flash, flash.instance);
+    sees_colour(&mock, &device, key(1), SUCCESS_GREEN);
+    watch_until(&mut app, <[KeyEffectEntry]>::is_empty, "an empty list").await;
+    restored(&mock, &device, key(1), &own);
     agent.shutdown().await;
 }
 

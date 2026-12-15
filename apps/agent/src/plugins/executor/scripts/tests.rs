@@ -39,6 +39,9 @@ pub(crate) mod support {
     pub struct FakeHost {
         pub grants: Mutex<Option<ScriptGrants>>,
         pub project: Mutex<Option<RunProject>>,
+        /// A workflow run's project as the run holds it: `(execution,
+        /// project)`.
+        pub run: Mutex<Option<(String, RunProject)>>,
         pub trusted: Mutex<bool>,
     }
 
@@ -73,6 +76,13 @@ pub(crate) mod support {
         fn project(&self, id: Option<&str>) -> Result<Option<RunProject>, Refusal> {
             let project = self.project.lock().unwrap().clone();
             Ok(project.filter(|p| id.is_none_or(|id| id == p.id)))
+        }
+
+        fn run_project(&self, execution: &str, id: &str) -> Result<Option<RunProject>, Refusal> {
+            let run = self.run.lock().unwrap().clone();
+            Ok(run
+                .filter(|(run, p)| run == execution && p.id == id)
+                .map(|(_, p)| p))
         }
     }
 
@@ -483,6 +493,85 @@ fn projects_need_projects_read_and_paths_need_repositories_paths() {
             .unwrap()
             .ends_with("web")
     );
+}
+
+/// #708 (decision OD-5): within a workflow run the script sees the run's
+/// project as the run holds it, not the project active in the app; outside
+/// a run, the active one.
+#[test]
+fn a_workflow_run_s_script_sees_the_run_s_project() {
+    use super::fs::protected::canonical;
+    use super::{RunProject, RunRepository, RunScope};
+    let f = Fixture::new();
+    // The active project now: "site" with its folder.
+    f.project(&[("cms", "active/cms")]);
+    let held = std::fs::create_dir_all(f.path("held/cms"))
+        .map(|()| canonical(&f.path("held/cms")).unwrap())
+        .unwrap();
+    *f.host.run.lock().unwrap() = Some((
+        "run-1".into(),
+        RunProject {
+            id: "p0".into(),
+            key: "frg".into(),
+            name: "FRG".into(),
+            repositories: vec![RunRepository {
+                id: "r0".into(),
+                key: "cms".into(),
+                name: "CMS".into(),
+                description: None,
+                is_default: true,
+                folder: Some(held.clone()),
+                remote: None,
+                remotes: Vec::new(),
+            }],
+        },
+    ));
+    f.grant(ScriptGrants {
+        repositories_paths: true,
+        ..all_of("cms", FsAccess::Read)
+    });
+    let repositories = |e: &mut super::super::Executor| {
+        ok(&call(
+            e,
+            &json!({"op":"project.repositories","args":{"project":null}}),
+        ))
+    };
+    let within = |scope: Option<RunScope>| {
+        let mut e = f.executor(RunContext::workflow(RunCause::User, None));
+        let run = e.scripts.take().unwrap().within(scope);
+        e.scripts = Some(run);
+        ok(&call(
+            &mut e,
+            &json!({"op":"script.load","args":{"script": SCRIPT}}),
+        ));
+        e
+    };
+    let mut e = within(Some(RunScope {
+        execution: "run-1".into(),
+        project: Some("p0".into()),
+    }));
+    let repos = repositories(&mut e);
+    assert_eq!(repos["project"]["key"], "frg", "{repos}");
+    assert_eq!(
+        repos["repositories"][0]["path"],
+        held.display().to_string(),
+        "{repos}"
+    );
+    // Named by its id: the same, as the run holds it.
+    let named = ok(&call(
+        &mut e,
+        &json!({"op":"project.repositories","args":{"project":"p0"}}),
+    ));
+    assert_eq!(named, repos);
+    // A run without a project has none, whatever is active.
+    let mut e = within(Some(RunScope {
+        execution: "run-1".into(),
+        project: None,
+    }));
+    assert_eq!(repositories(&mut e)["project"], json!(null));
+    // Outside a run (a key's direct action): the active project.
+    let mut e = within(None);
+    assert_eq!(repositories(&mut e)["project"]["key"], "site");
 }
 
 #[test]

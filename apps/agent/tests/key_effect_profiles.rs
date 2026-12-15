@@ -329,3 +329,106 @@ async fn a_watched_page_gets_its_key_effects_and_every_change() {
     );
     agent.shutdown().await;
 }
+
+/// The watched page's next list (`watchKeyEffects`), waited for.
+async fn next_list(client: &mut AgentClient) -> Vec<deckpilot_ipc::key_effects::KeyEffectEntry> {
+    tokio::time::timeout(TIMEOUT, client.next_key_effects())
+        .await
+        .expect("no keyEffects update in time")
+        .unwrap()
+        .effects
+}
+
+/// The one effect drawn on the page, as (instance, layer).
+fn only(effects: &[deckpilot_ipc::key_effects::KeyEffectEntry]) -> (String, EffectLayerName) {
+    assert_eq!(effects.len(), 1, "{effects:?}");
+    (effects[0].instance.clone(), effects[0].layer)
+}
+
+/// An effect that ends by itself is a change too (#703): when a key's
+/// completion flash runs out, the watch reports the effect it uncovers
+/// (another owner's pulse), and after a lone flash an empty list.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_effect_that_ends_by_itself_is_reported_with_what_it_uncovers() {
+    let dir = TempDir::new("deckpilot-effect-expiry");
+    let profile = profile();
+    let (layout, home) = (profile.layouts[0].id, profile.layouts[0].pages[0].id);
+    let (paths, key_material) = support::data_dir(&dir, &profile, &[]);
+    let mock = MockBackend::new();
+    let device = mock.plug(&models::stream_deck_mk2(), "MK2-EXPIRY");
+    let agent = TestAgent::start_unlocked(&paths, &key_material, &mock, None).await;
+    connected(&agent).await;
+
+    let mut client = agent.client().await;
+    let now = client
+        .watch_key_effects(device.clone(), layout, home)
+        .await
+        .unwrap();
+    assert_eq!(now.len(), 0);
+
+    let anchor = KeyAnchor {
+        device: device.clone(),
+        layout,
+        page: home,
+        control: key(1),
+    };
+    let effects = agent.handle.key_effects().with_trigger(Some(anchor));
+    let (a, b) = (
+        EffectOwner::Execution(ExecutionId::new()),
+        EffectOwner::Execution(ExecutionId::new()),
+    );
+    effects.begin(&a, None);
+    effects.begin(&b, None);
+    let flash = |owner: &EffectOwner| EffectRequest {
+        owner: owner.clone(),
+        target: EffectTarget::Trigger,
+        spec: EffectSpec::flash(SUCCESS_GREEN, 5),
+        layer: EffectLayer::Completion,
+        lifetime: Lifetime::Scoped,
+    };
+
+    // A's completion flash (5 × 240 ms), then B's pulse under it.
+    let before = std::time::Instant::now();
+    let shown = effects.set(flash(&a)).unwrap();
+    assert_eq!(
+        only(&next_list(&mut client).await),
+        (shown.to_string(), EffectLayerName::Completion)
+    );
+    let pulse = effects
+        .set(EffectRequest {
+            owner: b.clone(),
+            target: EffectTarget::Trigger,
+            spec: EffectSpec::pulse(RUNNING_YELLOW),
+            layer: EffectLayer::Activity,
+            lifetime: Lifetime::Scoped,
+        })
+        .unwrap();
+    assert_eq!(
+        only(&next_list(&mut client).await),
+        (shown.to_string(), EffectLayerName::Completion),
+        "the flash is drawn over the pulse while it runs"
+    );
+
+    // The flash runs out by itself: the pulse it uncovers is reported.
+    assert_eq!(
+        only(&next_list(&mut client).await),
+        (pulse.to_string(), EffectLayerName::Activity)
+    );
+    assert!(
+        before.elapsed() >= Duration::from_millis(1_150),
+        "reported before the flash ended: {:?}",
+        before.elapsed()
+    );
+
+    // B's pulse cleared, then a lone flash: once it is over, the list is
+    // empty.
+    assert_eq!(effects.clear(&b, None, ClearScope::Owner), Ok(1));
+    assert_eq!(next_list(&mut client).await.len(), 0);
+    let lone = effects.set(flash(&a)).unwrap();
+    assert_eq!(
+        only(&next_list(&mut client).await),
+        (lone.to_string(), EffectLayerName::Completion)
+    );
+    assert_eq!(next_list(&mut client).await.len(), 0);
+    agent.shutdown().await;
+}
