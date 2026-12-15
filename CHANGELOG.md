@@ -25,6 +25,14 @@ released either. 0.6.0 is the first version intended for publication.
   editors took for a change until the page was opened again. The same
   after adding a Set variable, Output, Sub-workflow or Wait for event node
   that has no values yet. What was saved was right.
+- An error about a malformed message between the agent and a plugin host
+  no longer repeats what the message says, which may be an action
+  parameter or a plugin setting: it names the kind of problem (not valid
+  JSON, cut short, a value of the wrong type, a field not allowed or
+  missing), its line and column and the message's length. This covers the
+  plugin host's report when it stops, the agent's log and the error shown
+  for the action. The messages themselves and every plugin are unchanged
+  (#660).
 
 ## [0.22.1] - 2026-12-05
 
