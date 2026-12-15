@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label"
 import { useTranslation } from "@/i18n"
 
 import { MIN_PASSWORD } from "@/lib/passwords"
+import { LITERAL_TEXT } from "@/lib/literal-text"
 
 /**
  * A labelled password input. The value lives in component state only; it
@@ -52,6 +53,7 @@ export function PasswordField({
       <Label htmlFor={id}>{label}</Label>
       <div className="relative">
         <Input
+          {...LITERAL_TEXT}
           ref={inputRef}
           id={id}
           type={revealable && revealed ? "text" : "password"}
@@ -59,7 +61,6 @@ export function PasswordField({
           autoFocus={autoFocus}
           // A revealed password is still a password: no spelling or
           // capitalisation help that could keep or change it.
-          spellCheck={false}
           autoCapitalize="off"
           autoCorrect="off"
           disabled={disabled}

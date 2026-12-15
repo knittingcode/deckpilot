@@ -2,6 +2,7 @@ import { useId, useLayoutEffect, useRef, useState } from "react"
 
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
+import { LITERAL_TEXT } from "@/lib/literal-text"
 import type { ParameterKind } from "@/lib/types"
 import { cn } from "@/lib/utils"
 import { insertedReference } from "@/lib/variable-catalog"
@@ -88,6 +89,9 @@ export function ReferenceInput({
   }
 
   const props = {
+    // Values passed on as typed (programs, arguments, paths, URLs,
+    // templates): never smart quotes, dashes or corrections.
+    ...LITERAL_TEXT,
     id,
     ref: (element: Field | null) => {
       field.current = element

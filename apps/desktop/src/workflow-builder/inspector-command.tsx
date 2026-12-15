@@ -23,6 +23,7 @@ import { type TranslationKey, useTranslation } from "@/i18n"
 import type { ErrorPolicy, GraphMapping, GraphNode } from "@/lib/types"
 import { templateReferences } from "@/lib/variables"
 import { AppContext } from "@/lib/app-context"
+import { LITERAL_TEXT } from "@/lib/literal-text"
 
 import {
   DEFAULT_COMMAND_SECONDS,
@@ -459,6 +460,7 @@ export function BuildUrlEditor({ node, onChange }: InspectorProps) {
         {query.map((parameter, index) => (
           <div key={index} className="flex gap-1">
             <Input
+              {...LITERAL_TEXT}
               className="w-24 font-mono"
               aria-label={t("workflows:decision.url.queryName", { number: index + 1 })}
               aria-invalid={!validQueryName(parameter.name) || undefined}

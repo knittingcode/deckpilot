@@ -24,6 +24,7 @@ import { VariablesTable } from "@/pages/variables-table"
 import { api, errorMessage } from "@/lib/api"
 import { useAppContext } from "@/lib/app-context"
 import { PROJECTS_PLUGIN, useIsPluginActive } from "@/lib/plugin-features"
+import { LITERAL_TEXT } from "@/lib/literal-text"
 import {
   RESOURCE_KINDS,
   STORED_SCOPES,
@@ -249,6 +250,7 @@ function ValueInput({
             </SelectContent>
           </Select>
           <Input
+            {...LITERAL_TEXT}
             id={id}
             aria-label={label}
             value={draft.text}
@@ -272,6 +274,7 @@ function ValueInput({
         />
       ) : (
         <Textarea
+          {...LITERAL_TEXT}
           id={id}
           aria-label={label}
           rows={3}
@@ -285,6 +288,7 @@ function ValueInput({
     default:
       return (
         <Input
+          {...LITERAL_TEXT}
           id={id}
           aria-label={label}
           type={sensitive ? "password" : "text"}
@@ -408,6 +412,7 @@ function VariableEditor({
           <div className="grid gap-2">
             <Label htmlFor="variable-key">{t("workflows:sharedVariables.key")}</Label>
             <Input
+              {...LITERAL_TEXT}
               id="variable-key"
               value={key}
               readOnly={Boolean(saved)}

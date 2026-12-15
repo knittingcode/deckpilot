@@ -15,6 +15,16 @@ released either. 0.6.0 is the first version intended for publication.
 
 ## [Unreleased]
 
+### Fixed
+
+- Quotes typed into a program's arguments stay straight on macOS. With the
+  system's *Use smart quotes and dashes* on, `echo "x"` typed into *Run in
+  terminal* › Arguments was saved as `echo „x”` (or with “ ”), which the
+  shell does not take for quotes. Fields whose text is passed on as typed
+  (programs, arguments, commands, paths, URLs, templates, variable keys
+  and values, headers, code) no longer get smart quotes, dashes, automatic
+  corrections or capitals.
+
 ## [0.22.1] - 2026-12-05
 
 **Before you upgrade.** 0.22.1 is a patch release of 0.22.0. There is no

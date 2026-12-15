@@ -13,6 +13,7 @@ import {
 import { useTranslation } from "@/i18n"
 import type { GraphMapping, GraphReference, ParameterSpec, VariableDefinition } from "@/lib/types"
 import { cn } from "@/lib/utils"
+import { LITERAL_TEXT } from "@/lib/literal-text"
 
 import {
   type OutputOption,
@@ -111,10 +112,10 @@ function ReferenceInput({
   return (
     <div className={cn("flex min-w-0 items-center gap-1", className)}>
       <Input
+        {...LITERAL_TEXT}
         aria-label={label}
         className="h-7 min-w-0 flex-1 font-mono text-xs"
         placeholder="shared.paths.root"
-        spellCheck={false}
         value={value}
         onChange={(e) => {
           onChange(e.target.value)
