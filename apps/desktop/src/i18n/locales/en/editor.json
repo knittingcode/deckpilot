@@ -141,7 +141,14 @@
     "searchFolder": "new folder folders navigation",
     "searchMulti": "new multi action sequence steps workflow",
     "gestureOnly": "It goes on a gesture: drag it onto a single press, double click or long press in the Inspector.",
-    "displays": "Displays"
+    "displays": "Displays",
+    "keyboard": {
+      "hint": "Enter assigns it to {{target}}. Space starts a drag.",
+      "hintNoTarget": "Select a control, then press Enter to assign it. Space starts a drag.",
+      "gestureTarget": "{{gesture}} of {{control}}",
+      "placed": "{{name}} assigned to {{target}}.",
+      "noTarget": "Select a control first, then press Enter on an action to assign it."
+    }
   },
   "targets": {
     "actions": "Saved actions",
@@ -233,7 +240,7 @@
       "label": "Nothing assigned to {{gesture}}",
       "add": "Add action",
       "addLabel": "Add an action to {{gesture}}",
-      "addTitle": "Opens the Action Library search: pick an action there and drag it onto this card."
+      "addTitle": "Opens the Action Library search: pick an action there and drag it onto this card, or press Enter on it."
     },
     "carousel": {
       "role": "carousel",

@@ -115,6 +115,7 @@ import {
   type LabelSelection,
   nextSelection,
 } from "./key-look-context"
+import { KeyboardPlacementContext, type KeyboardPlacement, placementEvent } from "./keyboard-place"
 import { LabelOutlines } from "./label-outlines"
 import { labelMovedTo, nudge } from "./labels"
 import { useExpectedBoxes } from "./use-expected-boxes"
@@ -1310,6 +1311,54 @@ export function LayoutEditor({
     else commands.drop(source, target)
   }
 
+  // Without dragging: Enter on a library entry puts it on the gesture whose
+  // "Add action" opened the library (while its control stays selected),
+  // else on the selected control, as a drop there would (keyboard-place.ts).
+  const [chosenSlot, setChosenSlot] = useState<{
+    slot: string
+    name: string
+    control: string
+  } | null>(null)
+  const [placedNote, setPlacedNote] = useState("")
+  const placementListeners = useRef(new Set<(event: DragEndEvent) => void>())
+  const placementControl = selected.length === 1 ? (selected[0] ?? null) : null
+  const placementSlot =
+    chosenSlot && placementControl && chosenSlot.control === controlKey(placementControl)
+      ? chosenSlot
+      : null
+  const placementTarget = placementControl
+    ? placementSlot
+      ? t("editor:library.keyboard.gestureTarget", {
+          gesture: placementSlot.name,
+          control: controlLabel(placementControl),
+        })
+      : controlLabel(placementControl)
+    : null
+  const subscribePlacements = useCallback((listener: (event: DragEndEvent) => void) => {
+    placementListeners.current.add(listener)
+    return () => {
+      placementListeners.current.delete(listener)
+    }
+  }, [])
+  const placement: KeyboardPlacement = {
+    target: placementTarget,
+    place: (source, id, name) => {
+      if (!placementControl || !placementTarget) {
+        setPlacedNote(t("editor:library.keyboard.noTarget"))
+        return
+      }
+      const event = placementEvent(source, id, placementSlot?.slot ?? controlKey(placementControl))
+      setChosenSlot(null)
+      setPlacedNote(t("editor:library.keyboard.placed", { name, target: placementTarget }))
+      onDragEnd(event)
+      for (const listener of placementListeners.current) listener(event)
+    },
+    chooseSlot: (slot, name) => {
+      if (placementControl) setChosenSlot({ slot, name, control: controlKey(placementControl) })
+    },
+    subscribe: subscribePlacements,
+  }
+
   const onControlKeyDown = (event: KeyboardEvent<HTMLButtonElement>, control: ControlId) => {
     const mod = IS_MAC ? event.metaKey : event.ctrlKey
     // A label selected on the key: the arrows nudge it (Shift: by 5 units)
@@ -1682,18 +1731,19 @@ export function LayoutEditor({
       }}
       accessibility={{ announcements }}
     >
-      {/*
+      <KeyboardPlacementContext value={placement}>
+        {/*
         One drag and drop context for the whole editor: the library (right)
         drops onto the device (centre) and onto the gestures of the
         inspector (below the device).
       */}
-      <div
-        ref={editorRoot}
-        data-slot="device-editor"
-        className="relative flex min-h-0 flex-1 max-[859px]:flex-col"
-        onKeyDown={onEscape}
-      >
-        {/*
+        <div
+          ref={editorRoot}
+          data-slot="device-editor"
+          className="relative flex min-h-0 flex-1 max-[859px]:flex-col"
+          onKeyDown={onEscape}
+        >
+          {/*
           The workspace: one dark surface (`dark workspace-scope`, see
           index.css) in either app theme, in three parts that never move
           each other: the editing bar, the device canvas (a fixed share of
@@ -1706,491 +1756,508 @@ export function LayoutEditor({
           clipped there and stretch the next container up instead, which then
           scrolls past the editor into blank space.
         */}
-        <div
-          data-slot="device-editor-main"
-          className="dark workspace-scope relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-workspace text-workspace-foreground"
-        >
           <div
-            role="toolbar"
-            aria-label={t("editor:bar.label")}
-            data-slot="editing-bar"
-            // The live preview's state, for tools (dev/layout-probe.ts): the
-            // bar shows only when the device does not show the draft.
-            data-live-status={live.status}
-            className="z-10 box-content flex h-(--toolbar-height) shrink-0 items-center gap-1 border-b bg-workspace px-3"
+            data-slot="device-editor-main"
+            className="dark workspace-scope relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-workspace text-workspace-foreground"
           >
-            <p
-              className="min-w-0 flex-1 truncate text-xs text-muted-foreground"
-              data-slot="editing-state"
+            <div
+              role="toolbar"
+              aria-label={t("editor:bar.label")}
+              data-slot="editing-bar"
+              // The live preview's state, for tools (dev/layout-probe.ts): the
+              // bar shows only when the device does not show the draft.
+              data-live-status={live.status}
+              className="z-10 box-content flex h-(--toolbar-height) shrink-0 items-center gap-1 border-b bg-workspace px-3"
             >
-              {unsaved ? (
-                <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-                  <span aria-hidden className="size-1.5 rounded-full bg-warning" />
-                  {t("editor:bar.unsaved")}
-                </span>
-              ) : (
-                t("editor:bar.allSaved")
-              )}
-              <LiveBadge status={live.status} problem={live.problem} />
-            </p>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={t("editor:bar.undo")}
-              title={t("navigation:toolbar.withShortcut", {
-                label: t("editor:bar.undo"),
-                shortcut: shortcutLabel("Z"),
-              })}
-              disabled={!editing.canUndo}
-              onClick={commands.undo}
-            >
-              <Undo2 />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={t("editor:bar.redo")}
-              title={t("navigation:toolbar.withShortcut", {
-                label: t("editor:bar.redo"),
-                shortcut: shortcutLabel("Z", true),
-              })}
-              disabled={!editing.canRedo}
-              onClick={commands.redo}
-            >
-              <Redo2 />
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={!unsaved}
-              onClick={() => {
-                // Every unsaved change, the gesture action editor's too.
-                commands.revert()
-                actionEdit.cancel()
-                setErrors([])
-              }}
-            >
-              <RotateCcw /> {t("editor:bar.revert")}
-            </Button>
-            <Button
-              size="sm"
-              disabled={!unsaved || actionEdit.saving}
-              title={t("navigation:toolbar.withShortcut", {
-                label: t("editor:bar.save"),
-                shortcut: shortcutLabel("S"),
-              })}
-              onClick={() => void saveAll()}
-            >
-              <Save /> {t("editor:bar.save")}
-            </Button>
-          </div>
-          <p className="sr-only" role="status" aria-live="assertive" data-slot="drop-announcement">
-            {rejected?.message ?? ""}
-          </p>
-          {actionEdit.edit ? (
-            // The gesture action editor, in the device preview's place.
-            <GestureActionEditor
-              edit={actionEdit.edit}
-              binding={editedBinding}
-              stale={actionEdit.stale}
-              dirty={actionEdit.dirty}
-              saving={actionEdit.saving}
-              error={actionEdit.error}
-              draft={draft}
-              profile={profile}
-              types={gestureContext.types}
-              titleInHeader={
-                editedBinding !== undefined &&
-                stylable(actionEdit.edit.context.control) &&
-                shownBinding(draft, actionEdit.edit.context.pageId, actionEdit.edit.context.control)
-                  ?.trigger.type === editedBinding.trigger.type
-              }
-              labelPlaceholder={
-                editedBinding
-                  ? switchLayoutTitle(editedBinding, actions, layoutsOfModel)
-                  : undefined
-              }
-              actionSettings={
-                editedBinding?.target.type === "action"
-                  ? savedActionTools.settingsFor(editedBinding.target.action)
-                  : undefined
-              }
-              timingDefaults={gestureContext.defaults}
-              notes={
-                editedBinding ? (
-                  <GestureNotes
-                    binding={editedBinding}
-                    groups={[...groups, ...gestureOnlyGroups()]}
-                    encode={encodeTarget}
-                    {...editedNotRun(actionEdit.edit.context.control, editedBinding)}
-                    displayOnly={isDisplayOnlyBinding(editedBinding, profile, gestureContext.types)}
-                    details={{ draft, profile, types: gestureContext.types }}
-                  />
-                ) : undefined
-              }
-              onEditWorkflow={setStepsOf}
-              onChange={actionEdit.setValues}
-              onSave={() => void saveActionEdit()}
-              onCancel={actionEdit.cancel}
-              onBack={() => void actionEdit.close()}
-            />
-          ) : hasControls ? (
-            <DeviceViewport
-              model={model}
-              onKeySizeSettled={setUnit}
-              status={<LiveValuesNote status={liveStates.status} live={liveStates.live} />}
-              footer={
-                <PageNavigationDock
-                  draft={draft}
-                  pageId={pageId}
-                  trail={editing.trail}
-                  onOpen={commands.openPage}
-                  onNavigate={commands.openAt}
-                  onAdd={(name) => {
-                    commands.addPage(name)
-                  }}
-                  onRename={(name) => {
-                    commands.renamePage(name, pageId)
-                  }}
-                  navigator={(close) => (
-                    <PageNavigator
-                      profileId={profileId}
-                      draft={draft}
-                      dirty={dirty}
-                      pageId={pageId}
-                      newPageName={() => newPageName(draft)}
-                      onClose={close}
-                      commands={{
-                        open: commands.openPage,
-                        rename: (page, name) => {
-                          commands.renamePage(name, page)
-                        },
-                        remove: commands.deletePage,
-                        addIn: (folder, name) => {
-                          commands.addPage(name, folder)
-                        },
-                        setAutoReturn: (page, on) => {
-                          commands.setAutoReturn(on, page)
-                        },
-                        stored: (layout, page) => {
-                          if (layout) commands.reset(layout, page)
-                          onSaved()
-                          refresh()
-                        },
-                      }}
-                    />
-                  )}
-                />
-              }
-              renderCanvas={(keySize, visible) => (
-                <DeviceCanvas
-                  model={model}
-                  keySize={keySize}
-                  visible={visible}
-                  images={images}
-                  animations={animations}
-                  faces={faces}
-                  unavailable={noWayBack}
-                  needsSetup={needsSetup}
-                  system={systemControls}
-                  icons={icons}
-                  captions={summaries}
-                  summaries={summaries}
-                  selection={selection.controls}
-                  focused={selection.focus}
-                  onSelect={(control, mode) => {
-                    // A key chosen (not one of its labels): its labels let go
-                    // of the selection, and the arrows move between keys.
-                    if (labelSelection?.id) selectLabel(labelSelection.key, null)
-                    commands.select(control, mode)
-                  }}
-                  onOpen={navigate}
-                  onControlKeyDown={onControlKeyDown}
-                  droppable
-                  draggable
-                  dropRejection={dropRejection}
-                  rejected={rejected?.control ?? null}
-                  overlays={canvasOverlays}
-                  wrapControl={(control, element) => {
-                    const protectedBack = isSystemBack(model, draft, pageId, control)
-                    return (
-                      <ControlMenu
-                        label={controlLabel(control)}
-                        groups={groupsFor(control)}
-                        state={{
-                          count: selected.length,
-                          hasBindings: editable.some((c) => bound.has(controlKey(c))),
-                          canPaste: editing.clipboard !== null,
-                          folderName: (() => {
-                            const id = folderOf(draft, pageId, control)
-                            return id ? findPage(draft, id)?.name : undefined
-                          })(),
-                          canCreateFolder: isFree(draft, pageId, control) && !protectedBack,
-                          systemBack: protectedBack,
-                          folderControl: isFolderControl(draft, pageId, control),
-                          goesBack:
-                            moveOf(control)?.type === "back" &&
-                            canGoBack(draft, pageId, editing.trail),
-                          testUnavailable:
-                            !protectedBack &&
-                            !bound.has(controlKey(control)) &&
-                            !navigation.get(controlKey(control))?.automatic
-                              ? t("editor:preview.why.noAction")
-                              : selected.length > 1
-                                ? t("editor:preview.why.oneControl")
-                                : simulation.unavailable,
-                        }}
-                        commands={{
-                          onOpen: () => {
-                            commands.selectForMenu(control)
-                          },
-                          assign: commands.assign,
-                          copy: commands.copy,
-                          cut: commands.cut,
-                          paste: commands.paste,
-                          duplicate: commands.duplicate,
-                          clear: () => {
-                            void removeAssignments()
-                          },
-                          goBack: commands.back,
-                          test: (kind) => {
-                            void simulation.run(control, kind)
-                          },
-                          configure: () => {
-                            commands.select(control, "only")
-                            // After the inspector shows the control.
-                            setTimeout(focusInspector, 0)
-                          },
-                          openFolder: () => {
-                            commands.openFolder(control)
-                          },
-                          newFolder: () => {
-                            commands.newFolder(control)
-                          },
-                        }}
-                      >
-                        {element}
-                      </ControlMenu>
-                    )
-                  }}
-                />
-              )}
-            />
-          ) : (
-            <div className="flex-none border-b px-4 pt-5 pb-4">
-              <EmptyState
-                variant="plain"
-                title={t("editor:shell.noControls", { model: model.name })}
-              />
+              <p
+                className="min-w-0 flex-1 truncate text-xs text-muted-foreground"
+                data-slot="editing-state"
+              >
+                {unsaved ? (
+                  <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                    <span aria-hidden className="size-1.5 rounded-full bg-warning" />
+                    {t("editor:bar.unsaved")}
+                  </span>
+                ) : (
+                  t("editor:bar.allSaved")
+                )}
+                <LiveBadge status={live.status} problem={live.problem} />
+              </p>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={t("editor:bar.undo")}
+                title={t("navigation:toolbar.withShortcut", {
+                  label: t("editor:bar.undo"),
+                  shortcut: shortcutLabel("Z"),
+                })}
+                disabled={!editing.canUndo}
+                onClick={commands.undo}
+              >
+                <Undo2 />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={t("editor:bar.redo")}
+                title={t("navigation:toolbar.withShortcut", {
+                  label: t("editor:bar.redo"),
+                  shortcut: shortcutLabel("Z", true),
+                })}
+                disabled={!editing.canRedo}
+                onClick={commands.redo}
+              >
+                <Redo2 />
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={!unsaved}
+                onClick={() => {
+                  // Every unsaved change, the gesture action editor's too.
+                  commands.revert()
+                  actionEdit.cancel()
+                  setErrors([])
+                }}
+              >
+                <RotateCcw /> {t("editor:bar.revert")}
+              </Button>
+              <Button
+                size="sm"
+                disabled={!unsaved || actionEdit.saving}
+                title={t("navigation:toolbar.withShortcut", {
+                  label: t("editor:bar.save"),
+                  shortcut: shortcutLabel("S"),
+                })}
+                onClick={() => void saveAll()}
+              >
+                <Save /> {t("editor:bar.save")}
+              </Button>
             </div>
-          )}
-          {/*
+            <p
+              className="sr-only"
+              role="status"
+              aria-live="assertive"
+              data-slot="drop-announcement"
+            >
+              {rejected?.message ?? placedNote}
+            </p>
+            {actionEdit.edit ? (
+              // The gesture action editor, in the device preview's place.
+              <GestureActionEditor
+                edit={actionEdit.edit}
+                binding={editedBinding}
+                stale={actionEdit.stale}
+                dirty={actionEdit.dirty}
+                saving={actionEdit.saving}
+                error={actionEdit.error}
+                draft={draft}
+                profile={profile}
+                types={gestureContext.types}
+                titleInHeader={
+                  editedBinding !== undefined &&
+                  stylable(actionEdit.edit.context.control) &&
+                  shownBinding(
+                    draft,
+                    actionEdit.edit.context.pageId,
+                    actionEdit.edit.context.control,
+                  )?.trigger.type === editedBinding.trigger.type
+                }
+                labelPlaceholder={
+                  editedBinding
+                    ? switchLayoutTitle(editedBinding, actions, layoutsOfModel)
+                    : undefined
+                }
+                actionSettings={
+                  editedBinding?.target.type === "action"
+                    ? savedActionTools.settingsFor(editedBinding.target.action)
+                    : undefined
+                }
+                timingDefaults={gestureContext.defaults}
+                notes={
+                  editedBinding ? (
+                    <GestureNotes
+                      binding={editedBinding}
+                      groups={[...groups, ...gestureOnlyGroups()]}
+                      encode={encodeTarget}
+                      {...editedNotRun(actionEdit.edit.context.control, editedBinding)}
+                      displayOnly={isDisplayOnlyBinding(
+                        editedBinding,
+                        profile,
+                        gestureContext.types,
+                      )}
+                      details={{ draft, profile, types: gestureContext.types }}
+                    />
+                  ) : undefined
+                }
+                onEditWorkflow={setStepsOf}
+                onChange={actionEdit.setValues}
+                onSave={() => void saveActionEdit()}
+                onCancel={actionEdit.cancel}
+                onBack={() => void actionEdit.close()}
+              />
+            ) : hasControls ? (
+              <DeviceViewport
+                model={model}
+                onKeySizeSettled={setUnit}
+                status={<LiveValuesNote status={liveStates.status} live={liveStates.live} />}
+                footer={
+                  <PageNavigationDock
+                    draft={draft}
+                    pageId={pageId}
+                    trail={editing.trail}
+                    onOpen={commands.openPage}
+                    onNavigate={commands.openAt}
+                    onAdd={(name) => {
+                      commands.addPage(name)
+                    }}
+                    onRename={(name) => {
+                      commands.renamePage(name, pageId)
+                    }}
+                    navigator={(close) => (
+                      <PageNavigator
+                        profileId={profileId}
+                        draft={draft}
+                        dirty={dirty}
+                        pageId={pageId}
+                        newPageName={() => newPageName(draft)}
+                        onClose={close}
+                        commands={{
+                          open: commands.openPage,
+                          rename: (page, name) => {
+                            commands.renamePage(name, page)
+                          },
+                          remove: commands.deletePage,
+                          addIn: (folder, name) => {
+                            commands.addPage(name, folder)
+                          },
+                          setAutoReturn: (page, on) => {
+                            commands.setAutoReturn(on, page)
+                          },
+                          stored: (layout, page) => {
+                            if (layout) commands.reset(layout, page)
+                            onSaved()
+                            refresh()
+                          },
+                        }}
+                      />
+                    )}
+                  />
+                }
+                renderCanvas={(keySize, visible) => (
+                  <DeviceCanvas
+                    model={model}
+                    keySize={keySize}
+                    visible={visible}
+                    images={images}
+                    animations={animations}
+                    faces={faces}
+                    unavailable={noWayBack}
+                    needsSetup={needsSetup}
+                    system={systemControls}
+                    icons={icons}
+                    captions={summaries}
+                    summaries={summaries}
+                    selection={selection.controls}
+                    focused={selection.focus}
+                    onSelect={(control, mode) => {
+                      // A key chosen (not one of its labels): its labels let go
+                      // of the selection, and the arrows move between keys.
+                      if (labelSelection?.id) selectLabel(labelSelection.key, null)
+                      commands.select(control, mode)
+                    }}
+                    onOpen={navigate}
+                    onControlKeyDown={onControlKeyDown}
+                    droppable
+                    draggable
+                    dropRejection={dropRejection}
+                    rejected={rejected?.control ?? null}
+                    overlays={canvasOverlays}
+                    wrapControl={(control, element) => {
+                      const protectedBack = isSystemBack(model, draft, pageId, control)
+                      return (
+                        <ControlMenu
+                          label={controlLabel(control)}
+                          groups={groupsFor(control)}
+                          state={{
+                            count: selected.length,
+                            hasBindings: editable.some((c) => bound.has(controlKey(c))),
+                            canPaste: editing.clipboard !== null,
+                            folderName: (() => {
+                              const id = folderOf(draft, pageId, control)
+                              return id ? findPage(draft, id)?.name : undefined
+                            })(),
+                            canCreateFolder: isFree(draft, pageId, control) && !protectedBack,
+                            systemBack: protectedBack,
+                            folderControl: isFolderControl(draft, pageId, control),
+                            goesBack:
+                              moveOf(control)?.type === "back" &&
+                              canGoBack(draft, pageId, editing.trail),
+                            testUnavailable:
+                              !protectedBack &&
+                              !bound.has(controlKey(control)) &&
+                              !navigation.get(controlKey(control))?.automatic
+                                ? t("editor:preview.why.noAction")
+                                : selected.length > 1
+                                  ? t("editor:preview.why.oneControl")
+                                  : simulation.unavailable,
+                          }}
+                          commands={{
+                            onOpen: () => {
+                              commands.selectForMenu(control)
+                            },
+                            assign: commands.assign,
+                            copy: commands.copy,
+                            cut: commands.cut,
+                            paste: commands.paste,
+                            duplicate: commands.duplicate,
+                            clear: () => {
+                              void removeAssignments()
+                            },
+                            goBack: commands.back,
+                            test: (kind) => {
+                              void simulation.run(control, kind)
+                            },
+                            configure: () => {
+                              commands.select(control, "only")
+                              // After the inspector shows the control.
+                              setTimeout(focusInspector, 0)
+                            },
+                            openFolder: () => {
+                              commands.openFolder(control)
+                            },
+                            newFolder: () => {
+                              commands.newFolder(control)
+                            },
+                          }}
+                        >
+                          {element}
+                        </ControlMenu>
+                      )
+                    }}
+                  />
+                )}
+              />
+            ) : (
+              <div className="flex-none border-b px-4 pt-5 pb-4">
+                <EmptyState
+                  variant="plain"
+                  title={t("editor:shell.noControls", { model: model.name })}
+                />
+              </div>
+            )}
+            {/*
             The inspector region: the editor's only scroll container (and
             the containing block of its content, see above).
           */}
-          {/*
+            {/*
             The inspector region: a frosted curtain (index.css,
             `.inspector-curtain`) over the top of the scrolling content once
             it is scrolled; it never scrolls itself, takes no space and no
             pointer events. Above it: the page dock on the divider (z-20).
           */}
-          <div data-slot="inspector-region" className="relative flex min-h-0 flex-1 flex-col">
-            <div aria-hidden data-slot="inspector-curtain" className="inspector-curtain">
-              <span />
-              <span />
-              <span />
-            </div>
-            {/*
+            <div data-slot="inspector-region" className="relative flex min-h-0 flex-1 flex-col">
+              <div aria-hidden data-slot="inspector-curtain" className="inspector-curtain">
+                <span />
+                <span />
+                <span />
+              </div>
+              {/*
               Two columns: the selected key's preview, fixed (never inside
               the scroll container, so it never moves or scrolls), and the
               settings, the region's only scroll container.
             */}
-            <div
-              data-slot="inspector-columns"
-              className="mx-auto flex min-h-0 w-full max-w-[52rem] flex-1 pl-4"
-            >
-              <div className="peer shrink-0 pt-[calc(var(--canvas-divider-half,0px)+0.75rem)] empty:hidden">
-                <KeyLookContext.Provider value={keyLook}>
-                  <InspectorKeyPreview control={previewControl} />
-                </KeyLookContext.Provider>
-              </div>
               <div
-                ref={inspectorScroll}
-                data-slot="inspector-scroll"
-                // Below the bar that straddles the divider (device-viewport.tsx):
-                // half its height is kept free at the top. It never hands its
-                // scrolling on to the Canvas, and its scrollbar takes its room
-                // from the start, so nothing shifts when it appears.
-                className="relative min-h-0 min-w-0 flex-1 [scrollbar-gutter:stable] overflow-y-auto overscroll-contain pt-[calc(var(--canvas-divider-half,0px)+0.75rem)] pr-4 pb-6 pl-3 peer-empty:pl-0"
-                onScroll={(event) => {
-                  // Only whether it is scrolled at all (no state, no render): the
-                  // curtain fades in from 2px so fractional offsets don't flicker.
-                  event.currentTarget
-                    .closest("[data-slot=inspector-region]")
-                    ?.toggleAttribute("data-scrolled", event.currentTarget.scrollTop > 2)
-                }}
+                data-slot="inspector-columns"
+                className="mx-auto flex min-h-0 w-full max-w-[52rem] flex-1 pl-4"
               >
-                <div className={cn("mx-auto grid w-full max-w-3xl gap-3")}>
-                  {(notices !== undefined || errors.length > 0) && (
-                    <div
-                      data-slot="workspace-notices"
-                      className="grid w-full max-w-3xl gap-2 empty:hidden"
-                    >
-                      {errors.length > 0 && (
-                        <ErrorNotice error={errors.map(readableTriggers).join(" ")} />
-                      )}
-                      {notices}
-                    </div>
-                  )}
-                  {hasControls && bound.size === 0 && (
-                    <div
-                      data-slot="page-empty"
-                      className="mx-auto grid max-w-md gap-0.5 text-center text-xs text-muted-foreground"
-                    >
-                      <p className="font-medium text-foreground">
-                        {isFolderPage ? t("editor:shell.folderEmpty") : t("editor:shell.pageEmpty")}
-                      </p>
-                      <p>{t("editor:shell.emptyHint")}</p>
-                    </div>
-                  )}
-                  {isFolderPage && !systemBack && !hasWayBack(draft, pageId) && (
-                    <p
-                      className="mx-auto max-w-md text-center text-xs text-muted-foreground"
-                      role="note"
-                    >
-                      {t("editor:shell.noBackKey")}
-                    </p>
-                  )}
+                <div className="peer shrink-0 pt-[calc(var(--canvas-divider-half,0px)+0.75rem)] empty:hidden">
                   <KeyLookContext.Provider value={keyLook}>
-                    <Inspector
-                      model={model}
-                      draft={draft}
-                      pageId={pageId}
-                      selection={selected}
-                      focus={selection.focus}
-                      groups={groups}
-                      folder={folder}
-                      profile={profile}
-                      types={gestureContext.types}
-                      gestureDefaults={gestureContext.defaults}
-                      issues={errors}
-                      onChange={commands.change}
-                      onUpdate={commands.update}
-                      onClear={commands.clear}
-                      resolveDrop={resolveSlotDrop}
-                      editingGesture={
-                        selection.focus ? actionEdit.editingOf(selection.focus) : null
-                      }
-                      onEditGesture={(gesture) => {
-                        if (selection.focus) void actionEdit.open(selection.focus, gesture)
-                      }}
-                      confirmGestureChange={actionEdit.confirmDiscard}
-                      incompatible={incompatibleFor}
-                      actionSettings={savedActionTools.settingsFor}
-                      layoutNavigation={{
-                        profileId,
-                        modelName: model.name,
-                        layouts: switchableLayouts(view.profile.layouts, model.id),
-                        defaultLayout:
-                          view.profile.activeLayouts?.[model.id] ??
-                          switchableLayouts(view.profile.layouts, model.id)[0]?.id ??
-                          null,
-                        usages: view.actionUsages,
-                        device,
-                        isDraft: (id) => incompleteAction(view, id).length > 0,
-                        onActionSaved: (action) => {
-                          remember(action)
-                          refresh()
-                        },
-                      }}
-                      notRun={selection.focus ? notRunOf(selection.focus) : []}
-                    />
+                    <InspectorKeyPreview control={previewControl} />
                   </KeyLookContext.Provider>
+                </div>
+                <div
+                  ref={inspectorScroll}
+                  data-slot="inspector-scroll"
+                  // Below the bar that straddles the divider (device-viewport.tsx):
+                  // half its height is kept free at the top. It never hands its
+                  // scrolling on to the Canvas, and its scrollbar takes its room
+                  // from the start, so nothing shifts when it appears.
+                  className="relative min-h-0 min-w-0 flex-1 [scrollbar-gutter:stable] overflow-y-auto overscroll-contain pt-[calc(var(--canvas-divider-half,0px)+0.75rem)] pr-4 pb-6 pl-3 peer-empty:pl-0"
+                  onScroll={(event) => {
+                    // Only whether it is scrolled at all (no state, no render): the
+                    // curtain fades in from 2px so fractional offsets don't flicker.
+                    event.currentTarget
+                      .closest("[data-slot=inspector-region]")
+                      ?.toggleAttribute("data-scrolled", event.currentTarget.scrollTop > 2)
+                  }}
+                >
+                  <div className={cn("mx-auto grid w-full max-w-3xl gap-3")}>
+                    {(notices !== undefined || errors.length > 0) && (
+                      <div
+                        data-slot="workspace-notices"
+                        className="grid w-full max-w-3xl gap-2 empty:hidden"
+                      >
+                        {errors.length > 0 && (
+                          <ErrorNotice error={errors.map(readableTriggers).join(" ")} />
+                        )}
+                        {notices}
+                      </div>
+                    )}
+                    {hasControls && bound.size === 0 && (
+                      <div
+                        data-slot="page-empty"
+                        className="mx-auto grid max-w-md gap-0.5 text-center text-xs text-muted-foreground"
+                      >
+                        <p className="font-medium text-foreground">
+                          {isFolderPage
+                            ? t("editor:shell.folderEmpty")
+                            : t("editor:shell.pageEmpty")}
+                        </p>
+                        <p>{t("editor:shell.emptyHint")}</p>
+                      </div>
+                    )}
+                    {isFolderPage && !systemBack && !hasWayBack(draft, pageId) && (
+                      <p
+                        className="mx-auto max-w-md text-center text-xs text-muted-foreground"
+                        role="note"
+                      >
+                        {t("editor:shell.noBackKey")}
+                      </p>
+                    )}
+                    <KeyLookContext.Provider value={keyLook}>
+                      <Inspector
+                        model={model}
+                        draft={draft}
+                        pageId={pageId}
+                        selection={selected}
+                        focus={selection.focus}
+                        groups={groups}
+                        folder={folder}
+                        profile={profile}
+                        types={gestureContext.types}
+                        gestureDefaults={gestureContext.defaults}
+                        issues={errors}
+                        onChange={commands.change}
+                        onUpdate={commands.update}
+                        onClear={commands.clear}
+                        resolveDrop={resolveSlotDrop}
+                        editingGesture={
+                          selection.focus ? actionEdit.editingOf(selection.focus) : null
+                        }
+                        onEditGesture={(gesture) => {
+                          if (selection.focus) void actionEdit.open(selection.focus, gesture)
+                        }}
+                        confirmGestureChange={actionEdit.confirmDiscard}
+                        incompatible={incompatibleFor}
+                        actionSettings={savedActionTools.settingsFor}
+                        layoutNavigation={{
+                          profileId,
+                          modelName: model.name,
+                          layouts: switchableLayouts(view.profile.layouts, model.id),
+                          defaultLayout:
+                            view.profile.activeLayouts?.[model.id] ??
+                            switchableLayouts(view.profile.layouts, model.id)[0]?.id ??
+                            null,
+                          usages: view.actionUsages,
+                          device,
+                          isDraft: (id) => incompleteAction(view, id).length > 0,
+                          onActionSaved: (action) => {
+                            remember(action)
+                            refresh()
+                          },
+                        }}
+                        notRun={selection.focus ? notRunOf(selection.focus) : []}
+                      />
+                    </KeyLookContext.Provider>
+                  </div>
                 </div>
               </div>
             </div>
           </div>
+          <LibraryDock>
+            <LibraryPanel
+              groups={[
+                // Types only: no saved actions ("My actions") in the library;
+                // the Inspector reaches the ones a control uses.
+                ...keyLib.groups.filter((group) => group.id !== "actions"),
+                // The Work Session controller goes on gestures only; the
+                // library is the one place it is chosen from.
+                ...gestureOnlyGroups(workSessionOn),
+              ]}
+              // Switch layout is offered as its presets ("Switch to …"), not bare.
+              catalog={keyLib.catalog
+                .map((group) => ({
+                  ...group,
+                  entries: group.entries
+                    .filter(
+                      (entry) => switchPresets.length === 0 || entry.type.id !== SWITCH_LAYOUT,
+                    )
+                    .map(withGrant),
+                }))
+                .filter((group) => group.entries.length > 0)}
+              presets={keyLib.presets}
+              displays={{ options: [], catalog: keyLib.displays.catalog.map(withGrant) }}
+              gesturePresets={libraryGesturePresets}
+              multiAction
+              variant="plain"
+              compatibility={{
+                control: libraryControl ? controlLabel(libraryControl) : null,
+                catalog: (type) =>
+                  libraryControl ? whyNotOnControl(type, model, libraryControl) : null,
+              }}
+            />
+          </LibraryDock>
         </div>
-        <LibraryDock>
-          <LibraryPanel
-            groups={[
-              // Types only: no saved actions ("My actions") in the library;
-              // the Inspector reaches the ones a control uses.
-              ...keyLib.groups.filter((group) => group.id !== "actions"),
-              // The Work Session controller goes on gestures only; the
-              // library is the one place it is chosen from.
-              ...gestureOnlyGroups(workSessionOn),
-            ]}
-            // Switch layout is offered as its presets ("Switch to …"), not bare.
-            catalog={keyLib.catalog
-              .map((group) => ({
-                ...group,
-                entries: group.entries
-                  .filter((entry) => switchPresets.length === 0 || entry.type.id !== SWITCH_LAYOUT)
-                  .map(withGrant),
-              }))
-              .filter((group) => group.entries.length > 0)}
-            presets={keyLib.presets}
-            displays={{ options: [], catalog: keyLib.displays.catalog.map(withGrant) }}
-            gesturePresets={libraryGesturePresets}
-            multiAction
-            variant="plain"
-            compatibility={{
-              control: libraryControl ? controlLabel(libraryControl) : null,
-              catalog: (type) =>
-                libraryControl ? whyNotOnControl(type, model, libraryControl) : null,
-            }}
-          />
-        </LibraryDock>
-      </div>
-      <DragOverlay dropAnimation={null}>
-        {dragging ? (
-          <DragPreview
-            look={dragLook(dragging, {
-              actions,
-              workflows,
-              types: typeById,
-              pageName: (id) => findPage(draft, id)?.name,
-              images,
-              faces,
-              icons,
-            })}
-          />
-        ) : null}
-      </DragOverlay>
-      <DeletePageDialog
-        deletion={editing.deleting ? pageDeletion(draft, editing.deleting) : null}
-        onCancel={commands.cancelDeletePage}
-        onConfirm={commands.confirmDeletePage}
-      />
-      {isStepWorkflow(openSteps) && (
-        <ModalShell
-          presentation="dialog"
-          size="large"
-          icon={ListOrdered}
-          title={t("editor:shell.multiAction.title")}
-          description={t("editor:shell.multiAction.description")}
-          onClose={() => {
-            setStepsOf(null)
-          }}
-        >
-          <StepEditor
-            key={openSteps.id}
-            view={{ ...view, profile: { ...view.profile, actions, workflows } }}
-            types={gestureContext.types}
-            profileId={profileId}
-            initial={openSteps}
-            isNew={false}
-            embedded
-            onChanged={() => {
-              refresh()
+        <DragOverlay dropAnimation={null}>
+          {dragging ? (
+            <DragPreview
+              look={dragLook(dragging, {
+                actions,
+                workflows,
+                types: typeById,
+                pageName: (id) => findPage(draft, id)?.name,
+                images,
+                faces,
+                icons,
+              })}
+            />
+          ) : null}
+        </DragOverlay>
+        <DeletePageDialog
+          deletion={editing.deleting ? pageDeletion(draft, editing.deleting) : null}
+          onCancel={commands.cancelDeletePage}
+          onConfirm={commands.confirmDeletePage}
+        />
+        {isStepWorkflow(openSteps) && (
+          <ModalShell
+            presentation="dialog"
+            size="large"
+            icon={ListOrdered}
+            title={t("editor:shell.multiAction.title")}
+            description={t("editor:shell.multiAction.description")}
+            onClose={() => {
               setStepsOf(null)
             }}
-          />
-        </ModalShell>
-      )}
-      {savedActionTools.dialogs}
-      {grants.dialog}
+          >
+            <StepEditor
+              key={openSteps.id}
+              view={{ ...view, profile: { ...view.profile, actions, workflows } }}
+              types={gestureContext.types}
+              profileId={profileId}
+              initial={openSteps}
+              isNew={false}
+              embedded
+              onChanged={() => {
+                refresh()
+                setStepsOf(null)
+              }}
+            />
+          </ModalShell>
+        )}
+        {savedActionTools.dialogs}
+        {grants.dialog}
+      </KeyboardPlacementContext>
     </DndContext>
   )
 }

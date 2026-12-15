@@ -147,7 +147,14 @@
     "searchFolder": "nowy folder foldery nawigacja",
     "searchMulti": "nowa multiakcja sekwencja kroki przepływ pracy",
     "gestureOnly": "To trafia na gest: przeciągnij to w inspektorze na pojedyncze kliknięcie, dwukrotne kliknięcie lub długie naciśnięcie.",
-    "displays": "Wyświetlacze"
+    "displays": "Wyświetlacze",
+    "keyboard": {
+      "hint": "Enter przypisuje do: {{target}}. Spacja zaczyna przeciąganie.",
+      "hintNoTarget": "Zaznacz element sterujący, a potem naciśnij Enter, aby przypisać. Spacja zaczyna przeciąganie.",
+      "gestureTarget": "{{gesture}} – {{control}}",
+      "placed": "Przypisano {{name}} do: {{target}}.",
+      "noTarget": "Najpierw zaznacz element sterujący, a potem naciśnij Enter na akcji, aby ją przypisać."
+    }
   },
   "targets": {
     "actions": "Zapisane akcje",
@@ -239,7 +246,7 @@
       "label": "Nic nie przypisano do: {{gesture}}",
       "add": "Dodaj akcję",
       "addLabel": "Dodaj akcję do: {{gesture}}",
-      "addTitle": "Otwiera wyszukiwanie w bibliotece akcji: wybierz tam akcję i przeciągnij ją na tę kartę."
+      "addTitle": "Otwiera wyszukiwanie w bibliotece akcji: wybierz tam akcję i przeciągnij ją na tę kartę albo naciśnij na niej Enter."
     },
     "carousel": {
       "role": "karuzela",

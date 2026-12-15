@@ -38,6 +38,7 @@ import type {
   Profile,
   Trigger,
 } from "@/lib/types"
+import { useKeyboardPlacement } from "@/layout-editor/keyboard-place"
 import { cn } from "@/lib/utils"
 
 import { TIMING_LIMITS, type TimingField } from "./model"
@@ -350,7 +351,7 @@ export function GestureCard(props: GestureCardProps) {
           details={props.details}
         />
       ) : (
-        <EmptySlot id={id} title={title} droppable={slot !== undefined} />
+        <EmptySlot id={id} title={title} slot={slot} />
       )}
       {binding && (
         <StatusMarks
@@ -569,10 +570,13 @@ function AssignedTarget({
 /**
  * The body of a gesture with nothing assigned: where an action from the
  * Action Library is dropped, and (in the layout editor) "Add action",
- * which takes the focus to the library's search to pick one to drag here.
+ * which takes the focus to the library's search to pick one: dragged here,
+ * or Enter on it (layout-editor/keyboard-place.ts).
  */
-function EmptySlot({ id, title, droppable }: { id: string; title: string; droppable: boolean }) {
+function EmptySlot({ id, title, slot }: { id: string; title: string; slot?: string }) {
   const { t } = useTranslation()
+  const placement = useKeyboardPlacement()
+  const droppable = slot !== undefined
   return (
     <div
       id={id}
@@ -594,7 +598,11 @@ function EmptySlot({ id, title, droppable }: { id: string; title: string; droppa
           data-slot="gesture-card-add"
           aria-label={t("editor:gesture.empty.addLabel", { gesture: title })}
           title={t("editor:gesture.empty.addTitle")}
-          onClick={focusLibrary}
+          onClick={() => {
+            // Enter on an entry of the library then assigns it to this card.
+            placement?.chooseSlot(slot, title)
+            focusLibrary()
+          }}
         >
           <Plus /> {t("editor:gesture.empty.add")}
         </Button>

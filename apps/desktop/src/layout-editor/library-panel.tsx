@@ -11,7 +11,7 @@ import {
   Loader2,
   Timer,
 } from "lucide-react"
-import { useState, type ReactNode } from "react"
+import { useState, type KeyboardEvent, type ReactNode } from "react"
 
 import { ActionIcon } from "@/components/action-icon"
 import { Button } from "@/components/ui/button"
@@ -31,6 +31,7 @@ import {
 } from "./catalog"
 import type { ActionPreset, DragSource } from "./editing"
 import { gesturePresetDragId } from "./gesture-presets"
+import { useKeyboardPlacement } from "./keyboard-place"
 import type { TargetGroup, TargetOption } from "./targets"
 import { actionTypeDescription, actionTypeName } from "@/lib/system-actions"
 import { matchesWords } from "@/lib/search"
@@ -62,16 +63,53 @@ const ENTRY =
 /** A row that cannot be dragged: muted, with why under the name. */
 const DISABLED_ENTRY = "grid min-w-0 gap-0.5 rounded-md px-1 py-1 text-sm text-muted-foreground"
 
+/**
+ * A library entry's drag, and its way without one: Enter puts it where
+ * the editor says (the chosen gesture or the selected control,
+ * keyboard-place.ts), which the entry's description tells; Space still
+ * starts a keyboard drag.
+ */
+function useLibraryDraggable(
+  args: { id: string; data: DragSource; disabled?: boolean },
+  name: string,
+) {
+  const { t } = useTranslation()
+  const drag = useDraggable(args)
+  const placement = useKeyboardPlacement()
+  if (!placement || args.disabled) return { ...drag, description: undefined }
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    const plain = !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
+    if (event.key === "Enter" && plain && !event.repeat) {
+      event.preventDefault()
+      placement.place(args.data, args.id, name)
+      return
+    }
+    ;(drag.listeners?.onKeyDown as ((event: KeyboardEvent<HTMLElement>) => void) | undefined)?.(
+      event,
+    )
+  }
+  return {
+    ...drag,
+    listeners: { ...drag.listeners, onKeyDown },
+    description: placement.target
+      ? t("editor:library.keyboard.hint", { target: placement.target })
+      : t("editor:library.keyboard.hintNoTarget"),
+  }
+}
+
 function LibraryEntry({ option }: { option: TargetOption }) {
   const { t } = useTranslation()
   const source: DragSource = { type: "target", target: option.target }
-  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
-    id: `library:${option.value}`,
-    data: source,
-    // Plugin actions that cannot run now cannot be newly placed, nor
-    // actions that cannot run from the selected control.
-    disabled: option.unavailable !== undefined || option.incompatible !== undefined,
-  })
+  const { attributes, listeners, setNodeRef, isDragging, description } = useLibraryDraggable(
+    {
+      id: `library:${option.value}`,
+      data: source,
+      // Plugin actions that cannot run now cannot be newly placed, nor
+      // actions that cannot run from the selected control.
+      disabled: option.unavailable !== undefined || option.incompatible !== undefined,
+    },
+    option.label,
+  )
   if (option.incompatible !== undefined && option.unavailable === undefined) {
     return (
       <IncompatibleEntry
@@ -111,6 +149,7 @@ function LibraryEntry({ option }: { option: TargetOption }) {
       {...attributes}
       {...listeners}
       aria-label={t("editor:library.drag", { name: option.label })}
+      aria-description={description}
     >
       <EntryIcon>
         <OptionIcon option={option} />
@@ -164,10 +203,10 @@ export const NEW_FOLDER_DRAG_ID = "library:new-folder"
 function NewFolderEntry() {
   const { t } = useTranslation()
   const source: DragSource = { type: "newFolder" }
-  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
-    id: NEW_FOLDER_DRAG_ID,
-    data: source,
-  })
+  const { attributes, listeners, setNodeRef, isDragging, description } = useLibraryDraggable(
+    { id: NEW_FOLDER_DRAG_ID, data: source },
+    t("editor:library.newFolder"),
+  )
   return (
     <li
       ref={setNodeRef}
@@ -175,6 +214,7 @@ function NewFolderEntry() {
       {...attributes}
       {...listeners}
       aria-label={t("editor:library.newFolderDrag")}
+      aria-description={description}
       title={t("editor:library.newFolderTitle")}
     >
       <EntryIcon>
@@ -195,10 +235,10 @@ export const NEW_MULTI_ACTION_DRAG_ID = "library:new-multi-action"
 function NewMultiActionEntry() {
   const { t } = useTranslation()
   const source: DragSource = { type: "newMultiAction" }
-  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
-    id: NEW_MULTI_ACTION_DRAG_ID,
-    data: source,
-  })
+  const { attributes, listeners, setNodeRef, isDragging, description } = useLibraryDraggable(
+    { id: NEW_MULTI_ACTION_DRAG_ID, data: source },
+    t("editor:library.multiAction"),
+  )
   return (
     <li
       ref={setNodeRef}
@@ -206,6 +246,7 @@ function NewMultiActionEntry() {
       {...attributes}
       {...listeners}
       aria-label={t("editor:library.multiActionDrag")}
+      aria-description={description}
       title={t("editor:library.multiActionTitle")}
     >
       <EntryIcon>
@@ -223,11 +264,14 @@ function NewMultiActionEntry() {
 function CatalogItem({ entry, incompatible }: { entry: CatalogEntry; incompatible?: string }) {
   const { t } = useTranslation()
   const source: DragSource = { type: "actionType", actionType: entry.type.id }
-  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
-    id: catalogDragId(entry.type.id),
-    data: source,
-    disabled: incompatible !== undefined || entry.unavailable !== undefined,
-  })
+  const { attributes, listeners, setNodeRef, isDragging, description } = useLibraryDraggable(
+    {
+      id: catalogDragId(entry.type.id),
+      data: source,
+      disabled: incompatible !== undefined || entry.unavailable !== undefined,
+    },
+    actionTypeName(entry.type),
+  )
   // A plugin's type it cannot run now (e.g. a permission it lacks): listed,
   // not placeable, with why.
   if (entry.unavailable !== undefined && entry.grant) {
@@ -272,6 +316,7 @@ function CatalogItem({ entry, incompatible }: { entry: CatalogEntry; incompatibl
       {...attributes}
       {...listeners}
       aria-label={t("editor:library.drag", { name: actionTypeName(entry.type) })}
+      aria-description={description}
       title={t("editor:library.typeTitle", {
         description: actionTypeDescription(entry.type),
         module: entry.module,
@@ -361,11 +406,10 @@ export interface PresetEntry {
 function PresetItem({ entry, incompatible }: { entry: PresetEntry; incompatible?: string }) {
   const { t } = useTranslation()
   const source: DragSource = { type: "actionType", actionType: entry.type.id, preset: entry.preset }
-  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
-    id: presetDragId(entry.key),
-    data: source,
-    disabled: incompatible !== undefined,
-  })
+  const { attributes, listeners, setNodeRef, isDragging, description } = useLibraryDraggable(
+    { id: presetDragId(entry.key), data: source, disabled: incompatible !== undefined },
+    entry.label,
+  )
   const icon = <ActionIcon name={entry.preset.icon ?? entry.type.node?.icon} />
   if (incompatible !== undefined) {
     return <IncompatibleEntry label={entry.label} reason={incompatible} icon={icon} />
@@ -377,6 +421,7 @@ function PresetItem({ entry, incompatible }: { entry: PresetEntry; incompatible?
       {...attributes}
       {...listeners}
       aria-label={t("editor:library.drag", { name: entry.label })}
+      aria-description={description}
       title={entry.description}
     >
       <EntryIcon>{icon}</EntryIcon>
@@ -413,11 +458,14 @@ function GesturePresetItem({ entry }: { entry: LibraryGesturePreset }) {
     name: entry.label,
     icon: entry.icon ?? null,
   }
-  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
-    id: gesturePresetDragId(entry.id),
-    data: source,
-    disabled: entry.unavailable !== undefined || entry.incompatible !== undefined,
-  })
+  const { attributes, listeners, setNodeRef, isDragging, description } = useLibraryDraggable(
+    {
+      id: gesturePresetDragId(entry.id),
+      data: source,
+      disabled: entry.unavailable !== undefined || entry.incompatible !== undefined,
+    },
+    entry.label,
+  )
   const icon = entry.icon ? <ActionIcon name={entry.icon} /> : <Layers aria-hidden />
   // The subtle mark of a multi-gesture entry; the tooltip says what each does.
   const mark = (
@@ -461,6 +509,7 @@ function GesturePresetItem({ entry }: { entry: LibraryGesturePreset }) {
       {...attributes}
       {...listeners}
       aria-label={t("editor:gesturePreset.drag", { name: entry.label })}
+      aria-description={description}
       title={entry.summary}
       data-gesture-preset={entry.id}
     >

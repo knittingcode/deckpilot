@@ -1,8 +1,9 @@
-import { useDndMonitor } from "@dnd-kit/core"
+import { type DragEndEvent, useDndMonitor } from "@dnd-kit/core"
 import { useState } from "react"
 import { toast } from "sonner"
 
 import { ConfirmDialog } from "@/components/dialogs"
+import { useKeyboardPlacements } from "@/layout-editor/keyboard-place"
 import { useLookKeepingRemoval } from "@/layout-editor/use-look-keeping-removal"
 import {
   bindingsFor,
@@ -150,20 +151,21 @@ function SlotDrops({
   confirm: (gesture: Gesture | "release") => Promise<boolean>
   onDrop: (gesture: Gesture | "release", target: BindingTarget) => void
 }) {
-  useDndMonitor({
-    onDragEnd: (event) => {
-      const gesture =
-        event.over?.id === releaseSlotId(control) ? "release" : slotGesture(control, event.over?.id)
-      if (!gesture) return
-      const dragged = event.active.data.current
-      void confirm(gesture).then((ok) => {
-        if (!ok) return
-        void Promise.resolve(resolve(dragged, gesture)).then((target) => {
-          if (target) onDrop(gesture, target)
-        })
+  const onDragEnd = (event: DragEndEvent) => {
+    const gesture =
+      event.over?.id === releaseSlotId(control) ? "release" : slotGesture(control, event.over?.id)
+    if (!gesture) return
+    const dragged = event.active.data.current
+    void confirm(gesture).then((ok) => {
+      if (!ok) return
+      void Promise.resolve(resolve(dragged, gesture)).then((target) => {
+        if (target) onDrop(gesture, target)
       })
-    },
-  })
+    })
+  }
+  useDndMonitor({ onDragEnd })
+  // Placed from the library with the keyboard (Enter), as dropped.
+  useKeyboardPlacements(onDragEnd)
   return null
 }
 

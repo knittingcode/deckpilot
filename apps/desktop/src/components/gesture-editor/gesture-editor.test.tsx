@@ -1443,3 +1443,65 @@ describe("gesture cards open the action editor", () => {
     })
   })
 })
+
+describe("assigning from the Action Library without dragging", () => {
+  const card = (name: string) => screen.getByRole("group", { name })
+  const entry = (name: string) =>
+    screen.getByRole("button", { name: `Drag ${name} onto a control` })
+  const announcement = () =>
+    document.querySelector<HTMLElement>("[data-slot=drop-announcement]")?.textContent ?? ""
+  const settle = () =>
+    act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+
+  it("assigns the entry Enter is pressed on to the gesture whose Add action opened the library", async () => {
+    const user = renderEditor()
+    await user.click(key("Key 3"))
+    await user.click(
+      within(card("Long press")).getByRole("button", { name: "Add an action to Long press" }),
+    )
+    expect(screen.getByRole("searchbox", { name: "Search the library" })).toHaveFocus()
+    const log = entry("Log message")
+    expect(log).toHaveAttribute(
+      "aria-description",
+      "Enter assigns it to Long press of Key 3. Space starts a drag.",
+    )
+    log.focus()
+    await user.keyboard("{Enter}")
+    await settle()
+    expect(row("Long press")).toHaveTextContent("Mail")
+    expect(announcement()).toBe("Log message assigned to Long press of Key 3.")
+    // The chosen gesture was used once: Enter now assigns to the key itself.
+    expect(entry("Log message")).toHaveAttribute(
+      "aria-description",
+      "Enter assigns it to Key 3. Space starts a drag.",
+    )
+  })
+
+  it("assigns it to the selected key when no gesture was chosen", async () => {
+    const user = renderEditor()
+    await user.click(key("Key 3"))
+    entry("Log message").focus()
+    await user.keyboard("{Enter}")
+    await settle()
+    expect(row("Single press")).toHaveTextContent("Mail")
+    expect(announcement()).toBe("Log message assigned to Key 3.")
+  })
+
+  it("says what to do first while no control is selected, and assigns nothing", async () => {
+    const user = renderEditor()
+    const log = entry("Log message")
+    expect(log).toHaveAttribute(
+      "aria-description",
+      "Select a control, then press Enter to assign it. Space starts a drag.",
+    )
+    log.focus()
+    await user.keyboard("{Enter}")
+    await settle()
+    expect(announcement()).toBe(
+      "Select a control first, then press Enter on an action to assign it.",
+    )
+    expect(api.createAction).not.toHaveBeenCalled()
+  })
+})
