@@ -128,6 +128,16 @@ released either. 0.6.0 is the first version intended for publication.
   for the action. The messages themselves and every plugin are unchanged
   (#660).
 
+### Security
+
+- The plugin sandbox uses Wasmtime 50.0.4 (was 50.0.2), which fixes the
+  Wasmtime advisories RUSTSEC-2026-0633 to 0644 and 0646 to 0648 (fixed in
+  Wasmtime's releases of 2026-12-04). Each plugin still runs in its own
+  sandboxed host process.
+- serde_json 1.0.157 (was 1.0.154) in the app, the agent and the plugin
+  runtime, which fixes RUSTSEC-2026-0649, RUSTSEC-2026-0650 (parsing a
+  deeply nested value could overflow the stack) and RUSTSEC-2026-0659.
+
 ## [0.22.1] - 2026-12-05
 
 **Before you upgrade.** 0.22.1 is a patch release of 0.22.0. There is no
