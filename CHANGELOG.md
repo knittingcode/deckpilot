@@ -23,7 +23,8 @@ released either. 0.6.0 is the first version intended for publication.
   the settings of the HTTP, Notifications, System and Terminal pages, and
   the names and descriptions of their actions in the Action Library, the
   workflow palette and wherever an action type is named. On the Variables
-  page, *You* and *… module* are translated. In the workflow builder,
+  page, *You* and *… module* are translated, and a plugin's variables
+  name the plugin, not its id (*deckpilot.projects module*). In the workflow builder,
   screen readers hear connections named by their steps (not by internal
   ids), with React Flow's hints and controls in the app's language.
 

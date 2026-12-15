@@ -93,9 +93,13 @@ export function VariablesTable({
       .map((row) => ({ reference: row.reference })),
     live,
   )
+  // Built-in modules and installed plugins (a plugin's module is named by its id).
   const moduleNames = useMemo(
-    () => Object.fromEntries((app?.modules ?? []).map((m) => [m.id, m.name])),
-    [app?.modules],
+    () =>
+      Object.fromEntries(
+        [...(app?.modules ?? []), ...(app?.pluginModules ?? [])].map((m) => [m.id, m.name]),
+      ),
+    [app?.modules, app?.pluginModules],
   )
   const owners = useMemo(() => {
     const seen = new Map<OwnerFilter, string>()
