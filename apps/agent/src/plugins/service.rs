@@ -3132,6 +3132,7 @@ impl PluginService {
             id.as_str(),
             &params,
             self.events.scripts.clone(),
+            None,
         );
         let bound = connections::bound(&declaration, &params);
         // Plugin API 1.15: a run from the app has no trigger key.
@@ -3249,6 +3250,16 @@ impl PluginService {
         let bound = connections::bound(&declaration, &params);
         // Plugin API 1.15: the run's trigger key, captured by the engine.
         let executor = self.attach_key_effects(executor, &record, resources.effects.clone());
+        // A Scripts run within a workflow run sees the run's project
+        // (decision OD-5); outside one, the active project.
+        let scope =
+            resources
+                .effects
+                .execution
+                .map(|execution| super::executor::scripts::RunScope {
+                    execution: execution.to_string(),
+                    project: resources.run_project.clone(),
+                });
         let (executor, handles) =
             executor.with_resources(record.id.as_str(), &version, resource_kinds, resources);
         let executor = super::executor::scripts::attach(
@@ -3256,6 +3267,7 @@ impl PluginService {
             record.id.as_str(),
             &params,
             self.events.scripts.clone(),
+            scope,
         );
         let executor = executor.with_connections(bound);
         params.extend(

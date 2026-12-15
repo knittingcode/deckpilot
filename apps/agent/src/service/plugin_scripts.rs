@@ -17,6 +17,10 @@
 //!   loaded: a change on the Permissions tab applies to the next call, and
 //!   a run whose source is no longer the trusted one (revoked, imported
 //!   over, edited and trusted again) gets none, and its run ends.
+//! * Within a workflow run, the run's project as the run holds it
+//!   (decision OD-5, #708): its repositories and their folders as the run
+//!   captured them, whatever the active project is now. Outside a run (a
+//!   key's direct action, the app), the active project.
 //! * Repositories carry their folder only as the executor needs it (never
 //!   handed to a script without `repositories.paths`) and their remotes
 //!   with the link to a connection and the provider's repository id (K4:
@@ -56,6 +60,8 @@ pub(crate) enum ScriptQuery {
     Load(String),
     Projects,
     Project(Option<String>),
+    /// Project `.1` as the workflow run `.0` holds it.
+    RunProject(String, String),
 }
 
 /// The agent's answer.
@@ -116,6 +122,13 @@ impl ScriptHost for AgentScripts {
             _ => Err(unavailable()),
         }
     }
+
+    fn run_project(&self, execution: &str, id: &str) -> Result<Option<RunProject>, Refusal> {
+        match self.ask(ScriptQuery::RunProject(execution.to_owned(), id.to_owned())) {
+            Some(ScriptAnswer::Project(answer)) => answer,
+            _ => Err(unavailable()),
+        }
+    }
 }
 
 fn missing() -> Refusal {
@@ -134,6 +147,9 @@ impl Agent {
             ScriptQuery::Load(id) => ScriptAnswer::Load(load_of(self.run_view(&id))),
             ScriptQuery::Projects => ScriptAnswer::Projects(self.run_projects()),
             ScriptQuery::Project(id) => ScriptAnswer::Project(self.run_project(id.as_deref())),
+            ScriptQuery::RunProject(execution, id) => {
+                ScriptAnswer::Project(self.captured_run_project(&execution, &id))
+            }
         }
     }
 
@@ -195,6 +211,73 @@ impl Agent {
         };
         Ok(project.map(|p| run_project_of(p, self.runtime.machine())))
     }
+}
+
+impl Agent {
+    /// Project `id` as the workflow run `execution` holds it (decision
+    /// OD-5): the run's profile with what it captured (repositories and
+    /// their folders) over today's bindings, as the run's own nodes see
+    /// it. Only the active profile's run, and only while the Projects
+    /// plugin is active. A run the agent does not hold (it ended) sees
+    /// project `id` as it is now: the run's project still, never the
+    /// active one.
+    fn captured_run_project(
+        &self,
+        execution: &str,
+        id: &str,
+    ) -> Result<Option<RunProject>, Refusal> {
+        if self.security != SecurityState::Unlocked {
+            return Err(ScriptFault::new(codes::UNAVAILABLE, "DeckPilot is locked"));
+        }
+        let Some(profile) = self.runtime.profile() else {
+            return Ok(None);
+        };
+        if !self.project_context_active() {
+            return Ok(None);
+        }
+        let running = self
+            .executions
+            .running
+            .iter()
+            .find(|(run, _)| run.to_string() == execution)
+            .map(|(_, running)| running);
+        let Some(running) = running else {
+            return self.run_project(Some(id));
+        };
+        if running.profile.id != profile.id {
+            return Ok(None);
+        }
+        Ok(captured_project_of(
+            &running.profile,
+            running.captured.as_ref(),
+            self.runtime.machine(),
+            id,
+        ))
+    }
+}
+
+/// Project `id` of a run's `profile`, with what the run `captured` put
+/// back over this computer's `machine` (as the run continues with them).
+fn captured_project_of(
+    profile: &deckpilot_core::Profile,
+    captured: Option<&deckpilot_core::graph::CapturedContext>,
+    machine: &MachineConfig,
+    id: &str,
+) -> Option<RunProject> {
+    let project = profile.projects.iter().find(|p| p.id.to_string() == id)?;
+    let Some(captured) = captured else {
+        return Some(run_project_of(project, machine));
+    };
+    let mut profile = deckpilot_core::Profile {
+        projects: vec![project.clone()],
+        ..deckpilot_core::Profile::new(&profile.name)
+    };
+    let mut machine = machine.clone();
+    captured.apply(&mut profile, &mut machine);
+    profile
+        .projects
+        .first()
+        .map(|project| run_project_of(project, &machine))
 }
 
 /// A project as a run sees it: its repositories, each with its folder

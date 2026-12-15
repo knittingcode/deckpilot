@@ -17,6 +17,14 @@ released either. 0.6.0 is the first version intended for publication.
 
 ### Fixed
 
+- A **Scripts** step of a workflow works on the run's project. A run keeps
+  the project it started with (and its repositories' folders), but a
+  Scripts step took the project active in the app when it ran: switching
+  to another project while the run waited at a question, a delay or a wait
+  made the script read (and, if granted, change) the other project's
+  repositories while the run's other steps used the first. Run from a key
+  outside a workflow, or from the app, a script still uses the active
+  project, and it still needs its `projects.read` grant.
 - The variable picker and the Variables page name the run's state
   (`workflow.state`) *Run state* and its workflow revision
   (`workflow.revision`) *Workflow revision*: both were listed as a second
