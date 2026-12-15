@@ -356,11 +356,17 @@ fn shown(url: &str) -> String {
     deckpilot_core::paths::shown_url_text(url).unwrap_or_else(|| "the page".to_owned())
 }
 
-/// The result of opening `url`. The message names it as [`shown`] does;
-/// the `url` output is the address itself, which later nodes of a
-/// workflow read (it is the action's own parameter, normalised).
+/// The result of opening `url`. The message names it as [`shown`] does.
+/// The `url` output is its origin (kept in history and shown in a run);
+/// `fullUrl` is the address itself for later nodes, private data kept out
+/// of history and run events (#661).
 fn opened(url: &str) -> ActionResult {
-    ActionResult::success(format!("opened {}", shown(url))).with_data("url", url)
+    let origin = url::Url::parse(url)
+        .map(|parsed| deckpilot_core::paths::url_origin(&parsed))
+        .unwrap_or_default();
+    ActionResult::success(format!("opened {}", shown(url)))
+        .with_data("url", origin)
+        .with_data("fullUrl", url)
 }
 
 /// A saved mail address: opened as before (`paths::web_url`).
@@ -400,7 +406,18 @@ impl OpenUrl {
                         "A browser installed on this computer; the default browser when empty.",
                     ),
                 ],
-                opens("globe", vec![OutputSpec::new("url", "URL", ValueKind::Url)]),
+                opens(
+                    "globe",
+                    vec![
+                        // Kept in history and shown in a run: the origin
+                        // only, never a path or query that may carry a
+                        // token (#661).
+                        OutputSpec::new("url", "Site (scheme, host, port)", ValueKind::Url),
+                        // The address opened, for later nodes; kept out of
+                        // history and run events like a response body.
+                        OutputSpec::new("fullUrl", "Full URL", ValueKind::Url).private_data(),
+                    ],
+                ),
             ),
             opener,
         }
@@ -455,14 +472,14 @@ impl OpenUrl {
             // opens, in the default browser, and the result says so.
             Err(failure) if failure.code.as_deref() == Some(codes::NOT_FOUND) => {
                 default(context)?;
-                Ok(ActionResult::success(format!(
+                let mut result = opened(&url).with_data("fallback", "default-browser");
+                result.message = format!(
                     "opened {} in the default browser: the chosen browser is not \
                      installed any more ({})",
                     shown(&url),
                     failure.message
-                ))
-                .with_data("url", url)
-                .with_data("fallback", "default-browser"))
+                );
+                Ok(result)
             }
             Err(failure) => Err(failure),
         }

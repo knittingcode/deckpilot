@@ -146,12 +146,23 @@ pub fn web_url(text: &str) -> Result<String, Failure> {
 /// `url` as shown in messages, logs and action results: the scheme, host
 /// and port, with `/…` in place of a path, query or fragment. User info,
 /// a path, a query and a fragment are never shown: each often carries a
-/// token (a webhook's is its path). A `mailto:` address keeps its
-/// recipients without the query; another scheme shows only itself. Only
-/// presentation: the URL itself is what is requested or opened.
+/// token (a webhook's is its path). A `mailto:` address shows only the
+/// domain of each recipient (`mailto:…@example.com`: a local part can be a
+/// token too); another scheme shows only itself. Only presentation: the
+/// URL itself is what is requested or opened.
 pub fn shown_url(url: &url::Url) -> String {
     match url.scheme() {
-        "mailto" => format!("mailto:{}", url.path()),
+        "mailto" => {
+            let recipients: Vec<String> = url
+                .path()
+                .split(',')
+                .map(|recipient| match recipient.rsplit_once('@') {
+                    Some((_, domain)) if !domain.is_empty() => format!("…@{domain}"),
+                    _ => "…".to_owned(),
+                })
+                .collect();
+            format!("mailto:{}", recipients.join(","))
+        }
         _ if !url.origin().is_tuple() => format!("{}:…", url.scheme()),
         _ => {
             let bare =
@@ -159,6 +170,19 @@ pub fn shown_url(url: &url::Url) -> String {
             let marker = if bare { "/" } else { "/…" };
             format!("{}{marker}", url.origin().ascii_serialization())
         }
+    }
+}
+
+/// `url`'s origin as a value a later node can use (an output kept in
+/// history): `https://host[:port]`, no path, query, fragment or user info;
+/// for a URL without a host (such as `mailto:`), only its scheme
+/// (`mailto:`).
+pub fn url_origin(url: &url::Url) -> String {
+    let origin = url.origin();
+    if origin.is_tuple() {
+        origin.ascii_serialization()
+    } else {
+        format!("{}:", url.scheme())
     }
 }
 
@@ -268,14 +292,25 @@ mod tests {
                 "http://localhost:3000/…",
             ),
             (
-                "mailto:team@example.com?body=SYNTH-SECRET-BODY",
-                "mailto:team@example.com",
+                "mailto:reply+SYNTH-SECRET-LOCAL@example.com?body=SYNTH-SECRET-BODY",
+                "mailto:…@example.com",
+            ),
+            (
+                "mailto:a@example.com,SYNTH-SECRET-NOAT",
+                "mailto:…@example.com,…",
             ),
             ("data:text/plain,SYNTH-SECRET-DATA", "data:…"),
         ] {
             assert_eq!(shown_url_text(text).as_deref(), Some(shown), "{text}");
         }
         assert_eq!(shown_url_text("not a url"), None);
+        let origin = |text: &str| url_origin(&url::Url::parse(text).unwrap());
+        assert_eq!(
+            origin("https://u:SYNTH-SECRET-P@hooks.example.test:8443/SYNTH-SECRET-T?q#f"),
+            "https://hooks.example.test:8443"
+        );
+        assert_eq!(origin("https://example.com:443/x"), "https://example.com");
+        assert_eq!(origin("mailto:SYNTH-SECRET-L@example.com"), "mailto:");
     }
 
     #[test]

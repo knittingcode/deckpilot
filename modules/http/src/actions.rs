@@ -256,8 +256,9 @@ fn request_definition() -> ActionType {
                     .private_data(),
                 out("size", "Body size (bytes)", ValueKind::Integer),
                 out("truncated", "Body truncated", ValueKind::Boolean),
-                // Shown, not requested: scheme, host and port only (#661).
-                out("url", "Final address (scheme, host, port)", ValueKind::Url),
+                // Kept in history: the final origin only, never a path or
+                // query that may carry a token (#661).
+                out("url", "Final site (scheme, host, port)", ValueKind::Url),
                 out("redirects", "Redirects", ValueKind::Integer),
                 out("durationMs", "Duration (ms)", ValueKind::Integer),
             ],
@@ -576,7 +577,9 @@ impl HttpAction {
         let headers: Vec<String> = response
             .headers
             .iter()
-            .map(|(name, value)| format!("{name}: {value}"))
+            .map(|(name, value)| {
+                format!("{name}: {}", shown_header(name, value, &response.final_url))
+            })
             .collect();
         Ok(result
             .with_data("status", response.status.to_string())
@@ -586,7 +589,7 @@ impl HttpAction {
             .with_data("size", response.body.len().to_string())
             .with_data("truncated", response.truncated.to_string())
             .with_data("body", text)
-            .with_data("url", shown)
+            .with_data("url", url_origin(&response.final_url))
             .with_data("redirects", response.redirects.to_string())
             .with_data("durationMs", response.elapsed.as_millis().to_string()))
     }
@@ -670,6 +673,48 @@ impl HttpAction {
             result = result.with_data("reason", reason);
         }
         Ok(result)
+    }
+}
+
+/// `url`'s origin, the `url` output: a URL a later node can use, without
+/// what may carry a token.
+fn url_origin(url: &reqwest::Url) -> String {
+    deckpilot_core::paths::url_origin(url)
+}
+
+/// A response header's value as kept in the `headers` output. The URLs of
+/// `Location`, `Content-Location`, `Link` and `Refresh` (relative ones
+/// resolved against `base`) are shown by their scheme, host and port only:
+/// a presigned link or an OAuth code travels in them (#661).
+fn shown_header(name: &str, value: &str, base: &reqwest::Url) -> String {
+    let shown = |reference: &str| {
+        base.join(reference.trim())
+            .map_or_else(|_| "[redacted]".to_owned(), |url| policy::shown_url(&url))
+    };
+    match name.to_ascii_lowercase().as_str() {
+        "location" | "content-location" => shown(value),
+        "link" => {
+            // `<uri>; params, <uri>; params`: each URI between `<` and `>`.
+            let mut out = String::with_capacity(value.len());
+            let mut rest = value;
+            while let Some(start) = rest.find('<') {
+                out.push_str(&rest[..=start]);
+                let after = &rest[start + 1..];
+                let Some(end) = after.find('>') else {
+                    out.push_str("[redacted]");
+                    return out;
+                };
+                out.push_str(&shown(&after[..end]));
+                rest = &after[end..];
+            }
+            out.push_str(rest);
+            out
+        }
+        "refresh" => match value.to_ascii_lowercase().find("url=") {
+            Some(at) => format!("{}{}", &value[..at + 4], shown(&value[at + 4..])),
+            None => value.to_owned(),
+        },
+        _ => value.to_owned(),
     }
 }
 

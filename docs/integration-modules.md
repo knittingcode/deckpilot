@@ -54,7 +54,7 @@ is machine-specific: never exported, and an import cannot turn it on.
 | Action type | Effect | Parameters | Outputs |
 | ----------- | ------ | ---------- | ------- |
 | `system.open-app` (Open Application) | opens | `application` (application resource: a bundle id, App Paths name, AppUserModelID, desktop-file id or path), `arguments` (one per line) | `application` |
-| `system.open-url` (Website) | opens | `url` (`http` or `https`, normalised; `https://` added without a scheme; a saved `mailto` still opens), `browser` (optional application resource; the default browser otherwise) | `url` |
+| `system.open-url` (Website) | opens | `url` (`http` or `https`, normalised; `https://` added without a scheme; a saved `mailto` still opens), `browser` (optional application resource; the default browser otherwise) | `url` (origin), `fullUrl`* |
 | `system.open-file` (Open) | opens | `location` (resource: a file, folder or application), `path` (optional, relative inside a folder resource), `application` (optional application resource) | `path` |
 | `system.open-directory` | opens | `location` (folder resource), `path` (optional relative subfolder) | `path` — deprecated: saved actions run, new ones use `system.open-file` ([system-actions.md](system-actions.md#35-open-folder-and-open)) |
 | `system.close-app` (Close Application) | modifies | `application` (application resource), `force` (off) | `instances`, `closed`, `forced` |
@@ -146,12 +146,15 @@ The credential parameters are `credential` (a stored credential's name),
 `authName` (header or parameter name; `X-API-Key`, `api_key`).
 \* sensitive: available to later nodes, not kept.
 
-A URL is shown (in messages, progress, errors, logs and the `url` output)
-as its scheme, host and port only, with `/…` where a path, query or
-fragment was left out (`https://hooks.example.test/…`): a webhook carries
-its token in the path. The request goes to the whole URL. The Website
-action's message is shown the same way; its `url` output is the address it
-opened, for later nodes.
+A URL is shown (in messages, progress, errors and logs) as its scheme, host
+and port only, with `/…` where a path, query or fragment was left out
+(`https://hooks.example.test/…`): a webhook carries its token in the path.
+The request goes to the whole URL. The `url` output is the final origin
+(`https://hooks.example.test`), and the URLs of the `Location`,
+`Content-Location`, `Link` and `Refresh` headers in `headers` are shown the
+same way. The Website action's message is shown the same way. Its `url`
+output is the origin, and `fullUrl`\* is the address it opened, for later
+nodes.
 
 A JSON body is checked before sending and sent as `application/json`;
 `extract` reads one value from a JSON response with a JSON pointer (RFC
