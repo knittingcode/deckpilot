@@ -17,6 +17,10 @@ released either. 0.6.0 is the first version intended for publication.
 
 ### Fixed
 
+- The variable picker and the Variables page name the run's state
+  (`workflow.state`) *Run state* and its workflow revision
+  (`workflow.revision`) *Workflow revision*: both were listed as a second
+  and a third *Run id*.
 - An error about a malformed message between the agent and a plugin host
   no longer repeats what the message says, which may be an action
   parameter or a plugin setting: it names the kind of problem (not valid
