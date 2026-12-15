@@ -43,8 +43,9 @@
       "title": "Registry stale",
       "text": "Installed plugins keep running. Installing and updating are paused."
     },
-    "offline": "DeckPilot cannot reach the registry right now: there is no network connection, or the registry is not answering.",
-    "nextAttempt": "DeckPilot tries again by itself at {{time}}. Press Retry to try now.",
+    "offline": "DeckPilot cannot reach the registry right now: it is unavailable or not answering.",
+    "nextAttempt": "DeckPilot will try again automatically at {{time}}.",
+    "retryingNow": "DeckPilot is trying again now.",
     "retry": "Retry"
   },
   "progress": {

@@ -1384,7 +1384,8 @@ async fn shutdown_while_waiting_to_retry_is_prompt() {
     agent.stop().await;
     let took = started.elapsed();
     assert!(
-        took < Duration::from_secs(5),
+        // Well below the worker's 10 s stop wait.
+        took < Duration::from_secs(8),
         "the agent took {took:?} to stop"
     );
     assert_eq!(server.refused(), 2, "a retry after the shutdown");
@@ -1425,5 +1426,72 @@ async fn a_manual_refresh_during_a_retry_does_not_overlap_it() {
     assert_eq!(status.freshness, RegistryFreshness::Fresh, "{status:?}");
     assert_eq!(server.max_in_flight(), 1, "{:?}", server.log());
     assert_eq!(requests(&server, TIMESTAMP), 2, "{:?}", server.log());
+    agent.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stalled_background_attempt_holds_plugin_actions_only_briefly() {
+    let registry = Registry::create();
+    let server = HttpsServer::start(&registry.work());
+    let env = Env::new("plugins-https-retry-stalled");
+    let agent = env.started(&registry, &server).await;
+    agent.install(HELLO, "1.0.0").await.unwrap();
+    agent
+        .request(Request::EnablePlugin {
+            plugin: HELLO.into(),
+            consent: vec![NETWORK.into()],
+        })
+        .await
+        .unwrap();
+    agent.stop().await;
+
+    // Stale (the index cache is gone) and unreachable at the start: tried
+    // again in the background.
+    std::fs::remove_file(env.registry_state().join("registry-index.json")).unwrap();
+    server.set_offline(true);
+    let agent = env
+        .started_with(&registry, &server, &[(RETRY_ENV, "300,1000")])
+        .await;
+    let status = agent.runtime().await.registry.unwrap();
+    assert_eq!(status.freshness, RegistryFreshness::Stale, "{status:?}");
+    assert!(greeted(&agent.greet().await));
+    // A network that answers nothing: each background attempt stalls on
+    // the timestamp, for its time bound only (not the 20 s a refresh the
+    // user asked for waits).
+    let before = requests(&server, TIMESTAMP);
+    server.route(TIMESTAMP, Route::Delayed(Duration::from_secs(60)));
+    server.set_offline(false);
+    for attempt in 1..=2 {
+        until(
+            "a stalled background attempt",
+            Duration::from_secs(15),
+            || requests(&server, TIMESTAMP) >= before + attempt,
+        )
+        .await;
+        // A plugin action and another request queued behind it.
+        let started = Instant::now();
+        assert!(greeted(&agent.greet().await));
+        let took = started.elapsed();
+        assert!(took < Duration::from_secs(8), "the action waited {took:?}");
+        let started = Instant::now();
+        let state = agent
+            .request(Request::GetPlugin {
+                plugin: HELLO.into(),
+            })
+            .await;
+        assert!(state.is_ok(), "{state:?}");
+        let took = started.elapsed();
+        assert!(took < Duration::from_secs(8), "a request waited {took:?}");
+    }
+    let status = agent.runtime().await.registry.unwrap();
+    assert_eq!(status.freshness, RegistryFreshness::Stale, "{status:?}");
+    assert!(
+        status.offline.is_some() && status.next_attempt.is_some(),
+        "{status:?}"
+    );
+    // Answering again: verified by itself.
+    server.clear_routes();
+    let status = agent.until_fresh(Duration::from_secs(20)).await;
+    assert!(status.next_attempt.is_none(), "{status:?}");
     agent.stop().await;
 }

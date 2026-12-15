@@ -120,7 +120,9 @@ pub(super) struct Retry {
     backoff: Backoff,
     /// Failed refreshes in a row while the state was not usable.
     failures: u32,
-    next: Option<(Instant, DateTime<Utc>)>,
+    /// When the next attempt is due (monotonic clock only, so a sleep or
+    /// a clock change never makes it look past or far away).
+    next: Option<Instant>,
 }
 
 impl Retry {
@@ -133,15 +135,10 @@ impl Retry {
     }
 
     /// After a refresh: with `needed` (it failed and the verified state is
-    /// not usable) the next attempt is planned one more step out, and its
-    /// wait returned; otherwise nothing is planned and the steps start
-    /// over. `now` and `wall` are the same moment.
-    pub fn after_refresh(
-        &mut self,
-        needed: bool,
-        now: Instant,
-        wall: DateTime<Utc>,
-    ) -> Option<Duration> {
+    /// not usable) the next attempt is planned one more step out from
+    /// `now`, and its wait returned; otherwise nothing is planned and the
+    /// steps start over.
+    pub fn after_refresh(&mut self, needed: bool, now: Instant) -> Option<Duration> {
         if !needed {
             self.failures = 0;
             self.next = None;
@@ -149,8 +146,7 @@ impl Retry {
         }
         self.failures = self.failures.saturating_add(1);
         let wait = self.backoff.wait(self.failures, random());
-        let at = wall + chrono::Duration::from_std(wait).unwrap_or(chrono::Duration::zero());
-        self.next = Some((now + wait, at));
+        self.next = Some(now + wait);
         Some(wait)
     }
 
@@ -166,14 +162,22 @@ impl Retry {
         self.failures
     }
 
-    /// When the next attempt is due (monotonic clock).
-    pub fn due(&self) -> Option<Instant> {
-        self.next.map(|(due, _)| due)
+    /// Whether the waits have reached the last (repeating) step.
+    pub fn at_cap(&self) -> bool {
+        usize::try_from(self.failures).unwrap_or(usize::MAX) >= self.backoff.waits.len()
     }
 
-    /// When the next attempt is due, for people (`nextAttempt`).
-    pub fn next_attempt(&self) -> Option<DateTime<Utc>> {
-        self.next.map(|(_, at)| at)
+    /// When the next attempt is due (monotonic clock).
+    pub fn due(&self) -> Option<Instant> {
+        self.next
+    }
+
+    /// When the next attempt is due, for people (`nextAttempt`): `wall` is
+    /// the time now and `now` the same moment on the monotonic clock. A
+    /// due attempt is now.
+    pub fn next_attempt(&self, now: Instant, wall: DateTime<Utc>) -> Option<DateTime<Utc>> {
+        let wait = self.next?.saturating_duration_since(now);
+        Some(wall + chrono::Duration::from_std(wait).unwrap_or(chrono::Duration::zero()))
     }
 }
 
@@ -228,25 +232,34 @@ mod tests {
         let mut retry = Retry::new(Backoff::fixed(vec![secs(5), secs(15), secs(60)]).unwrap());
         let (now, wall) = (Instant::now(), Utc::now());
         assert_eq!(retry.due(), None);
-        assert_eq!(retry.after_refresh(true, now, wall), Some(secs(5)));
+        assert_eq!(retry.after_refresh(true, now), Some(secs(5)));
         assert_eq!(retry.due(), Some(now + secs(5)));
         assert_eq!(
-            retry.next_attempt(),
+            retry.next_attempt(now, wall),
             Some(wall + chrono::Duration::seconds(5))
         );
+        // Read later (or after a sleep): from the monotonic due, never past.
+        assert_eq!(
+            retry.next_attempt(now + secs(2), wall),
+            Some(wall + chrono::Duration::seconds(3))
+        );
+        assert_eq!(retry.next_attempt(now + secs(9), wall), Some(wall));
         // A refresh in progress has nothing planned; its end plans again.
         retry.started();
         assert_eq!(retry.due(), None);
-        assert_eq!(retry.after_refresh(true, now, wall), Some(secs(15)));
-        assert_eq!(retry.after_refresh(true, now, wall), Some(secs(60)));
-        assert_eq!(retry.after_refresh(true, now, wall), Some(secs(60)));
+        assert!(!retry.at_cap());
+        assert_eq!(retry.after_refresh(true, now), Some(secs(15)));
+        assert_eq!(retry.after_refresh(true, now), Some(secs(60)));
+        assert!(retry.at_cap());
+        assert_eq!(retry.after_refresh(true, now), Some(secs(60)));
         assert_eq!(retry.failures(), 4);
         // Verified (or usable again): nothing planned, the steps restart.
-        assert_eq!(retry.after_refresh(false, now, wall), None);
+        assert_eq!(retry.after_refresh(false, now), None);
         assert_eq!(
-            (retry.due(), retry.next_attempt(), retry.failures()),
+            (retry.due(), retry.next_attempt(now, wall), retry.failures()),
             (None, None, 0)
         );
-        assert_eq!(retry.after_refresh(true, now, wall), Some(secs(5)));
+        assert!(!retry.at_cap());
+        assert_eq!(retry.after_refresh(true, now), Some(secs(5)));
     }
 }

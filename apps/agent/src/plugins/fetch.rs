@@ -549,11 +549,26 @@ impl HttpsSource {
         }
     }
 
+    /// A source for one background attempt: every document within
+    /// `per_document`, and all of them within `budget` from now (once it
+    /// is spent, every fetch is unavailable at once). Unreachable answers
+    /// are recorded as by the source itself.
+    pub(super) fn with_budget(&self, per_document: Duration, budget: Duration) -> BudgetSource<'_> {
+        BudgetSource {
+            source: self,
+            per_document,
+            deadline: std::time::Instant::now() + budget,
+        }
+    }
+
+    /// `path` below the documents within `timeout`; with `record`, an
+    /// unreachable answer is kept for [`Self::take_unavailable`].
     fn document(
         &self,
         path: &str,
         max_bytes: usize,
         timeout: Duration,
+        record: bool,
     ) -> Result<Vec<u8>, FetchError> {
         let relative = plain_path(path)
             .ok_or_else(|| FetchError::Refused(format!("`{path}` is not a registry path")))?;
@@ -562,27 +577,15 @@ impl HttpsSource {
             .join(relative)
             .map_err(|e| FetchError::Refused(format!("{path}: {e}")))?;
         let limit = u64::try_from(max_bytes).unwrap_or(u64::MAX);
-        self.get(&url, limit, Redirects::SameOrigin, timeout)
-    }
-}
-
-impl RegistrySource for TimedSource<'_> {
-    fn fetch(&self, path: &str, max_bytes: usize) -> Result<Vec<u8>, FetchError> {
-        self.source.document(path, max_bytes, self.timeout)
-    }
-}
-
-impl RegistrySource for HttpsSource {
-    fn fetch(&self, path: &str, max_bytes: usize) -> Result<Vec<u8>, FetchError> {
-        let relative = plain_path(path)
-            .ok_or_else(|| FetchError::Refused(format!("`{path}` is not a registry path")))?;
-        let url = self
-            .documents
-            .join(relative)
-            .map_err(|e| FetchError::Refused(format!("{path}: {e}")))?;
-        let limit = u64::try_from(max_bytes).unwrap_or(u64::MAX);
-        let result = self.get(&url, limit, Redirects::SameOrigin, DOCUMENT_TIMEOUT);
-        if let Err(FetchError::Unavailable(why)) = &result
+        let result = if timeout.is_zero() {
+            Err(FetchError::Unavailable(
+                "no time left in this background attempt".to_owned(),
+            ))
+        } else {
+            self.get(&url, limit, Redirects::SameOrigin, timeout)
+        };
+        if record
+            && let Err(FetchError::Unavailable(why)) = &result
             && let Ok(mut unavailable) = self.unavailable.lock()
         {
             *unavailable = Some(Unavailable {
@@ -592,6 +595,36 @@ impl RegistrySource for HttpsSource {
             });
         }
         result
+    }
+}
+
+impl RegistrySource for TimedSource<'_> {
+    fn fetch(&self, path: &str, max_bytes: usize) -> Result<Vec<u8>, FetchError> {
+        self.source.document(path, max_bytes, self.timeout, false)
+    }
+}
+
+/// An [`HttpsSource`] bounded for one background attempt
+/// ([`HttpsSource::with_budget`]).
+pub(super) struct BudgetSource<'a> {
+    source: &'a HttpsSource,
+    per_document: Duration,
+    deadline: std::time::Instant,
+}
+
+impl RegistrySource for BudgetSource<'_> {
+    fn fetch(&self, path: &str, max_bytes: usize) -> Result<Vec<u8>, FetchError> {
+        let left = self
+            .deadline
+            .saturating_duration_since(std::time::Instant::now());
+        self.source
+            .document(path, max_bytes, self.per_document.min(left), true)
+    }
+}
+
+impl RegistrySource for HttpsSource {
+    fn fetch(&self, path: &str, max_bytes: usize) -> Result<Vec<u8>, FetchError> {
+        self.document(path, max_bytes, DOCUMENT_TIMEOUT, true)
     }
 }
 

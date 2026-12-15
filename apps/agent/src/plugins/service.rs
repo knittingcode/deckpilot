@@ -1192,10 +1192,19 @@ impl PluginService {
     /// Re-reads and verifies the registry. A refused document changes
     /// nothing stored and fails the operation that needed it.
     fn refresh(&mut self) -> Result<Refresh, IpcError> {
+        self.refresh_with(false)
+    }
+
+    fn refresh_with(&mut self, background: bool) -> Result<Refresh, IpcError> {
         let Some(registry) = self.registry.as_mut() else {
             return Err(self.registry().unwrap_err());
         };
-        match registry.refresh() {
+        let refreshed = if background {
+            registry.refresh_in_background()
+        } else {
+            registry.refresh()
+        };
+        match refreshed {
             Ok(refresh) => {
                 self.registry_problem = None;
                 // A new index may revoke an installed version.
@@ -1204,12 +1213,8 @@ impl PluginService {
                 }
                 Ok(refresh)
             }
+            // Logged by the registry (with when it is tried again).
             Err(e) => {
-                let retry_in_s = registry.retry_due().map(|due| {
-                    due.saturating_duration_since(std::time::Instant::now())
-                        .as_secs_f32()
-                });
-                warn!(error = %e, ?retry_in_s, "the plugin registry was refused");
                 self.registry_problem = Some(format!("the plugin registry was refused: {e}"));
                 Err(registry_error(&e))
             }
@@ -1223,12 +1228,20 @@ impl PluginService {
     }
 
     /// The background attempt [`Self::registry_retry_due`] planned: the
-    /// same refresh as every other (one at a time, on the worker), then
-    /// the storefront icons it queued.
+    /// same refresh as every other (one at a time, on the worker), bounded
+    /// in time, then the storefront icons it queued.
     pub fn retry_registry(&mut self) {
         debug!("trying the plugin registry again");
-        let _ = self.refresh();
+        let _ = self.refresh_with(true);
         self.after_reply();
+    }
+
+    /// A background attempt panicked (caught by the worker): the next one
+    /// is planned all the same.
+    pub fn registry_retry_aborted(&mut self) {
+        if let Some(registry) = self.registry.as_mut() {
+            registry.refresh_aborted();
+        }
     }
 
     /// The installed versions of official registry copies this agent does

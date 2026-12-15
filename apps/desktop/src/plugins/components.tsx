@@ -180,7 +180,8 @@ export function RegistryNotice({
   }
   // The agent tries again by itself (agents that report `nextAttempt`).
   const nextAttempt = registry?.nextAttempt
-  const retrying = untilNextAttempt(nextAttempt) === null ? undefined : nextAttempt
+  const wait = untilNextAttempt(nextAttempt)
+  const retrying = wait === null ? undefined : nextAttempt
   return (
     <Alert variant={error ? "destructive" : "default"} aria-label={t("marketplace:registry.label")}>
       <CircleAlert />
@@ -190,9 +191,11 @@ export function RegistryNotice({
         {!error && registry?.offline && <p>{t("marketplace:registry.offline")}</p>}
         {retrying !== undefined && (
           <p role="status">
-            {t("marketplace:registry.nextAttempt", {
-              time: formatClock(Date.parse(retrying) / 1000),
-            })}
+            {wait === 0
+              ? t("marketplace:registry.retryingNow")
+              : t("marketplace:registry.nextAttempt", {
+                  time: formatClock(Date.parse(retrying) / 1000),
+                })}
           </p>
         )}
         <div>

@@ -195,9 +195,7 @@ describe("registry", () => {
     })
     expect(await screen.findByText("Registry not verified yet")).toBeInTheDocument()
     expect(screen.getByText(/cannot reach the registry right now/)).toBeInTheDocument()
-    expect(
-      screen.getByText(/tries again by itself at .+\. Press Retry to try now\./),
-    ).toBeInTheDocument()
+    expect(screen.getByText(/will try again automatically at .+\./)).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled()
     const reads = vi.mocked(client.listAvailablePlugins).mock.calls.length
     // Once the attempt is due, the page reads again without a refresh of its own.
@@ -218,8 +216,30 @@ describe("registry", () => {
     })
     expect(await screen.findByText("Registry not verified yet")).toBeInTheDocument()
     expect(screen.getByText(/cannot reach the registry right now/)).toBeInTheDocument()
-    expect(screen.queryByText(/tries again by itself/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/try again automatically/)).not.toBeInTheDocument()
   })
+
+  it("keeps reading while an attempt it was told of is already due", async () => {
+    const { client } = renderMarketplace({
+      runtime: readyRuntime({
+        registry: {
+          source: "/tmp/registry",
+          freshness: "stale",
+          offline: "unreadable",
+          nextAttempt: new Date(Date.now() - 60_000).toISOString(),
+        },
+      }),
+    })
+    expect(await screen.findByText("DeckPilot is trying again now.")).toBeInTheDocument()
+    const reads = vi.mocked(client.listAvailablePlugins).mock.calls.length
+    await waitFor(
+      () => {
+        expect(vi.mocked(client.listAvailablePlugins).mock.calls.length).toBeGreaterThan(reads)
+      },
+      { timeout: 8000 },
+    )
+    expect(client.listAvailablePlugins).toHaveBeenLastCalledWith(false)
+  }, 15_000)
 
   it("says when no registry is configured", async () => {
     renderMarketplace({ runtime: { ...readyRuntime(), registry: undefined }, available: [] })

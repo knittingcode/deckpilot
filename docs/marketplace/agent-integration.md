@@ -475,14 +475,17 @@ never counts, and no key is ever taken from the network.
   stale) is tried again by the plugin worker after 5 s, 15 s, 1 min,
   3 min, then every 5 min (each plus up to 10 % jitter), until a refresh
   verifies the registry. It is the same refresh with the same
-  verification; the worker runs one refresh at a time, so a Retry while a
-  background attempt runs waits for it and never overlaps it. A fresh
+  verification, but bounded in time (4 s per document, 6 s for the check
+  and 6 s for the storefront), so a network that drops packets holds the
+  plugin worker, and the plugin actions and key states queued behind it,
+  only that long. The worker runs one refresh at a time, so a Retry while
+  a background attempt runs waits for it and never overlaps it. A fresh
   verified state is not retried. `registry.nextAttempt` (RFC 3339,
   additive) says when the next attempt is due, and the Marketplace reads
   again then. Locking the configuration or stopping the agent ends the
-  wait at once. Each unreachable refresh is logged with the registry's
-  origin and the reason (a warning while it is retried, otherwise for
-  information).
+  wait at once. Each unreachable or refused refresh is logged with the
+  registry's origin and the reason: a warning while it is retried, except
+  the same failure again once the wait reached 5 min (for information).
 - **Refresh from the app.** Already there: `list_available_plugins
   { refresh: true }` (Tauri) and `listAvailablePlugins(true)` (TS client).
 

@@ -420,6 +420,12 @@ impl State {
         }
     }
 
+    fn retry_aborted(&mut self) {
+        if let Some(service) = &mut self.service {
+            service.registry_retry_aborted();
+        }
+    }
+
     fn catalog(&self) -> Vec<CatalogPlugin> {
         self.service
             .as_ref()
@@ -501,6 +507,11 @@ impl PluginWorker {
                     if due.is_some_and(|due| due <= Instant::now()) {
                         if catch_unwind(AssertUnwindSafe(|| state.retry_registry())).is_err() {
                             warn!("the plugin worker caught a panic in a registry retry");
+                            // Planned again (or, if that panics too, no
+                            // more automatic retries until a refresh).
+                            if catch_unwind(AssertUnwindSafe(|| state.retry_aborted())).is_err() {
+                                warn!("automatic registry retries stopped until the next refresh");
+                            }
                         }
                         state.publish();
                         continue;
