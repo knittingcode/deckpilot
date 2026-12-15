@@ -47,6 +47,32 @@ describe("structured fields", () => {
     expect(screen.getByText('["a b","John Smith"]')).toBeInTheDocument()
   })
 
+  it("keeps every item and row as typed: no smart quotes, dashes or corrections", () => {
+    render(
+      <>
+        <List initial={'-lc\necho "x"'} onValue={vi.fn()} />
+        <PairsField
+          id="headers"
+          value="Accept: application/json"
+          separator=":"
+          nameLabel="Header"
+          onChange={vi.fn()}
+        />
+      </>,
+    )
+    const fields = [
+      screen.getByLabelText("Argument 1"),
+      screen.getByLabelText("Argument 2"),
+      screen.getByLabelText("Header 1"),
+      screen.getByLabelText("Value 1"),
+    ]
+    for (const field of fields) {
+      expect(field).toHaveAttribute("spellcheck", "false")
+      expect(field).toHaveAttribute("autocorrect", "off")
+      expect(field).toHaveAttribute("autocapitalize", "off")
+    }
+  })
+
   it("edits headers as rows and warns about secrets and duplicates", async () => {
     const user = userEvent.setup()
     const onChange = vi.fn()

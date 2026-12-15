@@ -20,6 +20,7 @@ import {
 } from "@/components/ui/select"
 import { useTranslation } from "@/i18n"
 import type { BusinessState, StateMachine, StateTransition } from "@/lib/types"
+import { LITERAL_TEXT } from "@/lib/literal-text"
 
 import { Field, Section } from "./inspector-fields"
 import { MAX_STATES, MAX_TRANSITIONS, defaultStates, duplicateStateKeys } from "./decision-model"
@@ -116,6 +117,7 @@ export function StatesEditor({
               >
                 <div className="flex gap-1">
                   <Input
+                    {...LITERAL_TEXT}
                     className="w-28 font-mono"
                     aria-label={t("workflows:states.key")}
                     aria-invalid={duplicates.includes(state.key) || !state.key || undefined}

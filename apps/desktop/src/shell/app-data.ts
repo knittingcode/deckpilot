@@ -1,7 +1,9 @@
 import { listen } from "@tauri-apps/api/event"
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import { type AsyncState, useAsync } from "@/hooks/use-async"
+import { useTranslation } from "@/i18n"
+import { localizeModules } from "@/lib/built-in-texts"
 import { AGENT_STATUS_EVENT, CONFIGURATION_CHANGED_EVENT, UPDATE_STATE_EVENT, api } from "@/lib/api"
 import type { AgentConnection, ModuleInfo, ProfilesView, UpdateState } from "@/lib/types"
 import {
@@ -193,6 +195,16 @@ export function useAppData({
     }
   }, [reloadModules, bump])
 
+  // The built-in modules' texts in the window's language (lib/built-in-texts.ts).
+  const { i18n } = useTranslation()
+  const language = i18n.resolvedLanguage
+  const localized = useMemo(
+    () => (modules ? localizeModules(modules) : modules),
+    // Again when the language changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [modules, language],
+  )
+
   return {
     profiles,
     editing,
@@ -203,7 +215,7 @@ export function useAppData({
     setAgent,
     updates,
     setUpdates,
-    modules,
+    modules: localized,
     setModules,
     pluginModules,
   }

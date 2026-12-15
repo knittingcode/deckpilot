@@ -22,6 +22,7 @@ import type {
 } from "@/lib/types"
 import { PROJECTS_PLUGIN, useIsPluginActive } from "@/lib/plugin-features"
 import { cn } from "@/lib/utils"
+import { LITERAL_TEXT } from "@/lib/literal-text"
 
 import {
   EVENT_FIELDS,
@@ -128,6 +129,7 @@ function InputSource({
       </div>
       {value?.type === "fixed" && (
         <Input
+          {...LITERAL_TEXT}
           aria-label={t("workflows:triggers.input.fixedValue", { index: index + 1, input: label })}
           className="h-7 text-xs"
           value={value.value}

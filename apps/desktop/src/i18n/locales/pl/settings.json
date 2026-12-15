@@ -743,5 +743,93 @@
       "label": "Podgląd: {{state}}, {{kind}}",
       "reducedMotion": "Nieruchoma klatka (ograniczony ruch)"
     }
+  },
+  "builtInModules": {
+    "deck": {
+      "name": "Deck",
+      "description": "Przełącza strony i układy urządzenia, pokazuje stronę, na której jest urządzenie, i przełącza profile z klawisza."
+    },
+    "general": {
+      "name": "Ogólne",
+      "description": "Podstawowe akcje, takie jak zapisanie komunikatu w dzienniku wykonania czy czekanie."
+    },
+    "http": {
+      "name": "HTTP",
+      "description": "Żądania HTTP i sprawdzanie dostępności, z danymi uwierzytelniającymi przechowywanymi na tym komputerze.",
+      "config": {
+        "allowPrivateNetworks": {
+          "label": "Zezwól na ten komputer i sieci prywatne",
+          "description": "Pozwala żądaniom docierać do localhost, 10.x, 192.168.x i innych adresów prywatnych. Domyślnie wyłączone; tylko na tym komputerze."
+        },
+        "privateHosts": {
+          "label": "Dozwolone hosty prywatne",
+          "description": "Hosty, które mogą być na tym komputerze lub w sieci prywatnej, po jednym w wierszu, np. localhost lub *.internal. Tylko na tym komputerze."
+        },
+        "maxResponseKb": {
+          "label": "Największa zachowywana odpowiedź (KiB)",
+          "description": "Dłuższe odpowiedzi są obcinane i oznaczane jako obcięte."
+        }
+      }
+    },
+    "key-effects": {
+      "name": "Efekty klawiszy",
+      "description": "Zmienia na pewien czas wygląd klawisza (pulsująca lub migająca ramka) z przepływów pracy i klawiszy, bez zmiany jego konfiguracji."
+    },
+    "notifications": {
+      "name": "Powiadomienia",
+      "description": "Powiadomienia z przepływów pracy na pulpicie i na pasku stanu.",
+      "config": {
+        "desktop": {
+          "label": "Powiadomienia na pulpicie",
+          "description": "Pokazuje je jako powiadomienia systemu operacyjnego. macOS i Windows mogą zapytać, czy na nie zezwolić."
+        },
+        "statusBar": {
+          "label": "Pasek stanu",
+          "description": "Wyświetla je też na pasku stanu, gdy DeckPilot jest otwarty."
+        },
+        "minimumSeverity": {
+          "label": "Pokazuj od",
+          "description": "Mniej ważne powiadomienia nie są pokazywane; ich węzły i tak kończą się powodzeniem."
+        }
+      }
+    },
+    "system": {
+      "name": "System",
+      "description": "Otwiera aplikacje, strony internetowe, pliki i foldery, zamyka aplikacje, uruchamia polecenia, sprawdza, czy programy działają, i pokazuje użycie procesora, pamięci, sieci i dysku.",
+      "config": {
+        "allowCommands": {
+          "label": "Zezwól na uruchamianie poleceń",
+          "description": "Pozwala akcji „Uruchom polecenie” uruchamiać na tym komputerze programy powiązane jako zasoby. Domyślnie wyłączone; nigdy nie jest eksportowane ani importowane."
+        }
+      }
+    },
+    "terminal": {
+      "name": "Terminal",
+      "description": "Uruchamia programy w interaktywnych sesjach terminala, które widzisz i obsługujesz w widoku Terminale.",
+      "pages": {
+        "terminals": "Terminale"
+      },
+      "config": {
+        "allowSessions": {
+          "label": "Zezwól klawiszom na uruchamianie sesji terminala",
+          "description": "Pozwala akcji „Uruchom w terminalu” uruchamiać na tym komputerze dozwolone programy. Domyślnie wyłączone; nigdy nie jest eksportowane ani importowane."
+        },
+        "executableAllowList": {
+          "label": "Dozwolone programy",
+          "description": "Jedyne programy, które sesje terminala mogą uruchamiać na tym komputerze, po jednej ścieżce bezwzględnej w wierszu. Programy działające jako inny użytkownik (sudo, su, runas, …) i środowiska uruchomieniowe kontenerów nigdy nie są uruchamiane, nawet jeśli są na liście. Nigdy nie jest eksportowane ani importowane."
+        },
+        "variableShellAllowList": {
+          "label": "Powłoki, które mogą otrzymywać wartości zmiennych",
+          "description": "Domyślnie wyłączone. Powłoka podana tutaj (i w Dozwolonych programach), wybrana jako Program, wykonuje jako polecenia wartości zmiennych przekazane jej jako Argumenty, np. polecenie uruchamiające projekt: każdy, kto może zmienić te wartości, może uruchomić cokolwiek jako Ty. Każda wartość jest przekazywana jako jeden cały argument. W systemie Windows cmd.exe i PowerShell nigdy nie otrzymują wartości (odczytują cały wiersz polecenia ponownie według własnych reguł). Po jednej ścieżce bezwzględnej w wierszu; nigdy nie jest eksportowane ani importowane."
+        }
+      }
+    },
+    "work-session": {
+      "name": "Sesja pracy",
+      "description": "Mierzy czas sesji pracy rozpoczynanych, sprawdzanych i kończonych z klawisza, wraz z ich historią.",
+      "pages": {
+        "work-session": "Sesja pracy"
+      }
+    }
   }
 }

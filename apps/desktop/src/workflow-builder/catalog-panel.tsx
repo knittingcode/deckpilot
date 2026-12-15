@@ -179,7 +179,7 @@ export function CatalogPanel({
                     }}
                   >
                     <Plus className="size-3" />
-                    {actionTypeName(type)}
+                    {group.typeNames?.get(type.id) ?? actionTypeName(type)}
                   </Button>
                 ))}
               </div>
@@ -197,7 +197,7 @@ export function CatalogPanel({
                       title={t("workflows:catalog.unavailable", { reason })}
                     >
                       <Plus className="size-3" />
-                      {actionTypeName(type)}
+                      {group.typeNames?.get(type.id) ?? actionTypeName(type)}
                     </Button>
                   ))}
                 </div>

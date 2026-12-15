@@ -691,5 +691,93 @@
       "label": "Preview: {{state}}, {{kind}}",
       "reducedMotion": "Still frame (reduced motion)"
     }
+  },
+  "builtInModules": {
+    "deck": {
+      "name": "Deck",
+      "description": "Moves between the pages and layouts of a device, shows the page a device is on and switches profiles from a key."
+    },
+    "general": {
+      "name": "General",
+      "description": "Basic actions such as writing a message to the execution log or waiting."
+    },
+    "http": {
+      "name": "HTTP",
+      "description": "HTTP requests and health checks, with credentials stored on this computer.",
+      "config": {
+        "allowPrivateNetworks": {
+          "label": "Allow this computer and private networks",
+          "description": "Lets requests reach localhost, 10.x, 192.168.x and other private addresses. Off by default; only for this computer."
+        },
+        "privateHosts": {
+          "label": "Private hosts allowed",
+          "description": "Hosts that may be on this computer or a private network, one per line, e.g. localhost or *.internal. Only for this computer."
+        },
+        "maxResponseKb": {
+          "label": "Largest response kept (KiB)",
+          "description": "Longer responses are cut and marked truncated."
+        }
+      }
+    },
+    "key-effects": {
+      "name": "Key Effects",
+      "description": "Changes how a key looks for a while (a pulsing or flashing border) from workflows and keys, without changing its configuration."
+    },
+    "notifications": {
+      "name": "Notifications",
+      "description": "Notifications from workflows on the desktop and in the status bar.",
+      "config": {
+        "desktop": {
+          "label": "Desktop notifications",
+          "description": "Shows them as notifications of the operating system. macOS and Windows may ask whether to allow them."
+        },
+        "statusBar": {
+          "label": "Status bar",
+          "description": "Also lists them in the status bar while DeckPilot is open."
+        },
+        "minimumSeverity": {
+          "label": "Show from",
+          "description": "Less important notifications are not shown; their nodes still succeed."
+        }
+      }
+    },
+    "system": {
+      "name": "System",
+      "description": "Opens applications, web pages, files and folders, closes applications, runs commands, checks whether programs are running and shows CPU, memory, network and disk use.",
+      "config": {
+        "allowCommands": {
+          "label": "Allow running commands",
+          "description": "Lets “Run command” start the programs bound as resources on this computer. Off by default; never exported or imported."
+        }
+      }
+    },
+    "terminal": {
+      "name": "Terminal",
+      "description": "Runs programs in interactive terminal sessions that you see and answer in Terminals.",
+      "pages": {
+        "terminals": "Terminals"
+      },
+      "config": {
+        "allowSessions": {
+          "label": "Allow keys to start terminal sessions",
+          "description": "Lets “Run in terminal” start the allowed programs on this computer. Off by default; never exported or imported."
+        },
+        "executableAllowList": {
+          "label": "Allowed executables",
+          "description": "The only programs terminal sessions may run on this computer, one absolute path per line. Programs that act as another user (sudo, su, runas, …) and container runtimes never run, even when listed. Never exported or imported."
+        },
+        "variableShellAllowList": {
+          "label": "Shells that may receive values from variables",
+          "description": "Off by default. A shell listed here (and in Allowed executables), chosen as the Program, runs the values of variables it is given as Arguments as commands, such as a project's start command: whoever can change those values can run anything as you. Each value is passed as one whole argument. On Windows, cmd.exe and PowerShell never receive values (they read their whole command line again by their own rules). One absolute path per line; never exported or imported."
+        }
+      }
+    },
+    "work-session": {
+      "name": "Work Session",
+      "description": "Times work sessions started, checked and finished from a key, with their history.",
+      "pages": {
+        "work-session": "Work Session"
+      }
+    }
   }
 }

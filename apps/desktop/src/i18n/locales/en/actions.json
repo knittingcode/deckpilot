@@ -433,5 +433,115 @@
         "longPress": "Set brightness to 50%"
       }
     }
+  },
+  "builtInTypes": {
+    "deck_next-page": {
+      "name": "Next page",
+      "description": "Shows the next page of the layout on the device."
+    },
+    "deck_previous-page": {
+      "name": "Previous page",
+      "description": "Shows the previous page of the layout on the device."
+    },
+    "deck_page-indicator": {
+      "name": "Page indicator",
+      "description": "Shows the page the device is on, such as 2/5. A label with {page.number}, {page.count} or {page.name} replaces it."
+    },
+    "deck_switch-profile": {
+      "name": "Switch profile",
+      "description": "Makes another profile the active one: a specific profile, or the next or previous one. Every connected device shows it."
+    },
+    "deck_brightness": {
+      "name": "Brightness",
+      "description": "Sets the display brightness of the connected devices to a level, or makes them brighter or dimmer by a step."
+    },
+    "deck_random": {
+      "name": "Random action",
+      "description": "Runs one of several actions or workflows, picked at random."
+    },
+    "deck_multi-switch": {
+      "name": "Multi Action Switch",
+      "description": "Goes through two or more states in turn, each running an action or workflow; the key shows the current state."
+    },
+    "deck_switch-layout": {
+      "name": "Switch layout",
+      "description": "Shows another layout of the active profile on this device. The profile, its projects and variables stay as they are; Back to previous layout returns."
+    },
+    "deck_previous-layout": {
+      "name": "Back to previous layout",
+      "description": "Shows the layout this device showed before the current one, in this profile. Does nothing when there is none. (A folder's Back key returns to a page instead.)"
+    },
+    "deck_meeting-ended": {
+      "name": "Meeting ended (manual)",
+      "description": "Tells DeckPilot by hand that your meeting ended: starts the workflows whose trigger is \"Meeting ended (manual)\". A second press within 30 seconds counts once. It does not end the call in any call app."
+    },
+    "general_log": {
+      "name": "Log message",
+      "description": "Writes a message to the execution log."
+    },
+    "general_wait": {
+      "name": "Wait",
+      "description": "Waits a number of seconds; stops at once when the workflow is cancelled."
+    },
+    "general_delay": {
+      "name": "Delay",
+      "description": "Waits a number of milliseconds between steps; stops at once when the workflow is cancelled."
+    },
+    "http_request": {
+      "name": "HTTP request",
+      "description": "Sends an HTTP request and reports the status, headers and body (JSON or text)."
+    },
+    "http_health-check": {
+      "name": "Health check",
+      "description": "Requests a URL with GET and checks its status and, optionally, its body."
+    },
+    "key-effects_set": {
+      "name": "Set Key Effect",
+      "description": "Shows an effect on a key for a while (a pulsing or flashing border), by default on the key that started the run. The key's configuration is not changed."
+    },
+    "key-effects_clear": {
+      "name": "Clear Key Effect",
+      "description": "Ends effects on a key, by default this run's on the key that started it; the key shows its own look again."
+    },
+    "notifications_show": {
+      "name": "Show notification",
+      "description": "Shows a notification with a title, text and severity. Text can include outputs of earlier nodes; it is shown as plain text."
+    },
+    "notifications_workflow-summary": {
+      "name": "Workflow summary",
+      "description": "Shows how the workflow went so far: how many steps succeeded, failed or were skipped, which failed, and how long it took. Success or error severity follows the result."
+    },
+    "system_run-command": {
+      "name": "Run command",
+      "description": "Runs a program bound as a resource with arguments, without a shell, and reports its exit code and output. Must be allowed in the System settings."
+    },
+    "system_process-status": {
+      "name": "Program status",
+      "description": "Reports whether a program with this name is running, and how many. Reads only names and process ids, never command lines or environments."
+    },
+    "system_cpu": {
+      "name": "CPU usage",
+      "description": "Reports the total CPU use of this computer in percent. A key shows it live, with the recent values as a chart."
+    },
+    "system_memory": {
+      "name": "Memory usage",
+      "description": "Reports how much of this computer's memory is in use, in percent and GiB. A key shows it live."
+    },
+    "system_network": {
+      "name": "Network throughput",
+      "description": "Reports how many bytes per second this computer receives and sends. A key shows it live."
+    },
+    "system_disk": {
+      "name": "Disk space",
+      "description": "Reports the free space of the volume a folder is on. A key shows it live."
+    },
+    "terminal_run": {
+      "name": "Run in terminal",
+      "description": "Runs a program with arguments, without a shell, in a terminal session you can type into in DeckPilot. The program must be allowed in the Terminal settings."
+    }
+  },
+  "typeOwner": {
+    "builtIn": "{{name}} · built-in",
+    "plugin": "{{name}} · {{plugin}} plugin"
   }
 }

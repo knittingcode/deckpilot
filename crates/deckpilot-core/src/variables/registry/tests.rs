@@ -874,3 +874,39 @@ fn trigger_variables_are_found_by_their_own_words_only() {
         );
     }
 }
+
+/// Every core variable has a name of its own: the run's state and the
+/// workflow revision are not shown as a second and third "Run id".
+#[test]
+fn core_variables_have_distinct_names() {
+    let declarations = core_declarations();
+    let name = |id: &str| {
+        declarations
+            .iter()
+            .find(|d| d.id.as_str() == id)
+            .unwrap_or_else(|| panic!("{id} is declared"))
+    };
+    for (id, expected, variable) in [
+        (
+            "workflow.execution.id",
+            "Run id",
+            SystemVariable::WorkflowExecutionId,
+        ),
+        ("workflow.state", "Run state", SystemVariable::WorkflowState),
+        (
+            "workflow.revision",
+            "Workflow revision",
+            SystemVariable::WorkflowRevision,
+        ),
+    ] {
+        let declaration = name(id);
+        assert_eq!(declaration.name, expected, "{id}");
+        // The description is the expression language's (`SystemVariable::description`).
+        assert_eq!(declaration.description, variable.description(), "{id}");
+    }
+    let mut names: Vec<_> = declarations.iter().map(|d| d.name.as_str()).collect();
+    names.sort_unstable();
+    let count = names.len();
+    names.dedup();
+    assert_eq!(names.len(), count, "two core variables share a name");
+}

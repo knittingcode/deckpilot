@@ -19,6 +19,8 @@
     "errors:pluginAction.*",
     "editor:assets.categories.*",
     "editor:assets.gradients.*",
-    "actions:gesturePresets.*"
+    "actions:gesturePresets.*",
+    "actions:builtInTypes.*",
+    "settings:builtInModules.*"
   ]
 }
