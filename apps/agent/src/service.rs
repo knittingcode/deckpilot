@@ -336,6 +336,9 @@ pub(crate) enum Command {
     /// Key effects of these devices were set, cleared or ended
     /// (`effects.rs`): their keys are drawn again.
     KeyEffectsChanged(deckpilot_core::key_effects::Changed),
+    /// Key effects of these devices ended by themselves (`effects.rs`):
+    /// watchers are told; nothing is drawn (the animators already did).
+    KeyEffectsEnded(deckpilot_core::key_effects::Changed),
     #[cfg(feature = "test-hooks")]
     WorkSessionFaceDue {
         reply: oneshot::Sender<Option<i64>>,
@@ -1026,6 +1029,9 @@ pub struct Agent {
     marquee_clock: crate::marquee::MarqueeClock,
     /// Every key effect, on that clock (`effects.rs`).
     key_effects: crate::effects::SharedEffects,
+    /// Until when (that clock) watchers were told of the effects that end
+    /// by themselves (`on_key_effects_due`).
+    key_effects_reported: Duration,
     /// Shared variables, read by runs and previews.
     variables: Arc<variables::VariableStore>,
     /// The active project of each profile, for actions that ask.
@@ -1207,6 +1213,7 @@ impl Agent {
             icons_version: 0,
             marquee_clock,
             key_effects,
+            key_effects_reported: Duration::ZERO,
             variables,
             active_projects: Arc::default(),
             context_watch: variables::ContextWatch::default(),
@@ -1741,6 +1748,10 @@ impl Agent {
             }
             Command::KeyEffectsChanged(devices) => {
                 self.key_effects_changed(devices);
+                Flow::Continue
+            }
+            Command::KeyEffectsEnded(devices) => {
+                self.key_effects_ended(devices);
                 Flow::Continue
             }
             #[cfg(feature = "test-hooks")]
@@ -3689,21 +3700,33 @@ impl Agent {
     /// the effects are timed by; `None` when none does.
     fn next_key_effect_end(&self) -> Option<Duration> {
         let state = self.key_effects.lock();
-        let end = state.registry.next_end()?;
+        let end = state.registry.next_end_after(self.key_effects_reported)?;
         Some(end.saturating_sub(state.now()))
     }
 
-    /// A key effect ended by itself: the registry lets go of what is over
-    /// and, when that changes a device, it is a change like any other
-    /// (#703). The animator already shows what is under it.
+    /// A key effect ended by itself: watchers get their list again, which
+    /// no longer has it (#703). Read only: the registry lets go of it at
+    /// its next change, as before, and nothing is drawn (the animator
+    /// already shows what is under it, at the effect's end).
     fn on_key_effects_due(&mut self) {
-        let changed = {
-            let mut state = self.key_effects.lock();
+        let ended = {
+            let state = self.key_effects.lock();
             let now = state.now();
-            state.registry.prune(now)
+            let ended = state
+                .registry
+                .ending_between(self.key_effects_reported, now);
+            self.key_effects_reported = now;
+            ended
         };
-        if !changed.is_empty() {
-            self.key_effects_changed(changed);
+        self.key_effects_ended(ended);
+    }
+
+    /// Key effects of `devices` ended by themselves: watching connections
+    /// (`watchKeyEffects`) send their list again. The devices are not
+    /// drawn again (their animators already did).
+    fn key_effects_ended(&self, devices: deckpilot_core::key_effects::Changed) {
+        if !devices.is_empty() {
+            let _ = self.handle.key_effects_changed.send(devices);
         }
     }
 

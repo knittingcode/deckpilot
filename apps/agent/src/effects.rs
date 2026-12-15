@@ -141,6 +141,14 @@ impl KeyEffectsHandle {
             let _ = self.commands.send(Command::KeyEffectsChanged(changed));
         }
     }
+
+    /// Effects of `changed` only ended by themselves (a refused set or
+    /// clear let go of them): watchers are told, nothing is drawn.
+    fn ended(&self, changed: Changed) {
+        if !changed.is_empty() {
+            let _ = self.commands.send(Command::KeyEffectsEnded(changed));
+        }
+    }
 }
 
 impl KeyEffects for KeyEffectsHandle {
@@ -160,12 +168,17 @@ impl KeyEffects for KeyEffectsHandle {
                 ended,
             )
         };
-        let result = result.map(|(id, set)| {
-            changed.extend(set);
-            id
-        });
-        self.redraw(changed);
-        result
+        match result {
+            Ok((id, set)) => {
+                changed.extend(set);
+                self.redraw(changed);
+                Ok(id)
+            }
+            Err(refusal) => {
+                self.ended(changed);
+                Err(refusal)
+            }
+        }
     }
 
     fn clear(
@@ -185,12 +198,17 @@ impl KeyEffects for KeyEffectsHandle {
                     .clear(owner, target.as_ref(), self.trigger.as_ref(), scope, now);
             (result, ended)
         };
-        let result = result.map(|(count, cleared)| {
-            changed.extend(cleared);
-            count
-        });
-        self.redraw(changed);
-        result
+        match result {
+            Ok((count, cleared)) => {
+                changed.extend(cleared);
+                self.redraw(changed);
+                Ok(count)
+            }
+            Err(refusal) => {
+                self.ended(changed);
+                Err(refusal)
+            }
+        }
     }
 
     fn end(&self, owner: &EffectOwner) {
@@ -384,8 +402,9 @@ mod tests {
     use crate::service::Command;
 
     /// A refused set or clear still reports an effect that ended by itself
-    /// meanwhile (#703): it lets go of it, and the service must hear of it,
-    /// or a watcher keeps the ended effect until the next change.
+    /// meanwhile (#703): it lets go of it, and watchers must hear of it, or
+    /// they keep the ended effect until the next change. The device is not
+    /// drawn again for it (its animator already did).
     #[test]
     fn a_refused_set_or_clear_still_reports_what_ended() {
         let now = Arc::new(AtomicU64::new(1_000));
@@ -414,23 +433,27 @@ mod tests {
             layer: EffectLayer::Completion,
             lifetime: Lifetime::Scoped,
         };
+        // (drawn again, only reported to watchers)
         let mut reported = || {
-            let mut devices = Vec::new();
+            let (mut drawn, mut ended) = (Vec::new(), Vec::new());
             while let Ok(command) = rx.try_recv() {
-                if let Command::KeyEffectsChanged(changed) = command {
-                    devices.extend(changed);
+                match command {
+                    Command::KeyEffectsChanged(changed) => drawn.extend(changed),
+                    Command::KeyEffectsEnded(changed) => ended.extend(changed),
+                    _ => {}
                 }
             }
-            devices
+            (drawn, ended)
         };
+        let one = vec![device.clone()];
 
         // An ended owner may still flash its result, but not pulse.
         effects.begin(&owner, None);
         effects.end(&owner);
 
-        // Refused set.
+        // Refused set: the flash that ended is reported, not drawn.
         effects.set(flash()).unwrap();
-        assert_eq!(reported(), std::slice::from_ref(&device));
+        assert_eq!(reported(), (one.clone(), vec![]));
         now.fetch_add(1_200, Ordering::SeqCst);
         let refused = effects.set(EffectRequest {
             layer: EffectLayer::Activity,
@@ -438,21 +461,17 @@ mod tests {
             ..flash()
         });
         assert_eq!(refused, Err(EffectRefusal::OwnerEnded));
-        assert_eq!(
-            reported(),
-            std::slice::from_ref(&device),
-            "the refused set reports it"
-        );
+        assert_eq!(reported(), (vec![], one.clone()), "the refused set");
 
         // Refused clear: a session may not clear a whole workflow.
         effects.set(flash()).unwrap();
-        assert_eq!(reported(), std::slice::from_ref(&device));
+        assert_eq!(reported(), (one.clone(), vec![]));
         now.fetch_add(1_200, Ordering::SeqCst);
         let session = EffectOwner::Session(7);
         assert_eq!(
             effects.clear(&session, None, ClearScope::Workflow),
             Err(EffectRefusal::TargetNotPermitted)
         );
-        assert_eq!(reported(), [device], "the refused clear reports it");
+        assert_eq!(reported(), (vec![], one), "the refused clear");
     }
 }
