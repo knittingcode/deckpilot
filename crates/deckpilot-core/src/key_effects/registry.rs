@@ -714,6 +714,16 @@ impl EffectRegistry {
         over.into_iter().map(|anchor| anchor.device).collect()
     }
 
+    /// When the next effect ends by itself (its spec or timeout), on the
+    /// registry's clock; `None` when none does. An end already past is
+    /// returned as it is: [`Self::prune`] then lets go of it.
+    pub fn next_end(&self) -> Option<Duration> {
+        self.instances
+            .values()
+            .filter_map(|instance| instance.ends)
+            .min()
+    }
+
     /// Stops every effect (shutdown).
     pub fn clear_all(&mut self) -> Changed {
         let devices = self

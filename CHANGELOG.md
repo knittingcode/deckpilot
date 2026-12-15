@@ -17,6 +17,14 @@ released either. 0.6.0 is the first version intended for publication.
 
 ### Fixed
 
+- The app's device mirror (Layout Designer and Key Effects) now shows a
+  key's pulse again once a completion flash over it is over. When a key
+  was pressed again while its run's green flash still showed, the Stream
+  Deck pulsed for the second run after the flash, but the mirror (and any
+  other client watching the key's effects) was not told: it showed
+  nothing running until the second run ended. Likewise, the mirror was
+  never told that a lone flash was over. An effect that ends by itself is
+  now reported like any other change (#703).
 - Quotes typed into a program's arguments stay straight on macOS. With the
   system's *Use smart quotes and dashes* on, `echo "x"` typed into *Run in
   terminal* › Arguments was saved as `echo „x”` (or with “ ”), which the

@@ -1395,6 +1395,12 @@ impl Agent {
                 + self
                     .next_confirmation_wake()
                     .unwrap_or(Duration::from_secs(3600));
+            // Sleeps until the next key effect ends by itself (a
+            // completion flash, a persistent effect's timeout): watchers
+            // get the list without it. No effect ends: no wake.
+            let effects_due = self
+                .next_key_effect_end()
+                .map(|wait| tokio::time::Instant::now() + wait);
             let flow = tokio::select! {
                 () = &mut shutdown => Flow::Stop(ShutdownReason::Signal),
                 Some(command) = self.commands.recv() => self.handle_command(command),
@@ -1457,6 +1463,10 @@ impl Agent {
                 }
                 () = tokio::time::sleep_until(display_due) => {
                     self.on_display_redraws_due();
+                    Flow::Continue
+                }
+                () = sleep_until_some(effects_due), if effects_due.is_some() => {
+                    self.on_key_effects_due();
                     Flow::Continue
                 }
             };
@@ -1730,14 +1740,7 @@ impl Agent {
                 Flow::Continue
             }
             Command::KeyEffectsChanged(devices) => {
-                // Watching connections (`watchKeyEffects`) send their list
-                // again; nobody listening is fine.
-                let _ = self.handle.key_effects_changed.send(devices.clone());
-                for device in devices {
-                    if self.sessions.contains_key(&device) {
-                        self.render(&device, false);
-                    }
-                }
+                self.key_effects_changed(devices);
                 Flow::Continue
             }
             #[cfg(feature = "test-hooks")]
@@ -3105,7 +3108,12 @@ impl Agent {
         let mut effects = if animating {
             let mut state = self.key_effects.lock();
             let now = state.now();
-            state.registry.prune(now);
+            // An effect that ended by itself is a change for watchers
+            // even when a redraw lets go of it first (#703).
+            let ended = state.registry.prune(now);
+            if !ended.is_empty() {
+                let _ = self.handle.key_effects_changed.send(ended);
+            }
             state.registry.visible(device, shown, now)
         } else {
             BTreeMap::new()
@@ -3655,7 +3663,50 @@ pub async fn shutdown_signal() {
     }
 }
 
+/// Sleeps until `due`; never resolves without one (its `select!` arm is
+/// disabled then).
+async fn sleep_until_some(due: Option<tokio::time::Instant>) {
+    match due {
+        Some(due) => tokio::time::sleep_until(due).await,
+        None => std::future::pending().await,
+    }
+}
+
 impl Agent {
+    /// The key effects of `devices` changed: watching connections
+    /// (`watchKeyEffects`) send their list again (nobody listening is
+    /// fine), and the devices connected are drawn again.
+    fn key_effects_changed(&mut self, devices: deckpilot_core::key_effects::Changed) {
+        let _ = self.handle.key_effects_changed.send(devices.clone());
+        for device in devices {
+            if self.sessions.contains_key(&device) {
+                self.render(&device, false);
+            }
+        }
+    }
+
+    /// How long until the next key effect ends by itself, on the clock
+    /// the effects are timed by; `None` when none does.
+    fn next_key_effect_end(&self) -> Option<Duration> {
+        let state = self.key_effects.lock();
+        let end = state.registry.next_end()?;
+        Some(end.saturating_sub(state.now()))
+    }
+
+    /// A key effect ended by itself: the registry lets go of what is over
+    /// and, when that changes a device, it is a change like any other
+    /// (#703). The animator already shows what is under it.
+    fn on_key_effects_due(&mut self) {
+        let changed = {
+            let mut state = self.key_effects.lock();
+            let now = state.now();
+            state.registry.prune(now)
+        };
+        if !changed.is_empty() {
+            self.key_effects_changed(changed);
+        }
+    }
+
     /// *Allow running commands* (the `system` module's setting, read
     /// whether the module is on or not): Run Command nodes may run.
     fn commands_allowed(&self) -> bool {
