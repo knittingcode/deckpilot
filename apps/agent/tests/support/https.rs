@@ -208,6 +208,8 @@ fn serve(
 
 impl HttpsServer {
     /// Serves the files below `root` at `https://127.0.0.1:<port>/`.
+    // rustls' ring provider, as the agent's (deckpilot-net's client.rs).
+    #[allow(deprecated)]
     pub fn start(root: &Path) -> Self {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let (ca_pem, cert, key) = certificates();
