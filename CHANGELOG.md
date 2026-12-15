@@ -17,6 +17,31 @@ released either. 0.6.0 is the first version intended for publication.
 
 ### Fixed
 
+- A URL in a message, a log line or execution history is now shown as
+  its scheme, host and port only, with `/…` where a path, query or
+  fragment was left out (`https://hooks.example.test/…`). The path was
+  shown before, and a webhook (Slack, Discord, …) carries its token in
+  the path. This applies to the HTTP Request and Health Check actions
+  (their messages, progress and errors), to errors about a refused URL or
+  redirect, including a plugin's requests, and to the Website action's
+  message. A `mailto:` address shows only the domain of each recipient.
+  The request still goes to the whole URL and the page that opens is the
+  whole URL (#661).
+- **Changed outputs.** The `url` output of the HTTP Request action (now
+  *Final site*) and of the Website action (now *Site*) is the origin only,
+  such as `https://hooks.example.test`, since it is kept in history and
+  shown in a run. A workflow that maps it still validates and runs, but
+  gets the origin. The Website action has a new `fullUrl` output with the
+  address it opened. It is kept out of history like a response body, so
+  it can fill another action's parameter but cannot be shown in a
+  question or stored in a variable that is not sensitive (#661).
+- The URLs in the HTTP Request's `headers` output (`Location`,
+  `Content-Location`, `Link` and `Refresh`) are kept by their scheme,
+  host and port only. They can carry a presigned link or an OAuth code
+  (#661).
+- The agent's debug log names an app request only by its kind. Before, it
+  logged the whole request, which can include a plugin setting or a
+  connection's URL.
 - **Settings › Variables:** *New variable* and a row's *Edit* bring the
   editor into view and put the cursor in its first field. The editor is
   below the table of every variable, often out of the window, so the click
