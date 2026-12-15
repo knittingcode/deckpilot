@@ -17,6 +17,14 @@ released either. 0.6.0 is the first version intended for publication.
 
 ### Fixed
 
+- The app's device mirror (Layout Designer and Key Effects) now shows a
+  key's pulse again once a completion flash over it is over. When a key
+  was pressed again while its run's green flash still showed, the Stream
+  Deck pulsed for the second run after the flash, but the mirror (and any
+  other client watching the key's effects) was not told: it showed
+  nothing running until the second run ended. Likewise, the mirror was
+  never told that a lone flash was over. An effect that ends by itself is
+  now reported like any other change (#703).
 - A **Scripts** step of a workflow works on the run's project. A run keeps
   the project it started with (and its repositories' folders), but a
   Scripts step took the project active in the app when it ran: switching
