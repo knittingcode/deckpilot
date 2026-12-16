@@ -169,9 +169,13 @@ evidence.
 | Agent CPU and memory (`ps`, `metrics.tsv`) | yes | yes |
 
 H11 passes when the agent wrote at most 60 key images in any second, the
-median dispatch plus action time is at most 250 ms and, with `--mock`, the
-polled pulse frames are at least 90 ms apart on average. On hardware it is
-INCONCLUSIVE without agent counters (an agent built before them).
+dispatch plus action time is at most 250 ms and, with `--mock`, the
+polled pulse frames are at least 90 ms apart on average. Over a run, a
+timing is shown as the median of the windows' p50s, the worst window's
+p95 and the maximum; the 250 ms limit applies to the sum of the dispatch
+and action medians. On hardware H11 is INCONCLUSIVE without agent counters
+(an agent built before them) and when they saw no dispatch, no action or
+no key image write: a timing without samples is unknown, not zero.
 
 ## Agent-side counters
 
@@ -196,7 +200,8 @@ INFO deckpilot_agent::perf: perf run=0123456789ab seq=2 uptime_ms=2010 unix_ms=â
 ```
 
 (one line in the log; wrapped here). A timing is `n` (count), the 50th and
-95th percentile and the maximum, in microseconds, of up to 4096 samples a
+95th percentile (nearest rank: of two samples, the larger) and the
+maximum, in microseconds, of up to 4096 samples a
 window (beyond that only `n` and `max` grow); `-` is no sample.
 
 | Field | Measures |

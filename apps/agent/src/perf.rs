@@ -231,7 +231,10 @@ impl Summary {
         }
         let mut sorted = samples.kept.clone();
         sorted.sort_unstable();
-        let at = |q: usize| sorted[(sorted.len() - 1) * q / 100];
+        // Nearest rank: the smallest sample with at least q % of the
+        // samples at or below it (of two, the 95th percentile is the
+        // larger).
+        let at = |q: usize| sorted[(sorted.len() * q).div_ceil(100).max(1) - 1];
         Some(Self {
             n: samples.n,
             p50_us: at(50),
@@ -559,6 +562,24 @@ mod tests {
             !text.contains(' ') || text.split(' ').all(|f| f.contains('=')),
             "{text}"
         );
+    }
+
+    #[test]
+    fn percentiles_are_nearest_rank() {
+        let summary = |values: &[u64]| {
+            let mut samples = Samples::new();
+            for v in values {
+                samples.add(Duration::from_micros(*v));
+            }
+            Summary::of(&samples).unwrap()
+        };
+        let two = summary(&[10, 900]);
+        assert_eq!((two.p50_us, two.p95_us, two.max_us), (10, 900, 900));
+        let one = summary(&[42]);
+        assert_eq!((one.p50_us, one.p95_us), (42, 42));
+        let twenty: Vec<u64> = (1..=20).collect();
+        let twenty = summary(&twenty);
+        assert_eq!((twenty.p50_us, twenty.p95_us), (10, 19));
     }
 
     #[test]

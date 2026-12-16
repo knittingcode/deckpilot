@@ -1988,7 +1988,7 @@ fn agent_side_lines(side: &AgentSide) -> Vec<String> {
     for (name, what) in AGENT_TIMINGS {
         if let Some(t) = side.timings.get(name) {
             lines.push(format!(
-                "agent-side {name} ({what}): n={} p50={} worst p95={} max={}",
+                "agent-side {name} ({what}): n={} median of window p50s={} worst window p95={} max={}",
                 t.n,
                 ms(t.p50_us),
                 ms(t.worst_p95_us),
@@ -2020,16 +2020,60 @@ fn agent_side_problem(side: &AgentSide) -> Option<String> {
             "agent-side: {peak} key images written in one second (> {MAX_WRITES_PER_SECOND})"
         ));
     }
-    let p50 = |name: &str| side.timings.get(name).map_or(0, |t| t.p50_us);
-    let latency_ms = (p50("dispatch") + p50("action")) / 1000;
+    // A timing without samples is unknown, not zero.
+    let p50 = |name: &str| side.timings.get(name).filter(|t| t.n > 0).map(|t| t.p50_us);
+    let latency_ms = (p50("dispatch")? + p50("action")?) / 1000;
     (latency_ms > MAX_MEDIAN_LATENCY_MS).then(|| {
-        format!("agent-side: median dispatch + action {latency_ms} ms > {MAX_MEDIAN_LATENCY_MS} ms")
+        format!(
+            "agent-side: dispatch + action {latency_ms} ms (medians of the windows' p50) > \
+             {MAX_MEDIAN_LATENCY_MS} ms"
+        )
     })
+}
+
+/// What the agent's counters lack to judge H11: dispatches and actions
+/// (the input path) and key images (the write path).
+fn agent_side_gaps(side: &AgentSide) -> Vec<&'static str> {
+    let sampled = |name: &str| side.timings.get(name).is_some_and(|t| t.n > 0);
+    let mut gaps = Vec::new();
+    if !sampled("dispatch") {
+        gaps.push("no dispatch");
+    }
+    if !sampled("action") {
+        gaps.push("no action");
+    }
+    if side.totals.get("images").copied().unwrap_or(0) == 0 || !sampled("flush") {
+        gaps.push("no key image write");
+    }
+    gaps
 }
 
 /// What no tool measures, written under every H11.
 const NOT_MEASURED: &str = "not measured: when the device showed an image (photons) or when a \
      key was physically pressed; every time above is agent-side (the agent's and this tool's clocks)";
+
+/// H11 on a physical device, which only the agent's counters measure.
+fn on_hardware(side: Option<&AgentSide>, evidence: Vec<String>) -> Evidence {
+    match side {
+        Some(side) => match agent_side_gaps(side).as_slice() {
+            [] => Evidence::Matches(evidence),
+            gaps => Evidence::Missing(
+                format!(
+                    "the agent's counters saw {}: nothing to judge them by",
+                    gaps.join(", ")
+                ),
+                evidence,
+            ),
+        },
+        None => Evidence::Missing(
+            "no agent-side counters (an agent without DECKPILOT_PERF_STATS support?): a \
+             physical device reports neither input times, frames nor USB writes; only \
+             CPU/RSS were measured"
+                .into(),
+            evidence,
+        ),
+    }
+}
 
 /// H11 from every event of the session and the CPU/RSS samples.
 pub(crate) fn performance(recs: &[Rec], samples: &[(u64, f64, u64)], mock: bool) -> Evidence {
@@ -2093,16 +2137,7 @@ pub(crate) fn performance(recs: &[Rec], samples: &[(u64, f64, u64)], mock: bool)
         return Evidence::Contradicts(problem, evidence);
     }
     if !mock {
-        return match side {
-            Some(_) => Evidence::Matches(evidence),
-            None => Evidence::Missing(
-                "no agent-side counters (an agent without DECKPILOT_PERF_STATS support?): a \
-                 physical device reports neither input times, frames nor USB writes; only \
-                 CPU/RSS were measured"
-                    .into(),
-                evidence,
-            ),
-        };
+        return on_hardware(side.as_ref(), evidence);
     }
     let (Some(latency), Some(means)) = (latency, means) else {
         return Evidence::Missing("no input latency or pulse frames observed".into(), evidence);
@@ -3591,6 +3626,26 @@ mod tests {
         assert!(matches!(
             performance(&busy, &samples, false),
             Evidence::Contradicts(why, _) if why.contains("75 key images")
+        ));
+        // Only layout draws: images, but no input reached an action.
+        let mut draws = perf(1000, 15, 400);
+        if let Ev::AgentPerf { timings, .. } = &mut draws.ev {
+            timings.remove("dispatch");
+            timings.remove("action");
+        }
+        let draws = vec![draws];
+        assert!(matches!(
+            performance(&draws, &samples, false),
+            Evidence::Missing(why, _) if why.contains("no dispatch, no action")
+        ));
+        // Presses, but nothing written.
+        let mut idle = perf(1000, 0, 400);
+        if let Ev::AgentPerf { timings, .. } = &mut idle.ev {
+            timings.remove("flush");
+        }
+        assert!(matches!(
+            performance(&[idle], &samples, false),
+            Evidence::Missing(why, _) if why.contains("no key image write")
         ));
         // A slow dispatch.
         let slow = vec![perf(1000, 5, 300_000)];
