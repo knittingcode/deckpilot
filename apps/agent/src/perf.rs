@@ -467,6 +467,10 @@ pub(crate) mod testing {
 
     impl On {
         /// What was counted since [`on`] (or the last call).
+        #[expect(
+            clippy::unused_self,
+            reason = "only the test holding the counters on reads them"
+        )]
         pub(crate) fn taken(&self) -> Line {
             let taken = std::mem::replace(&mut *lock(), Window::new());
             summarise(&taken, "test", 1, 0, DEFAULT_WINDOW).unwrap_or(Line {
