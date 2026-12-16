@@ -810,17 +810,23 @@ pub(crate) struct Cleanup {
 impl Cleanup {
     pub(crate) fn install(dir: &Path) -> Self {
         let handler_dir = dir.to_owned();
-        // Ctrl-C, and (ctrlc's `termination` feature) SIGTERM and SIGHUP,
-        // e.g. a closed terminal: the agent is shut down and the logs are
-        // redacted all the same. SIGKILL cannot be handled.
+        // Ctrl-C, and (ctrlc's `termination` feature) SIGTERM and SIGHUP:
+        // the agent is shut down (if it still runs) and the logs are
+        // redacted. SIGKILL cannot be handled. Writes to stderr may fail
+        // (a closed terminal), so they must not panic: the redaction
+        // comes after them.
         let _ = ctrlc::set_handler(move || {
-            eprintln!("\ninterrupted: stopping the test agent, which clears its keys …");
+            let _ = writeln!(
+                std::io::stderr(),
+                "\ninterrupted: stopping the test agent, which clears its keys …"
+            );
             let running: Vec<_> = lock(&RUNNING).drain(..).collect();
             for (_, child, paths) in running {
                 shutdown(&child, &paths);
             }
             redact_logs(&handler_dir);
-            eprintln!(
+            let _ = writeln!(
+                std::io::stderr(),
                 "stopped; no report was written, the evidence so far is in {}",
                 handler_dir.display()
             );
