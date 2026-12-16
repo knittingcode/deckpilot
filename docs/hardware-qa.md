@@ -84,9 +84,13 @@ without matching agent evidence is INCONCLUSIVE, an "n" is FAIL.
   has none. The device keeps the last brightness until the next program
   sets it; DeckPilot sets its own when it starts.
 - **Cleanup.** When the tool ends, fails, panics or is stopped with
-  Ctrl+C, `SIGTERM` or `SIGHUP` (a closed terminal), the agent is shut down: it clears its keys and releases the HID
-  handle; one that has not stopped after 10 s is killed. Ctrl+C and the signals exit with
-  130 and writes no report (the events so far stay). Killing the tool with
+  Ctrl+C or `SIGTERM`, the agent is shut down: it clears its keys and
+  releases the HID handle; one that has not stopped after 10 s is killed.
+  When the terminal closes, the agent (in the tool's process group) gets
+  `SIGHUP` itself and ends at once, without clearing its keys; the tool
+  still redacts the logs. The keys keep their last images until the next
+  program draws on them. These exit with 130 and write no report (the
+  events so far stay). Killing the tool with
   `SIGKILL` leaves the agent running: stop it with `kill <pid>`.
 - **Terminal sessions** (`hardware-effects`) run `/bin/sh -c 'sleep …'` in
   the test data directory, allowed by that configuration only.
