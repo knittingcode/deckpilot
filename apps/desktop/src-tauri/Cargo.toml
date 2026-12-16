@@ -83,6 +83,9 @@ interprocess.workspace = true
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 sha2.workspace = true
+# A loopback port bound without a listener, for "closed port" checks that
+# no other process can race (src/dev_server.rs tests).
+socket2 = "0.6"
 # The work session's test entry point stands in for its key (decision D11:
 # the app itself has no way to operate a session).
 deckpilot-agent = { path = "../../agent", features = ["test-hooks"] }

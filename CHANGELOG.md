@@ -15,6 +15,14 @@ released either. 0.6.0 is the first version intended for publication.
 
 ## [Unreleased]
 
+### Added
+
+- `DECKPILOT_PERF_STATS=1` starts the agent with performance counters for
+  hardware tests: once a second it logs one line of counts and timings of
+  input reads, dispatch, actions, key effect frames and device writes
+  (`docs/hardware-qa.md`). Off by default, and then without cost; the
+  lines hold no serial number, name or path.
+
 ### Fixed
 
 - A workflow run never shows more steps running at once than it runs.
