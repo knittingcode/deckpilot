@@ -8,6 +8,7 @@
 
 mod hardware;
 mod hardware_effects;
+mod hardware_qa;
 mod logs;
 mod package;
 mod prepare;
@@ -78,14 +79,17 @@ Commands:
                          request (--local: commit only). Never creates a tag
   release-tag <tag>      Classify a release tag (vX.Y.Z, -alpha.N, -beta.N, -rc.N):
                          version, channel, manifest; fails for any other tag
-  hardware-test [--mock] [--dir <data-dir>] [--force]
+  hardware-test [--mock] [--dir <data-dir>] [--agent <path>] [--force]
                          Guided test of a physical Stream Deck with the real
                          agent; --mock checks the procedure on a simulated MK.2
-  hardware-effects [--mock [--interactive]] [--steps H03,..] [--dir <dir>] [--force]
+  hardware-effects [--mock [--interactive]] [--steps H02,..] [--dir <dir>]
+                   [--agent <path>] [--force]
                          Guided test of gestures, Run in terminal and key effects
                          on a physical Stream Deck MK.2 (events.jsonl, report.md);
                          --mock checks the procedure on a simulated MK.2
-                         (--interactive: its prompts still wait for stdin)
+                         (--interactive: its prompts still wait for stdin).
+                         Both: isolated data directory (.dev/hardware-*), serials
+                         hashed, the agent stopped on Ctrl+C (docs/hardware-qa.md)
   validation seed|populate|unlock|status|stored|inventory <data-dir>
   validation agent|schema|shutdown <data-dir>
   validation activate <data-dir> <profile name>

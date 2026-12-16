@@ -3,21 +3,26 @@
 //! agent (`docs/key-effects.md`, `docs/terminal.md`,
 //! `docs/release-validation.md`).
 //!
-//! Like `hardware-test` it starts its own agent (`target/debug`, with
+//! Like `hardware-test` it starts its own agent (the debug build, with
 //! `--log-level debug`) on an isolated data directory with a dedicated
-//! profile, then walks through the steps H01–H11 below. Each step prints
-//! what to do and what to expect, waits for a line on stdin, and is judged
-//! from what the agent reported: a step never passes on the owner's "y"
-//! alone.
+//! profile, then walks through the steps of the physical QA plan it covers
+//! ([`STEPS`]: H02, H03, H05–H08, H12, H11; `docs/hardware-qa.md`). Each
+//! step prints what to do and what to expect, waits for a line on stdin,
+//! and is judged from what the agent reported: a step never passes on the
+//! owner's "y" alone.
+//!
+//! "Reports" below is [`qa::probe_action`]: Clear Key Effect with its
+//! defaults, an action meant for key presses that changes nothing, whose
+//! `actionCompleted` event names the input.
 //!
 //! | Key | Label | Binding |
 //! | --- | ----- | ------- |
-//! | K1 | PRESS | Log on press and on release |
-//! | K2 | GESTURE | Log on click, double click and long press (each its own message) |
+//! | K1 | PRESS | Reports the press and the release |
+//! | K2 | GESTURE | Reports a click, double click and long press (each its own name) |
 //! | K3 | OK | Run in terminal `/bin/sh -c 'sleep 3; exit 0'`, key feedback `builtin:terminal-status` |
 //! | K4 | FAIL | the same with `sleep 3; exit 42` |
 //! | K5 | LONG | the same with `sleep 60` |
-//! | K6 | CANCEL | Log; this tool then stops K5's session with `terminateTerminal` (Terminals › Stop) |
+//! | K6 | CANCEL | Reports the press; this tool then stops K5's session with `terminateTerminal` (Terminals › Stop) |
 //! | K7 | OVERLAP | the same as K3, pressed twice: two sessions of one key |
 //!
 //! Evidence, written to `<dir>/events.jsonl` (one JSON object per line,
@@ -39,11 +44,13 @@
 //! nothing, so frames, write rates and input latency are measured with
 //! `--mock` only. Serials are hashed, terminal arguments other than the
 //! test's own are replaced by their count, and no key or password is
-//! written.
+//! written. The first line of `events.jsonl` is the run (`kind: "run"`:
+//! run id, report format, wall-clock start); isolation, cleanup and
+//! redaction are [`crate::hardware_qa`]'s.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
-use std::io::{BufRead as _, Read as _, Seek as _, Write as _};
+use std::io::{Read as _, Seek as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -60,18 +67,17 @@ use deckpilot_core::{
 };
 use deckpilot_device::{ControlId, ControlInput, DeviceId, DeviceModelId, ModelCatalog};
 use deckpilot_ipc::key_effects::KeyEffectEntry;
-use deckpilot_ipc::live_preview::frame_hash;
 use deckpilot_ipc::terminal::TerminalSession;
 use deckpilot_ipc::{
     AgentClient, AgentEvent, AgentPaths, AgentStatus, ClientKind, Request, Response, ServerMessage,
 };
-use deckpilot_modules::{general, terminal};
+use deckpilot_modules::terminal;
 use deckpilot_storage::crypto::Password;
 use deckpilot_storage::vault::Vault;
 use deckpilot_storage::{ConfigStore as _, DatabaseKey, Encryption, SqliteStore};
 use serde::Serialize;
 
-use crate::hardware::{self, Agent, MK2, PASSWORD};
+use crate::hardware_qa::{self as qa, Agent, Launch, MK2, PASSWORD, Run, hash_serial, redact_line};
 
 /// The shell every terminal key runs, with literal arguments.
 const SHELL: &str = "/bin/sh";
@@ -106,6 +112,11 @@ const OVERLAP: TerminalKey = TerminalKey {
     args: &["-c", "sleep 3; exit 0"],
 };
 const TERMINAL_KEYS: [TerminalKey; 4] = [OK, FAIL, LONG, OVERLAP];
+
+/// The steps, in the order they run. Ids are those of the physical QA
+/// plan (`docs/hardware-qa.md`): H01 (detection), H04 (rendering), H09
+/// (reconnect) and H10 (restart) are `hardware-test`'s.
+const STEPS: [&str; 8] = ["H02", "H03", "H05", "H06", "H07", "H08", "H12", "H11"];
 
 /// What `ps` shows for K5's program while it runs.
 const LONG_PROCESS: &str = "sleep 60";
@@ -170,6 +181,13 @@ impl Source {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum Ev {
+    /// The first line: which run, of which tool, in which format.
+    Run {
+        run: String,
+        tool: String,
+        format: u32,
+        started_unix_ms: u64,
+    },
     Step {
         step: String,
         phase: String,
@@ -250,7 +268,7 @@ pub(crate) enum Ev {
         key: u16,
     },
     /// The effect `instance` on `key` ran out (derived from its `endsMs`:
-    /// the agent sends no message when an effect ends by itself).
+    /// agents before #704 send no message when an effect ends by itself).
     KeyEffectExpired {
         key: u16,
         instance: String,
@@ -330,24 +348,31 @@ pub(crate) struct Recorder {
     effects: Mutex<BTreeMap<u16, String>>,
     /// Sessions that have not ended.
     running: Mutex<BTreeSet<u64>>,
-    /// Serials to hash wherever they appear.
-    serials: Mutex<Vec<String>>,
     /// `(t_ms, cpu %, rss KiB)`.
     metrics: Mutex<Vec<(u64, f64, u64)>>,
 }
 
 impl Recorder {
-    fn new(path: &Path, start: Instant) -> Result<Self, String> {
-        Ok(Self {
-            start,
+    fn new(path: &Path, run: &Run) -> Result<Self, String> {
+        let recorder = Self {
+            start: run.start,
             recs: Mutex::new(Vec::new()),
             out: Mutex::new(std::fs::File::create(path).map_err(|e| e.to_string())?),
             stop: AtomicBool::new(false),
             effects: Mutex::new(BTreeMap::new()),
             running: Mutex::new(BTreeSet::new()),
-            serials: Mutex::new(Vec::new()),
             metrics: Mutex::new(Vec::new()),
-        })
+        };
+        recorder.push(
+            Source::Tool,
+            Ev::Run {
+                run: run.id.clone(),
+                tool: "hardware-effects".into(),
+                format: qa::REPORT_FORMAT,
+                started_unix_ms: run.started_unix_ms,
+            },
+        );
+        Ok(recorder)
     }
 
     fn now(&self) -> u64 {
@@ -386,72 +411,9 @@ impl Recorder {
 // Redaction
 // ---------------------------------------------------------------------
 
-/// A serial as it is written anywhere: `sn:` and 8 hex digits of its hash.
-pub(crate) fn hash_serial(serial: &str) -> String {
-    format!("sn:{}", &frame_hash(serial.as_bytes())[..8])
-}
-
 /// `model#serial` with the serial hashed.
 fn device_name(device: &DeviceId) -> String {
     format!("{}#{}", device.model, hash_serial(&device.serial))
-}
-
-/// A log line without serials (`device=model#serial`, `serial=…` and
-/// every serial in `serials`) and with programs reduced to their file name.
-pub(crate) fn redact_line(line: &str, serials: &[String]) -> String {
-    let mut text = line.to_owned();
-    for serial in serials.iter().filter(|s| !s.is_empty()) {
-        text = text.replace(serial.as_str(), &hash_serial(serial));
-    }
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text.as_str();
-    while let Some((before, token, after)) = next_token(rest) {
-        out.push_str(before);
-        out.push_str(&redact_token(token));
-        rest = after;
-    }
-    out.push_str(rest);
-    out
-}
-
-/// The text before the next `key=value` token that may need redaction, the
-/// token, and the text after it.
-fn next_token(text: &str) -> Option<(&str, &str, &str)> {
-    let start = ["device=", "serial=", "program="]
-        .iter()
-        .filter_map(|key| {
-            text.match_indices(key)
-                .find(|(i, _)| *i == 0 || !text.as_bytes()[i - 1].is_ascii_alphanumeric())
-                .map(|(i, _)| i)
-        })
-        .min()?;
-    let end = text[start..]
-        .find(|c: char| c.is_whitespace() || c == ',' || c == ')' || c == '}')
-        .map_or(text.len(), |n| start + n);
-    Some((&text[..start], &text[start..end], &text[end..]))
-}
-
-fn redact_token(token: &str) -> String {
-    let (key, value) = token.split_once('=').unwrap_or((token, ""));
-    let quotes = &value[value.trim_end_matches('"').len()..];
-    let value = value.trim_end_matches('"');
-    let redacted = match key {
-        "device" => match value.split_once('#') {
-            Some((model, serial)) if !serial.starts_with("sn:") => {
-                format!("device={model}#{}", hash_serial(serial))
-            }
-            _ => format!("device={value}"),
-        },
-        "serial" if value.starts_with("sn:") => format!("serial={value}"),
-        "serial" => format!("serial={}", hash_serial(value)),
-        _ => format!(
-            "program={}",
-            Path::new(value.trim_start_matches('"'))
-                .file_name()
-                .map_or_else(|| value.to_owned(), |n| n.to_string_lossy().into_owned())
-        ),
-    };
-    format!("{redacted}{quotes}")
 }
 
 /// The arguments of a session as written to the events: the test's own
@@ -539,13 +501,8 @@ struct Tracker {
 
 impl Tracker {
     fn status(&mut self, rec: &Recorder, status: &AgentStatus) {
-        {
-            let mut serials = rec.serials.lock().expect("serials");
-            for device in &status.devices {
-                if !serials.contains(&device.id.serial) {
-                    serials.push(device.id.serial.clone());
-                }
-            }
+        for device in &status.devices {
+            qa::note_serial(&device.id.serial);
         }
         let connected: Vec<_> = status
             .devices
@@ -652,7 +609,8 @@ fn effects_changed(rec: &Recorder, effects: &[KeyEffectEntry], deadlines: &mut D
     }
 }
 
-/// Effects whose time is up: no message says so, their `endsMs` does.
+/// Effects whose time is up, from their `endsMs` (agents before #704 send
+/// no message when an effect ends by itself).
 fn expire(rec: &Recorder, deadlines: &mut Deadlines) {
     let now = Instant::now();
     let due: Vec<u16> = deadlines
@@ -1000,8 +958,7 @@ fn spawn_log_tail(rec: Arc<Recorder>, path: PathBuf) -> std::thread::JoinHandle<
                     partial.push_str(&String::from_utf8_lossy(&bytes));
                     while let Some(end) = partial.find('\n') {
                         let line: String = partial.drain(..=end).collect();
-                        let serials = rec.serials.lock().expect("serials").clone();
-                        if let Some(ev) = classify_log_line(&line, &serials) {
+                        if let Some(ev) = classify_log_line(&line, &qa::known_serials()) {
                             rec.push(Source::AgentLog, ev);
                         }
                     }
@@ -1026,7 +983,7 @@ fn spawn_frames(
     device: DeviceId,
 ) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
-        let result: Result<(), String> = hardware::runtime().block_on(async {
+        let result: Result<(), String> = qa::runtime().block_on(async {
             let mut client = AgentClient::connect(&paths, ClientKind::Other)
                 .await
                 .map_err(|e| e.to_string())?;
@@ -1078,7 +1035,7 @@ fn fresh_effects(
     layout: LayoutId,
     page: PageId,
 ) -> Result<Vec<KeyEffectEntry>, String> {
-    hardware::runtime().block_on(async {
+    qa::runtime().block_on(async {
         let mut client = AgentClient::connect(paths, ClientKind::Desktop)
             .await
             .map_err(|e| e.to_string())?;
@@ -1115,7 +1072,7 @@ struct Simulator {
 
 impl Simulator {
     fn connect(paths: &AgentPaths, device: DeviceId) -> Result<Self, String> {
-        let runtime = hardware::runtime();
+        let runtime = qa::runtime();
         let client = runtime
             .block_on(AgentClient::connect(paths, ClientKind::Other))
             .map_err(|e| e.to_string())?;
@@ -1267,7 +1224,7 @@ fn lines(recs: &[&Rec]) -> Vec<String> {
     recs.iter().map(|r| r.line()).collect()
 }
 
-/// H01: K1's press and release, in that order.
+/// H02: K1's press and release, in that order.
 pub(crate) fn press_release(recs: &[Rec]) -> Evidence {
     let seen = actions(recs, "K1 ");
     let evidence = lines(&seen);
@@ -1309,7 +1266,7 @@ impl GestureKind {
     }
 }
 
-/// H02: exactly the expected gesture's action ran on K2 (and the agent's
+/// H03: exactly the expected gesture's action ran on K2 (and the agent's
 /// log, when it has the line, recognised that gesture).
 pub(crate) fn gesture(recs: &[Rec], expected: GestureKind) -> Evidence {
     let ran = actions(recs, "K2 ");
@@ -1426,7 +1383,7 @@ fn frame_note(recs: &[Rec], key: u16) -> Option<String> {
     (writes > 0).then(|| format!("(mock-device) K{key} got {writes} images during the step"))
 }
 
-/// H03, H05, H06: one session of `terminal`'s key that ends as `ending`;
+/// H05, H06: one session of `terminal`'s key that ends as `ending`;
 /// the key pulses yellow while it runs, then flashes `colour` `flashes`
 /// times, then shows its own image (no effect left).
 pub(crate) fn terminal_journey(
@@ -1504,7 +1461,7 @@ pub(crate) fn terminal_journey(
     Evidence::Matches(evidence)
 }
 
-/// H06: K5's session was stopped through K6 (the tool's `terminateTerminal`),
+/// H07: K5's session was stopped through K6 (the tool's `terminateTerminal`),
 /// its `sleep 60` is gone, and the key flashed grey twice.
 pub(crate) fn cancelled(recs: &[Rec]) -> Evidence {
     let journey = terminal_journey(recs, LONG, Ending::Cancelled, CANCELLED_GREY, 2);
@@ -1554,7 +1511,7 @@ pub(crate) fn cancelled(recs: &[Rec]) -> Evidence {
     }
 }
 
-/// H07: two sessions of K7 that overlap in time, each its own pulse and
+/// H08: two sessions of K7 that overlap in time, each its own pulse and
 /// result (`docs/key-effects.md`, "Who shows what", rule 5): both exit 0;
 /// the key shows two green result flashes of two instances, a pulse before
 /// the first, no other colour, and its own image at the end.
@@ -1649,7 +1606,7 @@ pub(crate) fn overlap(recs: &[Rec]) -> Evidence {
         Some(images) if images > 0 => format!(
             "(mock-device) {images} images on K7 between the older flash running out and the newer result: the newer run's pulse came back (rule 5)"
         ),
-        Some(_) => "no image between the two results was observed (on hardware not observable; the agent sends no watchKeyEffects message when the older flash runs out)".into(),
+        Some(_) => "no image between the two results was observed (on hardware not observable: frames are seen on the simulated device only)".into(),
         None => "the newer result replaced the older flash before it ran out".into(),
     });
     Evidence::Matches(evidence)
@@ -1836,7 +1793,7 @@ pub(crate) fn performance(recs: &[Rec], samples: &[(u64, f64, u64)], mock: bool)
     let (writes, peak) = write_rate(recs);
     let fmt = |s: Option<Stats>| s.map_or_else(|| "not observed".to_owned(), |s| s.to_string());
     evidence.push(format!(
-        "input → action (simulated input to its log action, tool+ipc): {}",
+        "input → action (simulated input to its probe action, tool+ipc): {}",
         fmt(latency)
     ));
     evidence.push(format!(
@@ -1918,9 +1875,11 @@ pub(crate) fn performance(recs: &[Rec], samples: &[(u64, f64, u64)], mock: bool)
 // The profile
 // ---------------------------------------------------------------------
 
-/// The test profile: K1–K7 as in the module documentation.
+/// The test profile: K1–K7 as in the module documentation. Terminal
+/// sessions run in `workdir` (the test data directory), not in the home
+/// directory.
 #[allow(clippy::too_many_lines)] // One binding after the other.
-fn effects_profile(catalog: &ModelCatalog) -> Result<Profile, String> {
+fn effects_profile(catalog: &ModelCatalog, workdir: &Path) -> Result<Profile, String> {
     let registry = deckpilot_modules::builtin(Os::current()).action_registry();
     let mut profile = Profile::new("Hardware effects");
     let model = catalog
@@ -1938,12 +1897,15 @@ fn effects_profile(catalog: &ModelCatalog) -> Result<Profile, String> {
                     label: &str,
                     trigger: Trigger,
                     name: &str,
-                    type_id: deckpilot_core::ActionTypeId,
-                    parameters: ActionParameters|
+                    action: Option<(deckpilot_core::ActionTypeId, ActionParameters)>|
      -> Result<(), String> {
-        let action = registry
-            .create_instance(name, type_id, &parameters)
-            .map_err(|e| format!("{name}: {e}"))?;
+        // `None`: the probe that reports the input and changes nothing.
+        let action = match action {
+            Some((type_id, parameters)) => registry
+                .create_instance(name, type_id, &parameters)
+                .map_err(|e| format!("{name}: {e}"))?,
+            None => qa::probe_action(&registry, name)?,
+        };
         page.bindings.push(ControlBinding {
             control: key(number),
             trigger,
@@ -1954,22 +1916,11 @@ fn effects_profile(catalog: &ModelCatalog) -> Result<Profile, String> {
         profile.actions.push(action);
         Ok(())
     };
-    let log = |message: &str| {
-        ActionParameters::new().with("message", ParameterValue::Text(message.to_owned()))
-    };
     for (trigger, name) in [
         (Trigger::Press, PRESS_PRESSED),
         (Trigger::Release, PRESS_RELEASED),
     ] {
-        bind(
-            &mut profile,
-            1,
-            "PRESS",
-            trigger,
-            name,
-            general::log_id(),
-            log(name),
-        )?;
+        bind(&mut profile, 1, "PRESS", trigger, name, None)?;
     }
     for (trigger, gesture) in [
         (Trigger::Click, GestureKind::Single),
@@ -1977,15 +1928,7 @@ fn effects_profile(catalog: &ModelCatalog) -> Result<Profile, String> {
         (Trigger::LongPress, GestureKind::Long),
     ] {
         let name = gesture.action();
-        bind(
-            &mut profile,
-            2,
-            "GESTURE",
-            trigger,
-            name,
-            general::log_id(),
-            log(name),
-        )?;
+        bind(&mut profile, 2, "GESTURE", trigger, name, None)?;
     }
     for terminal_key in TERMINAL_KEYS {
         // As the journeys test wires it (`apps/agent/tests/key_effect_actions.rs`,
@@ -1999,6 +1942,10 @@ fn effects_profile(catalog: &ModelCatalog) -> Result<Profile, String> {
             )
             .with("title", ParameterValue::Text(terminal_key.title.into()))
             .with(
+                "workingDirectory",
+                ParameterValue::Text(workdir.to_string_lossy().into_owned()),
+            )
+            .with(
                 terminal::KEY_FEEDBACK,
                 ParameterValue::Text(deckpilot_core::key_effects::TERMINAL_STATUS.into()),
             );
@@ -2008,8 +1955,7 @@ fn effects_profile(catalog: &ModelCatalog) -> Result<Profile, String> {
             terminal_key.label,
             Trigger::Press,
             &terminal_key.action(),
-            terminal::run_id(),
-            parameters,
+            Some((terminal::run_id(), parameters)),
         )?;
     }
     bind(
@@ -2018,8 +1964,7 @@ fn effects_profile(catalog: &ModelCatalog) -> Result<Profile, String> {
         "CANCEL",
         Trigger::Press,
         CANCEL_PRESSED,
-        general::log_id(),
-        log(CANCEL_PRESSED),
+        None,
     )?;
     page.gestures.push(KeyGestureSettings {
         control: key(2),
@@ -2059,28 +2004,15 @@ fn terminal_settings() -> ModuleSettings {
 }
 
 /// A new, password-protected configuration with the test profile.
-fn prepare(dir: &Path) -> Result<(DatabaseKey, Profile), String> {
-    if dir.exists() {
-        let ours = dir.join("deckpilot.db").exists() || dir.join("report.md").exists();
-        let empty = std::fs::read_dir(dir)
-            .map_err(|e| e.to_string())?
-            .next()
-            .is_none();
-        if !ours && !empty {
-            return Err(format!(
-                "{} is not empty and not from an earlier test run; choose another --dir",
-                dir.display()
-            ));
-        }
-        std::fs::remove_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+fn prepare(root: &Path, dir: &Path) -> Result<(DatabaseKey, Profile), String> {
+    qa::prepare_dir(root, dir)?;
     let key = Vault::new(dir.join("deckpilot.db"))
         .initialize(&Password::new(PASSWORD))
         .map_err(|e| e.to_string())?;
     let store = SqliteStore::open(dir.join("deckpilot.db"), &Encryption::Key(key.clone()))
         .map_err(|e| e.to_string())?;
-    let profile = effects_profile(&ModelCatalog::builtin())?;
+    let workdir = dir.canonicalize().map_err(|e| e.to_string())?;
+    let profile = effects_profile(&ModelCatalog::builtin(), &workdir)?;
     store.save_profile(&profile).map_err(|e| e.to_string())?;
     store
         .set_active_profile(Some(profile.id))
@@ -2118,15 +2050,6 @@ struct Session<'a> {
     results: Vec<StepResult>,
 }
 
-fn read_line() -> Option<String> {
-    let _ = std::io::stdout().flush();
-    let mut line = String::new();
-    match std::io::stdin().lock().read_line(&mut line) {
-        Ok(0) | Err(_) => None,
-        Ok(_) => Some(line),
-    }
-}
-
 impl Session<'_> {
     fn begin(&self, id: &str, title: &str, instruction: &str, expected: &str) -> u64 {
         println!("\n== {id} {title} ==");
@@ -2148,8 +2071,8 @@ impl Session<'_> {
             return true;
         }
         loop {
-            print!("  {prompt} — then press Enter (or type skip) ");
-            let Some(line) = read_line() else {
+            let Some(line) = qa::prompt(&format!("  {prompt} — then press Enter (or type skip) "))
+            else {
                 return false;
             };
             match parse_answer(&line) {
@@ -2167,8 +2090,7 @@ impl Session<'_> {
     fn ask(&self, id: &str, question: &str) -> Answer {
         let answer = if self.interactive {
             loop {
-                print!("  {question} [y/n/skip] ");
-                let Some(line) = read_line() else {
+                let Some(line) = qa::prompt(&format!("  {question} [y/n/skip] ")) else {
                     break Answer::Skip;
                 };
                 match parse_answer(&line) {
@@ -2249,8 +2171,8 @@ impl Session<'_> {
         self.simulator.as_mut().map(|s| (s, rec))
     }
 
-    fn h01(&mut self) {
-        let (id, title) = ("H01", "K1 PRESS: press and release");
+    fn h02_press(&mut self) {
+        let (id, title) = ("H02", "K1 PRESS: press and release");
         let from = self.begin(
             id,
             title,
@@ -2272,7 +2194,7 @@ impl Session<'_> {
         self.record(id, title, Some(answer), &evidence);
     }
 
-    fn h02(&mut self) {
+    fn h03_gestures(&mut self) {
         let (id, title) = ("H03", "K2 GESTURE: single, double and long press");
         self.begin(
             id,
@@ -2386,8 +2308,8 @@ impl Session<'_> {
         self.record(id, title, Some(answer), &evidence);
     }
 
-    fn h06(&mut self) {
-        let (id, title) = ("H06", "K5 LONG cancelled with K6 CANCEL");
+    fn h07_cancel(&mut self) {
+        let (id, title) = ("H07", "K5 LONG cancelled with K6 CANCEL");
         let from = self.begin(
             id,
             title,
@@ -2433,8 +2355,8 @@ impl Session<'_> {
         self.record(id, title, Some(answer), &evidence);
     }
 
-    fn h07(&mut self) {
-        let (id, title) = ("H07", "K7 OVERLAP: two runs of one key");
+    fn h08_overlap(&mut self) {
+        let (id, title) = ("H08", "K7 OVERLAP: two runs of one key");
         let from = self.begin(
             id,
             title,
@@ -2466,8 +2388,8 @@ impl Session<'_> {
         self.record(id, title, Some(answer), &evidence);
     }
 
-    fn h08(&mut self) {
-        let (id, title) = ("H08", "Everything restored");
+    fn h12_restored(&mut self) {
+        let (id, title) = ("H12", "Everything restored");
         let from = self.begin(
             id,
             title,
@@ -2543,7 +2465,7 @@ impl Session<'_> {
 
 const EVIDENCE_SOURCES: &str = "\
 - `ipc` (events.jsonl): the agent's event stream on a desktop connection — `state` (devices, \
-  serials hashed), `actionCompleted` (key presses and gestures, by their log action), \
+  serials hashed), `actionCompleted` (key presses and gestures, by their probe action), \
   `executionStarted/Progress/Finished`, `terminalsChanged` (session start; exit with code, signal \
   and whether it was stopped), and `watchKeyEffects` on the test page (which effect each key \
   shows, as it starts, is replaced and ends). Effect *frames* are not IPC events.
@@ -2563,13 +2485,13 @@ fn write_report(path: &Path, header: &str, results: &[StepResult]) -> std::io::R
     let mut text = format!(
         "# Stream Deck key effects hardware test\n\n{header}\n\n## Keys\n\n\
          | Key | Label | Binding |\n| --- | ----- | ------- |\n\
-         | K1 | PRESS | Log `{PRESS_PRESSED}` on press, `{PRESS_RELEASED}` on release |\n\
-         | K2 | GESTURE | Log on click, double click ({DEFAULT_DOUBLE_CLICK_MS} ms) and long press ({DEFAULT_LONG_PRESS_MS} ms) |\n"
+         | K1 | PRESS | Reports `{PRESS_PRESSED}` on press, `{PRESS_RELEASED}` on release |\n\
+         | K2 | GESTURE | Reports a click, double click ({DEFAULT_DOUBLE_CLICK_MS} ms) and long press ({DEFAULT_LONG_PRESS_MS} ms) |\n"
     );
     for terminal_key in TERMINAL_KEYS {
         if terminal_key.key == OVERLAP.key {
             text.push_str(
-                "| K6 | CANCEL | Log; the tool then stops K5's running session (`terminateTerminal`) |\n",
+                "| K6 | CANCEL | Reports the press; the tool then stops K5's running session (`terminateTerminal`) |\n",
             );
         }
         let _ = writeln!(
@@ -2586,7 +2508,9 @@ fn write_report(path: &Path, header: &str, results: &[StepResult]) -> std::io::R
         );
     }
     text.push_str(
-        "\n## Results\n\n| Step | Result | Owner | Why |\n| ---- | ------ | ----- | --- |\n",
+        "\n\"Reports\": Clear Key Effect with its defaults, a key action that changes nothing; \
+         its `actionCompleted` event names the input. Terminal sessions run in the test data \
+         directory.\n\n## Results\n\n| Step | Result | Owner | Why |\n| ---- | ------ | ----- | --- |\n",
     );
     for result in results {
         let _ = writeln!(
@@ -2625,23 +2549,34 @@ fn write_report(path: &Path, header: &str, results: &[StepResult]) -> std::io::R
 // The command
 // ---------------------------------------------------------------------
 
-#[allow(clippy::too_many_lines, clippy::too_many_arguments)] // The session from start to stop.
+struct Options {
+    dir: PathBuf,
+    mock: bool,
+    /// Prompts read stdin (always on hardware; `--mock --interactive`).
+    interactive: bool,
+    /// `--steps`: only these.
+    steps: Vec<String>,
+    launch: Launch,
+}
+
+#[allow(clippy::too_many_lines)] // The session from start to stop.
 fn run(
     root: &Path,
-    dir: &Path,
-    mock: bool,
-    interactive: bool,
-    steps: &[String],
-    start: Instant,
+    options: &Options,
+    run: &Run,
     results: &mut Vec<StepResult>,
     device_line: &mut String,
 ) -> Result<(), String> {
-    let (key, profile) = prepare(dir)?;
-    let agent = Agent::start_with(root, dir, mock, &["--log-level", "debug"])?;
+    let (dir, mock, interactive, steps) = (
+        options.dir.as_path(),
+        options.mock,
+        options.interactive,
+        &options.steps,
+    );
+    let (key, profile) = prepare(root, dir)?;
+    let agent = Agent::start(&options.launch, dir)?;
     agent.unlock(&key)?;
-    let status = agent.wait(Duration::from_secs(30), "a connected Stream Deck", |s| {
-        hardware::first_device(s).is_some()
-    });
+    let status = agent.wait_for_device(Duration::from_secs(30));
     let status = match status {
         Ok(status) => status,
         Err(error) => {
@@ -2649,9 +2584,7 @@ fn run(
             return Err(error);
         }
     };
-    let device = hardware::first_device(&status)
-        .ok_or("device vanished")?
-        .clone();
+    let device = qa::first_device(&status).ok_or("device vanished")?.clone();
     *device_line = format!(
         "Device: {} ({}, via {})",
         device.model_name,
@@ -2666,13 +2599,13 @@ fn run(
         ));
     }
     if let Err(error) = agent.wait(Duration::from_secs(10), "the test layout", |s| {
-        hardware::shows_layout(s, &profile)
+        qa::shows_layout(s, &profile)
     }) {
         agent.stop();
         return Err(error);
     }
 
-    let rec = Arc::new(Recorder::new(&dir.join("events.jsonl"), start)?);
+    let rec = Arc::new(Recorder::new(&dir.join("events.jsonl"), run)?);
     Tracker::default().status(&rec, &status);
     let layout = &profile.layouts[0];
     let ipc = {
@@ -2685,7 +2618,7 @@ fn run(
             page: layout.home_page,
         };
         std::thread::spawn(move || {
-            let result = hardware::runtime().block_on(ipc_loop(rec.clone(), context));
+            let result = qa::runtime().block_on(ipc_loop(rec.clone(), context));
             if let Err(message) = result {
                 rec.push(Source::Ipc, Ev::Error { message });
             }
@@ -2739,22 +2672,22 @@ fn run(
         base,
         results: Vec::new(),
     };
-    // `--steps H03,H05`: only these, in this order.
+    // `--steps H03,H05`: only these, in the order of STEPS.
     let wanted = |id: &str| steps.is_empty() || steps.iter().any(|s| s.eq_ignore_ascii_case(id));
-    for id in ["H03", "H01", "H02", "H05", "H06", "H07", "H08", "H11"] {
+    for id in STEPS {
         if !wanted(id) {
             continue;
         }
         match id {
-            "H01" => session.h01(),
-            "H03" => session.h02(),
-            "H02" => session.terminal_step("H02", "K3 OK: exit 0", OK, 0, ("green", SUCCESS_GREEN)),
-            "H05" => {
-                session.terminal_step("H05", "K4 FAIL: exit 42", FAIL, 42, ("red", FAILURE_RED));
+            "H02" => session.h02_press(),
+            "H03" => session.h03_gestures(),
+            "H05" => session.terminal_step("H05", "K3 OK: exit 0", OK, 0, ("green", SUCCESS_GREEN)),
+            "H06" => {
+                session.terminal_step("H06", "K4 FAIL: exit 42", FAIL, 42, ("red", FAILURE_RED));
             }
-            "H06" => session.h06(),
-            "H07" => session.h07(),
-            "H08" => session.h08(),
+            "H07" => session.h07_cancel(),
+            "H08" => session.h08_overlap(),
+            "H12" => session.h12_restored(),
             _ => session.h11(),
         }
     }
@@ -2772,67 +2705,70 @@ fn run(
 
 pub fn command(root: &Path, args: &[String]) -> Result<(), String> {
     let flag = |name: &str| args.iter().any(|a| a == name);
-    let dir = args
-        .iter()
-        .position(|a| a == "--dir")
-        .and_then(|i| args.get(i + 1))
-        .map_or_else(|| root.join(".dev/hardware-effects"), PathBuf::from);
     let mock = flag("--mock");
-    if !mock {
-        let others = hardware::competing_processes();
-        if !others.is_empty() && !flag("--force") {
-            return Err(format!(
-                "other programs may be using the Stream Deck ({}); quit them (e.g. `make down`, the Elgato app) or pass --force",
-                others.join(", ")
-            ));
-        }
+    let options = Options {
+        dir: qa::option(args, "--dir")
+            .map_or_else(|| root.join(".dev/hardware-effects"), PathBuf::from),
+        mock,
+        // `--mock --interactive`: presses are still simulated, but every
+        // prompt waits for stdin, to rehearse the session.
+        interactive: !mock || flag("--interactive"),
+        steps: qa::option(args, "--steps")
+            .map(|list| {
+                list.split(',')
+                    .map(|s| s.trim().to_owned())
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default(),
+        launch: Launch {
+            binary: qa::agent_binary(root, qa::option(args, "--agent"))?,
+            mock,
+            args: vec!["--log-level".into(), "debug".into()],
+            env: Vec::new(),
+        },
+    };
+    if let Some(unknown) = options
+        .steps
+        .iter()
+        .find(|s| !STEPS.iter().any(|id| id.eq_ignore_ascii_case(s)))
+    {
+        return Err(format!(
+            "unknown step {unknown}; the steps are {}",
+            STEPS.join(", ")
+        ));
     }
-    let start = Instant::now();
+    qa::check_device_owner(mock, flag("--force"))?;
+    let run_info = Run::new();
+    println!("run {} (report format {})", run_info.id, qa::REPORT_FORMAT);
+    let cleanup = qa::Cleanup::install(&options.dir);
     let mut results = Vec::new();
     let mut device_line = String::new();
-    // `--mock --interactive`: presses are still simulated, but every prompt
-    // waits for stdin, to rehearse the session.
-    let interactive = !mock || flag("--interactive");
-    let steps: Vec<String> = args
-        .iter()
-        .position(|a| a == "--steps")
-        .and_then(|i| args.get(i + 1))
-        .map(|list| {
-            list.split(',')
-                .map(|s| s.trim().to_owned())
-                .filter(|s| !s.is_empty())
-                .collect()
-        })
-        .unwrap_or_default();
-    let outcome = run(
-        root,
-        &dir,
-        mock,
-        interactive,
-        &steps,
-        start,
-        &mut results,
-        &mut device_line,
-    );
+    let outcome = run(root, &options, &run_info, &mut results, &mut device_line);
+    drop(cleanup);
+    let mut flags = Vec::new();
+    if mock {
+        flags.push("`--mock`".to_owned());
+    }
+    if mock && options.interactive {
+        flags.push("`--interactive`".to_owned());
+    }
+    if !options.steps.is_empty() {
+        flags.push(format!("`--steps {}`", options.steps.join(",")));
+    }
     let header = format!(
-        "DeckPilot {}, {} {}, {}\n\n{}\n\nEvents: `events.jsonl` (t_ms since the start), \
-         `metrics.tsv`, the agent's output `agent-output.log`.",
-        env!("CARGO_PKG_VERSION"),
-        std::env::consts::OS,
-        std::env::consts::ARCH,
-        if mock {
-            "**simulated MK.2 (procedure check, not a hardware test)**"
-        } else {
-            "physical device"
-        },
+        "{}\n\n{}\n\nEvents: `events.jsonl` (`t_ms`: milliseconds since the tool started, \
+         monotonic; the first line is the run), `metrics.tsv`, the agent's output \
+         `agent-output.log` (redacted when the tool ended).",
+        run_info.header("hardware-effects", root, &flags.join(" "), mock),
         if device_line.is_empty() {
             "Device: none".to_owned()
         } else {
             device_line
         }
     );
-    let path = dir.join("report.md");
-    if dir.exists() {
+    let path = options.dir.join("report.md");
+    if options.dir.join(qa::MARKER).is_file() {
         let _ = write_report(&path, &header, &results);
         println!("\nreport: {}", path.display());
     }
@@ -3335,7 +3271,7 @@ mod tests {
     #[test]
     fn the_test_profile_is_valid() {
         let catalog = ModelCatalog::builtin();
-        let profile = effects_profile(&catalog).unwrap();
+        let profile = effects_profile(&catalog, &std::env::temp_dir()).unwrap();
         let layout = &profile.layouts[0];
         let page = &layout.pages[0];
         assert_eq!(page.bindings.len(), 2 + 3 + 4 + 1);
