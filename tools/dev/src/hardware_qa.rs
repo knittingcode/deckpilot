@@ -292,7 +292,9 @@ pub(crate) fn protected_problem(
 }
 
 /// Makes `dir` a new, empty test data directory with [`MARKER`]. An
-/// existing one is deleted only if it is empty or from an earlier run.
+/// existing one is deleted only if it is empty or carries [`MARKER`]: a
+/// directory with an agent's data but no marker may be someone's real
+/// data (another checkout's `.dev/data`, say), so it is refused.
 pub(crate) fn prepare_dir(root: &Path, dir: &Path) -> Result<(), String> {
     let (data, others) = protected_dirs(root);
     if let Some(problem) = protected_problem(dir, &data, &others) {
@@ -301,9 +303,7 @@ pub(crate) fn prepare_dir(root: &Path, dir: &Path) -> Result<(), String> {
         ));
     }
     if dir.exists() {
-        // Directories of runs before the marker had a database and a report.
-        let ours = dir.join(MARKER).is_file()
-            || (dir.join("deckpilot.db").is_file() && dir.join("report.md").is_file());
+        let ours = dir.join(MARKER).is_file();
         let empty = std::fs::read_dir(dir)
             .map_err(|e| e.to_string())?
             .next()
@@ -425,6 +425,10 @@ impl Agent {
             .append(true)
             .open(dir.join("agent-output.log"))
             .map_err(|e| e.to_string())?;
+        // Spawned while holding the list of running agents, so that a
+        // signal between the spawn and the push cannot miss this agent:
+        // the handler waits for the lock.
+        let mut running = lock(&RUNNING);
         let child = command
             .env(deckpilot_ipc::paths::DATA_DIR_ENV, dir)
             .stdin(Stdio::null())
@@ -435,7 +439,8 @@ impl Agent {
         let pid = child.id();
         let child = Arc::new(Mutex::new(child));
         let paths = AgentPaths::in_dir(dir);
-        lock(&RUNNING).push((pid, child.clone(), paths.clone()));
+        running.push((pid, child.clone(), paths.clone()));
+        drop(running);
         let agent = Self { child, pid, paths };
         agent.wait(Duration::from_secs(20), "the agent to start", |_| true)?;
         Ok(agent)
@@ -445,9 +450,16 @@ impl Agent {
         request_at(&self.paths, request)
     }
 
+    /// The agent's status. Every device in it is noted for redaction at
+    /// once, so that a run that fails right after (a busy device, a
+    /// timeout) still redacts its serial, e.g. the `device-<serial>` thread
+    /// in a panic line.
     pub(crate) fn status(&self) -> Result<AgentStatus, String> {
         match self.request(Request::GetStatus)? {
-            Response::Status { status } => Ok(*status),
+            Response::Status { status } => {
+                note_devices(&status.devices);
+                Ok(*status)
+            }
             other => Err(format!("unexpected {other:?}")),
         }
     }
@@ -661,6 +673,13 @@ pub(crate) fn note_serial(serial: &str) {
     }
 }
 
+/// Notes the serial of every device in `devices`, usable or not.
+pub(crate) fn note_devices(devices: &[DeviceInfo]) {
+    for device in devices {
+        note_serial(&device.id.serial);
+    }
+}
+
 pub(crate) fn known_serials() -> Vec<String> {
     lock(&SERIALS).clone()
 }
@@ -791,6 +810,9 @@ pub(crate) struct Cleanup {
 impl Cleanup {
     pub(crate) fn install(dir: &Path) -> Self {
         let handler_dir = dir.to_owned();
+        // Ctrl-C, and (ctrlc's `termination` feature) SIGTERM and SIGHUP,
+        // e.g. a closed terminal: the agent is shut down and the logs are
+        // redacted all the same. SIGKILL cannot be handled.
         let _ = ctrlc::set_handler(move || {
             eprintln!("\ninterrupted: stopping the test agent, which clears its keys …");
             let running: Vec<_> = lock(&RUNNING).drain(..).collect();
@@ -891,6 +913,20 @@ mod tests {
         assert!(error.contains("not empty"), "{error}");
         assert!(foreign.join("notes.txt").is_file(), "nothing was deleted");
 
+        // An agent's data without the marker: another checkout's
+        // `.dev/data` or a run of a tool before the marker. Left alone.
+        let unmarked = base.join("other-checkout-data");
+        std::fs::create_dir_all(&unmarked).unwrap();
+        std::fs::write(unmarked.join("deckpilot.db"), "db").unwrap();
+        std::fs::write(unmarked.join("report.md"), "# report").unwrap();
+        let error = prepare_dir(&root, &unmarked).unwrap_err();
+        assert!(error.contains("not empty"), "{error}");
+        assert!(
+            unmarked.join("deckpilot.db").is_file(),
+            "nothing was deleted"
+        );
+        assert!(!unmarked.join(MARKER).exists());
+
         let ours = base.join("ours");
         prepare_dir(&root, &ours).unwrap();
         assert!(ours.join(MARKER).is_file());
@@ -946,6 +982,48 @@ mod tests {
         let redacted = redact_line_in(warning, &[], None);
         assert!(!redacted.contains("QQQ111"), "{redacted}");
         assert_eq!(hash_serial("A").len(), 11);
+    }
+
+    #[test]
+    fn a_device_that_cannot_be_used_is_still_redacted() {
+        // A busy device: the run stops at `wait_for_device`, the agent's
+        // thread panics; the serial must not reach the logs.
+        let busy = DeviceInfo {
+            id: deckpilot_device::DeviceId {
+                model: deckpilot_device::DeviceModelId::new(MK2),
+                serial: "BUSY-SERIAL-7".into(),
+            },
+            model_name: "Stream Deck MK.2".into(),
+            state: ConnectionState::Disconnected,
+            layout: LayoutStatus::NoProfile,
+            page: None,
+            source: "elgato-hid".into(),
+            descriptor: None,
+            previous_layout: None,
+            page_id: None,
+            availability: Some(DeviceAvailability::Busy),
+            never_opened: true,
+        };
+        note_devices(std::slice::from_ref(&busy));
+        let line = "thread 'device-BUSY-SERIAL-7' panicked at src/devices.rs:1:1";
+        let redacted = redact_line_in(line, &known_serials(), None);
+        assert!(!redacted.contains("BUSY-SERIAL-7"), "{redacted}");
+        assert!(
+            redacted.contains(&hash_serial("BUSY-SERIAL-7")),
+            "{redacted}"
+        );
+        let status = AgentStatus {
+            devices: vec![busy],
+            ..serde_json::from_value(serde_json::json!({
+                "version": "0", "protocol": 1, "pid": 1, "startedAt": 0,
+                "dataDir": "", "logDir": "", "endpoint": "", "backend": "elgato-hid",
+                "profiles": [], "activeProfile": null, "activeProject": null,
+                "devices": [], "brightness": 50, "lastInputAt": null
+            }))
+            .unwrap()
+        };
+        let problem = device_blocker(&status).unwrap();
+        assert!(!problem.contains("BUSY-SERIAL-7"), "{problem}");
     }
 
     #[test]
