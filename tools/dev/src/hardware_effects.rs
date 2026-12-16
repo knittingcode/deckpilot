@@ -3271,7 +3271,15 @@ mod tests {
     #[test]
     fn the_test_profile_is_valid() {
         let catalog = ModelCatalog::builtin();
-        let profile = effects_profile(&catalog, &std::env::temp_dir()).unwrap();
+        let profile = effects_profile(&catalog, &std::env::temp_dir());
+        if cfg!(windows) && !terminal::WINDOWS_SESSIONS {
+            // Terminal sessions are off on Windows until its §4f checks:
+            // the tool says so instead of running without K3-K6.
+            let error = profile.unwrap_err();
+            assert!(error.contains("the Terminal module is disabled"), "{error}");
+            return;
+        }
+        let profile = profile.unwrap();
         let layout = &profile.layouts[0];
         let page = &layout.pages[0];
         assert_eq!(page.bindings.len(), 2 + 3 + 4 + 1);

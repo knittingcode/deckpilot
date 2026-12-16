@@ -42,6 +42,10 @@ cargo run -p deckpilot-dev -- hardware-test
 cargo run -p deckpilot-dev -- hardware-effects
 ```
 
+`hardware-effects` needs terminal sessions, so it runs on macOS and Linux;
+on Windows it stops with "the Terminal module is disabled" until Windows
+terminal sessions are released (§4f of the release validation).
+
 | Option | |
 | ------ | - |
 | `--mock` | Simulated MK.2; a plugged-in Stream Deck is not opened |
