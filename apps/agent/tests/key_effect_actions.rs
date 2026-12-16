@@ -30,6 +30,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use deckpilot_agent::animation::MAX_EFFECT_LAG;
 use deckpilot_core::key_effects::{
     CANCELLED_GREY, EffectLayer, EffectOwner, EffectRequest, EffectSpec, EffectTarget, FAILURE_RED,
     KeyAnchor, KeyEffects, Lifetime, Rgb, SUCCESS_GREEN,
@@ -804,17 +805,21 @@ impl Recording {
         }
     }
 
-    /// Waits until the key showed `flashes` flashes of `result` and its
-    /// own image after them, then returns the journey. The key showing
-    /// its own image is not enough: on a slow runner that can be the off
-    /// phase between two flashes, drawn late (`MAX_EFFECT_LAG`) after the
-    /// effect's logical end (#717).
-    fn finish(self, result: Rgb, flashes: usize) -> Vec<Look> {
+    /// Waits until the journey is over, then returns it: the key shows its
+    /// own image after either all `flashes` flashes of `result` or, when
+    /// some were not drawn, after the last moment one could still be
+    /// drawn (the effect ended at `ended`, and the animator draws at most
+    /// [`MAX_EFFECT_LAG`] late). The key showing its own image is not
+    /// enough: on a slow runner that can be the off phase between two
+    /// flashes, drawn late (#717).
+    fn finish(self, result: Rgb, flashes: usize, ended: Instant) -> Vec<Look> {
+        let settled = ended + MAX_EFFECT_LAG + Duration::from_secs(1);
         let done = |looks: &[Look]| {
             looks.last() == Some(&Look::Own)
-                && looks.iter().filter(|l| **l == Look::Flash(result)).count() >= flashes
+                && (looks.iter().filter(|l| **l == Look::Flash(result)).count() >= flashes
+                    || Instant::now() >= settled)
         };
-        let deadline = Instant::now() + TIMEOUT;
+        let deadline = settled + TIMEOUT;
         loop {
             let looks = self.looks();
             if done(&looks) {
@@ -822,7 +827,7 @@ impl Recording {
             }
             assert!(
                 Instant::now() < deadline,
-                "never {flashes} flashes of {result}, then the key's own image: {looks:?}"
+                "never ended on the key's own image after the flashes of {result}: {looks:?}"
             );
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -831,8 +836,9 @@ impl Recording {
 
 /// `looks` is one journey: the key's own image; when `pulsed`, the pulse
 /// (and only then, never after the result); then only `result`'s flashes,
-/// exactly `flashes` of them, between images of its own; then its own
-/// image again. Without a pulse, nothing but its own image and the flashes.
+/// at most `flashes` of them, between images of its own; then its own
+/// image again. (A flash the animator gets late can lose its first
+/// phases.) Without a pulse, nothing but its own image and the flashes.
 fn journey(what: &str, looks: &[Look], pulsed: bool, result: Rgb, flashes: usize) {
     assert_eq!(looks.first(), Some(&Look::Own), "{what}: {looks:?}");
     assert_eq!(looks.last(), Some(&Look::Own), "{what}: {looks:?}");
@@ -862,19 +868,21 @@ fn journey(what: &str, looks: &[Look], pulsed: bool, result: Rgb, flashes: usize
         "{what}: only {result} and the key's own image after the result: {looks:?}"
     );
     let seen = after.iter().filter(|l| **l == Look::Flash(result)).count();
-    assert_eq!(
-        seen, flashes,
-        "{what}: {seen} flashes of {result}, not {flashes}: {looks:?}"
+    assert!(
+        (1..=flashes).contains(&seen),
+        "{what}: {seen} flashes of {result}, at most {flashes}: {looks:?}"
     );
 }
 
-/// Waits until the agent keeps no effect (every flash ended by itself).
-fn no_effects_left(agent: &TestAgent) {
+/// Waits until the agent keeps no effect (every flash ended by itself),
+/// and returns when that was seen: after the effects ended.
+fn no_effects_left(agent: &TestAgent) -> Instant {
     let deadline = Instant::now() + TIMEOUT;
     while live_effects(agent) != 0 {
         assert!(Instant::now() < deadline, "effects left");
         std::thread::sleep(Duration::from_millis(20));
     }
+    Instant::now()
 }
 
 /// The QA journeys of the built-in feedback, each recorded from the tap
@@ -944,10 +952,10 @@ async fn each_terminal_result_shows_in_order_and_ends_on_the_keys_own_image() {
         }
         sees_colour(&mock, &device, key(index), result);
         restored(&mock, &device, key(index), &bases[&index]);
-        no_effects_left(&agent);
+        let ended = no_effects_left(&agent);
         journey(
             script,
-            &recording.finish(result, flashes),
+            &recording.finish(result, flashes, ended),
             true,
             result,
             flashes,
@@ -960,10 +968,10 @@ async fn each_terminal_result_shows_in_order_and_ends_on_the_keys_own_image() {
     mock.tap(&device, key(5));
     sees_colour(&mock, &device, key(5), FAILURE_RED);
     restored(&mock, &device, key(5), &bases[&5]);
-    no_effects_left(&agent);
+    let ended = no_effects_left(&agent);
     journey(
         "launch failure",
-        &recording.finish(FAILURE_RED, 5),
+        &recording.finish(FAILURE_RED, 5, ended),
         false,
         FAILURE_RED,
         5,
