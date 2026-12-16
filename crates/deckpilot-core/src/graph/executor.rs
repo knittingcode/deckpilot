@@ -695,7 +695,11 @@ impl Executor<'_> {
     #[allow(clippy::too_many_lines)] // One arm per kind of node or answer.
     fn schedule(&self, order: &[NodeId], state: &mut RunState) {
         std::thread::scope(|scope| {
-            let (done, results) = std::sync::mpsc::channel::<Outcome>();
+            // A node thread sends its outcome with its node thread: the
+            // thread is given back only once the node is recorded (and its
+            // `NodeFinished` sent), so the events never show more than
+            // `max_parallel` nodes running at once.
+            let (done, results) = std::sync::mpsc::channel::<(Outcome, NodeSlot<'_>)>();
             // Nodes running on their own thread, with what they received.
             let mut running: BTreeMap<NodeId, (Carried, Variables)> = BTreeMap::new();
             // Acting nodes running now, journalled (decision 11).
@@ -830,10 +834,11 @@ impl Executor<'_> {
                                 NODE_THREAD_OF.set(std::ptr::from_ref(self.slots).addr());
                                 let outcome = self.guarded(&node, &input, &outputs, start, go);
                                 NODE_THREAD_OF.set(0);
-                                // Free before the outcome arrives, so the
-                                // next node can take this thread.
-                                drop(slot);
-                                let _ = done.send(outcome);
+                                // The thread is given back where the outcome
+                                // is recorded, not here: freed before its
+                                // `NodeFinished`, it could start another
+                                // node whose `NodeStarted` comes first.
+                                let _ = done.send((outcome, slot));
                             });
                             running.insert(id.clone(), (carried, variables));
                         }
@@ -855,7 +860,7 @@ impl Executor<'_> {
                     }
                     break;
                 }
-                let Ok(outcome) = results.recv() else {
+                let Ok((outcome, slot)) = results.recv() else {
                     break;
                 };
                 let node = outcome.report.node.clone();
@@ -863,6 +868,8 @@ impl Executor<'_> {
                 let (carried, variables) =
                     received.map_or((None, None), |(c, v)| (Some(c), Some(v)));
                 self.record(outcome, carried, variables, state);
+                // Recorded: its thread is free for the next node.
+                drop(slot);
                 if acting.remove(&node).is_some() {
                     let _ = self.checkpoint(state, &acting);
                 }
