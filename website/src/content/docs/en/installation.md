@@ -19,9 +19,9 @@ DeckPilot is published as installers on GitHub Releases. The [download page](../
 | macOS | Apple Silicon | `DeckPilot_<version>_aarch64.dmg` |
 | macOS | Intel | `DeckPilot_<version>_x64.dmg` |
 | Windows | x64 | `DeckPilot_<version>_x64-setup.exe` or `DeckPilot_<version>_x64_en-US.msi` |
-| Linux | x64 | `DeckPilot_<version>_amd64.AppImage` or `DeckPilot_<version>_amd64.deb` |
+| Linux | x64 | `DeckPilot_<version>_amd64.AppImage`, `DeckPilot_<version>_amd64.deb` or `DeckPilot-<version>-1.x86_64.rpm` |
 
-There is no ARM build for Windows or Linux. Stable releases will also have an `.rpm` package; pre-releases do not.
+There is no ARM build for Windows or Linux. Stable releases have an `.rpm` package; pre-releases do not.
 
 ## macOS
 
@@ -41,7 +41,7 @@ The Windows installers are **not code-signed yet**. Windows SmartScreen therefor
 
 ## Linux
 
-Choose the Debian package or the AppImage.
+Choose the Debian package, the RPM package or the AppImage.
 
 ### Debian package
 
@@ -49,7 +49,15 @@ Choose the Debian package or the AppImage.
 sudo apt install ./DeckPilot_<version>_amd64.deb
 ```
 
-The package installs a udev rule that gives the logged-in user access to the Stream Deck MK.2 without root. Replug the device after installing. `apt` also installs the packages DeckPilot depends on, among them `libayatana-appindicator3-1` for the agent's tray icon (on Fedora, the `.rpm` installs `libayatana-appindicator-gtk3`).
+The package installs a udev rule that gives the logged-in user access to the Stream Deck MK.2 without root, and applies it to a device that is already connected; nothing has to be replugged (only packages of 0.15.0 and earlier needed that). `apt` also installs the packages DeckPilot depends on, among them `libayatana-appindicator3-1` for the agent's tray icon.
+
+### RPM package
+
+```sh
+sudo dnf install ./DeckPilot-<version>-1.x86_64.rpm
+```
+
+The RPM package installs the same udev rule, and `dnf` installs the packages DeckPilot depends on, among them `libayatana-appindicator-gtk3` for the tray icon.
 
 ### AppImage
 

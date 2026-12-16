@@ -63,10 +63,10 @@ led to it; where the code differs, the code and the tests win.
   system and device actions, what is missing, and the designs for it.
   *Audit and design record.*
 
-## Plugin marketplace (experimental)
+## Plugin marketplace
 
-- [Plugins in the agent](marketplace/agent-integration.md): the experimental
-  plugin backend, its IPC and how it is tested.
+- [Plugins in the agent](marketplace/agent-integration.md): the plugin
+  backend that every release ships, its IPC and how it is tested.
 - [Plugin dependencies](marketplace/dependencies.md): required and optional
   dependencies of plugins (plugin API 1.4), how they are resolved, the
   install plan with each plugin's consent, dependency-aware disable,

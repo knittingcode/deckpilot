@@ -209,7 +209,7 @@ the configuration app's status bar.
 Capabilities: read profile (for the workflow's name), show notifications.
 
 **A plugin by default (builds with plugins only).** In a build with the
-experimental plugin marketplace enabled, notifications come from the
+plugin marketplace enabled (every release since 0.7.0), notifications come from the
 bundled first-party plugin `deckpilot.notifications`
 ([its README](https://github.com/knittingcode/deckpilot-plugins/blob/main/official/notifications/README.md),
 [module-migration.md](marketplace/module-migration.md) §4). It is part of

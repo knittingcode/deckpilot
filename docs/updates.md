@@ -287,8 +287,9 @@ never installs an older version than the running one.
   decisions and the agent stop/restart sequence are covered by automated
   tests.
 - **An actual signed update has not yet been installed end to end between
-  two published releases.** Releases have been published since 0.6.0 (the
-  latest is 0.15.0, see [releasing.md](releasing.md)), but no installation
+  two published releases.** Releases have been published since 0.6.0 (see
+  [releasing.md](releasing.md) and the
+  [latest release](https://github.com/knittingcode/deckpilot/releases/latest)), but no installation
   of one has been updated to the next by the in-app updater and checked
   afterwards; the release smoke test only downloads the update and verifies
   its checksum and signature. What CI does check is the package upgrade

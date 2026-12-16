@@ -1309,8 +1309,8 @@ was the compatibility baseline that `tools/compat/matrix.sh` built until
 "0.5.0" in this page means that build.
 
 The baseline is now the latest published release, named in
-`tools/release-pipeline/compat-baseline` (currently `v0.22.0`, protocol 28,
-schema 22). The Compatibility workflow, the Release workflow and
+`tools/release-pipeline/compat-baseline` (its protocol and schema are in
+the table above). The Compatibility workflow, the Release workflow and
 `tools/release-readiness/check.sh --with-compat` all read that file, and
 `matrix.sh` reads the old agent's protocol from the tag's
 `PROTOCOL_VERSION` (override with `OLD_PROTOCOL`) and its schema from the

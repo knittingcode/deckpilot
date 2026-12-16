@@ -13,7 +13,7 @@ W **Settings › Devices** widnieje komunikat **No Stream Deck detected**.
 - Wybierz **Refresh devices** na pasku tytułu albo **Refresh Devices** w menu zasobnika. DeckPilot sam szuka urządzeń co dwie sekundy.
 - Upewnij się, że agent działa: **Settings › Background Agent**, **Start agent**.
 - Zamknij inne programy sterujące Stream Deckiem, na przykład aplikację producenta, żeby nie rywalizowały z DeckPilotem o urządzenie.
-- **Linux**: musi być zainstalowana reguła udev, a urządzenie trzeba potem podłączyć ponownie. Pakiet `.deb` instaluje ją sam; przy AppImage robisz to samodzielnie ([Instalacja](../installation/#linux)).
+- **Linux**: musi być zainstalowana reguła udev. Pakiety `.deb` i `.rpm` instalują ją same i stosują do podłączonego urządzenia; przy AppImage instalujesz ją samodzielnie, a potem podłączasz urządzenie ponownie ([Instalacja](../installation/#linux)).
 - **macOS**: jeśli system poprosi o uprawnienie „Monitorowanie wprowadzania”, przyznaj je agentowi.
 - **Windows**: sterownik nie jest potrzebny; urządzenie korzysta z wbudowanego sterownika HID.
 

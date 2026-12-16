@@ -1,7 +1,7 @@
-# Plugins in the agent (experimental backend)
+# Plugins in the agent
 
-Status: **experimental.** The agent's cargo feature `plugins` (not a
-default feature) adds the plugin backend, and a build with it has plugins
+Status: **shipped in every release since 0.7.0.** The agent's cargo
+feature `plugins` (not a default feature) adds the plugin backend, and a build with it has plugins
 **on**: the configuration app and the login item start the agent without
 any plugin argument. A build without the feature is unchanged and answers
 every plugin request with "plugins not available". Release builds

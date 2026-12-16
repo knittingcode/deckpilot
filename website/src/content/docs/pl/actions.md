@@ -1,11 +1,11 @@
 ---
 title: Akcje
-description: Twórz akcje z wbudowanych modułów, testuj je, zarządzaj poświadczeniami i zezwalaj na możliwości, które domyślnie są wyłączone.
+description: Twórz akcje z wbudowanych modułów i dołączonych wtyczek, testuj je, zarządzaj poświadczeniami i zezwalaj na możliwości, które domyślnie są wyłączone.
 group: automate
 order: 7
 ---
 
-Akcja to jedna rzecz, którą DeckPilot potrafi zrobić: otworzyć aplikację, odczytać stan repozytorium, wysłać żądanie HTTP. Potrzebne akcje tworzysz z typów akcji udostępnianych przez wbudowane moduły, a potem używasz ich na klawiszach i w przepływach. Biblioteka jest na początku pusta; nic nie powstaje automatycznie.
+Akcja to jedna rzecz, którą DeckPilot potrafi zrobić: otworzyć aplikację, odczytać stan repozytorium, wysłać żądanie HTTP. Potrzebne akcje tworzysz z typów akcji udostępnianych przez wbudowane moduły i dołączone wtyczki DeckPilota, a potem używasz ich na klawiszach i w przepływach. Biblioteka jest na początku pusta; nic nie powstaje automatycznie.
 
 ## Tworzenie akcji
 
@@ -22,23 +22,37 @@ Typy akcji, które coś zmieniają, przed zapisaniem pokazują informację **Thi
 
 | Moduł | Typy akcji |
 | --- | --- |
-| General | Log message, Wait |
-| Projects | Cycle projects, Select project, Current project, Project repository, Project documentation, Resolve project resource |
+| General | Log message, Delay (Wait jest przestarzały: zapisane akcje Wait nadal działają) |
+| Deck | Next page, Previous page, Page indicator, Switch layout, Back to previous layout, Switch profile, Brightness, Random action, Multi Action Switch |
 | System | Open application, Open URL, Open file, Open folder, Run command, Program status, CPU usage, Memory usage, Network throughput, Disk space |
+| HTTP | HTTP request, Health check |
+| Notifications | Show notification, Workflow summary |
+| Work Session | Brak typów akcji; moduł ma własną stronę i klawisz ([Gesty](../gestures/#klawisz-work-session)) |
+| Terminal | Run in terminal (macOS i Linux; sesje terminala nie są dostępne w systemie Windows) |
+| Key Effects | Set Key Effect, Clear Key Effect |
+
+## Dołączone wtyczki
+
+Własne wtyczki DeckPilota są częścią każdego instalatora i dostarczają funkcji dla programistów. Każdą można wyłączyć jak każdą wtyczkę ([Wtyczki](../plugins/)).
+
+| Wtyczka | Typy akcji |
+| --- | --- |
+| Projects | Cycle projects, Select project, Current project, Project repository, Project documentation, Resolve project resource |
 | Workspace | Open in editor, Open pages, Open project workspace |
 | Git | Repository status, Current branch, Changed files, Last commit, Remote status, Open repository |
 | Docker | Docker status, Containers, Compose status, Compose up, Compose down, Compose restart, Container logs |
-| HTTP | HTTP request, Health check |
 | GitHub | Current GitHub user, GitHub repository, Open pull requests, Review requests, Checks, Open on GitHub |
 | GitLab | Current GitLab user, GitLab project, Open merge requests, Review requests, Pipeline status, Open on GitLab |
 | Jira | Current Jira user, Jira issue, Jira issues, Open in Jira |
-| Notifications | Show notification, Workflow summary |
-| Work Session | Brak typów akcji; moduł ma własną stronę i klawisz ([Gesty](../gestures/#klawisz-work-session)) |
+| Notifications | Powiadomienia z przepływów na pulpicie i na pasku stanu |
+| Workflows | Brak typów akcji; wtyczka dostarcza ekran Workflows |
+| Scripts | Run script, Check script |
+| Key Effects | Set key effect, Show run status, Clear key effect. Po instalacji jest wyłączona i przed włączeniem prosi o Twoją zgodę |
 
-Czego moduły celowo nie robią:
+Czego moduły i wtyczki celowo nie robią:
 
 - **Git** tylko odczytuje. Nigdy nie wykonuje operacji commit, reset, clean, checkout, push ani fetch.
-- **GitHub**, **GitLab** i **Jira** tylko odczytują, żądaniami GET. GitHub Enterprise, GitLab na własnym serwerze i Jira Data Center są obsługiwane przez ustawienia modułu.
+- **GitHub**, **GitLab** i **Jira** tylko odczytują, żądaniami GET. GitHub Enterprise Server, GitLab na własnym serwerze i Jira Data Center są obsługiwane przez ustawienia wtyczki.
 - **Docker** korzysta z programu Docker CLI z Compose v2. Compose down nigdy nie usuwa wolumenów ani obrazów.
 - **Open URL** przyjmuje wyłącznie adresy `http`, `https` i `mailto`.
 - **CPU usage**, **Memory usage**, **Network throughput** i **Disk space** tylko odczytują. Ich klawisze pokazują wartość na bieżąco, a znacznik stanu zmienia kolor na bursztynowy lub czerwony po osiągnięciu ustawionych progów (procesor i pamięć: domyślnie 70% i 90%; dysk: 20% i 10% wolnego miejsca). Wartości są odczytywane tylko wtedy, gdy taki klawisz jest widoczny, najwyżej co 2 sekundy (dysk: co 30 sekund), a naciśnięcie klawisza podaje bieżącą wartość.
@@ -47,16 +61,17 @@ Czego moduły celowo nie robią:
 
 W **Settings › Extensions › Modules** każdy moduł ma przełącznik. Wyłączenie modułu ukrywa jego strony i typy akcji; używające go akcje, przepływy i układy zostają zachowane i są oznaczone jako **Unavailable**, dopóki nie włączysz go ponownie. Modułu nie da się wyłączyć, gdy zależy od niego inny włączony moduł.
 
-Wszystkie moduły są wbudowane w DeckPilota. Kolejne akcje dostarczają wtyczki instalowane z podpisanego Marketplace DeckPilota; przeczytasz o nich na stronie [Wtyczki](../plugins/).
+Moduły są wbudowane w DeckPilota. Dołączone wtyczki włącza się i wyłącza tak jak wtyczki, a kolejne akcje dostarczają wtyczki instalowane z podpisanego Marketplace DeckPilota; przeczytasz o nich na stronie [Wtyczki](../plugins/).
 
 ## Co jest wyłączone, dopóki na to nie zezwolisz
 
-Wszystko, co może zmienić Twój system albo sięgnąć w głąb Twojej sieci, jest wyłączone na każdym komputerze, dopóki tego tam nie włączysz. Przełączniki znajdują się w ustawieniach poszczególnych modułów w **Settings › Extensions**. Nigdy nie trafiają do eksportu, a import konfiguracji nie może ich włączyć.
+Wszystko, co może zmienić Twój system albo sięgnąć w głąb Twojej sieci, jest wyłączone na każdym komputerze, dopóki tego tam nie włączysz. Przełączniki znajdują się w ustawieniach poszczególnych modułów i wtyczek w **Settings › Extensions**. Nigdy nie trafiają do eksportu, a import konfiguracji nie może ich włączyć.
 
-| Moduł | Przełącznik | Na co zezwala |
+| Moduł lub wtyczka | Przełącznik | Na co zezwala |
 | --- | --- | --- |
 | System | Allow running commands | **Run command**. Uruchamia tylko programy przypisane jako zasoby, bez powłoki. |
-| Docker | Allow starting and stopping services | **Compose up**, **Compose down** i **Compose restart** |
+| Terminal | Allow keys to start terminal sessions | **Run in terminal** dla dozwolonych programów (macOS i Linux) |
+| Docker | Uprawnienie do uruchamiania, zatrzymywania i restartu kontenerów | **Compose up**, **Compose down** i **Compose restart** |
 | HTTP | Allow this computer and private networks | Żądania do tego komputera i do wskazanych hostów w sieciach prywatnych |
 | GitHub, GitLab | API host may be on a private network | Własny serwer API w sieci prywatnej |
 | Jira | Site may be on a private network | Witrynę Jira w sieci prywatnej |

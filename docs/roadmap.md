@@ -39,7 +39,7 @@ Remaining before the milestone is complete:
 - Icons on keys (done: custom icons and an icon library in 0.6.0)
 - Event-driven device discovery where the OS provides hotplug notifications
 
-## Milestone 2 – Configuration studio, live development, updates (done except the first published release)
+## Milestone 2 – Configuration studio, live development, updates (done in 0.6.0)
 
 Implemented:
 
@@ -65,9 +65,8 @@ Implemented:
 
 Remaining before the milestone is complete:
 
-- Publish the first release and verify an update between two published
-  releases end to end
-- Profile switching from the device
+- Verify an update between two published releases end to end
+  ([updates.md](updates.md#verification-status))
 
 ## Milestone 3 – Security and portability (v0.4; done on macOS)
 
@@ -94,8 +93,7 @@ Implemented:
 
 Remaining before the milestone is complete:
 
-- The first published signed release and an end-to-end update between two
-  published releases
+- An end-to-end update between two published releases
 - Windows code signing (Authenticode); Windows and Linux builds are not
   code-signed yet
 - Windows Hello and polkit as system authentication; locking with the
@@ -111,17 +109,15 @@ Remaining before the milestone is complete:
   say so before they are saved; commands and Compose changes are off until
   allowed on each computer
 
-## Milestone 5 – Release builds and update distribution (done; first release pending)
+## Milestone 5 – Release builds and update distribution (done in 0.6.0)
 
 - Release builds for macOS, Windows and Linux, a signed update manifest per
   channel, `SHA256SUMS`, a signing record and build provenance, assembled
   into a draft release and checked before publication
   ([releasing.md](releasing.md))
 - Stable and pre-release update channels
-
-Remaining:
-
-- Publish the first pre-release
+- The first pre-release (`v0.6.0-alpha.3`) and the first stable release
+  (`v0.6.0`) published by that pipeline
 
 ## Keys, variables and work sessions (done in 0.6.0)
 
@@ -142,7 +138,7 @@ Remaining:
 - The GitHub, GitLab and Jira integrations and notifications run as
   bundled first-party plugins
 
-## Developer features as plugins (done; not released yet)
+## Developer features as plugins (done in 0.10.0)
 
 - Git, Docker, Workspace, GitHub, GitLab, Jira and Projects come only from
   their bundled first-party plugins, and workflow management from
@@ -151,7 +147,7 @@ Remaining:
   Stored keys keep their ids and are unavailable with the reason until the
   plugin serves; the core runs without any optional plugin
 
-## System monitor keys (done; not released yet)
+## System monitor keys (done in 0.8.0)
 
 - CPU, memory, network and disk keys in the System module (`system.cpu`,
   `system.memory`, `system.network`, `system.disk`): read-only actions
@@ -159,12 +155,23 @@ Remaining:
   from one shared sampler that reads only while such a key is shown
   ([integration-modules.md](integration-modules.md#system-system))
 
+## Later releases
+
+Everything released after these milestones (among them the Projects,
+Scripts and Key Effects plugins, terminal sessions on macOS and Linux,
+and key effects) is described per release in [CHANGELOG.md](../CHANGELOG.md)
+and the [release notes](https://github.com/knittingcode/deckpilot/releases).
+
 ## Later
 
 - Drivers for more Stream Deck models (XL, Stream Deck +, encoders and
   touch surfaces), after hardware testing; today only the MK.2 has a
   driver
 - Hardware testing on Windows and Linux
+- Terminal sessions on Windows: in the code but off in every release until
+  they have been checked on a physical Windows 11 computer
+  ([terminal.md](terminal.md))
+- Git Providers and Calls: held, not part of any release
 
 ## Out of scope
 

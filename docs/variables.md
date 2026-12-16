@@ -150,7 +150,7 @@ sent (`server.rs`).
   "open except reserved"): a user variable `shared.projects.favorite` is
   fine; it can never collide with a module id because shared variables
   always have the `shared.` root.
-- **Plugins** (experimental, `docs/marketplace/agent-integration.md`) own
+- **Plugins** (`docs/marketplace/agent-integration.md`) own
   the variables they declare under the root `plugins`:
   `plugins.<publisherCamel>.<nameCamel>.<path>` (`acme.github-prs` →
   `{{ plugins.acme.githubPrs.open }}`, 1 to 3 path segments). This root is

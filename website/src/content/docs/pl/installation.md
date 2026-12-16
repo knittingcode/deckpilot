@@ -19,9 +19,9 @@ DeckPilot jest publikowany w postaci instalatorów w GitHub Releases. [Strona po
 | macOS | Apple Silicon | `DeckPilot_<wersja>_aarch64.dmg` |
 | macOS | Intel | `DeckPilot_<wersja>_x64.dmg` |
 | Windows | x64 | `DeckPilot_<wersja>_x64-setup.exe` lub `DeckPilot_<wersja>_x64_en-US.msi` |
-| Linux | x64 | `DeckPilot_<wersja>_amd64.AppImage` lub `DeckPilot_<wersja>_amd64.deb` |
+| Linux | x64 | `DeckPilot_<wersja>_amd64.AppImage`, `DeckPilot_<wersja>_amd64.deb` lub `DeckPilot-<wersja>-1.x86_64.rpm` |
 
-Nie ma wersji ARM dla systemów Windows i Linux. Wydania stabilne będą zawierać także pakiet `.rpm`; wydania wstępne go nie mają.
+Nie ma wersji ARM dla systemów Windows i Linux. Wydania stabilne zawierają pakiet `.rpm`; wydania wstępne go nie mają.
 
 ## macOS
 
@@ -41,7 +41,7 @@ Instalatory dla systemu Windows **nie mają jeszcze podpisu kodu**. Dlatego przy
 
 ## Linux
 
-Wybierz pakiet Debiana albo AppImage.
+Wybierz pakiet Debiana, pakiet RPM albo AppImage.
 
 ### Pakiet Debiana
 
@@ -49,7 +49,15 @@ Wybierz pakiet Debiana albo AppImage.
 sudo apt install ./DeckPilot_<wersja>_amd64.deb
 ```
 
-Pakiet instaluje regułę udev, która daje zalogowanemu użytkownikowi dostęp do Stream Decka MK.2 bez uprawnień roota. Po instalacji odłącz urządzenie i podłącz je ponownie. `apt` instaluje też pakiety, których DeckPilot potrzebuje, w tym `libayatana-appindicator3-1` dla ikony agenta w zasobniku (w Fedorze pakiet `.rpm` instaluje `libayatana-appindicator-gtk3`).
+Pakiet instaluje regułę udev, która daje zalogowanemu użytkownikowi dostęp do Stream Decka MK.2 bez uprawnień roota, i stosuje ją do urządzenia, które jest już podłączone; nie trzeba go podłączać ponownie (wymagały tego tylko pakiety 0.15.0 i starsze). `apt` instaluje też pakiety, których DeckPilot potrzebuje, w tym `libayatana-appindicator3-1` dla ikony agenta w zasobniku.
+
+### Pakiet RPM
+
+```sh
+sudo dnf install ./DeckPilot-<wersja>-1.x86_64.rpm
+```
+
+Pakiet RPM instaluje tę samą regułę udev, a `dnf` instaluje pakiety, których DeckPilot potrzebuje, w tym `libayatana-appindicator-gtk3` dla ikony w zasobniku.
 
 ### AppImage
 

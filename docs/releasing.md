@@ -889,30 +889,30 @@ artifacts and manifests, channel isolation, the publication gate,
 pre-release versus stable and latest, every check that keeps a draft
 unpublished, idempotent re-runs and recovery.
 
-### The first pre-release, command by command
+### A release, command by command
 
 The protected `production-release` environment and the release tag
 protection are in place
 ([publication gate and signing environment](#publication-gate-and-signing-environment-repository-settings),
 [release authorization](#release-authorization)). The version must be newer
-than every existing `v*` tag; `v0.6.0-alpha.2` exists (an unpublished
-draft), so a new pre-release is `0.6.0-alpha.3` or later. (That existing
-draft could instead be published by a `publish_only` run on its tag, after
-the same checks; see [failure recovery](#failure-recovery). Its notes are
-those of `13cabe6`.) From an up-to-date, clean checkout of `main`, as the
-release identity:
+than every existing `v*` tag, the
+[latest release](https://github.com/knittingcode/deckpilot/releases/latest)
+included (`gh release list` shows them; the unpublished draft of
+`v0.6.0-alpha.2` is one of them). From an up-to-date, clean checkout of
+`main`, as the release identity, with `<version>` the new version (for
+example `<x.y.z>` or a pre-release `<x.y.z>-alpha.N`):
 
 ```sh
-cargo run -p deckpilot-dev -- prepare-release 0.6.0-alpha.3   # branch, commit, PR; no tag
+cargo run -p deckpilot-dev -- prepare-release <version>         # branch, commit, PR; no tag
 gh pr checks --watch <pr-number>                                # the owner merges the PR
 git fetch origin
 sha=$(git rev-parse origin/main)                                # the merge commit
-tools/release-pipeline/pre-tag.sh 0.6.0-alpha.3 "$sha"           # dry run: would the gate pass?
-tools/release-pipeline/pre-tag.sh 0.6.0-alpha.3 "$sha" --wait 60 --push
+tools/release-pipeline/pre-tag.sh <version> "$sha"              # dry run: would the gate pass?
+tools/release-pipeline/pre-tag.sh <version> "$sha" --wait 60 --push
                                                                 # waits for main's CI, tags, pushes:
                                                                 # the authorization; starts stage A
 gh run watch "$(gh run list --workflow release.yml --limit 1 --json databaseId --jq '.[0].databaseId')"
-# No approval is asked for: stage B publishes the pre-release as soon as
+# No approval is asked for: stage B publishes the release as soon as
 # every check of the draft has passed again.
 ```
 
@@ -959,7 +959,14 @@ Releases are authorized by tag authority; the *Release authorization* job
 of the *Signing check* workflow verified the setup on `main` at `9f8a84a`
 ([run 43609631711](https://github.com/knittingcode/deckpilot/actions/runs/43609631711)).
 
-**`v0.6.0-alpha.3` is published**, the first release published by this
+The published releases are listed on the
+[Releases page](https://github.com/knittingcode/deckpilot/releases) (the
+[latest release](https://github.com/knittingcode/deckpilot/releases/latest)
+is the newest stable one), each with its notes and a section in
+[CHANGELOG.md](../CHANGELOG.md). The first ones are recorded here as the
+history of the pipeline.
+
+**`v0.6.0-alpha.3` was published**, the first release published by this
 pipeline: stage A and stage B ran end to end on the tag
 (`b0b23de`, [run 43635644507](https://github.com/knittingcode/deckpilot/actions/runs/43635644507)),
 and the release was published on 2026-11-14 as a GitHub **pre-release**
@@ -979,7 +986,7 @@ Earlier tags were never published: `v0.6.0-alpha.2` (`13cabe6`,
 passed stage A, but its *Publish and verify* deployment was cancelled when
 the required reviewers were removed; `v0.6.0-alpha.1` failed in stage A.
 
-**`v0.6.0` is published**, the first stable release
+**`v0.6.0` was published**, the first stable release
 (`5aa71a8`, [run 44099788378](https://github.com/knittingcode/deckpilot/actions/runs/44099788378)):
 published on 2026-11-17 as the **latest** release, not a pre-release,
 immutable, with 19 assets including the `.rpm` and `latest.json`, the
@@ -993,6 +1000,7 @@ code-signed. Installations on the pre-release channel are offered 0.6.0
 as the newest release ([updates.md](updates.md)).
 
 Still untested: an update between two published releases on a real
-installation (see [updates.md](updates.md)), and the *Update continuity*
-workflow on `v0.6.0`, which needs an approved `production-release`
-deployment.
+installation (see [updates.md](updates.md#verification-status)); the
+*Update continuity* workflow, which needs an approved
+`production-release` deployment, last passed on `v0.8.0`
+([run 44439016869](https://github.com/knittingcode/deckpilot/actions/runs/44439016869)).
