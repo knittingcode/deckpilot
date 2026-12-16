@@ -494,18 +494,154 @@ fn the_effect_lag_resets_when_the_key_s_effects_change() {
         assert!(scheduler.slots[&key(0)].lag > Duration::ZERO);
         (scheduler, now)
     };
-    let lag_after = |effects: Vec<ScheduledEffect>| {
+    let lag_after = |effects: &dyn Fn(Duration) -> Vec<ScheduledEffect>| {
         let (mut scheduler, now) = lagging();
-        scheduler.set(vec![still(0, base(72, 5), effects)], Icons::default(), now);
+        scheduler.set(
+            vec![still(0, base(72, 5), effects(now))],
+            Icons::default(),
+            now,
+        );
         scheduler.slots[&key(0)].lag
     };
     // The same effects (a page shown again): the lag stays.
-    assert!(lag_after(vec![running, flashing]) > Duration::ZERO);
-    // A new effect set on the key.
-    let newer = flash(3, FAILURE_RED, ms(900), 3);
-    assert_eq!(lag_after(vec![running, flashing, newer]), Duration::ZERO);
+    assert!(lag_after(&|_| vec![running, flashing]) > Duration::ZERO);
+    // A new effect set on the key, handed to the animator at once.
+    let newer = |now| flash(3, FAILURE_RED, now, 3);
+    assert_eq!(
+        lag_after(&|now| vec![running, flashing, newer(now)]),
+        Duration::ZERO
+    );
+    // Handed 80 ms after it started: the key's effects start that late
+    // (#727).
+    assert_eq!(
+        lag_after(&|now| vec![running, flashing, newer(now.saturating_sub(ms(80)))]),
+        ms(80)
+    );
     // The flash cleared: the pulse under it starts from no lag.
-    assert_eq!(lag_after(vec![running]), Duration::ZERO);
+    assert_eq!(lag_after(&|_| vec![running]), Duration::ZERO);
     // The pulse's owner ended: only the flash is left.
-    assert_eq!(lag_after(vec![flashing]), Duration::ZERO);
+    assert_eq!(lag_after(&|_| vec![flashing]), Duration::ZERO);
+}
+
+/// The flash phases a run of the scheduler drew: `true` for an on phase,
+/// `false` for the base.
+fn flash_phases(sent: &[(Duration, ControlId, Frame)], base: &Frame) -> Vec<bool> {
+    sent.iter()
+        .map(|(at, _, frame)| {
+            if frame == base {
+                false
+            } else {
+                assert_eq!(colour_at_edge(frame), SUCCESS_GREEN.0, "at {at:?}");
+                true
+            }
+        })
+        .collect()
+}
+
+/// Each phase drawn was shown for at least its full length.
+fn assert_full_phases(sent: &[(Duration, ControlId, Frame)]) {
+    for pair in sent.windows(2) {
+        assert!(
+            pair[1].0.saturating_sub(pair[0].0) >= ms(120),
+            "a phase shorter than 120 ms at {:?}",
+            pair[1].0
+        );
+    }
+}
+
+/// An effect the animator receives after it started (the thread got the
+/// list late: a loaded machine) draws every flash phase, delayed by the
+/// time it came late, up to [`MAX_EFFECT_LAG`] (#727).
+#[test]
+fn an_effect_received_late_draws_every_flash_phase() {
+    let five = [
+        true, false, true, false, true, false, true, false, true, false,
+    ];
+    let mut drawn = Vec::new();
+    for late in [ms(0), ms(100), ms(300), ms(500), ms(1_000), MAX_EFFECT_LAG] {
+        let mut scheduler = AnimationScheduler::default();
+        let base = base(72, 5);
+        scheduler.set(
+            vec![still(
+                0,
+                base.clone(),
+                vec![flash(1, SUCCESS_GREEN, Duration::ZERO, 1)],
+            )],
+            Icons::default(),
+            late,
+        );
+        let sent = play(&mut scheduler, late, ms(20_000));
+        let shortest = sent
+            .windows(2)
+            .map(|pair| pair[1].0.saturating_sub(pair[0].0))
+            .min();
+        let phases = flash_phases(&sent, &base);
+        drawn.push((late, phases.iter().filter(|on| **on).count(), shortest));
+        if phases == five {
+            assert_eq!(
+                sent[0].0, late,
+                "{late:?}: the first flash is drawn at once"
+            );
+            assert_eq!(scheduler.next_due(), None, "{late:?}");
+        }
+    }
+    // (received late by, flashes drawn, shortest phase)
+    assert!(
+        drawn
+            .iter()
+            .all(|(_, flashes, shortest)| *flashes == 5 && *shortest >= Some(ms(120))),
+        "{drawn:?}"
+    );
+}
+
+/// Beyond [`MAX_EFFECT_LAG`] the effect catches up: only the phases over
+/// before the cap are skipped.
+#[test]
+fn an_effect_received_later_than_the_cap_skips_only_the_excess() {
+    let mut scheduler = AnimationScheduler::default();
+    let base = base(72, 5);
+    // 360 ms past the cap: the first three phases (on, off, on) are over.
+    let late = MAX_EFFECT_LAG + ms(360);
+    scheduler.set(
+        vec![still(
+            0,
+            base.clone(),
+            vec![flash(1, SUCCESS_GREEN, Duration::ZERO, 1)],
+        )],
+        Icons::default(),
+        late,
+    );
+    let sent = play(&mut scheduler, late, ms(20_000));
+    assert_eq!(
+        flash_phases(&sent, &base),
+        [false, true, false, true, false, true, false]
+    );
+    assert_full_phases(&sent);
+    assert_eq!(scheduler.slots[&key(0)].lag, MAX_EFFECT_LAG);
+}
+
+/// An effect the animator already drew (its page shown again) keeps its
+/// place: it is not started again from its first phase.
+#[test]
+fn an_effect_shown_again_keeps_its_place() {
+    let mut scheduler = AnimationScheduler::default();
+    let base = base(72, 5);
+    let flashing = vec![still(
+        0,
+        base.clone(),
+        vec![flash(1, SUCCESS_GREEN, Duration::ZERO, 1)],
+    )];
+    scheduler.set(flashing.clone(), Icons::default(), Duration::ZERO);
+    play(&mut scheduler, Duration::ZERO, ms(400));
+    // Another page, then this one again, 600 ms after the flash started.
+    scheduler.set(Vec::new(), Icons::default(), ms(450));
+    scheduler.set(flashing, Icons::default(), ms(600));
+    assert_eq!(scheduler.slots[&key(0)].lag, Duration::ZERO);
+    let sent = play(&mut scheduler, ms(600), ms(20_000));
+    // From the sixth phase (off at 600 ms) on.
+    assert_eq!(
+        flash_phases(&sent, &base),
+        [false, true, false, true, false]
+    );
+    assert_full_phases(&sent);
 }

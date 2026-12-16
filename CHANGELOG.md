@@ -17,6 +17,21 @@ released either. 0.6.0 is the first version intended for publication.
 
 ### Fixed
 
+- A key effect's flashes are all drawn on a busy machine. When the
+  device's animation thread got a new effect late, the phases already
+  over were skipped: a five-flash result showed three flashes when the
+  effect reached the thread half a second late, one after a second. The
+  effect now starts from its first phase, that much later (at most 2 s),
+  as a late flash edge already did. The same applies to an effect first
+  shown after a page switch or a device reconnect: it plays from its first
+  phase, up to 2 s late, and may end on the device up to 2 s after the
+  app's mirror is told it ended (#727).
+- On macOS, a program run by a workflow step (**Run Command**,
+  `system.run-command`, or a plugin's or Scripts' `process.run` /
+  `shell.run`) that was stopped for a moment, by a debugger, `kill -STOP`
+  or itself, was taken for ended: it was killed and the step failed. A
+  stopped program is now waited for until it is continued and ends;
+  cancelling or a timeout still ends it and everything it started (#713).
 - Stopping a terminal session, or its program ending by itself, on macOS
   and Linux ends everything the program left running in its process
   group. A program started in the background that ignores the hang-up and

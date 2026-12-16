@@ -3,11 +3,12 @@
 //!
 //! It starts its own agent on an isolated data directory with a dedicated
 //! configuration (two profiles whose keys are labelled `A1`… and `B1`…, each
-//! key logging its press and release), then walks through discovery, every
+//! key reporting its press and release), then walks through discovery, every
 //! key, images, brightness, profile and project switching, unplugging, an
 //! agent restart and multiple devices. Steps that only a person can judge
 //! ("do the keys show A1–A15?") are asked on the terminal. A report is
-//! written next to the data.
+//! written next to the data, with the run id and serials hashed; isolation,
+//! cleanup and redaction are [`crate::hardware_qa`]'s (`docs/hardware-qa.md`).
 //!
 //! `--mock` runs the same procedure against a simulated MK.2 (presses are
 //! simulated, visual questions answered with yes), which checks the
@@ -15,34 +16,30 @@
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use deckpilot_core::ProjectCatalog as _;
 use deckpilot_core::{
-    ActionParameters, BindingTarget, ControlBinding, DeviceLayout, LayoutStatus, Os,
-    ParameterValue, Profile, Project, ProjectKey, Trigger,
+    BindingTarget, ControlBinding, DeviceLayout, Os, Profile, Project, ProjectKey, Trigger,
 };
 use deckpilot_device::{
     ConnectionState, ControlId, ControlInput, DeviceId, DeviceModelId, ModelCatalog,
 };
-use deckpilot_ipc::{
-    AgentClient, AgentEvent, AgentPaths, AgentStatus, ClientKind, KeyMaterial, Request, Response,
-};
-use deckpilot_modules::general;
+use deckpilot_ipc::{AgentClient, AgentEvent, ClientKind, Request};
 use deckpilot_storage::crypto::Password;
 use deckpilot_storage::vault::Vault;
 use deckpilot_storage::{ConfigStore as _, DatabaseKey, Encryption, SqliteStore};
 
-const PASSWORD: &str = "deckpilot-hardware-test";
-const MK2: &str = "elgato.streamdeck.mk2";
+use crate::hardware_qa::{
+    self as qa, Agent, Launch, MK2, PASSWORD, Run, first_device, hash_serial, shows_layout,
+};
 
 struct Options {
     dir: PathBuf,
     mock: bool,
     force: bool,
+    launch: Launch,
 }
 
 #[derive(Debug)]
@@ -53,7 +50,9 @@ enum Outcome {
 }
 
 struct Report {
-    steps: Vec<(String, Outcome)>,
+    run: Run,
+    /// `(t_ms when recorded, step, outcome)`.
+    steps: Vec<(u64, String, Outcome)>,
 }
 
 impl Report {
@@ -64,40 +63,37 @@ impl Report {
             Outcome::Skipped(d) => ("SKIP", d),
         };
         println!("[{mark}] {step}: {detail}");
-        self.steps.push((step.to_owned(), outcome));
+        self.steps.push((self.run.t_ms(), step.to_owned(), outcome));
     }
 
     fn failed(&self) -> bool {
         self.steps
             .iter()
-            .any(|(_, outcome)| matches!(outcome, Outcome::Failed(_)))
+            .any(|(_, _, outcome)| matches!(outcome, Outcome::Failed(_)))
     }
 
     fn write(&self, path: &Path, header: &str) -> std::io::Result<()> {
         let mut text = format!(
-            "# Stream Deck hardware test\n\n{header}\n\n| Step | Result | Details |\n| ---- | ------ | ------- |\n"
+            "# Stream Deck hardware test\n\n{header}\n\n\
+             `t_ms`: milliseconds since the tool started (monotonic) when the step was recorded.\n\n\
+             | Step | Result | t_ms | Details |\n| ---- | ------ | ---- | ------- |\n"
         );
-        for (step, outcome) in &self.steps {
+        for (t_ms, step, outcome) in &self.steps {
             let (result, detail) = match outcome {
                 Outcome::Passed(d) => ("passed", d),
                 Outcome::Failed(d) => ("**failed**", d),
                 Outcome::Skipped(d) => ("skipped", d),
             };
-            let _ = writeln!(text, "| {step} | {result} | {detail} |");
+            let detail = qa::redact_line(detail, &qa::known_serials()).replace('|', "\\|");
+            let _ = writeln!(text, "| {step} | {result} | {t_ms} | {detail} |");
         }
         std::fs::write(path, text)
     }
 }
 
-fn runtime() -> tokio::runtime::Runtime {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("tokio runtime")
-}
-
-/// A profile whose keys are labelled `<prefix><n>`; each key runs a log
-/// action named like its label on press and `<label> released` on release.
+/// A profile whose keys are labelled `<prefix><n>`; each key runs an
+/// action named like its label on press and `<label> released` on release
+/// ([`qa::probe_action`]: it changes nothing and is meant for key presses).
 fn test_profile(prefix: &str, keys: u16, catalog: &ModelCatalog) -> Result<Profile, String> {
     let registry = deckpilot_modules::builtin(Os::current()).action_registry();
     let mut profile = Profile::new(format!("Hardware test {prefix}"));
@@ -125,13 +121,7 @@ fn test_profile(prefix: &str, keys: u16, catalog: &ModelCatalog) -> Result<Profi
             (Trigger::Press, label.clone()),
             (Trigger::Release, format!("{label} released")),
         ] {
-            let action = registry
-                .create_instance(
-                    &name,
-                    general::log_id(),
-                    &ActionParameters::new().with("message", ParameterValue::Text(name.clone())),
-                )
-                .map_err(|e| e.to_string())?;
+            let action = qa::probe_action(&registry, &name)?;
             page.bindings.push(ControlBinding {
                 control: ControlId::Key { index },
                 trigger,
@@ -155,11 +145,8 @@ fn test_profile(prefix: &str, keys: u16, catalog: &ModelCatalog) -> Result<Profi
 }
 
 /// A new, password-protected configuration with the two test profiles.
-fn prepare(dir: &Path) -> Result<(DatabaseKey, Profile, Profile), String> {
-    if dir.exists() {
-        std::fs::remove_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+fn prepare(root: &Path, dir: &Path) -> Result<(DatabaseKey, Profile, Profile), String> {
+    qa::prepare_dir(root, dir)?;
     let key = Vault::new(dir.join("deckpilot.db"))
         .initialize(&Password::new(PASSWORD))
         .map_err(|e| e.to_string())?;
@@ -177,98 +164,13 @@ fn prepare(dir: &Path) -> Result<(DatabaseKey, Profile, Profile), String> {
     Ok((key, a, b))
 }
 
-struct Agent {
-    child: Child,
-    paths: AgentPaths,
-}
-
-impl Agent {
-    fn start(root: &Path, dir: &Path, mock: bool) -> Result<Self, String> {
-        let binary = root
-            .join("target/debug")
-            .join(format!("deckpilot-agent{}", std::env::consts::EXE_SUFFIX));
-        if !binary.is_file() {
-            return Err(format!(
-                "{} is missing; run `cargo build -p deckpilot-agent` first",
-                binary.display()
-            ));
-        }
-        let mut command = Command::new(binary);
-        command.arg("--headless");
-        if mock {
-            // Only the simulated MK.2: a plugged-in Stream Deck must not be
-            // the device the procedure finds.
-            command.args(["--mock-devices", "mk2", "--no-usb"]);
-        }
-        let log = std::fs::File::create(dir.join("agent-output.log")).map_err(|e| e.to_string())?;
-        let child = command
-            .env(deckpilot_ipc::paths::DATA_DIR_ENV, dir)
-            .stdin(Stdio::null())
-            .stdout(log.try_clone().map_err(|e| e.to_string())?)
-            .stderr(log)
-            .spawn()
-            .map_err(|e| e.to_string())?;
-        let agent = Self {
-            child,
-            paths: AgentPaths::in_dir(dir),
-        };
-        agent.wait(Duration::from_secs(20), "the agent to start", |_| true)?;
-        Ok(agent)
-    }
-
-    fn request(&self, request: Request) -> Result<Response, String> {
-        runtime().block_on(async {
-            let mut client = AgentClient::connect(&self.paths, ClientKind::Other)
-                .await
-                .map_err(|e| e.to_string())?;
-            client.request(request).await.map_err(|e| e.to_string())
-        })
-    }
-
-    fn status(&self) -> Result<AgentStatus, String> {
-        match self.request(Request::GetStatus)? {
-            Response::Status { status } => Ok(*status),
-            other => Err(format!("unexpected {other:?}")),
-        }
-    }
-
-    fn wait(
-        &self,
-        timeout: Duration,
-        what: &str,
-        condition: impl Fn(&AgentStatus) -> bool,
-    ) -> Result<AgentStatus, String> {
-        let deadline = Instant::now() + timeout;
-        loop {
-            if let Ok(status) = self.status()
-                && condition(&status)
-            {
-                return Ok(status);
-            }
-            if Instant::now() > deadline {
-                return Err(format!("timed out waiting for {what}"));
-            }
-            std::thread::sleep(Duration::from_millis(200));
-        }
-    }
-
-    fn unlock(&self, key: &DatabaseKey) -> Result<(), String> {
-        self.request(Request::Unlock {
-            key: KeyMaterial::new(key.to_hex()),
-        })
-        .map(|_| ())
-    }
-
-    fn stop(mut self) {
-        let _ = self.request(Request::Shutdown);
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while Instant::now() < deadline {
-            if matches!(self.child.try_wait(), Ok(Some(_))) {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        let _ = self.child.kill();
+/// What a passed visual check says: with `--mock` the tool answered, so
+/// nobody confirmed anything.
+fn confirmed(mock: bool) -> String {
+    if mock {
+        "answered automatically (simulated device, no one looked)".into()
+    } else {
+        "confirmed by the owner".into()
     }
 }
 
@@ -278,35 +180,15 @@ fn confirm(question: &str, mock: bool) -> bool {
         println!("  {question} [y/n] y (simulated)");
         return true;
     }
-    print!("  {question} [y/n] ");
-    let _ = std::io::stdout().flush();
-    let mut answer = String::new();
-    std::io::stdin().read_line(&mut answer).is_ok() && answer.trim().eq_ignore_ascii_case("y")
+    qa::prompt(&format!("  {question} [y/n] "))
+        .is_some_and(|answer| answer.trim().eq_ignore_ascii_case("y"))
 }
 
 fn pause(instruction: &str, mock: bool) {
     if mock {
         return;
     }
-    print!("  {instruction} — then press Enter ");
-    let _ = std::io::stdout().flush();
-    let mut line = String::new();
-    let _ = std::io::stdin().read_line(&mut line);
-}
-
-fn first_device(status: &AgentStatus) -> Option<&deckpilot_ipc::DeviceInfo> {
-    status
-        .devices
-        .iter()
-        .find(|d| d.state == ConnectionState::Connected)
-}
-
-fn shows_layout(status: &AgentStatus, profile: &Profile) -> bool {
-    let layout = profile.layouts[0].id;
-    status.devices.iter().any(|d| {
-        d.state == ConnectionState::Connected
-            && matches!(&d.layout, LayoutStatus::Compatible { layout: l, .. } if *l == layout)
-    })
+    let _ = qa::prompt(&format!("  {instruction} — then press Enter "));
 }
 
 /// Collects press and release events of every key; `--mock` simulates them.
@@ -316,7 +198,7 @@ fn keys(agent: &Agent, device: &DeviceId, mock: bool, keys: u16) -> Result<Strin
         .collect();
     let paths = agent.paths.clone();
     let device = device.clone();
-    runtime().block_on(async move {
+    qa::runtime().block_on(async move {
         let mut events = AgentClient::connect(&paths, ClientKind::Other)
             .await
             .map_err(|e| e.to_string())?;
@@ -397,14 +279,12 @@ fn press_order_problem(presses: &[String], keys: u16) -> Option<String> {
 
 #[allow(clippy::too_many_lines)]
 fn run(root: &Path, options: &Options, report: &mut Report) -> Result<(), String> {
-    let (key, a, b) = prepare(&options.dir)?;
-    let agent = Agent::start(root, &options.dir, options.mock)?;
+    let (key, a, b) = prepare(root, &options.dir)?;
+    let agent = Agent::start(&options.launch, &options.dir)?;
     agent.unlock(&key)?;
 
     // 1–2. Discovery and model.
-    let status = match agent.wait(Duration::from_secs(30), "a connected Stream Deck", |s| {
-        first_device(s).is_some()
-    }) {
+    let status = match agent.wait_for_device(Duration::from_secs(30)) {
         Ok(status) => status,
         Err(error) => {
             report.record("Device discovery", Outcome::Failed(error));
@@ -412,12 +292,17 @@ fn run(root: &Path, options: &Options, report: &mut Report) -> Result<(), String
             return Ok(());
         }
     };
+    for device in &status.devices {
+        qa::note_serial(&device.id.serial);
+    }
     let device = first_device(&status).ok_or("device vanished")?.clone();
     report.record(
         "Device discovery",
         Outcome::Passed(format!(
             "{} {} via {}",
-            device.model_name, device.id.serial, device.source
+            device.model_name,
+            hash_serial(&device.id.serial),
+            device.source
         )),
     );
     let mk2 = device.id.model.as_str() == MK2;
@@ -453,7 +338,7 @@ fn run(root: &Path, options: &Options, report: &mut Report) -> Result<(), String
             "Do the keys show A1 … A15 left to right, top to bottom (A1 top left, A5 top right, A15 bottom right), upright and not mirrored?",
             options.mock,
         ) {
-            Outcome::Passed("confirmed".into())
+            Outcome::Passed(confirmed(options.mock))
         } else {
             Outcome::Failed("not as expected".into())
         },
@@ -480,7 +365,10 @@ fn run(root: &Path, options: &Options, report: &mut Report) -> Result<(), String
     report.record(
         "Brightness",
         if brightness_ok {
-            Outcome::Passed("10 %, 100 %, back to 60 %".into())
+            Outcome::Passed(format!(
+                "10 %, 100 %, back to 60 %; {}",
+                confirmed(options.mock)
+            ))
         } else {
             Outcome::Failed("brightness did not follow".into())
         },
@@ -503,7 +391,7 @@ fn run(root: &Path, options: &Options, report: &mut Report) -> Result<(), String
     report.record(
         "Profile switching",
         if switched && back {
-            Outcome::Passed("A → B → A".into())
+            Outcome::Passed(format!("A → B → A; {}", confirmed(options.mock)))
         } else {
             Outcome::Failed("the device did not follow the profile".into())
         },
@@ -571,12 +459,12 @@ fn run(root: &Path, options: &Options, report: &mut Report) -> Result<(), String
     report.record(
         "Keys cleared on stop",
         if confirm("The agent has stopped: are all keys black?", options.mock) {
-            Outcome::Passed("confirmed".into())
+            Outcome::Passed(confirmed(options.mock))
         } else {
             Outcome::Failed("images remained after the agent stopped".into())
         },
     );
-    let agent = Agent::start(root, &options.dir, options.mock)?;
+    let agent = Agent::start(&options.launch, &options.dir)?;
     agent.unlock(&key)?;
     let restored = agent.wait(
         Duration::from_secs(30),
@@ -596,11 +484,15 @@ fn run(root: &Path, options: &Options, report: &mut Report) -> Result<(), String
                     options.mock,
                 ) =>
             {
-                Outcome::Passed(if projects {
-                    "layout, project CMR and brightness 60 % restored".into()
-                } else {
-                    "layout and brightness 60 % restored".into()
-                })
+                Outcome::Passed(format!(
+                    "{}; {}",
+                    if projects {
+                        "layout, project CMR and brightness 60 % restored"
+                    } else {
+                        "layout and brightness 60 % restored"
+                    },
+                    confirmed(options.mock)
+                ))
             }
             Ok(_) => Outcome::Failed("images not as expected".into()),
             Err(error) => Outcome::Failed(error),
@@ -619,7 +511,10 @@ fn run(root: &Path, options: &Options, report: &mut Report) -> Result<(), String
         .devices
         .iter()
         .filter(|d| d.state == ConnectionState::Connected)
-        .map(|d| format!("{} {}", d.model_name, d.id.serial))
+        .map(|d| {
+            qa::note_serial(&d.id.serial);
+            format!("{} {}", d.model_name, hash_serial(&d.id.serial))
+        })
         .collect();
     report.record(
         "Multiple devices",
@@ -633,67 +528,43 @@ fn run(root: &Path, options: &Options, report: &mut Report) -> Result<(), String
     Ok(())
 }
 
-/// Other programs that may hold the device.
-fn competing_processes() -> Vec<String> {
-    let output = Command::new(if cfg!(windows) { "tasklist" } else { "ps" })
-        .args(if cfg!(windows) {
-            vec![]
-        } else {
-            vec!["-axo", "comm"]
-        })
-        .output();
-    let Ok(output) = output else {
-        return Vec::new();
-    };
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .filter(|line| {
-            let line = line.to_lowercase();
-            line.contains("deckpilot-agent")
-                || line.contains("stream deck")
-                || line.contains("streamdeck")
-        })
-        .map(|line| line.trim().to_owned())
-        .collect()
-}
-
 pub fn command(root: &Path, args: &[String]) -> Result<(), String> {
     let flag = |name: &str| args.iter().any(|a| a == name);
-    let dir = args
-        .iter()
-        .position(|a| a == "--dir")
-        .and_then(|i| args.get(i + 1))
-        .map_or_else(|| root.join(".dev/hardware-test"), PathBuf::from);
+    let dir =
+        qa::option(args, "--dir").map_or_else(|| root.join(".dev/hardware-test"), PathBuf::from);
+    let mock = flag("--mock");
     let options = Options {
+        launch: Launch {
+            binary: qa::agent_binary(root, qa::option(args, "--agent"))?,
+            mock,
+            args: Vec::new(),
+            env: Vec::new(),
+        },
         dir,
-        mock: flag("--mock"),
+        mock,
         force: flag("--force"),
     };
-    if !options.mock {
-        let others = competing_processes();
-        if !others.is_empty() && !options.force {
-            return Err(format!(
-                "other programs may be using the Stream Deck ({}); quit them (e.g. `make down`, the Elgato app) or pass --force",
-                others.join(", ")
-            ));
-        }
-    }
-    let mut report = Report { steps: Vec::new() };
+    qa::check_device_owner(options.mock, options.force)?;
+    let run_info = Run::new();
+    println!("run {} (report format {})", run_info.id, qa::REPORT_FORMAT);
+    let cleanup = qa::Cleanup::install(&options.dir);
+    let mut report = Report {
+        run: run_info.clone(),
+        steps: Vec::new(),
+    };
     let result = run(root, &options, &mut report);
-    let header = format!(
-        "DeckPilot {}, {} {}, {}",
-        env!("CARGO_PKG_VERSION"),
-        std::env::consts::OS,
-        std::env::consts::ARCH,
-        if options.mock {
-            "**simulated MK.2 (procedure check, not a hardware test)**"
-        } else {
-            "physical device"
-        }
+    drop(cleanup);
+    let header = run_info.header(
+        "hardware-test",
+        root,
+        if options.mock { "`--mock`" } else { "" },
+        options.mock,
     );
     let path = options.dir.join("report.md");
-    let _ = report.write(&path, &header);
-    println!("report: {}", path.display());
+    if options.dir.join(qa::MARKER).is_file() {
+        let _ = report.write(&path, &header);
+        println!("report: {}", path.display());
+    }
     result?;
     if report.failed() {
         Err("hardware test failed".into())
@@ -704,10 +575,17 @@ pub fn command(root: &Path, args: &[String]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::press_order_problem;
+    use super::{confirmed, press_order_problem};
 
     fn labels(numbers: &[u16]) -> Vec<String> {
         numbers.iter().map(|n| format!("A{n}")).collect()
+    }
+
+    #[test]
+    fn a_simulated_check_never_says_the_owner_confirmed() {
+        assert!(!confirmed(true).contains("owner"));
+        assert!(confirmed(true).contains("simulated"));
+        assert!(confirmed(false).contains("owner"));
     }
 
     #[test]

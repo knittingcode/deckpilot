@@ -3728,10 +3728,19 @@ async fn at_most_four_workflows_run_together() {
 /// interrupt), or that panics and then hangs while its runtime shuts down,
 /// ends the test binary with a message naming the step, instead of hanging
 /// the CI job. Runs itself in child processes, with the harness capturing
-/// output as in CI.
+/// output as in CI. How long a child takes is measured from when its test
+/// starts, not from the spawn: starting a second copy of this large test
+/// binary can take long on a busy runner (#718).
 #[test]
 fn a_hanging_test_ends_the_test_binary_with_its_step() {
+    use std::io::{BufRead as _, Write as _};
+
     const CHILD: &str = "DECKPILOT_WATCHDOG_TEST_CHILD";
+    const STARTED: &str = "watchdog test child started";
+    if std::env::var_os(CHILD).is_some() {
+        // Straight to stderr, past the harness's output capture.
+        writeln!(std::io::stderr(), "{STARTED}").unwrap();
+    }
     match std::env::var(CHILD).as_deref() {
         Ok("block") => {
             let watchdog = Watchdog::new("the hanging test", Duration::from_millis(300));
@@ -3755,26 +3764,49 @@ fn a_hanging_test_ends_the_test_binary_with_its_step() {
         }
         _ => {}
     }
-    for (mode, step) in [
-        ("block", "`blocking forever`"),
+    for (mode, limit, step) in [
+        ("block", "300ms", "`blocking forever`"),
         (
             "panic",
+            "3s",
             "`panicked, then did not finish, after: asserting; the panic: panicked at",
         ),
     ] {
-        let started = std::time::Instant::now();
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "a_hanging_test_ends_the_test_binary_with_its_step",
                 "--exact",
             ])
             .env(CHILD, mode)
-            .output()
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
             .unwrap();
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(output.status.code(), Some(101), "{mode}: {stderr}");
+        // The child's stderr, and when its test said it started.
+        let reader = {
+            let stderr = child.stderr.take().unwrap();
+            std::thread::spawn(move || {
+                let mut started = None;
+                let mut text = String::new();
+                for line in std::io::BufReader::new(stderr).split(b'\n') {
+                    let line = String::from_utf8_lossy(&line.unwrap()).into_owned();
+                    if line.trim_end() == STARTED && started.is_none() {
+                        started = Some(std::time::Instant::now());
+                    }
+                    text.push_str(&line);
+                    text.push('\n');
+                }
+                (started, text)
+            })
+        };
+        let status = child.wait().unwrap();
+        let ended = std::time::Instant::now();
+        let (started, stderr) = reader.join().unwrap();
+        assert_eq!(status.code(), Some(101), "{mode}: {stderr}");
         assert!(
-            stderr.contains("the hanging test hung") && stderr.contains(step),
+            stderr.contains("the hanging test hung")
+                && stderr.contains(&format!("still running after {limit},"))
+                && stderr.contains(step),
             "{mode}: {stderr}"
         );
         if mode == "panic" {
@@ -3785,7 +3817,11 @@ fn a_hanging_test_ends_the_test_binary_with_its_step() {
                 "{stderr}"
             );
         }
-        assert!(started.elapsed() < Duration::from_secs(20), "{mode}");
+        // Ended by its watchdog: well before the 30 s the child would
+        // otherwise hang (a generous bound, only for a slow runner).
+        let started = started.unwrap_or_else(|| panic!("{mode}: never started: {stderr}"));
+        let took = ended.duration_since(started);
+        assert!(took < Duration::from_secs(20), "{mode}: {took:?}");
     }
 }
 

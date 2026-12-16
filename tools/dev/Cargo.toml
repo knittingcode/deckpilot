@@ -10,7 +10,7 @@ publish.workspace = true
 
 [dependencies]
 chrono.workspace = true
-ctrlc.workspace = true
+ctrlc = { workspace = true, features = ["termination"] }
 deckpilot-core.workspace = true
 deckpilot-device.workspace = true
 deckpilot-ipc.workspace = true
