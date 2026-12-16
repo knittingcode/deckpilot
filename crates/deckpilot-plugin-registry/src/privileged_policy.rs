@@ -637,10 +637,12 @@ mod tests {
         serde_json::to_vec_pretty(&manifest).unwrap()
     }
 
-    /// The dependency-only patch versions reviewed before their release
-    /// (`publisher/reviewed/<id>-<version>/`): each plugin's bundled
-    /// version and the next one, which only rebuilds it with other locked
-    /// dependencies (`serde_json` 1.0.157, `serde` 1.0.230).
+    /// The dependency-only patch versions (`serde_json` 1.0.157, `serde`
+    /// 1.0.230): each privileged plugin's previously bundled version and
+    /// the one bundled now, which only rebuilds it with other locked
+    /// dependencies. Reviewed before their release in
+    /// `publisher/reviewed/<id>-<version>/`; those files are the contracts
+    /// now, byte for byte.
     const PATCH_VERSIONS: [(&str, &str, &str); 6] = [
         ("deckpilot.docker", "0.1.1", "0.1.2"),
         ("deckpilot.git", "0.1.1", "0.1.2"),
@@ -650,44 +652,14 @@ mod tests {
         ("deckpilot.workspace", "0.1.1", "0.1.2"),
     ];
 
-    /// The manifest of a reviewed version whose release is not bundled yet
-    /// (`publisher/reviewed/<id>-<version>/`), byte for byte its source's.
-    fn reviewed_source(id: &str, version: &str) -> Option<&'static str> {
-        match (id, version) {
-            ("deckpilot.docker", "0.1.2") => Some(include_str!(
-                "../publisher/reviewed/deckpilot.docker-0.1.2/manifest.json"
-            )),
-            ("deckpilot.git", "0.1.2") => Some(include_str!(
-                "../publisher/reviewed/deckpilot.git-0.1.2/manifest.json"
-            )),
-            ("deckpilot.projects", "0.3.1") => Some(include_str!(
-                "../publisher/reviewed/deckpilot.projects-0.3.1/manifest.json"
-            )),
-            ("deckpilot.scripts", "0.1.1") => Some(include_str!(
-                "../publisher/reviewed/deckpilot.scripts-0.1.1/manifest.json"
-            )),
-            ("deckpilot.workflows", "0.1.2") => Some(include_str!(
-                "../publisher/reviewed/deckpilot.workflows-0.1.2/manifest.json"
-            )),
-            ("deckpilot.workspace", "0.1.2") => Some(include_str!(
-                "../publisher/reviewed/deckpilot.workspace-0.1.2/manifest.json"
-            )),
-            _ => None,
-        }
-    }
-
-    /// The source a policy entry was reviewed against: a version not yet
-    /// bundled, as kept for the review ([`reviewed_source`]), else the
-    /// contract of the bundled release at that version (Scripts 0.1.0: its
-    /// contract, byte for byte the files the policy reviewed before its
-    /// release). Projects 0.1.1 and 0.2.0, bundled before 0.3.0, are the
-    /// 0.3.0 contract without what each later version added
+    /// The source a policy entry was reviewed against: the contract of the
+    /// bundled release at that version. The releases bundled before the
+    /// dependency-only patch versions ([`PATCH_VERSIONS`]) differ from it
+    /// only in `version`. Projects 0.1.1 and 0.2.0, bundled before 0.3.0,
+    /// are the contract without what each later version added
     /// ([`projects_as_of`]).
     fn reviewed_manifest(plugin: &ReviewedPlugin) -> Vec<u8> {
         let version = plugin.version.to_string();
-        if let Some(text) = reviewed_source(plugin.id.as_str(), &version) {
-            return text.as_bytes().to_vec();
-        }
         let name = plugin.id.as_str().strip_prefix("deckpilot.").unwrap();
         if name != "projects" {
             return at_version(name, &version);
@@ -697,10 +669,11 @@ mod tests {
         serde_json::to_vec_pretty(&manifest).unwrap()
     }
 
-    /// The Projects manifest of an earlier reviewed version, from the contract
-    /// of the bundled 0.3.0: 0.2.0 had neither `open-repository` (plugin API
-    /// 1.13) nor its error codes, and `resources` without `open`; 0.1.1 had
-    /// neither variable of plugin API 1.12's host sources either.
+    /// The Projects manifest of an earlier reviewed version, from the
+    /// contract of the bundled 0.3.1 (0.3.0 differs only in `version`):
+    /// 0.2.0 had neither `open-repository` (plugin API 1.13) nor its error
+    /// codes, and `resources` without `open`; 0.1.1 had neither variable of
+    /// plugin API 1.12's host sources either.
     fn projects_as_of(manifest: &mut Value, version: &str) {
         if !matches!(version, "0.1.1" | "0.2.0") {
             return;
@@ -961,18 +934,19 @@ mod tests {
             .unwrap_or_else(|e| panic!("{} {}: {e}", plugin.id, plugin.version));
             assert!(matches!(found, Privileged::Reviewed { .. }));
         }
-        // Every patch version is checked against its reviewed files.
+        // Every patch version is the bundled contract itself.
         for (id, _, next) in PATCH_VERSIONS {
-            assert!(reviewed_source(id, next).is_some(), "{id} {next}");
+            let name = id.strip_prefix("deckpilot.").unwrap();
+            let contract: Value = serde_json::from_str(source(name)).unwrap();
+            assert_eq!(contract["version"], next, "{id}");
         }
     }
 
     /// Each patch version of [`PATCH_VERSIONS`] is a dependency-only
-    /// rebuild of the bundled release: its entry has exactly the bundled
+    /// rebuild of the release bundled before it: its entry has exactly that
     /// version's permissions and constructs (no new permission, construct,
-    /// executable, subcommand or option), and its reviewed manifest is the
-    /// bundled release's contract with only `version` changed (so the same
-    /// `engines`, actions, settings and views). Each admits only its own
+    /// executable, subcommand or option), and the contract, the bundled
+    /// patch release, is at the patch version. Each admits only its own
     /// version.
     #[test]
     fn the_patch_versions_are_the_bundled_releases_rebuilt() {
@@ -992,25 +966,25 @@ mod tests {
             let name = id.strip_prefix("deckpilot.").unwrap();
             let contract: Value = serde_json::from_str(source(name)).unwrap();
             assert_eq!(
-                contract["version"], bundled,
-                "{id}: the contract is the bundled release"
+                contract["version"], next,
+                "{id}: the contract is the bundled patch release"
             );
-            let mut reviewed: Value =
-                serde_json::from_str(reviewed_source(id, next).unwrap()).unwrap();
-            assert_eq!(reviewed["version"], next, "{id}");
-            reviewed["version"] = bundled.into();
-            assert_eq!(reviewed, contract, "{id} {next}: only `version` differs");
-            // The patch manifest under the bundled version's claim, and
-            // the bundled manifest under the patch version's, are refused.
-            let patch = reviewed_source(id, next).unwrap().as_bytes();
+            // The patch manifest under the earlier version's claim, and the
+            // earlier manifest under the patch version's, are refused.
+            let patch = source(name).as_bytes();
+            let earlier = at_version(name, bundled);
             assert!(check(open, patch, &pid, &new_v).is_ok(), "{id} {next}");
+            assert!(
+                check(open, &earlier, &pid, &old_v).is_ok(),
+                "{id} {bundled}"
+            );
             assert!(matches!(
                 check(open, patch, &pid, &old_v),
                 Err(PublisherError::PrivilegedNotReviewed { reason, .. })
                     if reason.contains("not the claimed release")
             ));
             assert!(matches!(
-                check(open, source(name).as_bytes(), &pid, &new_v),
+                check(open, &earlier, &pid, &new_v),
                 Err(PublisherError::PrivilegedNotReviewed { reason, .. })
                     if reason.contains("not the claimed release")
             ));
@@ -1059,16 +1033,11 @@ mod tests {
     /// rquickjs crates, the QuickJS-NG commit and the wasi-libc archive,
     /// each a full sha256 or commit. A change is a new review. Scripts
     /// 0.1.1, a rebuild with other serde crates only, links exactly the
-    /// same C code: its record is the same file, byte for byte.
+    /// same C code: the contract's record is unchanged from 0.1.0.
     #[test]
     fn the_reviewed_scripts_c_code_is_pinned() {
         let bundled = include_str!(
             "../../../plugins/first-party/contracts/deckpilot.scripts/vendored-c.json"
-        );
-        assert_eq!(
-            include_str!("../publisher/reviewed/deckpilot.scripts-0.1.1/vendored-c.json"),
-            bundled,
-            "Scripts 0.1.1 links the C code reviewed for 0.1.0"
         );
         let record: Value = serde_json::from_str(bundled).unwrap();
         let hex = |v: &Value, len: usize| {
@@ -1401,7 +1370,8 @@ mod tests {
         let policy = approved();
         let open = PrivilegedGate::open_for_tests(&policy);
         let scripts = PluginId::parse("deckpilot.scripts").unwrap();
-        let v010 = Version::new(0, 1, 0);
+        // The contract is the bundled 0.1.1, 0.1.0's dependency-only rebuild.
+        let v011 = Version::new(0, 1, 1);
         let reviewed = source("scripts");
         let edit = |f: &dyn Fn(&mut Value)| {
             let mut m: Value = serde_json::from_str(reviewed).unwrap();
@@ -1409,17 +1379,17 @@ mod tests {
             serde_json::to_vec(&m).unwrap()
         };
         assert!(matches!(
-            check(open, reviewed.as_bytes(), &scripts, &v010).unwrap(),
+            check(open, reviewed.as_bytes(), &scripts, &v011).unwrap(),
             Privileged::Reviewed { .. }
         ));
         let refused = |bytes: &[u8], case: &str| {
             assert!(
                 matches!(
-                    check(open, bytes, &scripts, &v010),
+                    check(open, bytes, &scripts, &v011),
                     Err(PublisherError::PrivilegedNotReviewed { .. })
                 ),
                 "{case} must be refused: {:?}",
-                check(open, bytes, &scripts, &v010)
+                check(open, bytes, &scripts, &v011)
             );
         };
         refused(

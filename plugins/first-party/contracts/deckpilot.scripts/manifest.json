@@ -3,7 +3,7 @@
   "manifestVersion": 1,
   "id": "deckpilot.scripts",
   "name": "t:plugin.name",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": {
     "id": "deckpilot",
     "name": "DeckPilot",

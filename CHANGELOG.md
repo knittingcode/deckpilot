@@ -199,6 +199,16 @@ released either. 0.6.0 is the first version intended for publication.
   release files but the module are kept for review in
   `crates/deckpilot-plugin-registry/publisher/reviewed/`. Nothing is
   bundled or released by this, and no plugin gains a permission.
+- **All eleven bundled plugins are their security rebuilds**, each from
+  its signed release: Docker 0.1.2, Git 0.1.2, GitHub 0.2.2, GitLab 0.1.3,
+  Jira 0.1.3, Key Effects 0.1.1, Notifications 0.1.3, Projects 0.3.1,
+  Scripts 0.1.1, Workflows 0.1.2 and Workspace 0.1.2. Each is the version
+  bundled before, built with serde_json 1.0.157 and serde 1.0.230, which
+  fix RUSTSEC-2026-0649, -0650 and -0659 and replace the yanked serde
+  1.0.229 inside the plugins. Nothing else changes: the same actions,
+  settings and permissions. Each installed copy updates at the next start;
+  a plugin keeps its grants and its on or off state, and nothing new is
+  asked for.
 
 ## [0.22.1] - 2026-12-05
 

@@ -46,10 +46,10 @@ fn first_party() -> PathBuf {
 }
 
 /// Every privileged plugin at a version the policy reviewed, with the
-/// directory of what its release ships but the module: the five bundled at
-/// 0.1.1 and Scripts 0.1.0 (plugin API 1.14) from their contracts, and the
-/// dependency-only patch version of each bundled release
-/// ([`PATCH_VERSIONS`]) from its reviewed files. Every id of
+/// directory of what its release ships but the module, all from their
+/// contracts: the five bundled at 0.1.1 and Scripts 0.1.0 (plugin API
+/// 1.14), and the dependency-only patch version of each
+/// ([`PATCH_VERSIONS`]), the one bundled now. Every id of
 /// [`PRIVILEGED_PLUGIN_IDS`] is here.
 fn reviewed_releases() -> Vec<(&'static str, &'static str, PathBuf)> {
     let mut all: Vec<(&'static str, &'static str, PathBuf)> = PRIVILEGED_PLUGIN_IDS
@@ -65,14 +65,16 @@ fn reviewed_releases() -> Vec<(&'static str, &'static str, PathBuf)> {
         .collect();
     assert_eq!(all.len(), PRIVILEGED_PLUGIN_IDS.len());
     for (plugin, _, next) in PATCH_VERSIONS {
-        all.push((plugin, next, reviewed_dir(plugin, next)));
+        all.push((plugin, next, first_party().join(plugin)));
     }
     all
 }
 
-/// The patch version reviewed before its release for each privileged
-/// plugin: (id, bundled version, next version). Each is the bundled release
-/// rebuilt with other locked dependencies only.
+/// The dependency-only patch version of each privileged plugin: (id, the
+/// version bundled before, the version bundled now). Each is the earlier
+/// release rebuilt with other locked dependencies only; its contract is
+/// the files reviewed for it before its release
+/// (`publisher/reviewed/<id>-<version>/`, moved there when it was bundled).
 const PATCH_VERSIONS: [(&str, &str, &str); 6] = [
     ("deckpilot.docker", "0.1.1", "0.1.2"),
     ("deckpilot.git", "0.1.1", "0.1.2"),
@@ -81,12 +83,6 @@ const PATCH_VERSIONS: [(&str, &str, &str); 6] = [
     ("deckpilot.workflows", "0.1.1", "0.1.2"),
     ("deckpilot.workspace", "0.1.1", "0.1.2"),
 ];
-
-/// What a version reviewed before its release ships but the module
-/// (`publisher/reviewed/<id>-<version>/`).
-fn reviewed_dir(plugin: &str, version: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("publisher/reviewed/{plugin}-{version}"))
-}
 
 /// The compiled policy with an approved review (the review is the test's).
 fn approved() -> &'static PrivilegedPolicy {
@@ -168,7 +164,7 @@ impl PluginDir {
             serde_json::from_slice(&std::fs::read(source.join("manifest.json")).unwrap()).unwrap();
         manifest["version"] = version.into();
         if name == "projects" {
-            // The contract is the bundled 0.3.0.
+            // The contract is the bundled 0.3.1.
             projects_as_of(&mut manifest, version);
         }
         edit(&mut manifest);
@@ -569,55 +565,20 @@ fn release_sign_and_verify_refuse_every_privileged_plugin_while_closed() {
 
 // --------------------------------------------------------------- open
 
-/// The reviewed files of each patch version ([`PATCH_VERSIONS`]) are the
-/// bundled release's contract, byte for byte (`LICENSE`, locales, assets
-/// and, for Scripts, `vendored-c.json`), but `manifest.json`, whose only
-/// difference is the `version` line.
+/// Each patch version ([`PATCH_VERSIONS`]) is bundled: its contract, the
+/// files reviewed for it before its release, has the release's manifest at
+/// that version.
 #[test]
-fn the_patch_versions_ship_the_bundled_releases_files() {
-    fn files(base: &Path) -> Vec<String> {
-        walk(base)
-            .iter()
-            .map(|p| {
-                p.strip_prefix(base)
-                    .unwrap()
-                    .to_str()
-                    .unwrap()
-                    .replace('\\', "/")
-            })
-            .collect()
-    }
-    for (plugin, bundled, next) in PATCH_VERSIONS {
-        let contract = first_party().join(plugin);
-        let reviewed = reviewed_dir(plugin, next);
-        assert_eq!(files(&reviewed), files(&contract), "{plugin} {next}");
-        for rel in files(&contract) {
-            let ours = std::fs::read(reviewed.join(&rel)).unwrap();
-            let theirs = std::fs::read(contract.join(&rel)).unwrap();
-            if rel != "manifest.json" {
-                assert!(ours == theirs, "{plugin} {next}: {rel} differs");
-                continue;
-            }
-            let (ours, theirs) = (
-                String::from_utf8(ours).unwrap(),
-                String::from_utf8(theirs).unwrap(),
-            );
-            let changed: Vec<(&str, &str)> = ours
-                .lines()
-                .zip(theirs.lines())
-                .filter(|(a, b)| a != b)
-                .collect();
-            assert_eq!(ours.lines().count(), theirs.lines().count(), "{plugin}");
-            assert_eq!(
-                changed,
-                [(
-                    format!("  \"version\": \"{next}\",").as_str(),
-                    format!("  \"version\": \"{bundled}\",").as_str()
-                )],
-                "{plugin} {next}: only the version differs"
-            );
-            assert_eq!(ours.ends_with('\n'), theirs.ends_with('\n'), "{plugin}");
-        }
+fn the_patch_versions_are_the_bundled_contracts() {
+    for (plugin, _, next) in PATCH_VERSIONS {
+        let text =
+            std::fs::read_to_string(first_party().join(plugin).join("manifest.json")).unwrap();
+        let manifest: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(manifest["version"], next, "{plugin}");
+        assert!(
+            text.contains(&format!("\n  \"version\": \"{next}\",\n")),
+            "{plugin}: the release's `version` line"
+        );
     }
 }
 
@@ -1287,9 +1248,10 @@ fn rust_files(dir: &Path) -> Vec<PathBuf> {
 }
 
 /// The Projects manifest of an earlier reviewed version, from the contract
-/// of the bundled 0.3.0: 0.2.0 had neither `open-repository` (plugin API
-/// 1.13) nor its error codes, and `resources` without `open`; 0.1.1 had
-/// neither variable of plugin API 1.12's host sources either.
+/// of the bundled 0.3.1 (0.3.0 differs only in `version`): 0.2.0 had
+/// neither `open-repository` (plugin API 1.13) nor its error codes, and
+/// `resources` without `open`; 0.1.1 had neither variable of plugin API
+/// 1.12's host sources either.
 fn projects_as_of(manifest: &mut Value, version: &str) {
     if !matches!(version, "0.1.1" | "0.2.0") {
         return;

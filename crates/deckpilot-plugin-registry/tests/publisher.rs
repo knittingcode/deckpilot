@@ -1333,73 +1333,77 @@ fn two_key_ids() -> Vec<String> {
 /// workflow and of the plugin repository's CI at the tagged commit, and is
 /// signed by both production keys. Key Effects 0.1.0 (2026-12-05): the
 /// published package of tag `deckpilot.key-effects--v0.1.0` (deckpilot-plugins
-/// `ff154996`), signed by both production keys.
+/// `ff154996`), signed by both production keys. Since the dependency-only
+/// security rebuild of all eleven (`serde_json` 1.0.157, `serde` 1.0.230,
+/// knittingcode/deckpilot-plugins#129): each package as the two independent
+/// builds of that change's CI gave it, byte for byte, released under tag
+/// `deckpilot.<name>--v<version>`.
 const LOCKED: [(&str, &str, &str, u64); 11] = [
     (
         "deckpilot.docker",
-        "0.1.1",
-        "b7af1960ae3ed22914f469c26f95d99b689a5c300fc36c629348d4236fe0252d",
-        137_743,
+        "0.1.2",
+        "2d6875fb24d97005360953f16aaea5a45fd2cc49ae576a5343b76378750f632f",
+        137_657,
     ),
     (
         "deckpilot.git",
-        "0.1.1",
-        "9c2c07a83738ff3d30b9c90d549600c29c8fcd7f2e4503f5567d5a79bf5a36ff",
-        127_172,
+        "0.1.2",
+        "125749d9c04a29f33388511baf96d2517d75fdc7f9cdf9a0cb76de044f8cdacf",
+        127_179,
     ),
     (
         "deckpilot.github",
-        "0.2.1",
-        "d9a4c2a177cab9419b6dd5fad1a4a81208e2a35edc41c93dba4d1d653bb379aa",
-        121_276,
+        "0.2.2",
+        "f9eacce922d5d048116f16ec9220881d93d34bd9c5e73d18bc8deaf7bb9f194c",
+        121_242,
     ),
     (
         "deckpilot.gitlab",
-        "0.1.2",
-        "01697488f8f545fc1cbfdc9cab0a3bd39674ed71dc41003babc20a71a68affc1",
-        126_291,
+        "0.1.3",
+        "4929c324184aa497488beb4778b586caff866911b9c049e5bdde87ca4a815745",
+        126_268,
     ),
     (
         "deckpilot.jira",
-        "0.1.2",
-        "4fd3c9e9177c1438a64db0aaf59a1c0ffb2b1c4c1b4fd8c2ffcfa7f4b6d91cc6",
-        117_639,
+        "0.1.3",
+        "1f2baff8de3dcb9272a35fcbd2959f98e1aea74679ef8a83d98b0dff5ae00b85",
+        117_603,
     ),
     (
         "deckpilot.key-effects",
-        "0.1.0",
-        "a9e27ce1df475afc4310d225ff96f45ffc4c9bdba4e17dd1bf30960dc7c205e7",
-        101_746,
+        "0.1.1",
+        "c0fa8f6d386e7c1df445b440edebdf1b77cd3555fde4be46d7a8771ee1f10f01",
+        101_719,
     ),
     (
         "deckpilot.notifications",
-        "0.1.2",
-        "d11a8fb60862bd2d5163055a1174bc590e3e8af6f763f10a7292b925c88c74e5",
-        94_143,
+        "0.1.3",
+        "b85bdff5598ade3419f6cd52c2f450e780869e4af921835576ca13bdfc9c8f5f",
+        94_113,
     ),
     (
         "deckpilot.projects",
-        "0.3.0",
-        "decb40e20262359dc935798394fe01c8aee21da4f8039ac6fd52a46ad2271066",
-        120_343,
+        "0.3.1",
+        "2fa9d7ba8aa20e96ebf391fe523d4274c107b3f41cbf6675ed2c75633d082662",
+        120_266,
     ),
     (
         "deckpilot.scripts",
-        "0.1.0",
-        "472fe354c1bbcc3933a93a012ab27fbc91c9cc857c442863d3b9568055b7cbdc",
-        480_093,
+        "0.1.1",
+        "aca8f355c9de345a622d069256ce4ca14913e4eca6af1277724b2449ffa366b1",
+        481_017,
     ),
     (
         "deckpilot.workflows",
-        "0.1.1",
-        "a73ecc5fb21a367b9c1ef4b3ed534002585f75a6c0cff7b56364a027530336db",
-        80_779,
+        "0.1.2",
+        "cf5222a0ddcd23161de2d5c0cf41066b7f2310cf9c1d27516cad4970f79bd1c5",
+        80_743,
     ),
     (
         "deckpilot.workspace",
-        "0.1.1",
-        "068cf6048880e9d3bf39c013320ce1abd3987e810d0175d13622ed2b462dd7fc",
-        112_182,
+        "0.1.2",
+        "06306818bc61bee99b673b00b8c26a050b5a3ddcdab201c171ef4e581d762994",
+        112_140,
     ),
 ];
 
