@@ -133,6 +133,7 @@ impl Endpoint {
             // later, so an agent restarted right away retries briefly. A name
             // that stays taken still fails.
             let mut attempt = 0;
+            let began = std::time::Instant::now();
             loop {
                 let result = ListenerOptions::new()
                     .name(self.name()?)
@@ -146,7 +147,18 @@ impl Endpoint {
                         attempt += 1;
                         std::thread::sleep(LISTEN_RETRY_DELAY);
                     }
-                    other => return other,
+                    other => {
+                        if attempt > 0 {
+                            eprintln!(
+                                "LISTEN-RETRY [{}] {} attempts, {:?}, ok={}",
+                                std::thread::current().name().unwrap_or("?"),
+                                attempt,
+                                began.elapsed(),
+                                other.is_ok()
+                            );
+                        }
+                        return other;
+                    }
                 }
             }
         }

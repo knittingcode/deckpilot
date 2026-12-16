@@ -1,0 +1,40 @@
+# Temporary diagnostics for #730; never merged.
+name: Diag 730
+on:
+  pull_request:
+    paths: [".github/workflows/diag-730.yml"]
+permissions:
+  contents: read
+jobs:
+  diag:
+    name: Diag 730
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install && rustc --version
+      - name: Only the pinned Rust toolchain
+        shell: bash
+        run: tools/ci/rust-pinned-toolchain.sh
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ci-workspace
+          save-if: false
+      - run: cargo test -p deckpilot-ipc --lib --locked -- --nocapture endpoint
+      - run: cargo test -p deckpilot-agent --test agent --test lifecycle --locked --no-run
+      - name: Agent tests, repeated, listen retries shown
+        shell: bash
+        run: |
+          for i in 1 2 3 4 5 6 7 8; do
+            echo "=== round $i"
+            cargo test -p deckpilot-agent --test agent --test lifecycle --locked -- --nocapture 2>&1 | grep -aE "LISTEN-RETRY|test result|FAILED|panicked at" || true
+          done
+      - name: The test alone, repeated
+        shell: bash
+        run: |
+          for i in $(seq 1 30); do
+            echo "=== alone $i"
+            cargo test -p deckpilot-agent --test agent --locked -- --nocapture an_unreachable_store 2>&1 | grep -aE "LISTEN-RETRY|test result|FAILED|panicked at" || true
+          done
