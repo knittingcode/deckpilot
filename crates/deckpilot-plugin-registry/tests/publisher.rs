@@ -1975,7 +1975,7 @@ fn a_privileged_artifact_entry_needs_the_open_gate_and_the_reviewed_version() {
                 PrivilegedGate::open_for_tests(&pending),
                 "no approved review",
             ),
-            ("0.1.2", PrivilegedGate::open_for_tests(&approved), &only),
+            ("0.1.3", PrivilegedGate::open_for_tests(&approved), &only),
         ] {
             let error = check(id, version, gate).unwrap_err();
             assert!(error.contains(expected), "{id} {version}: {error}");
