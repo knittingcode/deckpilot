@@ -204,7 +204,9 @@ fn display(path: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::net::TcpListener;
+    use std::net::{Ipv4Addr, SocketAddr, TcpListener};
+
+    use socket2::{Domain, Protocol, Socket, Type};
 
     use super::*;
 
@@ -216,14 +218,31 @@ mod tests {
         }
     }
 
+    /// A loopback port nothing listens on and nothing else can take while
+    /// the returned socket lives: the socket is bound to it, without
+    /// `listen`. A port freed by dropping a listener could be bound again
+    /// by another test or process before the check (#712). Calling
+    /// `listen` on the socket brings a server up on the same port.
+    fn owned_closed_port() -> (Socket, u16) {
+        let socket = Socket::new(Domain::IPV4, Type::STREAM, Some(Protocol::TCP)).unwrap();
+        socket
+            .bind(&SocketAddr::from((Ipv4Addr::LOCALHOST, 0)).into())
+            .unwrap();
+        let port = socket.local_addr().unwrap().as_socket().unwrap().port();
+        assert!(
+            TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_err(),
+            "the port stays owned by the bound socket"
+        );
+        (socket, port)
+    }
+
     #[test]
     fn a_listening_server_is_reachable_and_a_closed_port_is_not() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
+        let (socket, port) = owned_closed_port();
         let url = Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap();
-        assert!(reachable(&url, CONNECT_TIMEOUT));
-        drop(listener);
         assert!(!reachable(&url, CONNECT_TIMEOUT));
+        socket.listen(8).unwrap();
+        assert!(reachable(&url, CONNECT_TIMEOUT));
         // `localhost` resolves to every loopback address; one must answer.
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -274,26 +293,25 @@ mod tests {
 
     #[test]
     fn requests_answer_with_the_diagnostic_while_the_server_is_down_and_forward_once_it_is_up() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
+        let (socket, port) = owned_closed_port();
         let dev = Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap();
         let request = |uri: &str| Request::builder().uri(uri).body(Vec::new()).unwrap();
         let body = |response: Response<Cow<'static, [u8]>>| {
             String::from_utf8(response.body().to_vec()).unwrap()
         };
-        let up = body(respond(
-            &dev,
-            &session(),
-            &request("deckpilot-dev://localhost/?path=index.html%3Fwindow%3Dx"),
-        ));
-        assert!(up.contains(&format!("url=http://127.0.0.1:{port}/index.html?window=x")));
-        drop(listener);
         let down = body(respond(
             &dev,
             &session(),
             &request("deckpilot-dev://localhost/"),
         ));
         assert!(down.contains("development frontend server is not running"));
+        socket.listen(8).unwrap();
+        let up = body(respond(
+            &dev,
+            &session(),
+            &request("deckpilot-dev://localhost/?path=index.html%3Fwindow%3Dx"),
+        ));
+        assert!(up.contains(&format!("url=http://127.0.0.1:{port}/index.html?window=x")));
     }
 
     #[test]
