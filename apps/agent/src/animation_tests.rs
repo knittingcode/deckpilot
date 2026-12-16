@@ -514,7 +514,7 @@ fn the_effect_lag_resets_when_the_key_s_effects_change() {
     // Handed 80 ms after it started: the key's effects start that late
     // (#727).
     assert_eq!(
-        lag_after(&|now| vec![running, flashing, newer(now - ms(80))]),
+        lag_after(&|now| vec![running, flashing, newer(now.saturating_sub(ms(80)))]),
         ms(80)
     );
     // The flash cleared: the pulse under it starts from no lag.
