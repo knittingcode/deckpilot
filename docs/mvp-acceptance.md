@@ -34,7 +34,7 @@ result here.
 
 | | |
 | - | - |
-| Version | 0.6.0 (unreleased) |
+| Version | 0.6.0 (unreleased at the time; released 2026-11-17) |
 | Commit | `5569a14` on `main` for the native and physical runs; `1f1de25` for the earlier `check.sh` run. `main` is now at `c683489`, which adds #171, #170 and #172 (the D1 fix) after `5569a14`; the native and physical runs were not repeated on it |
 | Date | 2026-11-13 |
 | Automated evidence | `tools/release-readiness/check.sh` on macOS (results in [release-readiness.md](release-readiness.md#report-for-060)); CI on `1f1de25` and `95a3006`; automated regression QA-1 (simulated MK.2): 24 of 24 items PASS, no defects; suites passed: desktop 74, core 291, modules 33, portability 29, storage 139, agent 110 (timing files run three times each), frontend 440 |

@@ -16,15 +16,17 @@ run workflows and time your work, all from a Stream Deck, without a cloud accoun
 [**Download**](#download) &nbsp;&bull;&nbsp; [Website](https://knittingcode.github.io/deckpilot/) &nbsp;&bull;&nbsp; [Documentation](docs/README.md) &nbsp;&bull;&nbsp; [Releases](https://github.com/knittingcode/deckpilot/releases) &nbsp;&bull;&nbsp; [Report an issue](https://github.com/knittingcode/deckpilot/issues/new/choose)
 
 [![CI](https://github.com/knittingcode/deckpilot/actions/workflows/ci.yml/badge.svg)](https://github.com/knittingcode/deckpilot/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/knittingcode/deckpilot?label=latest%20release)](https://github.com/knittingcode/deckpilot/releases/latest)
 
-Apache-2.0 &nbsp;·&nbsp; macOS · Windows · Linux &nbsp;·&nbsp; Pre-release
+Apache-2.0 &nbsp;·&nbsp; macOS · Windows · Linux
 
 </div>
 
 > [!NOTE]
-> DeckPilot is in **early development**. The first stable release is
-> [`v0.6.0`](https://github.com/knittingcode/deckpilot/releases/tag/v0.6.0). Only the Elgato **Stream Deck MK.2** is supported, and it has been
-> tested on real hardware on **macOS** so far. See [Supported devices](#supported-devices) and [Known limitations](#known-limitations).
+> DeckPilot is pre-1.0 and under active development; stable releases are published on the
+> [latest release page](https://github.com/knittingcode/deckpilot/releases/latest). Only the
+> Elgato **Stream Deck MK.2** is supported, and it has been tested on real hardware on **macOS**
+> so far. See [Supported devices](#supported-devices) and [Known limitations](#known-limitations).
 
 ## What is DeckPilot?
 
@@ -72,24 +74,39 @@ inside a profile and are selected in a cycle (`SHOP → CMR → CMS → SHOP`); 
 Git branches, stops containers or closes applications. **Resource bindings** map logical names such
 as `shop.repository` to the actual path on each computer.
 
-### Actions from built-in modules
+### Actions from built-in modules and bundled plugins
 
-Twelve built-in modules provide the action types; you create the actions you need from them.
+Built-in modules provide the core action types, and DeckPilot's own plugins, bundled with every
+installer, provide the developer features. You create the actions you need from them.
 
-| Module | What it does |
+| Built-in module | What it does |
 | --- | --- |
-| General, Projects | Log, wait, cycle and select projects, look up project resources |
-| System | Open applications, web pages, files and folders; run commands (off until allowed) |
-| Workspace | Open a project's editor and pages |
-| Git | Read-only status, branch, changes, last commit and remote state |
-| Docker | Containers, Compose status and logs; up, down and restart (off until allowed) |
-| HTTP | Requests with headers, query and JSON or text bodies |
-| GitHub, GitLab, Jira | Read-only queries against your accounts |
+| General | Log messages, wait between steps |
+| Deck | Next and previous page, switch layouts and profiles, brightness, random actions and multi-state keys |
+| System | Open applications, web pages, files and folders; run commands (off until allowed); CPU, memory, network and disk keys |
+| HTTP | Requests with headers, query and JSON or text bodies; health checks |
 | Notifications | Desktop notifications |
 | Work Session | Start, check and finish timed work sessions |
+| Terminal | Run programs in interactive terminal sessions (off until allowed; macOS and Linux only, not available on Windows) |
+| Key Effects | Show a temporary pulsing or flashing effect on a key |
 
-Modules can be turned off without losing their configuration. Credentials are stored encrypted
-and chosen from a list, never typed into actions.
+| Bundled plugin | What it does |
+| --- | --- |
+| Projects | Cycle and select projects, look up project resources |
+| Workspace | Open a project's repository or files in an editor and its pages in the browser |
+| Git | Read-only status, branch, changes, last commit and remote state |
+| Docker | Containers, Compose projects and logs |
+| GitHub, GitLab, Jira | Read-only queries against your accounts, including GitHub Enterprise Server, self-managed GitLab and Jira Data Center |
+| Notifications | Workflow notifications and summaries |
+| Workflows | The Workflows screen |
+| Scripts | JavaScript that runs in a sandbox, from keys, gestures, Multi Actions and workflows |
+| Key Effects | Show on a key how a workflow is going; arrives turned off and asks for consent first |
+
+More plugins are installed from DeckPilot's signed [Plugin Marketplace](https://knittingcode.github.io/deckpilot-plugins/):
+WebAssembly in a sandbox, with permissions you approve one by one.
+
+Modules and plugins can be turned off without losing their configuration. Credentials are stored
+encrypted and chosen from a list, never typed into actions.
 
 ### Workflows
 
@@ -130,9 +147,8 @@ a password instead. Encrypted exports are the backup and move a configuration to
 ## Download
 
 The latest stable release is on the
-[latest release page](https://github.com/knittingcode/deckpilot/releases/latest); the first was
-[`v0.6.0`](https://github.com/knittingcode/deckpilot/releases/tag/v0.6.0). Each release on the
-[Releases page](https://github.com/knittingcode/deckpilot/releases) has these installers:
+[latest release page](https://github.com/knittingcode/deckpilot/releases/latest). Each release on
+the [Releases page](https://github.com/knittingcode/deckpilot/releases) has these installers:
 
 | Platform | Installer | Notes |
 | --- | --- | --- |
@@ -240,10 +256,8 @@ real configuration. `pnpm dev` runs the same session in the foreground. All comm
 ## Known limitations
 
 - Only the Stream Deck MK.2 is supported, and it has been tried on hardware on macOS only.
-- Releases are published (the latest is
-  [`v0.15.0`](https://github.com/knittingcode/deckpilot/releases/tag/v0.15.0)), but an update from
-  one published release to the next has not yet been installed and verified end to end, so
-  automatic installation of updates stays off by default.
+- An update from one published release to the next has not yet been installed and verified end
+  to end, so automatic installation of updates stays off by default.
 - Windows installers are not code-signed yet.
 - Device discovery rescans every two seconds instead of using hotplug notifications;
   a device that fails to open or keeps disconnecting is retried less often (up to every 60 s).
@@ -251,15 +265,16 @@ real configuration. `pnpm dev` runs the same session in the foreground. All comm
   working).
 - Touch ID on macOS is the only system authentication; Windows Hello and polkit are not integrated.
 - Locking with the screen lock is detected on macOS and Linux, not on Windows.
+- Terminal sessions (*Run in terminal*) are not available on Windows.
 - The app and agent have been run by hand on macOS; on Windows and Linux they are covered by CI.
 
 ## Roadmap
 
 Planned work is tracked in [docs/roadmap.md](docs/roadmap.md): drivers for more Stream Deck
 models, hardware testing on Windows and Linux, and Windows code signing. Cloud synchronization and
-telemetry are out of scope. A plugin marketplace is in experimental
-development on `main` ([docs/marketplace](docs/marketplace/agent-integration.md)); it is compiled out
-of release builds and is not part of any published release.
+telemetry are out of scope. What each release contains is in its
+[release notes](https://github.com/knittingcode/deckpilot/releases) and the
+[changelog](CHANGELOG.md).
 
 ## Contributing
 

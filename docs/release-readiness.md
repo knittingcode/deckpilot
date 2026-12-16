@@ -1,15 +1,25 @@
 # Release readiness
 
-How to decide whether a version is ready to be published, and what is
-known about the current one. Publishing itself is described in
+How to decide whether a version is ready to be published, and the record
+of how the first one was. Publishing itself is described in
 [releasing.md](releasing.md); nothing here publishes anything.
 
-## Current status (`main` at `9f8a84a`, 2026-11-14)
+## Current status
 
-This section replaces the blockers of the
-[report of 2026-11-13](#report-for-060) below, which is kept as history.
+Releases have been published since 2026-11-14 (the first stable release
+on 2026-11-17). What a published release contains, what was verified for
+it, what stays held and its known issues are in its notes: the
+[latest release](https://github.com/knittingcode/deckpilot/releases/latest)
+and [CHANGELOG.md](../CHANGELOG.md). The sections below are kept as the
+record of the state before the first release.
 
-- **No release has been published yet.**
+## Status on 2026-11-14 (before the first release)
+
+`main` at `9f8a84a`. This section replaced the blockers of the
+[report of 2026-11-13](#report-for-060) below.
+
+- **No release had been published yet** (the first, the pre-release
+  `v0.6.0-alpha.3`, was published later that day).
 - **Release authorization: tag authority.** `production-release` has no
   required reviewers, deploys only from tags `v*`, and administrators
   cannot bypass it. The *Release tag protection* ruleset restricts the
@@ -48,7 +58,7 @@ Still open:
 
 | Item | State |
 | ---- | ----- |
-| First published release | not done; a `v*` tag publishes automatically ([releasing.md](releasing.md#the-first-pre-release-command-by-command)) |
+| First published release | not done at the time; a `v*` tag publishes automatically ([releasing.md](releasing.md#a-release-command-by-command)) |
 | Install of a signed build by hand (acceptance steps 1, 14, 15) | not recorded ([mvp-acceptance.md](mvp-acceptance.md)) |
 | Physical MK.2 retest on the current `main` | not recorded; the physical run of 2026-11-13 was on `5569a14` |
 | Windows code signing (Authenticode) | not provisioned; Windows and Linux builds are not code-signed |
@@ -109,7 +119,7 @@ The macOS MVP acceptance run (15 steps, from installing to updating) is
 
 ## Report for 0.6.0
 
-> **Historical, superseded** by the [current status](#current-status-main-at-9f8a84a-2026-11-14)
+> **Historical, superseded** by the [status of 2026-11-14](#status-on-2026-11-14-before-the-first-release)
 > above. This report describes `main` on 2026-11-13. Its blockers (no
 > `production-release` environment, no signed 0.6.0 build, *Update
 > continuity* not run, unrestricted creation of `v*` tags) have since been
@@ -260,7 +270,7 @@ Security alerts (read with `gh api`, open alerts only): code scanning
 ### Owner actions before the first pre-release
 
 As of 2026-11-13; items 1 to 3 and 7 are done or replaced (see the
-[current status](#current-status-main-at-9f8a84a-2026-11-14)).
+[status of 2026-11-14](#status-on-2026-11-14-before-the-first-release)).
 
 1. *Done.* The `production-release` environment exists, with a tag
    deployment policy `v*` and tag authority instead of a required reviewer
@@ -282,7 +292,7 @@ As of 2026-11-13; items 1 to 3 and 7 are done or replaced (see the
 7. *Replaced.* `v0.6.0-alpha.1` was never released and its tag has been
    deleted; the signed draft of `v0.6.0-alpha.2` exists. Under tag
    authority a new `v*` tag is published, not kept as a draft: follow
-   [releasing.md](releasing.md#the-first-pre-release-command-by-command),
+   [releasing.md](releasing.md#a-release-command-by-command),
    then do the manual acceptance run in
    [mvp-acceptance.md](mvp-acceptance.md) with the signed build.
 
@@ -350,7 +360,7 @@ finding above describes `5569a14` and no longer applies to `main`.
 **Owner actions** (as of 2026-11-13, to be run by the owner only; nothing
 here was run). Items 1 to 4 are done, with tag authority instead of
 required reviewers (see the
-[current status](#current-status-main-at-9f8a84a-2026-11-14)); they are
+[status of 2026-11-14](#status-on-2026-11-14-before-the-first-release)); they are
 kept as the record.
 
 1. *Owner action.* Create the environment: Settings → Environments → New

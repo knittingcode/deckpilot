@@ -35,9 +35,9 @@ screenshots were available for this audit.
 | default plugin | A sandboxed plugin shipped with DeckPilot as a verified package |
 | optional plugin | A plugin the user installs |
 
-The plugin system is experimental; published releases up to v0.6.0 do not
-contain it, and the release workflow builds it into the installers from
-the next release on (cargo feature `plugins`, `VITE_DECKPILOT_PLUGINS=1`,
+When this audit was written the plugin system was experimental; published
+releases up to v0.6.0 do not contain it, and the release workflow builds it
+into the installers from the next release (0.7.0) on (cargo feature `plugins`, `VITE_DECKPILOT_PLUGINS=1`,
 the plugin host and bundled plugins), and its sandbox
 has no process, file system, input injection, audio or device capability
 (`docs/marketplace/module-migration.md`, G13–G16). Nothing in this document

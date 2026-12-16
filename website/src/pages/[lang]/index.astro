@@ -39,6 +39,7 @@ import {
   Scale,
   ShieldCheck,
   ShieldEllipsis,
+  Sparkles,
   SquareTerminal,
   Ticket,
   Timer,
@@ -53,6 +54,7 @@ import GitHubMark from '@/components/GitHubMark.astro';
 import Notice from '@/components/Notice.astro';
 import Section from '@/components/Section.astro';
 import Deck from '@/components/home/Deck.astro';
+import { BUILTIN_MODULES, BUNDLED_PLUGINS } from '@/data/features';
 import { LINKS, marketplace } from '@/data/site';
 import { fill, langPaths, t, type Lang } from '@/i18n';
 import Base from '@/layouts/Base.astro';
@@ -72,7 +74,27 @@ const statusBadge = primary
 const overviewIcons = [Crosshair, FolderGit2, Workflow, Lock];
 const partIcons = [Cpu, PanelsTopLeft];
 const layoutIcons = [Boxes, FolderGit2, FolderTree, Palette, MousePointerClick, Undo2];
-const moduleIcons = [MessagesSquare, RefreshCw, SquareTerminal, Code, GitBranch, Container, Globe, GitPullRequest, GitPullRequest, Ticket, Bell, Timer];
+const featureIcons: Record<string, typeof Zap> = {
+  general: MessagesSquare,
+  deck: LayoutGrid,
+  system: MonitorCog,
+  http: Globe,
+  notifications: Bell,
+  'work-session': Timer,
+  terminal: SquareTerminal,
+  'key-effects': Sparkles,
+  'deckpilot.docker': Container,
+  'deckpilot.git': GitBranch,
+  'deckpilot.github': GitPullRequest,
+  'deckpilot.gitlab': GitPullRequest,
+  'deckpilot.jira': Ticket,
+  'deckpilot.key-effects': Sparkles,
+  'deckpilot.notifications': Bell,
+  'deckpilot.projects': RefreshCw,
+  'deckpilot.scripts': Code,
+  'deckpilot.workflows': Workflow,
+  'deckpilot.workspace': FolderGit2,
+};
 const agentIcons = [MonitorCog, Power, ToggleRight, ShieldEllipsis];
 const securityIcons = [Lock, KeyRound, ShieldCheck, FileKey, KeyRound, DatabaseBackup];
 const openSourceCards = [
@@ -287,14 +309,31 @@ const openSourceCards = [
         <h3 class="mb-5 text-xl">{h.actions.modulesTitle}</h3>
         <ul class="module-grid">
           {
-            h.actions.modules.map((module, i) => {
-              const Icon = moduleIcons[i] ?? Zap;
+            BUILTIN_MODULES.map((module) => {
+              const Icon = featureIcons[module.id] ?? Zap;
               return (
                 <li class="module">
                   <Icon aria-hidden="true" />
                   <div>
                     <p class="module-name" lang="en">{module.name}</p>
-                    <p class="module-text">{module.text}</p>
+                    <p class="module-text">{h.actions.moduleTexts[module.id]}</p>
+                  </div>
+                </li>
+              );
+            })
+          }
+        </ul>
+        <h3 class="mt-10 mb-5 text-xl">{h.actions.pluginsTitle}</h3>
+        <ul class="module-grid">
+          {
+            BUNDLED_PLUGINS.map((plugin) => {
+              const Icon = featureIcons[plugin.id] ?? Zap;
+              return (
+                <li class="module">
+                  <Icon aria-hidden="true" />
+                  <div>
+                    <p class="module-name" lang="en">{plugin.name}</p>
+                    <p class="module-text">{h.actions.pluginTexts[plugin.id]}</p>
                   </div>
                 </li>
               );

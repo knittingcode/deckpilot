@@ -7,11 +7,11 @@ the known limitations in the [README](README.md) and the threat model in
 
 ## Supported versions
 
-| Version                                           | Security fixes |
-| ------------------------------------------------- | -------------- |
-| `main`                                            | yes            |
-| the latest published release (none published yet) | yes            |
-| older releases and pre-releases                   | no             |
+| Version                                                                                       | Security fixes |
+| --------------------------------------------------------------------------------------------- | -------------- |
+| `main`                                                                                        | yes            |
+| the [latest published release](https://github.com/knittingcode/deckpilot/releases/latest)     | yes            |
+| older releases and pre-releases                                                               | no             |
 
 Before 1.0, fixes are made on `main` and shipped in the next release; there
 are no backports. Draft releases are not supported versions.
@@ -53,13 +53,18 @@ encrypted configuration database and its key handling, the IPC between app
 and agent, the update mechanism (manifest, signatures, installation), the
 built-in modules, the release workflows and signing in this repository.
 
-Published releases have no third-party plugins: every module is built in
-and compiled into the application. A plugin marketplace is being developed
-on `main` as an experimental feature that is compiled out of release builds
-and off by default; plugins are treated as untrusted code that runs in a
-separate process behind a sandbox and a permission broker. Reports about
-that code on `main` (the plugin host, sandbox, broker, package and registry
-verification) are in scope.
+Releases include the plugin system, on by default: DeckPilot's own
+first-party plugins are bundled with every installer, and further plugins
+are installed from DeckPilot's signed plugin registry (the Plugin
+Marketplace). Plugins are treated as untrusted code that runs in a separate
+process behind a sandbox and a permission broker. That code (the plugin
+host, sandbox, broker, the verification of bundled plugins, packages and
+the registry) is in scope. Vulnerabilities in a plugin's own code belong to
+its repository
+([`knittingcode/deckpilot-plugins`](https://github.com/knittingcode/deckpilot-plugins)
+for DeckPilot's plugins), as its
+[security policy](https://github.com/knittingcode/deckpilot-plugins/blob/main/SECURITY.md)
+describes.
 
 Out of scope: vulnerabilities in third-party dependencies that do not
 affect DeckPilot (report those upstream), attacks that require full control

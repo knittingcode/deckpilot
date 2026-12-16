@@ -30,11 +30,11 @@ To validate signing and packaging **without publishing**:
 
 For a pre-release that is meant to be published:
 
-1. Set the version to the pre-release version `0.6.0-alpha.N`, with `N`
-   higher than every existing `v0.6.0-alpha.*` tag, merge it to `main` and
-   wait for the required checks on the merge commit
-   ([releasing.md](releasing.md#the-first-pre-release-command-by-command)).
-   The MSI gets a numeric version computed by the tag gate (`0.6.0.N`). RPM
+1. Set the version to a pre-release version `<x.y.z>-alpha.N` newer than
+   every existing `v*` tag, merge it to `main` and wait for the required
+   checks on the merge commit
+   ([releasing.md](releasing.md#a-release-command-by-command)).
+   The MSI gets a numeric version computed by the tag gate (`<x.y.z>.N`). RPM
    does not accept `-` in versions, so pre-releases build `.deb` and the
    AppImage on Linux; final versions build all packages.
 2. Tag that commit and push it with the pre-tag check, which refuses until

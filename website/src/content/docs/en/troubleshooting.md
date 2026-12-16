@@ -13,7 +13,7 @@ order: 13
 - Choose **Refresh devices** in the title bar, or **Refresh Devices** in the tray menu. DeckPilot looks for devices every two seconds on its own.
 - Make sure the agent is running: **Settings › Background Agent**, **Start agent**.
 - Quit other software that controls the Stream Deck, such as the manufacturer's application, so that it does not conflict with DeckPilot over the device.
-- **Linux**: the udev rule must be installed, and the device replugged afterwards. The `.deb` package installs it; with the AppImage you install it yourself ([Installation](../installation/#linux)).
+- **Linux**: the udev rule must be installed. The `.deb` and `.rpm` packages install it and apply it to a connected device; with the AppImage you install it yourself and replug the device afterwards ([Installation](../installation/#linux)).
 - **macOS**: if macOS asks for the Input Monitoring permission, grant it to the agent.
 - **Windows**: no driver is needed; the device uses the built-in HID driver.
 
