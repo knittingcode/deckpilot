@@ -28,10 +28,9 @@ mod support;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use deckpilot_agent::animation::MAX_EFFECT_LAG;
 use deckpilot_core::key_effects::{
     CANCELLED_GREY, EffectLayer, EffectOwner, EffectRequest, EffectSpec, EffectTarget, FAILURE_RED,
     KeyAnchor, KeyEffects, Lifetime, Rgb, SUCCESS_GREEN,
@@ -47,6 +46,7 @@ use deckpilot_ipc::terminal::TerminalSession;
 use deckpilot_ipc::{Request, Response};
 use deckpilot_modules::{key_effects, terminal};
 use serde_json::json;
+use support::sent::{self, Sent};
 use support::{TIMEOUT, TempDir, TestAgent};
 
 fn key(index: u16) -> ControlId {
@@ -746,79 +746,99 @@ fn look(frame: &Frame, own: &Frame) -> Look {
     }
 }
 
-/// Records what one key shows, on a thread woken by every image the
-/// device gets (`MockBackend::wait_for`), not by a timer. A wake may
-/// cover several images, so it can miss one, never invent one: the
-/// checks below hold whether or not every image is seen.
+/// Records what one key shows: what it showed when recording started,
+/// then every image the agent sent it (`support::sent`), in order, each
+/// change of look once. Nothing is missed or invented, however late the
+/// animator draws.
 struct Recording {
-    looks: Arc<Mutex<Vec<Look>>>,
-    stop: Arc<AtomicBool>,
-    thread: Option<std::thread::JoinHandle<()>>,
+    sent: Sent,
+    from: usize,
+    first: Look,
+    control: ControlId,
+    own: Frame,
 }
 
 impl Recording {
-    fn start(mock: &MockBackend, device: &DeviceId, control: ControlId, own: &Frame) -> Self {
-        let looks = Arc::new(Mutex::new(Vec::new()));
-        let stop = Arc::new(AtomicBool::new(false));
-        let thread = std::thread::spawn({
-            let (mock, device, own) = (mock.clone(), device.clone(), own.clone());
-            let (looks, stop) = (looks.clone(), stop.clone());
-            move || {
-                loop {
-                    let stopping = stop.load(Ordering::SeqCst);
-                    mock.wait_for(&device, Duration::from_millis(50), |frames, _| {
-                        if let Some(frame) = frames.get(&control) {
-                            let now = look(frame, &own);
-                            let mut looks = looks.lock().unwrap();
-                            if looks.last() != Some(&now) {
-                                looks.push(now);
-                            }
-                        }
-                        false
-                    });
-                    if stopping {
-                        break;
-                    }
-                }
-            }
-        });
+    fn start(
+        mock: &MockBackend,
+        sent: &Sent,
+        device: &DeviceId,
+        control: ControlId,
+        own: &Frame,
+    ) -> Self {
+        let from = sent.lock().unwrap().len();
+        let first = mock
+            .frames(device)
+            .get(&control)
+            .map_or(Look::Other, |frame| look(frame, own));
         Self {
-            looks,
-            stop,
-            thread: Some(thread),
+            sent: sent.clone(),
+            from,
+            first,
+            control,
+            own: own.clone(),
         }
+    }
+
+    fn looks(&self) -> Vec<Look> {
+        let sent = self.sent.lock().unwrap();
+        let mut looks = vec![self.first];
+        for (_, frame) in sent[self.from..].iter().filter(|(c, _)| *c == self.control) {
+            let now = look(frame, &self.own);
+            if looks.last() != Some(&now) {
+                looks.push(now);
+            }
+        }
+        looks
     }
 
     /// Waits until the recording holds `wanted`.
     fn waits_for(&self, wanted: Look) {
         let deadline = Instant::now() + TIMEOUT;
-        while !self.looks.lock().unwrap().contains(&wanted) {
+        while !self.looks().contains(&wanted) {
             assert!(
                 Instant::now() < deadline,
                 "never recorded {wanted:?}: {:?}",
-                self.looks.lock().unwrap()
+                self.looks()
             );
             std::thread::sleep(Duration::from_millis(10));
         }
     }
 
-    fn finish(mut self) -> Vec<Look> {
-        self.stop.store(true, Ordering::SeqCst);
-        self.thread.take().unwrap().join().unwrap();
-        self.looks.lock().unwrap().clone()
-    }
-}
-
-impl Drop for Recording {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::SeqCst);
+    /// Waits until the journey is over, then returns it: the key shows its
+    /// own image after either all `flashes` flashes of `result` or, when
+    /// some were not drawn, after the last moment one could still be
+    /// drawn (the effect ended at `ended`, and the animator draws at most
+    /// [`MAX_EFFECT_LAG`] late). The key showing its own image is not
+    /// enough: on a slow runner that can be the off phase between two
+    /// flashes, drawn late (#717).
+    fn finish(self, result: Rgb, flashes: usize, ended: Instant) -> Vec<Look> {
+        let settled = ended + MAX_EFFECT_LAG + Duration::from_secs(1);
+        let done = |looks: &[Look]| {
+            looks.last() == Some(&Look::Own)
+                && (looks.iter().filter(|l| **l == Look::Flash(result)).count() >= flashes
+                    || Instant::now() >= settled)
+        };
+        let deadline = settled + TIMEOUT;
+        loop {
+            let looks = self.looks();
+            if done(&looks) {
+                return looks;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "never ended on the key's own image after the flashes of {result}: {looks:?}"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 }
 
 /// `looks` is one journey: the key's own image; when `pulsed`, the pulse
 /// (and only then, never after the result); then only `result`'s flashes,
 /// at most `flashes` of them, between images of its own; then its own
-/// image again. Without a pulse, nothing but its own image and the flashes.
+/// image again. (A flash the animator gets late can lose its first
+/// phases.) Without a pulse, nothing but its own image and the flashes.
 fn journey(what: &str, looks: &[Look], pulsed: bool, result: Rgb, flashes: usize) {
     assert_eq!(looks.first(), Some(&Look::Own), "{what}: {looks:?}");
     assert_eq!(looks.last(), Some(&Look::Own), "{what}: {looks:?}");
@@ -854,13 +874,15 @@ fn journey(what: &str, looks: &[Look], pulsed: bool, result: Rgb, flashes: usize
     );
 }
 
-/// Waits until the agent keeps no effect (every flash ended by itself).
-fn no_effects_left(agent: &TestAgent) {
+/// Waits until the agent keeps no effect (every flash ended by itself),
+/// and returns when that was seen: after the effects ended.
+fn no_effects_left(agent: &TestAgent) -> Instant {
     let deadline = Instant::now() + TIMEOUT;
     while live_effects(agent) != 0 {
         assert!(Instant::now() < deadline, "effects left");
         std::thread::sleep(Duration::from_millis(20));
     }
+    Instant::now()
 }
 
 /// The QA journeys of the built-in feedback, each recorded from the tap
@@ -900,12 +922,19 @@ async fn each_terminal_result_shows_in_order_and_ends_on_the_keys_own_image() {
     let (paths, key_material) = support::data_dir(&dir, &profile, &[terminal_settings(&[&bash])]);
     let mock = MockBackend::new();
     let device = mock.plug(&models::stream_deck_mk2(), "MK2-JOURNEYS");
-    let agent = TestAgent::start_unlocked(&paths, &key_material, &mock, None).await;
+    let sent = Sent::default();
+    let backend = sent::Recording {
+        mock: mock.clone(),
+        sent: sent.clone(),
+    };
+    let agent =
+        TestAgent::start_with_backend(&paths, &key_material, &mock, Box::new(backend), None, None);
+    agent.unlock().await;
     connected(&agent).await;
     let bases: BTreeMap<u16, Frame> = (1..=5).map(|i| (i, base(&mock, &device, key(i)))).collect();
 
     for (started, (index, script, line, result, flashes)) in journeys.into_iter().enumerate() {
-        let recording = Recording::start(&mock, &device, key(index), &bases[&index]);
+        let recording = Recording::start(&mock, &sent, &device, key(index), &bases[&index]);
         mock.tap(&device, key(index));
         let session = new_session(&agent, started).await;
         // Pulsing while the program waits for its line, as recorded.
@@ -923,18 +952,30 @@ async fn each_terminal_result_shows_in_order_and_ends_on_the_keys_own_image() {
         }
         sees_colour(&mock, &device, key(index), result);
         restored(&mock, &device, key(index), &bases[&index]);
-        no_effects_left(&agent);
-        journey(script, &recording.finish(), true, result, flashes);
+        let ended = no_effects_left(&agent);
+        journey(
+            script,
+            &recording.finish(result, flashes, ended),
+            true,
+            result,
+            flashes,
+        );
         assert_eq!(mock.frames(&device)[&key(index)], bases[&index], "{script}");
     }
 
     // A program that does not exist: no session, no pulse, red.
-    let recording = Recording::start(&mock, &device, key(5), &bases[&5]);
+    let recording = Recording::start(&mock, &sent, &device, key(5), &bases[&5]);
     mock.tap(&device, key(5));
     sees_colour(&mock, &device, key(5), FAILURE_RED);
     restored(&mock, &device, key(5), &bases[&5]);
-    no_effects_left(&agent);
-    journey("launch failure", &recording.finish(), false, FAILURE_RED, 5);
+    let ended = no_effects_left(&agent);
+    journey(
+        "launch failure",
+        &recording.finish(FAILURE_RED, 5, ended),
+        false,
+        FAILURE_RED,
+        5,
+    );
     assert_eq!(
         sessions(&agent).await.len(),
         4,
