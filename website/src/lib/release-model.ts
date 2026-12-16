@@ -63,6 +63,8 @@ export type Release = {
   updaterSignatures: boolean;
   /** Per OS and architecture, when release-meta.json was read. */
   signing: Partial<Record<`${Os}-${Arch}`, Signing>>;
+  /** The release-meta.json as read, for the facts it carries (src/lib/facts-model.ts). */
+  meta?: unknown;
 };
 
 export type Selection = {

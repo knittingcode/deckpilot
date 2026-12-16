@@ -77,30 +77,40 @@ as `shop.repository` to the actual path on each computer.
 ### Actions from built-in modules and bundled plugins
 
 Built-in modules provide the core action types, and DeckPilot's own plugins, bundled with every
-installer, provide the developer features. You create the actions you need from them.
+installer, provide the developer features. You create the actions you need from them. The tables
+show the [latest release](https://github.com/knittingcode/deckpilot/releases/latest), generated
+from its facts; what changed since is in the [CHANGELOG](CHANGELOG.md).
 
-| Built-in module | What it does |
-| --- | --- |
-| General | Log messages, wait between steps |
-| Deck | Next and previous page, switch layouts and profiles, brightness, random actions and multi-state keys |
-| System | Open applications, web pages, files and folders; run commands (off until allowed); CPU, memory, network and disk keys |
-| HTTP | Requests with headers, query and JSON or text bodies; health checks |
-| Notifications | Desktop notifications |
-| Work Session | Start, check and finish timed work sessions |
-| Terminal | Run programs in interactive terminal sessions (off until allowed; macOS and Linux only, not available on Windows) |
-| Key Effects | Show a temporary pulsing or flashing effect on a key |
+<!-- facts:modules -->
+| Built-in module | What it does | Platforms |
+| --- | --- | --- |
+| Deck | Moves between the pages and layouts of a device, shows the page a device is on and switches profiles from a key. | macOS, Windows, Linux |
+| General | Basic actions such as writing a message to the execution log or waiting. | macOS, Windows, Linux |
+| HTTP | HTTP requests and health checks, with credentials stored on this computer. | macOS, Windows, Linux |
+| Key Effects | Changes how a key looks for a while (a pulsing or flashing border) from workflows and keys, without changing its configuration. | macOS, Windows, Linux |
+| Notifications | Notifications from workflows on the desktop and in the status bar. | macOS, Windows, Linux |
+| System | Opens applications, web pages, files and folders, closes applications, runs commands, checks whether programs are running and shows CPU, memory, network and disk use. | macOS, Windows, Linux |
+| Terminal | Runs programs in interactive terminal sessions that you see and answer in Terminals. | macOS, Linux |
+| Work Session | Times work sessions started, checked and finished from a key, with their history. | macOS, Windows, Linux |
 
+Terminal sessions are not available on Windows (see [terminal.md](docs/terminal.md)).
+<!-- /facts -->
+
+<!-- facts:plugins -->
 | Bundled plugin | What it does |
 | --- | --- |
-| Projects | Cycle and select projects, look up project resources |
-| Workspace | Open a project's repository or files in an editor and its pages in the browser |
-| Git | Read-only status, branch, changes, last commit and remote state |
-| Docker | Containers, Compose projects and logs |
-| GitHub, GitLab, Jira | Read-only queries against your accounts, including GitHub Enterprise Server, self-managed GitLab and Jira Data Center |
-| Notifications | Workflow notifications and summaries |
-| Workflows | The Workflows screen |
-| Scripts | JavaScript that runs in a sandbox, from keys, gestures, Multi Actions and workflows |
-| Key Effects | Show on a key how a workflow is going; arrives turned off and asks for consent first |
+| Docker | Docker availability, containers, Compose projects and logs, in the Docker context you bound. |
+| Git | Status, branch, changes, last commit and remote state of project repositories. Never changes a repository. |
+| GitHub | Pull requests, review requests, checks and repositories from GitHub or GitHub Enterprise Server. Read-only. |
+| GitLab | Merge requests, review requests, pipelines and projects from GitLab.com or a self-managed GitLab. Read-only. |
+| Jira | Issues assigned to you, saved filters and single issues from Jira Cloud or Data Center. Read-only. |
+| Key Effects | Shows on a key how something is going: a pulsing border while it runs, quick flashes when it succeeded, failed or was cancelled. DeckPilot draws the effects and restores the key's own look; nothing about the key's setup changes. |
+| Notifications | Notifications from workflows on the desktop and in the status bar, and a summary of how a workflow went. |
+| Projects | Projects of a profile, their resources on this computer and actions that switch between them: the Projects screen, the active project in the status bar and on the dashboard. |
+| Scripts | Write JavaScript that works across your project's repositories, and run it from keys, gestures, Multi Actions and workflows. Each script runs in a sandbox and can do only what you granted it. |
+| Workflows | The Workflows screen: build, edit and run the workflows of your profiles. Keys that run workflows keep working without it. |
+| Workspace | Opens a project's repository or files in an editor and its pages in the browser, from resources bound on this computer. |
+<!-- /facts -->
 
 More plugins are installed from DeckPilot's signed [Plugin Marketplace](https://knittingcode.github.io/deckpilot-plugins/):
 WebAssembly in a sandbox, with permissions you approve one by one.
@@ -186,11 +196,13 @@ turned it on: see
 
 ## Supported devices
 
+<!-- facts:devices -->
 | Model | macOS | Windows | Linux |
 | --- | --- | --- | --- |
 | Stream Deck MK.2 | Tested on hardware | Automated tests only | Automated tests only |
-| Stream Deck XL | Layouts only, no driver | Layouts only, no driver | Layouts only, no driver |
 | Stream Deck + | Layouts only, no driver | Layouts only, no driver | Layouts only, no driver |
+| Stream Deck XL | Layouts only, no driver | Layouts only, no driver | Layouts only, no driver |
+<!-- /facts -->
 
 Only the MK.2 has a driver; other models are not shown as supported devices. Using several devices
 at once has not been tested. Details: [Devices](docs/devices.md#verification-levels).

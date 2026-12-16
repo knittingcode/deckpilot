@@ -265,17 +265,26 @@ pub fn prepare(root: &Path, version: &str, publish: Publish) -> Result<String, S
     let changelog = std::fs::read_to_string(&changelog_path).map_err(|e| e.to_string())?;
     let prepared = prepare_changelog(&changelog, &tag.version, &today())?;
     std::fs::write(&changelog_path, prepared).map_err(|e| e.to_string())?;
+    // Also the facts file's version: the release-meta.json of the release
+    // carries the file (docs/releasing.md, "Public documents").
     crate::versions::set(root, version)?;
+    let facts = root.join(crate::facts::FACTS_FILE).exists();
     // As the release workflow's tag gate will check it.
     crate::versions::check(root, Some(&name))?;
     let changed = git(root, &["diff", "--name-only", "HEAD"])?;
-    if let Some(file) = changed.lines().find(|file| !CHANGED.contains(file)) {
+    if let Some(file) = changed
+        .lines()
+        .find(|file| !CHANGED.contains(file) && *file != crate::facts::FACTS_FILE)
+    {
         return Err(format!(
             "unexpected change to {file}; nothing was committed"
         ));
     }
     let mut add = vec!["add", "--"];
     add.extend_from_slice(CHANGED);
+    if facts {
+        add.push(crate::facts::FACTS_FILE);
+    }
     git(root, &add)?;
     let message = format!("chore(release): prepare {name}");
     git(root, &["commit", "--quiet", "-m", &message])?;

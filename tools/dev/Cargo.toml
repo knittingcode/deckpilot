@@ -15,12 +15,15 @@ deckpilot-core.workspace = true
 deckpilot-device.workspace = true
 deckpilot-ipc.workspace = true
 deckpilot-modules.workspace = true
+deckpilot-plugin-manifest.workspace = true
 deckpilot-storage.workspace = true
 deckpilot-update.workspace = true
 semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sysinfo.workspace = true
+# The packaging matrix (docs/distribution/targets.toml) for export-facts.
+toml = "1"
 tokio.workspace = true
 uuid.workspace = true
 

@@ -66,7 +66,7 @@ pub const MODULE_ID: &str = "terminal";
 /// §4f, docs/terminal.md "Windows"). It is a constant on purpose: no
 /// setting, environment variable or command-line option turns sessions on
 /// in a shipped build.
-const WINDOWS_SESSIONS_RELEASED: bool = false;
+pub const WINDOWS_SESSIONS_RELEASED: bool = false;
 
 /// Whether terminal sessions run on Windows: [`WINDOWS_SESSIONS_RELEASED`],
 /// or a debug build with the test-only `windows-terminal-sessions-tests`

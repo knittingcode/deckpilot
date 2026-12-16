@@ -6,6 +6,7 @@
 //! development mode with Vite HMR. Both use an isolated data directory in
 //! `.dev/data`, so the user's real configuration is never touched.
 
+mod facts;
 mod hardware;
 mod hardware_effects;
 mod hardware_qa;
@@ -66,6 +67,9 @@ Commands:
   check-versions [--tag <tag>] [--root <dir>]
                          Verify that all version numbers match (and that
                          <tag> is the release tag of that version)
+  export-facts [--check] [--root <dir>]
+                         Write docs/generated/facts.json, the facts public
+                         documents render (--check: fail if it is not current)
   package [-- <tauri build args>]
                          Build installers including the agent
   verify-release <dir>   Check a release's latest.json and artifact signatures
@@ -974,7 +978,7 @@ fn run(args: &[String]) -> Result<(), String> {
             let version = args.get(1).ok_or("usage: set-version <version>")?;
             versions::set(&paths.root, version)?;
             println!(
-                "version set to {version} (Cargo.toml, Cargo.lock, package.json, tauri.conf.json)"
+                "version set to {version} (Cargo.toml, Cargo.lock, package.json, tauri.conf.json, docs/generated/facts.json)"
             );
             Ok(())
         }
@@ -986,6 +990,7 @@ fn run(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         Some("prepare-release") => prepare::command(&paths.root, &args[1..]),
+        Some("export-facts") => facts::command(&paths.root, &args[1..]),
         Some("validation") => validation::command(&args[1..]),
         Some("hardware-test") => hardware::command(&paths.root, &args[1..]),
         Some("hardware-effects") => hardware_effects::command(&paths.root, &args[1..]),

@@ -1,0 +1,41 @@
+# Whether the repository caught up with what GitHub Releases publishes
+# (tools/docs/release_consistency.py; docs/releasing.md, "Public
+# documents"): the latest stable release has its release-meta.json and the
+# website has its facts, every published release has its CHANGELOG section,
+# the compatibility baseline and the bundled plugins' pins name the latest
+# release. Draft releases are reported, never deleted.
+#
+# Daily and by hand, and on `release: published` for a release published by
+# a person (the release workflow publishes with its token, which starts no
+# other workflow; the daily run covers it). Not a required check: it never
+# runs on pull requests.
+name: Release consistency
+
+on:
+  schedule:
+    - cron: "41 5 * * *"
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-consistency
+  cancel-in-progress: false
+
+jobs:
+  consistency:
+    name: Release consistency
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - name: The repository against the published releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I tools/docs/release_consistency.py "$GITHUB_REPOSITORY"

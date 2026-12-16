@@ -15,14 +15,19 @@
 # ASSETS_DIR (the draft's files), DISTRIBUTION_DIR (the builds'
 # distribution records: {"target", "distribution_channel",
 # "package_format", "application_version"}, read from each build's binary),
-# TARGETS (the packaging matrix; default docs/distribution/targets.toml).
+# TARGETS (the packaging matrix; default docs/distribution/targets.toml),
+# FACTS (the facts of the tagged commit; default docs/generated/facts.json).
 #
 # release-meta.json also lists the release's files with platform, arch,
 # package format, distribution channel, update provider, SHA-256 and size
 # (`artifacts`, docs/distribution/README.md section 6.2; written by
 # release-artifacts.py), for the downstream distribution jobs. It is added
 # after the other fields, which stay as they were; the release notes do
-# not change.
+# not change. `facts` follows: the tagged commit's docs/generated/facts.json
+# (built-in modules, bundled plugins, devices, installers, plugin API,
+# release switches; `deckpilot-dev export-facts`), so the website states
+# the facts of the published release rather than of main (docs/releasing.md,
+# "Public documents"). It must be the facts of this version.
 #
 # Fails if a build has no fragment, if a macOS build is not signed or not
 # notarized although signing was configured (a failed signing or
@@ -38,6 +43,7 @@ notes_out="${3:?}"
 : "${ASSETS_DIR:?}" "${DISTRIBUTION_DIR:?}"
 here="$(cd "$(dirname "$0")" && pwd)"
 targets_file="${TARGETS:-$here/../../docs/distribution/targets.toml}"
+facts_file="${FACTS:-$here/../../docs/generated/facts.json}"
 fail() {
   echo "::error::$*" >&2
   exit 1
@@ -86,12 +92,19 @@ artifacts=$(VERSION="$VERSION" PRERELEASE="$prerelease" MANIFEST="$MANIFEST" \
   python3 -I "$here/release-artifacts.py" "$targets_file" "$ASSETS_DIR" "$DISTRIBUTION_DIR") \
   || fail "the release's files or distribution records do not match the packaging matrix"
 
+[ -f "$facts_file" ] || fail "no facts file $facts_file (cargo run -p deckpilot-dev -- export-facts)"
+facts_version=$(jq -r 'if .factsVersion == 1 then .version else "unsupported factsVersion \(.factsVersion)" end' "$facts_file") \
+  || fail "$facts_file is not JSON"
+[ "$facts_version" = "$VERSION" ] || fail "$facts_file describes $facts_version, not $VERSION; regenerate it on the release commit"
+
 jq -n --arg tag "$TAG" --arg version "$VERSION" --arg channel "$CHANNEL" --arg commit "$SHA" \
-  --arg manifest "$MANIFEST" --argjson builds "$all" --argjson artifacts "$artifacts" '{
+  --arg manifest "$MANIFEST" --argjson builds "$all" --argjson artifacts "$artifacts" \
+  --slurpfile facts "$facts_file" '{
     tag: $tag, version: $version, channel: $channel, commit: $commit, manifest: $manifest,
     updater_signature: "minisign",
     platforms: ($builds | map({key: .target, value: {codesign, notarized}}) | from_entries),
-    artifacts: $artifacts
+    artifacts: $artifacts,
+    facts: $facts[0]
   }' > "$meta"
 
 describe() {

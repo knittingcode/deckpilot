@@ -1,0 +1,69 @@
+# DeckPilot version literals the public documents may name
+# (tools/docs/public_docs.py, check "versions"; docs/releasing.md, "Public
+# documents").
+#
+# A document never states which release is the latest or current one: it
+# links https://github.com/knittingcode/deckpilot/releases/latest. Every
+# other DeckPilot version it names must be listed here with the reason it
+# stays true: history ("with 0.15.0 and earlier"), a per-release record, an
+# example. A DeckPilot version is one written "DeckPilot X.Y.Z", a tag
+# (vX.Y.Z of the current major version), or the version of a DeckPilot
+# release (a CHANGELOG section from @first-release on) or of the next
+# releases. Plugin, crate and toolchain versions are not checked.
+#
+#   <path> | <literals, space separated, or *> | <reason>
+#
+# `*` allows any literal in the file (per-release records only); the
+# literals listed next to it are then only checked for being named. A literal
+# written `!X.Y.Z` may also stand next to "latest"/"current" on purpose.
+# A listed literal the file no longer names fails the check: remove it.
+# The "latest/current is X.Y.Z" and "nothing published" checks apply to
+# every file, listed or not, and to every version.
+
+@first-release | 0.6.0 | the first published release (its first pre-release, v0.6.0-alpha.3, on 2026-11-14); the CHANGELOG sections before it were never published, and their numbers are plugin versions today
+
+README.md | 0.15.0 | upgrade note: Linux packages of 0.15.0 and earlier did not reload udev
+website/src/content/docs/en/installation.md | 0.15.0 | upgrade note: Linux packages of 0.15.0 and earlier needed a replug
+website/src/content/docs/pl/installation.md | 0.15.0 | upgrade note: Linux packages of 0.15.0 and earlier needed a replug
+website/src/components/GitHubMark.astro | * | SVG path data, no versions
+
+docs/compatibility.md | * | per-release compatibility record (IPC protocol, database schema, plugin API, plugin versions per release)
+docs/release-validation.md | * !0.5.0 | per-release validation record and test fixtures; !0.5.0 is the update test's default version, not a release
+docs/marketplace/sdk/manifest.md | * | which DeckPilot release provides which plugin API level, and example plugin versions
+docs/marketplace/sdk/errors-and-versions.md | * | which DeckPilot release provides which plugin API level, and example plugin versions
+docs/distribution/capability-matrix.md | * | dated distribution research: tool and store versions, and the releases it was based on
+docs/distribution/audit.md | * | dated distribution audit: tool versions and the releases it was based on
+
+docs/README.md | 0.6.0 | the dated feature-parity audit is "up to v0.6.0"
+docs/action-architecture.md | 0.12.0 0.13.0 0.6.0 | releases that introduced or changed an action architecture rule
+docs/background-agent.md | 0.15.0 0.16.0 | upgrade notes for old packages
+docs/data-model.md | 0.10.0 0.5.0-2 0.6.0 0.8.1 0.9.0 | releases that introduced or migrated a data model change
+docs/development.md | !1.99.1 | the pinned Rust toolchain, not a DeckPilot version
+docs/device-controls.md | 0.6.0 | releases that introduced device control support
+docs/devices.md | 0.6.0 | the release that introduced a device rule
+docs/distribution/README.md | 0.6.0 0.6.0-alpha.3 0.7.0 | dated design record and examples of the distribution pipeline
+docs/feature-parity.md | 0.6.0 0.6.0-alpha.3 0.7.0 | dated audit "up to v0.6.0" and the release that shipped plugins
+docs/gestures-and-work-session.md | !0.6.0 0.7.0 | dated audit of the code at 0.6.0 and the releases that shipped it
+docs/hardware-qa.md | 0.22.1 | example report header of the hardware QA template
+docs/integration-modules.md | 0.6.0 0.7.0 0.9.0 | releases that shipped, moved or removed an integration module
+docs/marketplace/agent-integration.md | 0.6.0 0.7.0 | the first releases with plugins
+docs/marketplace/dependencies.md | 0.8.0 0.8.1 | the releases that introduced plugin dependencies
+docs/marketplace/local-testing.md | 0.5.0 | a historical build
+docs/marketplace/module-matrix.md | 0.6.0 0.6.0-alpha.3 0.9.0 | dated migration record
+docs/marketplace/module-migration.md | 0.10.0 0.6.0 0.6.0-alpha.3 0.9.0 | the releases of the module migration
+docs/marketplace/publisher-signature.md | 0.11.0 | the release that introduced publisher signatures
+docs/marketplace/sdk/capabilities.md | 0.20.0 | the release that provides a plugin API level
+docs/marketplace/sdk/localization.md | 0.10.0 | the release that provides a plugin API level
+docs/marketplace/sdk/permissions.md | 0.20.0 | the release that provides a plugin API level
+docs/marketplace/spike-findings.md | 0.14.0 | dated spike
+docs/modules.md | 0.9.0 | the release that removed built-in modules' settings
+docs/mvp-acceptance.md | 0.5.0-1 0.5.0-2 0.6.0 0.6.0-alpha.2 | dated acceptance record of 0.6.0
+docs/release-readiness.md | 0.5.0-1 0.5.0-2 0.6.0 0.6.0-alpha.1 0.6.0-alpha.2 0.6.0-alpha.3 | record of the state before the first release
+docs/releasing.md | !0.6.0 0.20.0 0.22.1 0.5.0-1 0.5.0-2 0.6.0-alpha.1 0.6.0-alpha.2 0.6.0-alpha.3 0.6.0-beta.2 0.6.0-bettta.1 0.6.0-rc.1 0.8.0 | tag format examples, the history of the first releases, and 0.22.1 as the last release without facts in release-meta.json
+docs/roadmap.md | 0.10.0 0.6.0 0.6.0-alpha.2 0.6.0-alpha.3 0.7.0 0.8.0 | the releases in which milestones were done
+docs/scripts-bridge.md | 0.15.0 0.18.0 | the Scripts plugin's version and the releases of its plugin API
+docs/system-actions.md | 0.12.0 | the release that introduced a system action rule
+docs/terminal.md | 0.19.0 0.19.1 0.20.0 0.22.1 | the releases that changed terminal sessions; behaviour on main "since the release after 0.22.1"
+docs/troubleshooting/usb-hub-resets.md | 0.15.0 | the release of a USB hub fix
+docs/updates.md | 0.6.0 0.6.0-alpha.2 0.6.0-alpha.3 0.7.0 0.7.0-rc.2 | channel examples and the history of the update verification
+docs/variables.md | 0.6.0 | the release that deprecated a variable

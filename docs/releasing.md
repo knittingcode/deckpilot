@@ -427,8 +427,8 @@ Without building or publishing anything:
 The version in `[workspace.package]` of the root `Cargo.toml` is the one
 authoritative source: every crate, including the agent, inherits it.
 `apps/desktop/package.json`, `apps/desktop/src-tauri/tauri.conf.json` (the
-version the updater artifacts are signed for) and the workspace's entries
-in `Cargo.lock` repeat it; `deckpilot-dev set-version <version>` writes all
+version the updater artifacts are signed for), the workspace's entries
+in `Cargo.lock` and `docs/generated/facts.json` repeat it; `deckpilot-dev set-version <version>` writes all
 of them and `deckpilot-dev check-versions [--tag <tag>]` refuses any
 difference (CI runs it; the tag gate runs it with the tag).
 
@@ -446,10 +446,12 @@ request and **never creates a tag**:
 3. moves the `## [Unreleased]` notes into the `X.Y.Z` section (a stable
    release dates it, `## [X.Y.Z] - YYYY-MM-DD`; a pre-release keeps
    `- Unreleased`) and refuses a release without notes;
-4. `set-version <version>`, then `check-versions --tag v<version>`, as the
-   tag gate will check it;
-5. commits only the five version files, pushes the branch and opens the
-   pull request (`gh pr create`). `--local` stops after the commit.
+4. `set-version <version>` (which also sets the version of
+   `docs/generated/facts.json`; [public documents](#public-documents)),
+   then `check-versions --tag v<version>`, as the tag gate will check it;
+5. commits only the five version files and the facts file, pushes the
+   branch and opens the pull request (`gh pr create`). `--local` stops
+   after the commit.
 
 Before the pull request is merged, the release's bundled plugins are
 recorded in `plugins/first-party/released-pins.json`
@@ -480,6 +482,58 @@ After the pull request is merged, a maintainer tags **that commit** with
 the [pre-tag check](#the-pre-tag-check) once the required checks have
 passed on it; pushing the tag starts the release workflow. A bare
 `git tag`/`git push` is not part of the procedure: it races main's CI.
+
+## Public documents
+
+README.md, SECURITY.md, CONTRIBUTING.md, `docs/` and the website state
+facts that change with the code and with releases. They are not typed in
+twice, and they state what is *published*, never what is only on `main`:
+
+| What | Source | Where it is stated |
+| --- | --- | --- |
+| What this source tree contains: version, IPC protocol, database schema, plugin API, built-in modules and their action types, bundled plugins (id, version, names and descriptions in English and Polish), device models and their verification, installers, release switches (terminal sessions on Windows) | the code and data files, exported by `cargo run -p deckpilot-dev -- export-facts` into [`docs/generated/facts.json`](generated/facts.json) | nowhere directly: it becomes the facts of the next release |
+| What a published release contains: the same facts, of its tagged commit | the `facts` of its `release-meta.json` (`release-meta.sh` copies the tagged commit's facts file, after checking it names the release's version), committed after the publication as `website/src/data/release-facts/<version>.json` | README blocks `<!-- facts:modules -->`, `facts:plugins`, `facts:devices` (from the newest of those files; `python3 tools/docs/public_docs.py render`), and the website (modules, bundled plugins, devices, installer formats; `website/src/lib/facts.ts`) |
+| Which release is the latest | GitHub Releases | the website's download page (read when it is built); documents link [`/releases/latest`](https://github.com/knittingcode/deckpilot/releases/latest) and never name it |
+
+A change on `main` (a new bundled plugin, a release switch turned on)
+therefore reaches the README and the website only when a release
+publishes it. The website reads the facts of the release it offers from
+that release's `release-meta.json`, then from its committed file; a
+release with neither fails the website build, so the previous deployment
+stays online. 0.22.1 was published before `release-meta.json` carried
+facts: its file was exported from its tag and is checked against its pins
+in `plugins/first-party/released-pins.json`, like every such file. The
+website's module and plugin descriptions are translated text keyed by id
+(`moduleTexts`, `pluginTexts` in `website/src/i18n/{en,pl}.ts`).
+
+When to regenerate:
+
+- **A change to a module, a bundled plugin, a device model, the packaging
+  matrix, a protocol, the schema, the plugin API level or a release
+  switch**: run `cargo run -p deckpilot-dev -- export-facts` and commit
+  the file. If a module or bundled plugin is new, give it English and
+  Polish text in the website's dictionaries.
+- **`set-version`** (and so `prepare-release`) sets the facts file's
+  version; `check-versions` and the tag gate refuse one that differs.
+- **After a stable publication**, in one pull request:
+  ```sh
+  gh release download v<version> --pattern release-meta.json --output - \
+    | jq '.facts' > website/src/data/release-facts/<version>.json
+  echo v<version> > tools/release-pipeline/compat-baseline
+  python3 tools/docs/public_docs.py render
+  ```
+  Nothing else in the documents names the release.
+
+What gates what:
+
+| Check | Where | Fails when |
+| --- | --- | --- |
+| `the_committed_facts_are_current` (`tools/dev/src/facts.rs`) | Rust job (required) | `docs/generated/facts.json` differs from a fresh export |
+| *Public docs in sync* (`tools/docs/public_docs.py check`, its own tests `tools/docs/test_public_docs.py`) | CI, every pull request | a generated block is not what the newest release facts give; a DeckPilot version (written "DeckPilot X.Y.Z", a tag, or the version of a release or of the next ones; plugin, crate and toolchain versions are not checked) is not in [`tools/docs/version-literals.txt`](../tools/docs/version-literals.txt) with the reason it is historical; a line calls a version the latest or current one, or says nothing is published; a relative link or anchor, or a link to this repository's `blob/main` files from a document, the website or the app, is broken; the website lacks English or Polish text for a module or plugin it may show; release facts differ from the release's pins; the newest release facts are not those of `compat-baseline` |
+| `check-versions` | CI, tag gate | the facts file names another version |
+| `release-meta.sh` | release workflow | the facts file is missing or names another version |
+| Website build | Website workflow | the release on offer has no facts |
+| *Release consistency* (`tools/docs/release_consistency.py`) | daily, not required | the latest stable release has no `release-meta.json`; the repository has no release facts of it, or other facts than its `release-meta.json`; a published release has no CHANGELOG section; `compat-baseline` is not the latest stable tag; `released-pins.json` lacks the latest release. Draft releases are reported, not deleted |
 
 ## Release steps
 

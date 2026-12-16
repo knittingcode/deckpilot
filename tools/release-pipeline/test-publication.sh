@@ -71,6 +71,9 @@ release() { jq -s --arg t "$1" '.[] | select(.tag_name == $t)' "$STUB_DIR"/relea
 # env_for <version>: the tag gate's outputs for <version>.
 env_for() {
   export VERSION="$1" SHA="${2:-$sha_a}"
+  # The facts of the tagged commit, as export-facts writes them for VERSION.
+  export FACTS="$work/facts.json"
+  jq --arg v "$VERSION" '.version = $v' "$here/../../docs/generated/facts.json" > "$FACTS"
   if [[ "$VERSION" == *-* ]]; then
     export CHANNEL=prerelease PRERELEASE=true MANIFEST=prerelease.json
   else
@@ -218,9 +221,14 @@ if MACOS_SIGNING=true run meta.log meta; then
     && ok "unsigned Windows installers are recorded as unsigned in the notes" || bad "notes: $(cat "$work/body.md")"
   [ "$(jq -r '.platforms["x86_64-unknown-linux-gnu"].codesign, .commit, .manifest' "$work/meta.json" | tr '\n' ' ')" = "unsigned $sha_a latest.json " ] \
     && ok "release-meta.json records commit, manifest and signatures" || bad "meta: $(cat "$work/meta.json")"
+  jq -e --slurpfile facts "$FACTS" '.facts == $facts[0] and .facts.version == "0.6.0" and (.facts | keys | index("artifacts") | not)' "$work/meta.json" > /dev/null \
+    && ok "release-meta.json carries the facts of the tagged commit" || bad "facts: $(jq -c '.facts | keys' "$work/meta.json")"
 else
   bad "signing record: $(cat "$work/meta.log")"
 fi
+jq '.version = "0.5.9"' "$FACTS" > "$work/facts-other.json"
+MACOS_SIGNING=true FACTS="$work/facts-other.json" expect_failure "facts of another version" "describes 0.5.9, not 0.6.0" meta
+MACOS_SIGNING=true FACTS="$work/no-facts.json" expect_failure "a release without facts" "no facts file" meta
 signing "$work/signing" aarch64-apple-darwin=unsigned/false
 MACOS_SIGNING=true expect_failure "failed signing" "aarch64-apple-darwin: signing failed" meta
 signing "$work/signing" x86_64-apple-darwin=developer-id/false
@@ -238,8 +246,8 @@ MACOS_SIGNING=false expect_failure "signed builds without configured signing" "s
 echo "== release-meta.json artifacts (packaging matrix, distribution records)"
 signing "$work/signing"
 if MACOS_SIGNING=true run meta.log meta; then
-  [ "$(jq -r 'keys_unsorted | join(" ")' "$work/meta.json")" = "tag version channel commit manifest updater_signature platforms artifacts" ] \
-    && ok "artifacts is added after the existing fields" || bad "fields: $(jq -c 'keys_unsorted' "$work/meta.json")"
+  [ "$(jq -r 'keys_unsorted | join(" ")' "$work/meta.json")" = "tag version channel commit manifest updater_signature platforms artifacts facts" ] \
+    && ok "artifacts, then facts, are added after the existing fields" || bad "fields: $(jq -c 'keys_unsorted' "$work/meta.json")"
   [ "$(jq -r '[.artifacts[].name] | join(" ")' "$work/meta.json")" = "DeckPilot_0.6.0_aarch64.dmg DeckPilot_aarch64.app.tar.gz DeckPilot_0.6.0_x64.dmg DeckPilot_x64.app.tar.gz DeckPilot_0.6.0_x64_en-US.msi DeckPilot_0.6.0_x64-setup.exe DeckPilot_0.6.0_amd64.deb DeckPilot_0.6.0_amd64.AppImage DeckPilot-0.6.0-1.x86_64.rpm" ] \
     && ok "a stable release lists every installer and updater file once, in matrix order" || bad "artifacts: $(jq -c '[.artifacts[].name]' "$work/meta.json")"
   [ "$(jq -c '.artifacts[] | select(.name == "DeckPilot_aarch64.app.tar.gz") | del(.sha256, .size)' "$work/meta.json")" \
@@ -265,7 +273,7 @@ distribution "$work/distribution"
 signing "$work/signing"
 if TAG=v0.6.0-alpha.3 NOTES_FILE="$work/notes.md" ASSETS_DIR="$work/files-alpha3" DISTRIBUTION_DIR="$work/distribution" \
   MACOS_SIGNING=true run meta.log "$here/release-meta.sh" "$work/signing" "$work/meta.json" "$work/body.md"; then
-  jq 'del(.artifacts)' "$work/meta.json" > "$work/meta-without-artifacts.json"
+  jq 'del(.artifacts, .facts)' "$work/meta.json" > "$work/meta-without-artifacts.json"
   cmp -s "$work/meta-without-artifacts.json" "$here/fixtures/release-meta/v0.6.0-alpha.3.json" \
     && ok "without artifacts, release-meta.json is the published one of v0.6.0-alpha.3, byte for byte" \
     || bad "release-meta.json changed: $(diff "$here/fixtures/release-meta/v0.6.0-alpha.3.json" "$work/meta-without-artifacts.json")"

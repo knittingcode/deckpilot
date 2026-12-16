@@ -126,6 +126,28 @@ jobs:
           cargo deny --manifest-path plugins/runtime/Cargo.toml --locked --all-features
           --config plugins/runtime/deny.toml check licenses
 
+  # README, SECURITY, CONTRIBUTING, docs/ and the website's text against
+  # the facts of the latest published release (website/src/data/
+  # release-facts; tools/docs/public_docs.py; docs/releasing.md, "Public
+  # documents"): generated blocks current, no DeckPilot version outside the
+  # historical allow-list, no "latest is X.Y.Z", links and anchors, English
+  # and Polish text for every module and plugin the website may show.
+  # Seconds, no build. docs/generated/facts.json is kept current with the
+  # code by a Rust test (the Rust job: deckpilot-dev's
+  # the_committed_facts_are_current).
+  public-docs:
+    name: Public docs in sync
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The checks catch what they are for
+        run: python3 -I tools/docs/test_public_docs.py
+      - name: Generated blocks, version literals, links, website facts
+        run: python3 -I tools/docs/public_docs.py check
+
   rust:
     name: Rust (${{ matrix.os }})
     strategy:
