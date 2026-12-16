@@ -152,6 +152,58 @@ impl Endpoint {
         }
     }
 
+    /// Waits until the endpoint can be created again, at most `timeout`;
+    /// whether it can. [`Endpoint::listen`] then succeeds at once.
+    ///
+    /// Windows: the pipe's instances close asynchronously. When an agent
+    /// stops, its listener's pending connect and its connections' pending
+    /// reads are cancelled, and each instance closes once its runtime has
+    /// handled that cancellation (and only when no client holds its end any
+    /// more). Until the last one is closed, creating the pipe as the first
+    /// instance of its name fails with "Access is denied", which `listen`
+    /// retries for 5 s only. Here the pipe is created the same way (same
+    /// security descriptor) and closed again at once until that succeeds.
+    /// Blocks the calling thread between attempts, as `listen` does; the
+    /// runtime that closes the instances must run elsewhere. Must only be
+    /// called by whoever would listen next, holding the instance lock, like
+    /// `listen`. Unix: the socket file is removed when the listener is
+    /// dropped, so there is nothing to wait for.
+    pub fn wait_released(&self, timeout: std::time::Duration) -> bool {
+        #[cfg(unix)]
+        {
+            let _ = timeout;
+            true
+        }
+        #[cfg(windows)]
+        {
+            use interprocess::os::windows::local_socket::ListenerOptionsExt;
+
+            let deadline = std::time::Instant::now() + timeout;
+            loop {
+                // A synchronous listener: nothing pending, so it is closed
+                // as soon as it is dropped.
+                let created = self.name().and_then(|name| {
+                    ListenerOptions::new()
+                        .name(name)
+                        .security_descriptor(windows::owner_only()?)
+                        .create_sync()
+                });
+                match created {
+                    Ok(listener) => {
+                        drop(listener);
+                        return true;
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {}
+                    Err(_) => return false,
+                }
+                if std::time::Instant::now() >= deadline {
+                    return false;
+                }
+                std::thread::sleep(LISTEN_RETRY_DELAY);
+            }
+        }
+    }
+
     /// Connects, waiting at most [`CONNECT_WAIT`] for a busy endpoint. A
     /// timeout is reported as [`io::ErrorKind::TimedOut`]; no agent
     /// listening as [`io::ErrorKind::NotFound`] (or `ConnectionRefused`).
@@ -362,6 +414,8 @@ mod windows {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    use std::time::Duration;
 
     #[test]
     fn endpoints_differ_per_data_directory() {
@@ -369,6 +423,51 @@ mod tests {
         let b = Endpoint::for_data_dir(Path::new("/data/b"));
         assert_ne!(a, b);
         assert_eq!(a, Endpoint::for_data_dir(Path::new("/data/a")));
+    }
+
+    /// Issue #730: while an instance of the pipe exists the name cannot be
+    /// created again; `wait_released` waits until it can, also when the
+    /// last instance closes asynchronously (a listener dropped while it
+    /// accepts, as a stopping agent's is).
+    #[cfg(windows)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_endpoint_is_released_once_its_last_instance_is_closed() {
+        let dir = std::env::temp_dir().join(format!(
+            "deckpilot-ipc-endpoint-released-{}",
+            std::process::id()
+        ));
+        let endpoint = Endpoint::for_data_dir(&dir);
+        assert!(endpoint.wait_released(Duration::ZERO), "nothing yet");
+
+        let listener = std::sync::Arc::new(endpoint.listen().unwrap());
+        assert!(
+            !endpoint.wait_released(Duration::from_millis(300)),
+            "taken while it listens"
+        );
+        // Accepting: its connect is pending when the listener goes away.
+        let accepting = tokio::spawn({
+            let listener = listener.clone();
+            async move {
+                let _ = listener.accept().await;
+            }
+        });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        accepting.abort();
+        let _ = accepting.await;
+        drop(listener);
+
+        assert!(
+            endpoint.wait_released(Duration::from_secs(20)),
+            "released once the listener is gone"
+        );
+        // Created again at once, without retrying.
+        let started = std::time::Instant::now();
+        drop(endpoint.listen().unwrap());
+        assert!(
+            started.elapsed() < LISTEN_RETRY_DELAY,
+            "{:?}",
+            started.elapsed()
+        );
     }
 
     #[cfg(unix)]

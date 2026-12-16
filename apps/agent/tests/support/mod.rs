@@ -366,6 +366,13 @@ impl TestAgent {
         configure: impl FnOnce(Agent) -> Agent,
     ) -> Self {
         let lock = InstanceLock::acquire_waiting(&paths.lock_file, Duration::from_secs(2)).unwrap();
+        // The endpoint of an agent stopped on these paths is gone, so that
+        // this one creates it at once (on Windows the stopped agent's pipe
+        // closes a moment after it stopped; issue #730).
+        assert!(
+            paths.endpoint().wait_released(TIMEOUT),
+            "the endpoint of the agent stopped before is still there after {TIMEOUT:?}"
+        );
         let options = AgentOptions {
             paths: paths.clone(),
             backend,
