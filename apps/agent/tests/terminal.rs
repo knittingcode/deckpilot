@@ -636,14 +636,19 @@ impl Orphan {
 
     /// The script: starts the orphan, writes its pid to `pid_file`, prints
     /// the shell's pid (the session's process group) and the orphan's
-    /// group, then runs `then`.
+    /// group, then runs `then`. Before it prints the orphan's command, it
+    /// waits (up to 5 s) until `nohup` has started `sleep` in its place:
+    /// right after `&` the pid can still be the forked shell (a run
+    /// on a slow macOS runner printed `/bin/sh -c …`).
     fn script(&self, pid_file: &std::path::Path, then: &str) -> String {
         format!(
-            "nohup sleep {} >/dev/null 2>&1 </dev/null & echo $! > '{}'; \
+            "nohup sleep {marker} >/dev/null 2>&1 </dev/null & echo $! > '{pid}'; \
+             i=0; while [ $i -lt 500 ] && ! ps -o command= -p $! | grep -q 'sleep {marker}$'; \
+             do sleep 0.01; i=$((i+1)); done; \
              echo \"self:$$\"; echo \"group:$(ps -o pgid= -p $!)\"; \
              echo \"command:$(ps -o command= -p $!)\"; echo ready; {then}",
-            self.marker,
-            pid_file.display()
+            marker = self.marker,
+            pid = pid_file.display()
         )
     }
 
