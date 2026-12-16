@@ -1257,6 +1257,7 @@ dependencies = [
  "deckpilot-device",
  "deckpilot-ipc",
  "deckpilot-modules",
+ "deckpilot-plugin-manifest",
  "deckpilot-storage",
  "deckpilot-update",
  "minisign",
@@ -1265,6 +1266,7 @@ dependencies = [
  "serde_json",
  "sysinfo",
  "tokio",
+ "toml 1.2.2+spec-1.1.0",
  "uuid",
 ]
 

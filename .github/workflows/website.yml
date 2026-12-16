@@ -34,6 +34,10 @@ on:
       - .github/workflows/website.yml
       # The website's brand files are checked against these originals.
       - .github/assets/branding/**
+      # The facts the website's tests build with (src/lib/facts.ts). The
+      # deployed site shows the published release's facts, so a change on
+      # main alone does not redeploy it.
+      - docs/generated/facts.json
   push:
     branches: [main]
     paths:

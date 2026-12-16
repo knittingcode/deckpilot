@@ -10,7 +10,7 @@ use std::path::Path;
 
 /// Version declared in `[workspace.package]` of the root `Cargo.toml`;
 /// every crate, including the agent, inherits it.
-fn workspace_version(root: &Path) -> Result<String, String> {
+pub fn workspace_version(root: &Path) -> Result<String, String> {
     let manifest = std::fs::read_to_string(root.join("Cargo.toml")).map_err(|e| e.to_string())?;
     let mut in_package = false;
     for line in manifest.lines() {

@@ -76,6 +76,11 @@ pub use integrity::{
     PackageIntegrity, REQUIRED_FILES, Sha256Digest,
 };
 pub use key_effects::{KEY_EFFECTS_API, KeyEffectsScope};
+
+/// The plugin API level this DeckPilot provides: the agent's host level
+/// (`apps/agent/src/plugins/service.rs`) and the level public documents
+/// state (`docs/generated/facts.json`). Raised one level at a time, here.
+pub const PROVIDED_API: ApiLevel = KEY_EFFECTS_API;
 pub use locale::LOCALIZATION_API;
 pub use model::*;
 pub use path_rules::{MAX_PATH_LEN, check_relative as check_relative_path};

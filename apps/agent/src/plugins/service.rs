@@ -114,10 +114,10 @@ const INVALID_PARAMETERS: &str = "invalid-parameters";
 /// usages) and the `javascript` language of a `code` parameter.
 /// 1.15 adds key effects (the `keyEffects` permission, `keyEffect.set` and
 /// `keyEffect.clear`; `executor/key_effects.rs`; `docs/key-effects.md`),
-/// for every publisher, and is the level's single place on the host side
-/// ([`deckpilot_plugin_manifest::KEY_EFFECTS_API`]).
+/// for every publisher ([`deckpilot_plugin_manifest::KEY_EFFECTS_API`]).
+/// The level's single place is [`deckpilot_plugin_manifest::PROVIDED_API`].
 /// A plugin whose manifest asks for a higher minor is `incompatible`.
-const PLUGIN_API: ApiLevel = deckpilot_plugin_manifest::KEY_EFFECTS_API;
+const PLUGIN_API: ApiLevel = deckpilot_plugin_manifest::PROVIDED_API;
 /// Longest any invocation may take, whatever the manifest says.
 const MAX_INVOCATION: Duration = Duration::from_secs(600);
 /// Where the registry's verified state is kept (outside `plugins/`,

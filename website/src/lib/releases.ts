@@ -50,7 +50,8 @@ async function load(): Promise<Selection> {
     // The release's own record of how each build was signed. Optional: a
     // release without it gets no signing statement.
     try {
-      primary.signing = signingFrom(await fetchJson(primary.metaUrl, { 'User-Agent': 'deckpilot-website-build' }), primary.tag);
+      primary.meta = await fetchJson(primary.metaUrl, { 'User-Agent': 'deckpilot-website-build' });
+      primary.signing = signingFrom(primary.meta, primary.tag);
     } catch (error) {
       console.warn(`release-meta.json of ${primary.tag} could not be read: ${String(error)}`);
     }

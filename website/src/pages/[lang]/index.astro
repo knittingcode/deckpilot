@@ -54,11 +54,12 @@ import GitHubMark from '@/components/GitHubMark.astro';
 import Notice from '@/components/Notice.astro';
 import Section from '@/components/Section.astro';
 import Deck from '@/components/home/Deck.astro';
-import { BUILTIN_MODULES, BUNDLED_PLUGINS } from '@/data/features';
 import { LINKS, marketplace } from '@/data/site';
 import { fill, langPaths, t, type Lang } from '@/i18n';
 import Base from '@/layouts/Base.astro';
 import { page } from '@/lib/paths';
+import { getFacts } from '@/lib/facts';
+import { formatsFor, missingPlatforms, platformsAt, type DeviceFact, type PlatformId } from '@/lib/facts-model';
 import { getReleases } from '@/lib/releases';
 
 export const getStaticPaths = langPaths;
@@ -70,6 +71,56 @@ const { primary } = await getReleases();
 const statusBadge = primary
   ? fill(primary.prerelease ? dict.status.prereleaseBadge : dict.status.stableBadge, { version: primary.tag })
   : dict.status.noRelease;
+
+// What the site says about modules, plugins, devices and installers is the
+// facts of the release on offer (src/lib/facts-model.ts), never typed here.
+const { facts } = await getFacts();
+const plural = new Intl.PluralRules(lang);
+const count = (forms: Record<'one' | 'few' | 'many' | 'other', string>, n: number, values: Record<string, number> = {}) =>
+  fill(forms[plural.select(n) as keyof typeof forms] ?? forms.other, { count: n, ...values });
+// "a, b and c" / "a, b or c".
+const list = (items: string[], last: string) =>
+  items.length > 1 ? `${items.slice(0, -1).join(', ')}${last}${items.at(-1)}` : (items[0] ?? '');
+const platformList = (platforms: PlatformId[], joiner: string) => list(platforms.map((p) => dict.download.os[p]), joiner);
+const text = (texts: Record<string, string>, id: string) => {
+  const value = texts[id];
+  if (value === undefined) throw new Error(`no ${lang} text for ${id} (src/i18n/${lang}.ts)`);
+  return value;
+};
+const FORMAT_LABEL: Record<string, keyof typeof dict.download.format> = {
+  app: 'dmg',
+  nsis: 'exe',
+  msi: 'msi',
+  appimage: 'appimage',
+  deb: 'deb',
+  rpm: 'rpm',
+};
+const formats = (os: string) =>
+  list(
+    formatsFor(facts, os as PlatformId).map((format) => {
+      const label = FORMAT_LABEL[format];
+      if (!label) throw new Error(`no label for the package format ${format}`);
+      return dict.download.format[label];
+    }),
+    h.platforms.or,
+  );
+const controls = (device: DeviceFact) =>
+  [
+    device.keys && count(h.devices.controls.keys, device.keys.rows * device.keys.columns, device.keys),
+    device.dials && count(h.devices.controls.dials, device.dials),
+    device.touchZones && count(h.devices.controls.touch, device.touchZones),
+  ]
+    .filter(Boolean)
+    .join(', ');
+const detail = (device: DeviceFact) => {
+  if (device.support === 'descriptorOnly') return h.devices.detail.descriptorOnly;
+  const hardware = platformsAt(device, 'physicallyVerified');
+  const automated = platformsAt(device, 'automatedTests');
+  if (!hardware.length) return `${h.devices.detail.driver} ${h.devices.detail.untested}`;
+  const parts = [fill(h.devices.detail.hardware, { platforms: platformList(hardware, h.devices.and) })];
+  if (automated.length) parts.push(fill(h.devices.detail.automated, { platforms: platformList(automated, h.devices.and) }));
+  return `${h.devices.detail.driver} ${parts.join('; ')}.`;
+};
 
 const overviewIcons = [Crosshair, FolderGit2, Workflow, Lock];
 const partIcons = [Cpu, PanelsTopLeft];
@@ -219,7 +270,7 @@ const openSourceCards = [
               </div>
               <div>
                 <dt>{h.platforms.labels.formats}</dt>
-                <dd>{item.formats}</dd>
+                <dd>{formats(item.os)}</dd>
               </div>
               <div>
                 <dt>{h.platforms.labels.signing}</dt>
@@ -254,14 +305,16 @@ const openSourceCards = [
         </thead>
         <tbody>
           {
-            h.devices.rows.map((row) => (
+            facts.devices.map((device) => (
               <tr>
-                <th scope="row">{row.model}</th>
-                <td>{row.controls}</td>
+                <th scope="row">{device.name}</th>
+                <td>{controls(device)}</td>
                 <td class="cell-status">
-                  <span class:list={['badge', row.supported ? 'badge-success' : 'badge-warning']}>{row.status}</span>
+                  <span class:list={['badge', device.support === 'verified' ? 'badge-success' : 'badge-warning']}>
+                    {h.devices.status[device.support]}
+                  </span>
                 </td>
-                <td>{row.detail}</td>
+                <td>{detail(device)}</td>
               </tr>
             ))
           }
@@ -309,14 +362,18 @@ const openSourceCards = [
         <h3 class="mb-5 text-xl">{h.actions.modulesTitle}</h3>
         <ul class="module-grid">
           {
-            BUILTIN_MODULES.map((module) => {
+            facts.modules.map((module) => {
               const Icon = featureIcons[module.id] ?? Zap;
+              const missing = missingPlatforms(module);
               return (
                 <li class="module">
                   <Icon aria-hidden="true" />
                   <div>
                     <p class="module-name" lang="en">{module.name}</p>
-                    <p class="module-text">{h.actions.moduleTexts[module.id]}</p>
+                    <p class="module-text">
+                      {text(h.actions.moduleTexts, module.id)}
+                      {missing.length > 0 && `. ${fill(h.actions.notOn, { platforms: platformList(missing, h.devices.and) })}`}
+                    </p>
                   </div>
                 </li>
               );
@@ -326,14 +383,14 @@ const openSourceCards = [
         <h3 class="mt-10 mb-5 text-xl">{h.actions.pluginsTitle}</h3>
         <ul class="module-grid">
           {
-            BUNDLED_PLUGINS.map((plugin) => {
+            facts.bundledPlugins.map((plugin) => {
               const Icon = featureIcons[plugin.id] ?? Zap;
               return (
                 <li class="module">
                   <Icon aria-hidden="true" />
                   <div>
-                    <p class="module-name" lang="en">{plugin.name}</p>
-                    <p class="module-text">{h.actions.pluginTexts[plugin.id]}</p>
+                    <p class="module-name">{plugin.name[lang]}</p>
+                    <p class="module-text">{text(h.actions.pluginTexts, plugin.id)}</p>
                   </div>
                 </li>
               );
