@@ -241,15 +241,18 @@ The agent (`apps/agent/src/animation.rs`, `effects.rs`):
   on and off phase is still drawn for its full length and five flashes
   look like five. The same holds when the thread gets a new effect after
   it started: the key's effects start that much later (at most 2 s), from
-  the effect's first phase. An effect it drew before (its page shown
-  again) keeps its place. Pulses and scrolling titles just catch up. The delay
+  the effect's first phase. The same applies to an effect it gets first
+  after a page switch (before its end plus 2 s) or a device reconnect: it
+  plays from its first phase, up to 2 s late, and its end on the device
+  may come up to 2 s after watchers are told. An effect it drew before
+  (its page shown again) keeps its place. Pulses and scrolling titles just catch up. The delay
   belongs to the key's effects: a pulse running under a completion flash
   keeps that flash's delay (up to 2 s) when the flash is over, until the
   key's effects change (a new effect, a clear, its owner ending), which
   starts them again with only the new effect's own delay, if any.
 - Watchers (`watchKeyEffects`) are told an effect ended at its end on the
-  effects' clock; on the device its last phase may still show for that
-  delay.
+  effects' clock; the device may still draw its remaining phases for up
+  to that delay.
 - When an effect ends, the key's base frame is sent once; when an effect is
   cleared, the key leaves the animation and gets its still image.
 - Setting or clearing an effect redraws only that device. Each new list is

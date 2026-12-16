@@ -171,8 +171,12 @@ impl AnimationScheduler {
     /// keep their own start. An effect with an end handed for the first
     /// time after it started (the list came late: a loaded machine) puts
     /// its key's effects behind by that delay, at most [`MAX_EFFECT_LAG`],
-    /// so none of its phases is skipped. Every key's current frame is sent
-    /// again (frames of the list before may have been dropped).
+    /// so none of its phases is skipped. The same holds for one first
+    /// handed after a page switch (before its end plus the cap) or after
+    /// the device reconnected: it plays from its first phase, up to 2 s
+    /// late, and may end on the device up to 2 s after watchers are told.
+    /// Every key's current frame is sent again (frames of the list before
+    /// may have been dropped).
     pub fn set(&mut self, keys: Vec<AnimatedKey>, icons: Icons, now: Duration) {
         let mut previous = std::mem::take(&mut self.slots);
         self.seen
