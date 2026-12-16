@@ -978,7 +978,7 @@ fn run(args: &[String]) -> Result<(), String> {
             let version = args.get(1).ok_or("usage: set-version <version>")?;
             versions::set(&paths.root, version)?;
             println!(
-                "version set to {version} (Cargo.toml, Cargo.lock, package.json, tauri.conf.json)"
+                "version set to {version} (Cargo.toml, Cargo.lock, package.json, tauri.conf.json, docs/generated/facts.json)"
             );
             Ok(())
         }

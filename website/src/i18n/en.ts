@@ -395,6 +395,15 @@ export const en = {
       deb: 'Debian package (.deb)',
       rpm: 'RPM package (.rpm)',
     },
+    // The same, inside a list after its first item ("…, AppImage or RPM package (.rpm)").
+    formatInline: {
+      dmg: 'disk image (.dmg)',
+      exe: 'setup program (.exe)',
+      msi: 'MSI package (.msi)',
+      appimage: 'AppImage',
+      deb: 'Debian package (.deb)',
+      rpm: 'RPM package (.rpm)',
+    },
     downloadAsset: 'Download',
     size: 'Size',
     sha256: 'SHA-256',

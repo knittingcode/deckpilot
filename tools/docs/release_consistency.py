@@ -7,9 +7,10 @@ documents"). Reads the GitHub API; changes nothing, deletes nothing.
 
 Fails when:
   - the latest stable release has no release-meta.json, or one of another tag;
-  - the website has no facts for it: neither its release-meta.json's `facts`
-    nor a snapshot website/src/data/release-facts/<version>.json (the next
-    website build would fail);
+  - the repository has no facts of it, website/src/data/release-facts/
+    <version>.json (README's generated tables and the website show them;
+    copy them from its release-meta.json's `facts`), or they differ from
+    the `facts` its release-meta.json carries;
   - a published release has no section in CHANGELOG.md (a pre-release may
     use the section of its version without the suffix);
   - tools/release-pipeline/compat-baseline is not the latest stable tag;
@@ -84,15 +85,19 @@ def main(argv):
             errors.append(f"{tag}: release-meta.json describes {meta.get('tag')} {meta.get('version')}")
     facts = (meta or {}).get("facts")
     snapshot = ROOT / f"website/src/data/release-facts/{version}.json"
-    if isinstance(facts, dict) and facts.get("version") == version:
-        notes.append(f"{tag}: release-meta.json carries its facts (plugin API {facts.get('pluginApi')})")
-    elif snapshot.exists():
-        notes.append(f"{tag}: release-meta.json has no facts; the website uses {snapshot.relative_to(ROOT)}")
-    else:
+    name = snapshot.relative_to(ROOT)
+    if not snapshot.exists():
         errors.append(
-            f"{tag}: no facts for the website: its release-meta.json has none and "
-            f"{snapshot.relative_to(ROOT)} does not exist"
+            f"{tag}: {name} does not exist; the README and the website show the facts of the latest "
+            "release from it (docs/releasing.md, \"Public documents\": after a publication)"
         )
+    elif isinstance(facts, dict):
+        if json.loads(snapshot.read_text()) != facts:
+            errors.append(f"{tag}: {name} differs from the facts its release-meta.json carries")
+        else:
+            notes.append(f"{tag}: {name} matches its release-meta.json's facts")
+    else:
+        notes.append(f"{tag}: release-meta.json carries no facts (before they existed); {name} is the record")
 
     # CHANGELOG.md
     sections = set(re.findall(r"^## \[([^\]]+)\] - \d{4}-\d{2}-\d{2}", (ROOT / "CHANGELOG.md").read_text(), re.M))

@@ -78,8 +78,8 @@ as `shop.repository` to the actual path on each computer.
 
 Built-in modules provide the core action types, and DeckPilot's own plugins, bundled with every
 installer, provide the developer features. You create the actions you need from them. The tables
-are generated from this source tree; what a release contains is in its
-[release notes](https://github.com/knittingcode/deckpilot/releases).
+show the [latest release](https://github.com/knittingcode/deckpilot/releases/latest), generated
+from its facts; what changed since is in the [CHANGELOG](CHANGELOG.md).
 
 <!-- facts:modules -->
 | Built-in module | What it does | Platforms |
@@ -93,7 +93,7 @@ are generated from this source tree; what a release contains is in its
 | Terminal | Runs programs in interactive terminal sessions that you see and answer in Terminals. | macOS, Linux |
 | Work Session | Times work sessions started, checked and finished from a key, with their history. | macOS, Windows, Linux |
 
-Terminal sessions are off on Windows in this source tree (see [terminal.md](docs/terminal.md)).
+Terminal sessions are not available on Windows (see [terminal.md](docs/terminal.md)).
 <!-- /facts -->
 
 <!-- facts:plugins -->

@@ -393,6 +393,15 @@ export const pl: Dictionary = {
       deb: 'Pakiet Debiana (.deb)',
       rpm: 'Pakiet RPM (.rpm)',
     },
+    // To samo wewnątrz listy, po jej pierwszej pozycji („…, AppImage lub pakiet RPM (.rpm)”).
+    formatInline: {
+      dmg: 'obraz dysku (.dmg)',
+      exe: 'program instalacyjny (.exe)',
+      msi: 'pakiet MSI (.msi)',
+      appimage: 'AppImage',
+      deb: 'pakiet Debiana (.deb)',
+      rpm: 'pakiet RPM (.rpm)',
+    },
     downloadAsset: 'Pobierz',
     size: 'Rozmiar',
     sha256: 'SHA-256',

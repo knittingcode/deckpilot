@@ -67,8 +67,9 @@ fn lockfile_versions(root: &Path) -> Result<Vec<(String, String)>, String> {
 }
 
 /// Sets `version` everywhere the application version is declared: the
-/// workspace, the frontend package, the Tauri configuration and the
-/// workspace's entries in `Cargo.lock`. Formatting is kept.
+/// workspace, the frontend package, the Tauri configuration, the
+/// workspace's entries in `Cargo.lock` and the facts file
+/// (`docs/generated/facts.json`, when there is one). Formatting is kept.
 pub fn set(root: &Path, version: &str) -> Result<(), String> {
     semver::Version::parse(version).map_err(|e| format!("`{version}` is not a version: {e}"))?;
     let current = workspace_version(root)?;
@@ -129,6 +130,7 @@ pub fn set(root: &Path, version: &str) -> Result<(), String> {
         out.push('\n');
     }
     std::fs::write(root.join("Cargo.lock"), out).map_err(|e| e.to_string())?;
+    crate::facts::set_version(root, version)?;
     check(root, None).map(|_| ())
 }
 
@@ -151,6 +153,16 @@ pub fn check(root: &Path, tag: Option<&str>) -> Result<String, String> {
         .filter(|(_, version)| *version != expected)
         .map(|(source, version)| format!("{source} has {version}, expected {expected}"))
         .collect();
+    // The facts file (docs/releasing.md, "Public documents"): release-meta.json
+    // carries it as the facts of the release, so it must name this version.
+    if let Some(version) = crate::facts::file_version(root)?
+        && version != expected
+    {
+        problems.push(format!(
+            "{} has {version}, expected {expected}",
+            crate::facts::FACTS_FILE
+        ));
+    }
     for (name, version) in lockfile_versions(root)? {
         if version != expected {
             problems.push(format!(

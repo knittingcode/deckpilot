@@ -91,6 +91,25 @@ class PublicDocs(unittest.TestCase):
         self.assertIn("SECURITY.md", output)
         self.assertIn("version literal 0.21.0", output)
 
+    def test_other_products_versions_are_not_deckpilot_versions(self):
+        self.append(
+            "docs/security.md",
+            "\nBuilt with Node 20.11.1 and version 1.2.3 of the foo library; serde 1.0.230,"
+            " wasmtime 50.0.1, rusqlite 0.32.1, Node v20.11.1, the docker plugin 0.1.1 and 0.3.1.\n",
+        )
+        code, output = self.check("versions")
+        self.assertEqual(code, 0, output)
+
+    def test_deckpilot_versions_are_recognised_in_every_form(self):
+        self.append(
+            "docs/security.md",
+            "\nDeckPilot 0.4.0 and the tag v0.9.0, the release 0.19.1, and the next one, 0.23.0.\n",
+        )
+        code, output = self.check("versions")
+        self.assertEqual(code, 1)
+        for literal in ["0.4.0", "v0.9.0", "0.19.1", "0.23.0"]:
+            self.assertIn(f"version literal {literal};", output)
+
     def test_a_version_in_the_website_fails(self):
         self.edit("website/src/i18n/en.ts", "'Desktop notifications'", "'Desktop notifications (new in 0.22.1)'")
         code, output = self.check("versions")
@@ -122,6 +141,17 @@ class PublicDocs(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("#verification-levels", output)
 
+    def test_bare_repository_urls_are_checked(self):
+        self.append("docs/README.md", "\nSee https://github.com/knittingcode/deckpilot/blob/main/docs/no-such-page.md\n")
+        self.append(
+            "website/src/content/docs/en/plugins.md",
+            "\n[x](https://github.com/knittingcode/deckpilot/blob/main/no-such-file.md)\n",
+        )
+        code, output = self.check("links")
+        self.assertEqual(code, 1)
+        self.assertIn("docs/README.md", output)
+        self.assertIn("website/src/content/docs/en/plugins.md", output)
+
     def test_the_app_links_into_the_documents(self):
         self.edit("website/src/content/docs/en/installation.md", "### AppImage", "### The AppImage")
         code, output = self.check("links")
@@ -133,6 +163,28 @@ class PublicDocs(unittest.TestCase):
         code, output = self.check("blocks")
         self.assertEqual(code, 1)
         self.assertIn("not current", output)
+
+    def test_the_readme_shows_the_published_release_not_the_source_tree(self):
+        self.keep("docs/generated/facts.json")
+        facts_path = self.root / "docs/generated/facts.json"
+        facts = json.loads(facts_path.read_text(encoding="utf-8"))
+        facts["features"]["windowsTerminalSessions"] = True
+        facts["bundledPlugins"].append(dict(facts["bundledPlugins"][0], id="deckpilot.calls"))
+        facts_path.write_text(json.dumps(facts), encoding="utf-8")
+        self.keep("website/src/i18n/en.ts")
+        self.keep("website/src/i18n/pl.ts")
+        for lang in ["en", "pl"]:
+            self.edit(f"website/src/i18n/{lang}.ts", "pluginTexts: {", "pluginTexts: {\n    'deckpilot.calls': 'x',")
+        # Unreleased changes do not touch the generated blocks.
+        code, output = self.check("blocks,website")
+        self.assertEqual(code, 0, output)
+
+    def test_a_published_release_needs_its_facts_with_the_baseline(self):
+        self.keep("tools/release-pipeline/compat-baseline")
+        (self.root / "tools/release-pipeline/compat-baseline").write_text("v0.99.0\n", encoding="utf-8")
+        code, output = self.check("website")
+        self.assertEqual(code, 1)
+        self.assertIn("compat-baseline is v0.99.0, but the newest release facts are those of", output)
 
     def test_new_facts_need_text_in_both_languages(self):
         self.keep("docs/generated/facts.json")

@@ -97,10 +97,11 @@ const FORMAT_LABEL: Record<string, keyof typeof dict.download.format> = {
 };
 const formats = (os: string) =>
   list(
-    formatsFor(facts, os as PlatformId).map((format) => {
+    formatsFor(facts, os as PlatformId).map((format, index) => {
       const label = FORMAT_LABEL[format];
       if (!label) throw new Error(`no label for the package format ${format}`);
-      return dict.download.format[label];
+      // The first item starts the line; the others are inside the sentence.
+      return (index === 0 ? dict.download.format : dict.download.formatInline)[label];
     }),
     h.platforms.or,
   );

@@ -265,10 +265,10 @@ pub fn prepare(root: &Path, version: &str, publish: Publish) -> Result<String, S
     let changelog = std::fs::read_to_string(&changelog_path).map_err(|e| e.to_string())?;
     let prepared = prepare_changelog(&changelog, &tag.version, &today())?;
     std::fs::write(&changelog_path, prepared).map_err(|e| e.to_string())?;
+    // Also the facts file's version: the release-meta.json of the release
+    // carries the file (docs/releasing.md, "Public documents").
     crate::versions::set(root, version)?;
-    // The facts file names the version too; the release-meta.json of the
-    // release carries it (docs/releasing.md, "Public documents").
-    let facts = crate::facts::set_version(root, version)?;
+    let facts = root.join(crate::facts::FACTS_FILE).exists();
     // As the release workflow's tag gate will check it.
     crate::versions::check(root, Some(&name))?;
     let changed = git(root, &["diff", "--name-only", "HEAD"])?;

@@ -6,21 +6,33 @@
     python3 tools/docs/public_docs.py check      # what CI runs ("Public docs in sync")
     python3 tools/docs/public_docs.py check --only links,versions
 
-The facts come from docs/generated/facts.json, which
-`cargo run -p deckpilot-dev -- export-facts` writes from the code (a Rust
-test keeps it current). This script never reads the network: what is
-*published* is the GitHub Releases API's business (the website reads it at
-build time, tools/docs/release_consistency.py checks it daily).
+The generated blocks state the latest *published* release: the newest
+snapshot in website/src/data/release-facts/ (the facts of a published
+release, as its release-meta.json carries them or as `export-facts` wrote
+them at its tag), the same facts the website shows. docs/generated/facts.json
+is the state of this source tree (`cargo run -p deckpilot-dev --
+export-facts`; a Rust test keeps it current); unreleased changes stay out
+of the documents until a release publishes them. This script never reads
+the network: what is published is the GitHub Releases API's business (the
+website reads it at build time, tools/docs/release_consistency.py checks
+the repository against it daily).
 
 Checks:
   blocks    every `<!-- facts:NAME -->` block is what `render` writes
-  versions  no version literal outside tools/docs/version-literals.txt, and
-            nowhere a "latest/current is X.Y.Z" or "nothing published" claim
-  links     relative Markdown links, their anchors, and links to this
-            repository's `blob/main` files from the docs and the app
+  versions  no DeckPilot version literal outside
+            tools/docs/version-literals.txt, and nowhere a "latest/current is
+            X.Y.Z" or "nothing published" claim. A DeckPilot version is one
+            written as "DeckPilot X.Y.Z", a tag (vX.Y.Z), or a version of a
+            DeckPilot release (a CHANGELOG section from the first release on)
+            or of the next releases; plugin, crate and toolchain versions are
+            not checked
+  links     relative Markdown links, their anchors, and every link to this
+            repository's `blob/main` files from the docs, the website and the
+            app
   website   the website has English and Polish text for every built-in
-            module and bundled plugin of the facts it may show, and its
-            release snapshots match the published pins
+            module and bundled plugin of the facts it may show, its release
+            snapshots match the published pins, and the newest snapshot is
+            the release tools/release-pipeline/compat-baseline names
 """
 
 import json
@@ -37,6 +49,7 @@ FACTS_VERSION = 1
 ALLOW = "tools/docs/version-literals.txt"
 SNAPSHOTS = "website/src/data/release-facts"
 RELEASED_PINS = "plugins/first-party/released-pins.json"
+BASELINE = "tools/release-pipeline/compat-baseline"
 REPO_URL = "https://github.com/knittingcode/deckpilot"
 
 # Documents with generated blocks.
@@ -47,8 +60,15 @@ VERSION_SKIP = ["docs/generated/", SNAPSHOTS + "/"]
 TEXT_SUFFIXES = {".md", ".ts", ".astro", ".mjs", ".json", ".css"}
 # Documents whose links are checked.
 LINK_SCOPE = ["README.md", "SECURITY.md", "CONTRIBUTING.md", "CHANGELOG.md", "docs/**/*.md", "website/*.md"]
-# Source files that link to documents on GitHub (`blob/main/...`).
-APP_LINK_SCOPE = ["apps/desktop/src/**/*.ts", "apps/desktop/src/**/*.tsx"]
+# Files that link to this repository's files on GitHub (`blob/main/...`);
+# the website's own pages are checked by its static tests.
+REPO_LINK_SCOPE = [
+    "website/src/**/*.md",
+    "website/src/**/*.ts",
+    "website/src/**/*.astro",
+    "apps/desktop/src/**/*.ts",
+    "apps/desktop/src/**/*.tsx",
+]
 
 PLATFORM_NAMES = {"macos": "macOS", "windows": "Windows", "linux": "Linux"}
 LEVELS = {
@@ -104,11 +124,24 @@ def platforms(ids):
     return ", ".join(PLATFORM_NAMES[i] for i in ids)
 
 
+def version_key(version):
+    core, _, suffix = version.lstrip("v").partition("-")
+    return tuple(int(part) for part in core.split(".")) + ((1,) if not suffix else (0, suffix))
+
+
+def published_facts():
+    """The facts of the latest published release: the newest snapshot."""
+    paths = files([SNAPSHOTS + "/*.json"])
+    if not paths:
+        sys.exit(f"no release facts in {SNAPSHOTS}/; the generated blocks show the latest published release")
+    return load_facts(max(paths, key=lambda path: version_key(pathlib.PurePosixPath(path).stem)))
+
+
 def render_modules(facts):
     rows = [(m["name"], m["description"], platforms(m["platforms"])) for m in facts["modules"]]
     text = table(["Built-in module", "What it does", "Platforms"], rows)
     if not facts["features"]["windowsTerminalSessions"]:
-        text += "\n\nTerminal sessions are off on Windows in this source tree (see [terminal.md](docs/terminal.md))."
+        text += "\n\nTerminal sessions are not available on Windows (see [terminal.md](docs/terminal.md))."
     return text
 
 
@@ -140,7 +173,7 @@ def rendered(text, facts):
 
 
 def render(check_only):
-    facts = load_facts()
+    facts = published_facts()
     for path in RENDERED:
         text = read(path)
         if not BLOCK.search(text):
@@ -175,7 +208,7 @@ STALE_PHRASES = re.compile(
 
 
 def load_allow_list():
-    entries = {}
+    entries, settings = {}, {}
     for number, line in enumerate(read(ALLOW).splitlines(), 1):
         if not line.strip() or line.lstrip().startswith("#"):
             continue
@@ -184,6 +217,9 @@ def load_allow_list():
             problem(f"{ALLOW}:{number}: expected `<path> | <literals or *> | <reason>`")
             continue
         path, literals, _reason = parts
+        if path.startswith("@"):
+            settings[path[1:]] = literals
+            continue
         if path in entries:
             problem(f"{ALLOW}:{number}: {path} is listed twice")
         tokens = literals.split()
@@ -194,11 +230,48 @@ def load_allow_list():
             entries[path]["literals"].add(literal.lstrip("!"))
             if literal.startswith("!"):
                 entries[path]["current"].add(literal[1:])
-    return entries
+    return entries, settings
+
+
+def release_versions(first_release):
+    """DeckPilot's versions: CHANGELOG sections from the first published
+    release on, the version of this source tree, and the next few releases
+    (a document must not name them either)."""
+    first = version_key(first_release)
+    known = {
+        version
+        for version in re.findall(r"^## \[(\d+\.\d+\.\d+)\]", read("CHANGELOG.md"), re.M)
+        if version_key(version) >= first
+    }
+    known.add(load_facts()["version"].partition("-")[0])
+    latest = max(known, key=version_key)
+    major, minor, patch = version_key(latest)[:3]
+    for next_minor in range(minor, minor + 4):
+        for next_patch in range(0, 10):
+            if (next_minor, next_patch) > (minor, patch):
+                known.add(f"{major}.{next_minor}.{next_patch}")
+    return known, major
+
+
+DECKPILOT_BEFORE = re.compile(r"DeckPilot\W{0,3}$", re.I)
+
+
+def is_release_version(match, line, known, major):
+    text = match.group(0)
+    core = text.lstrip("v").partition("-")[0]
+    if DECKPILOT_BEFORE.search(line[: match.start()]):
+        return True
+    if text.startswith("v") and int(core.split(".")[0]) == major:
+        return True
+    return core in known
 
 
 def check_versions():
-    allow = load_allow_list()
+    allow, settings = load_allow_list()
+    if "first-release" not in settings:
+        problem(f"{ALLOW}: no `@first-release | <version> | <reason>` line")
+        return
+    known, major = release_versions(settings["first-release"])
     used = {path: set() for path in allow}
     for path in files(VERSION_SCOPE):
         if any(path.startswith(skip) for skip in VERSION_SKIP) or pathlib.Path(path).suffix not in TEXT_SUFFIXES:
@@ -218,6 +291,8 @@ def check_versions():
                         f"{REPO_URL}/releases/latest instead: {line.strip()[:120]}"
                     )
             for match in VERSION.finditer(line):
+                if not is_release_version(match, line, known, major):
+                    continue
                 literal = match.group(0).lstrip("v")
                 if entry and (entry["any"] or literal in entry["literals"]):
                     used[path].add(literal)
@@ -241,7 +316,7 @@ REFERENCE = re.compile(r"^\s{0,3}\[[^\]]+\]:\s+<?(\S+?)>?(?:\s+.*)?$")
 HTML_LINK = re.compile(r"""\b(?:href|src|srcset)="([^"]+)\"""")
 HTML_ANCHOR = re.compile(r"""<a\s+[^>]*(?:id|name)="([^"]+)\"""")
 FENCE = re.compile(r"^\s*(```|~~~)")
-REPO_FILE = re.compile(re.escape(REPO_URL) + r"/(?:blob|tree)/main/([^\s)\"'`#?>]+)(?:#([^\s)\"'`>]+))?")
+REPO_FILE = re.compile(re.escape(REPO_URL) + r"/(?:blob|tree)/main/([^\s)\"'`#?<>\]]+)(?:#([^\s)\"'`<>\]]+))?")
 
 
 def slug(heading):
@@ -307,17 +382,17 @@ def check_links():
             targets += [m.group(1) for m in [REFERENCE.match(prose)] if m]
             for value in HTML_LINK.findall(prose):
                 targets += [part.strip().split(" ")[0] for part in value.split(",")]
+            # This repository's files on GitHub, linked or written out.
+            for match in REPO_FILE.finditer(line):
+                check_target(source, number, match.group(1), match.group(2), match.group(0))
             for target in targets:
                 if re.match(r"^[a-z][a-z0-9+.-]*:", target, re.I):
-                    match = REPO_FILE.match(target)
-                    if match:
-                        check_target(source, number, match.group(1), match.group(2), target)
                     continue
                 path, _, fragment = target.partition("#")
                 path = path.split("?")[0]
                 full = (base / path).as_posix() if path else source
                 check_target(source, number, full, fragment, target)
-    for source in files(APP_LINK_SCOPE):
+    for source in files(REPO_LINK_SCOPE):
         for number, line in enumerate(read(source).splitlines(), 1):
             for match in REPO_FILE.finditer(line):
                 check_target(source, number, match.group(1), match.group(2), match.group(0))
@@ -350,6 +425,17 @@ def check_website():
             problem(f"{path}: the facts of {facts['version']}, not {name}")
         every.append((path, facts))
         check_snapshot_pins(path, facts)
+    if len(every) == 1:
+        problem(f"{SNAPSHOTS}/ has no facts of a published release")
+    else:
+        latest = max((facts["version"] for _, facts in every[1:]), key=version_key)
+        baseline = read(BASELINE).strip()
+        if baseline != f"v{latest}":
+            problem(
+                f"{BASELINE} is {baseline}, but the newest release facts are those of {latest}: after a "
+                f"publication, add {SNAPSHOTS}/<version>.json and move the baseline together "
+                "(docs/releasing.md, \"Public documents\")"
+            )
     for block, field in [("moduleTexts", "modules"), ("pluginTexts", "bundledPlugins")]:
         wanted = set()
         for _, facts in every:

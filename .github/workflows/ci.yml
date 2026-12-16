@@ -127,13 +127,14 @@ jobs:
           --config plugins/runtime/deny.toml check licenses
 
   # README, SECURITY, CONTRIBUTING, docs/ and the website's text against
-  # docs/generated/facts.json (tools/docs/public_docs.py; docs/releasing.md,
-  # "Public documents"): generated blocks current, no version literal
-  # outside the historical allow-list, no "latest is X.Y.Z", relative links
-  # and anchors, English and Polish text for every module and plugin the
-  # website may show. Seconds, no build. The facts file itself is kept
-  # current with the code by a Rust test (the Rust job:
-  # deckpilot-dev's the_committed_facts_are_current).
+  # the facts of the latest published release (website/src/data/
+  # release-facts; tools/docs/public_docs.py; docs/releasing.md, "Public
+  # documents"): generated blocks current, no DeckPilot version outside the
+  # historical allow-list, no "latest is X.Y.Z", links and anchors, English
+  # and Polish text for every module and plugin the website may show.
+  # Seconds, no build. docs/generated/facts.json is kept current with the
+  # code by a Rust test (the Rust job: deckpilot-dev's
+  # the_committed_facts_are_current).
   public-docs:
     name: Public docs in sync
     runs-on: ubuntu-latest

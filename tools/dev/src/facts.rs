@@ -310,9 +310,25 @@ fn canonical(value: Value) -> Value {
     }
 }
 
-/// Sets the version of the committed file (`prepare-release`); a checkout
-/// without the file is left alone. Everything else in it comes from code
-/// that a release preparation does not change.
+/// The version the committed file names (`check-versions`); `None` in a
+/// checkout without the file.
+pub fn file_version(root: &Path) -> Result<Option<String>, String> {
+    let path = root.join(FACTS_FILE);
+    if !path.exists() {
+        return Ok(None);
+    }
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{FACTS_FILE}: {e}"))?;
+    let facts: Value = serde_json::from_str(&text).map_err(|e| format!("{FACTS_FILE}: {e}"))?;
+    facts["version"]
+        .as_str()
+        .map(|v| Some(v.to_owned()))
+        .ok_or_else(|| format!("{FACTS_FILE}: no version"))
+}
+
+/// Sets the version of the committed file (`set-version`, and so
+/// `prepare-release`); a checkout without the file is left alone.
+/// Everything else in it comes from code that a version change does not
+/// change.
 pub fn set_version(root: &Path, version: &str) -> Result<bool, String> {
     let path = root.join(FACTS_FILE);
     if !path.exists() {

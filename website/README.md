@@ -72,7 +72,7 @@ website/
     lib/release-model.ts   which release and which files the site shows (pure, unit-tested)
     lib/facts-model.ts     which facts (modules, plugins, devices, installers) the site shows (pure, unit-tested)
     lib/facts.ts           reads them for the release on offer
-    data/release-facts/    facts of releases published before release-meta.json carried them
+    data/release-facts/    facts of the published releases, committed after each publication
     lib/releases.ts        reads the releases from GitHub at build time
     content/docs/{en,pl}   user documentation (Markdown)
     assets/screenshots/    real screenshots, when they exist
@@ -103,8 +103,9 @@ The site states what DeckPilot does today, including what it does not do.
   appears in `src/`.
 - **No list of modules, plugins, devices or installers is written by
   hand.** They are the facts of the release on offer: its
-  `release-meta.json` `facts`, or a snapshot of its tag in
-  `src/data/release-facts/` for a release published before those existed
+  `release-meta.json` `facts`, or the copy committed in
+  `src/data/release-facts/` after the publication (for 0.22.1, exported
+  from its tag: its `release-meta.json` predates facts)
   (`src/lib/facts.ts`, `src/lib/facts-model.ts`; ../docs/releasing.md,
   "Public documents"). Only the descriptions are text, in both languages,
   keyed by id (`moduleTexts`, `pluginTexts`); CI fails when one is missing.
