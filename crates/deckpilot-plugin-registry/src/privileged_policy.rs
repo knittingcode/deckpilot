@@ -637,13 +637,57 @@ mod tests {
         serde_json::to_vec_pretty(&manifest).unwrap()
     }
 
-    /// The source a policy entry was reviewed against: the contract of the
-    /// bundled release at that version (Scripts 0.1.0: its contract, byte
-    /// for byte the files the policy reviewed before its release). Projects
-    /// 0.1.1 and 0.2.0, bundled before 0.3.0, are the 0.3.0 contract
-    /// without what each later version added ([`projects_as_of`]).
+    /// The dependency-only patch versions reviewed before their release
+    /// (`publisher/reviewed/<id>-<version>/`): each plugin's bundled
+    /// version and the next one, which only rebuilds it with other locked
+    /// dependencies (`serde_json` 1.0.157, `serde` 1.0.230).
+    const PATCH_VERSIONS: [(&str, &str, &str); 6] = [
+        ("deckpilot.docker", "0.1.1", "0.1.2"),
+        ("deckpilot.git", "0.1.1", "0.1.2"),
+        ("deckpilot.projects", "0.3.0", "0.3.1"),
+        ("deckpilot.scripts", "0.1.0", "0.1.1"),
+        ("deckpilot.workflows", "0.1.1", "0.1.2"),
+        ("deckpilot.workspace", "0.1.1", "0.1.2"),
+    ];
+
+    /// The manifest of a reviewed version whose release is not bundled yet
+    /// (`publisher/reviewed/<id>-<version>/`), byte for byte its source's.
+    fn reviewed_source(id: &str, version: &str) -> Option<&'static str> {
+        match (id, version) {
+            ("deckpilot.docker", "0.1.2") => Some(include_str!(
+                "../publisher/reviewed/deckpilot.docker-0.1.2/manifest.json"
+            )),
+            ("deckpilot.git", "0.1.2") => Some(include_str!(
+                "../publisher/reviewed/deckpilot.git-0.1.2/manifest.json"
+            )),
+            ("deckpilot.projects", "0.3.1") => Some(include_str!(
+                "../publisher/reviewed/deckpilot.projects-0.3.1/manifest.json"
+            )),
+            ("deckpilot.scripts", "0.1.1") => Some(include_str!(
+                "../publisher/reviewed/deckpilot.scripts-0.1.1/manifest.json"
+            )),
+            ("deckpilot.workflows", "0.1.2") => Some(include_str!(
+                "../publisher/reviewed/deckpilot.workflows-0.1.2/manifest.json"
+            )),
+            ("deckpilot.workspace", "0.1.2") => Some(include_str!(
+                "../publisher/reviewed/deckpilot.workspace-0.1.2/manifest.json"
+            )),
+            _ => None,
+        }
+    }
+
+    /// The source a policy entry was reviewed against: a version not yet
+    /// bundled, as kept for the review ([`reviewed_source`]), else the
+    /// contract of the bundled release at that version (Scripts 0.1.0: its
+    /// contract, byte for byte the files the policy reviewed before its
+    /// release). Projects 0.1.1 and 0.2.0, bundled before 0.3.0, are the
+    /// 0.3.0 contract without what each later version added
+    /// ([`projects_as_of`]).
     fn reviewed_manifest(plugin: &ReviewedPlugin) -> Vec<u8> {
         let version = plugin.version.to_string();
+        if let Some(text) = reviewed_source(plugin.id.as_str(), &version) {
+            return text.as_bytes().to_vec();
+        }
         let name = plugin.id.as_str().strip_prefix("deckpilot.").unwrap();
         if name != "projects" {
             return at_version(name, &version);
@@ -832,18 +876,25 @@ mod tests {
         // The bundled 0.1.1 of each, Projects 0.2.0 (plugin API 1.12, the
         // typed repository variables), Projects 0.3.0 (plugin API 1.13,
         // `repository.open` with `resources.open`) and Scripts 0.1.0,
-        // each reviewed before its release.
+        // each reviewed before its release; then the dependency-only patch
+        // version of each bundled release ([`PATCH_VERSIONS`]).
         assert_eq!(
             entries,
             [
                 ("deckpilot.docker", "0.1.1".to_owned()),
+                ("deckpilot.docker", "0.1.2".to_owned()),
                 ("deckpilot.git", "0.1.1".to_owned()),
+                ("deckpilot.git", "0.1.2".to_owned()),
                 ("deckpilot.projects", "0.1.1".to_owned()),
                 ("deckpilot.projects", "0.2.0".to_owned()),
                 ("deckpilot.projects", "0.3.0".to_owned()),
+                ("deckpilot.projects", "0.3.1".to_owned()),
                 ("deckpilot.scripts", "0.1.0".to_owned()),
+                ("deckpilot.scripts", "0.1.1".to_owned()),
                 ("deckpilot.workflows", "0.1.1".to_owned()),
+                ("deckpilot.workflows", "0.1.2".to_owned()),
                 ("deckpilot.workspace", "0.1.1".to_owned()),
+                ("deckpilot.workspace", "0.1.2".to_owned()),
             ]
         );
         let ids: BTreeSet<&str> = policy.plugins.iter().map(|p| p.id.as_str()).collect();
@@ -907,8 +958,62 @@ mod tests {
                 &plugin.id,
                 &plugin.version,
             )
-            .unwrap_or_else(|e| panic!("{}: {e}", plugin.id));
+            .unwrap_or_else(|e| panic!("{} {}: {e}", plugin.id, plugin.version));
             assert!(matches!(found, Privileged::Reviewed { .. }));
+        }
+        // Every patch version is checked against its reviewed files.
+        for (id, _, next) in PATCH_VERSIONS {
+            assert!(reviewed_source(id, next).is_some(), "{id} {next}");
+        }
+    }
+
+    /// Each patch version of [`PATCH_VERSIONS`] is a dependency-only
+    /// rebuild of the bundled release: its entry has exactly the bundled
+    /// version's permissions and constructs (no new permission, construct,
+    /// executable, subcommand or option), and its reviewed manifest is the
+    /// bundled release's contract with only `version` changed (so the same
+    /// `engines`, actions, settings and views). Each admits only its own
+    /// version.
+    #[test]
+    fn the_patch_versions_are_the_bundled_releases_rebuilt() {
+        let policy = compiled_policy().unwrap();
+        let open_policy = approved();
+        let open = PrivilegedGate::open_for_tests(&open_policy);
+        for (id, bundled, next) in PATCH_VERSIONS {
+            let pid = PluginId::parse(id).unwrap();
+            let (old_v, new_v) = (
+                Version::parse(bundled).unwrap(),
+                Version::parse(next).unwrap(),
+            );
+            let old = policy.plugin(&pid, &old_v).expect("the bundled entry");
+            let new = policy.plugin(&pid, &new_v).expect("the patch entry");
+            assert_eq!(old.permissions, new.permissions, "{id} {next}");
+            assert_eq!(old.constructs, new.constructs, "{id} {next}");
+            let name = id.strip_prefix("deckpilot.").unwrap();
+            let contract: Value = serde_json::from_str(source(name)).unwrap();
+            assert_eq!(
+                contract["version"], bundled,
+                "{id}: the contract is the bundled release"
+            );
+            let mut reviewed: Value =
+                serde_json::from_str(reviewed_source(id, next).unwrap()).unwrap();
+            assert_eq!(reviewed["version"], next, "{id}");
+            reviewed["version"] = bundled.into();
+            assert_eq!(reviewed, contract, "{id} {next}: only `version` differs");
+            // The patch manifest under the bundled version's claim, and
+            // the bundled manifest under the patch version's, are refused.
+            let patch = reviewed_source(id, next).unwrap().as_bytes();
+            assert!(check(open, patch, &pid, &new_v).is_ok(), "{id} {next}");
+            assert!(matches!(
+                check(open, patch, &pid, &old_v),
+                Err(PublisherError::PrivilegedNotReviewed { reason, .. })
+                    if reason.contains("not the claimed release")
+            ));
+            assert!(matches!(
+                check(open, source(name).as_bytes(), &pid, &new_v),
+                Err(PublisherError::PrivilegedNotReviewed { reason, .. })
+                    if reason.contains("not the claimed release")
+            ));
         }
     }
 
@@ -941,18 +1046,31 @@ mod tests {
                 "runtime.hostCalls",
             ]
         );
-        assert_eq!(policy.versions(&id).len(), 1, "one reviewed version");
+        // 0.1.0 and its dependency-only rebuild 0.1.1, the same entry.
+        assert_eq!(policy.versions(&id).len(), 2, "two reviewed versions");
+        let next = policy
+            .plugin(&id, &Version::new(0, 1, 1))
+            .expect("the Scripts 0.1.1 entry");
+        assert_eq!(next.permissions, entry.permissions);
+        assert_eq!(next.constructs, entry.constructs);
     }
 
     /// The reviewed C code of Scripts 0.1.0 (`vendored-c.json`): the
     /// rquickjs crates, the QuickJS-NG commit and the wasi-libc archive,
-    /// each a full sha256 or commit. A change is a new review.
+    /// each a full sha256 or commit. A change is a new review. Scripts
+    /// 0.1.1, a rebuild with other serde crates only, links exactly the
+    /// same C code: its record is the same file, byte for byte.
     #[test]
     fn the_reviewed_scripts_c_code_is_pinned() {
-        let record: Value = serde_json::from_str(include_str!(
+        let bundled = include_str!(
             "../../../plugins/first-party/contracts/deckpilot.scripts/vendored-c.json"
-        ))
-        .unwrap();
+        );
+        assert_eq!(
+            include_str!("../publisher/reviewed/deckpilot.scripts-0.1.1/vendored-c.json"),
+            bundled,
+            "Scripts 0.1.1 links the C code reviewed for 0.1.0"
+        );
+        let record: Value = serde_json::from_str(bundled).unwrap();
         let hex = |v: &Value, len: usize| {
             v.as_str()
                 .is_some_and(|s| s.len() == len && s.bytes().all(|b| b.is_ascii_hexdigit()))
@@ -1004,17 +1122,22 @@ mod tests {
             .push(serde_json::json!({"kind": "tools", "tools": [{"executable": "git"}]}));
         let error = PrivilegedPolicy::from_json(&serde_json::to_vec(&doc).unwrap()).unwrap_err();
         assert!(error.contains("may not run processes"), "{error}");
-        let mut doc: Value = serde_json::from_str(POLICY_JSON).unwrap();
-        assert_eq!(doc["plugins"][1]["id"], "deckpilot.git");
-        doc["plugins"][1]["permissions"][0]["tools"][0]["executable"] = "docker".into();
-        let error = PrivilegedPolicy::from_json(&serde_json::to_vec(&doc).unwrap()).unwrap_err();
-        assert!(error.contains("may run only `git`"), "{error}");
-        doc["plugins"][1]["permissions"][0]["tools"][0]["executable"] = "git".into();
-        doc["plugins"][1]["permissions"][0]["tools"]
-            .as_array_mut()
-            .unwrap()
-            .push(serde_json::json!({"executable": "git"}));
-        assert!(PrivilegedPolicy::from_json(&serde_json::to_vec(&doc).unwrap()).is_err());
+        // Each git entry (0.1.1 and the patch version 0.1.2).
+        for (index, version) in [(2, "0.1.1"), (3, "0.1.2")] {
+            let mut doc: Value = serde_json::from_str(POLICY_JSON).unwrap();
+            assert_eq!(doc["plugins"][index]["id"], "deckpilot.git");
+            assert_eq!(doc["plugins"][index]["version"], version);
+            doc["plugins"][index]["permissions"][0]["tools"][0]["executable"] = "docker".into();
+            let error =
+                PrivilegedPolicy::from_json(&serde_json::to_vec(&doc).unwrap()).unwrap_err();
+            assert!(error.contains("may run only `git`"), "{error}");
+            doc["plugins"][index]["permissions"][0]["tools"][0]["executable"] = "git".into();
+            doc["plugins"][index]["permissions"][0]["tools"]
+                .as_array_mut()
+                .unwrap()
+                .push(serde_json::json!({"executable": "git"}));
+            assert!(PrivilegedPolicy::from_json(&serde_json::to_vec(&doc).unwrap()).is_err());
+        }
     }
 
     #[test]
@@ -1137,15 +1260,18 @@ mod tests {
             check(open, &edit(&|_| {}), &git, &v011).unwrap(),
             Privileged::Reviewed { .. }
         ));
-        // Another version, in the claim and the manifest.
-        let v012 = Version::new(0, 1, 2);
+        // Another version, in the claim and the manifest (0.1.2 is the
+        // reviewed patch version; 0.1.3 is not reviewed).
+        let v013 = Version::new(0, 1, 3);
         not_reviewed(
-            &edit(&|m| m["version"] = "0.1.2".into()),
+            &edit(&|m| m["version"] = "0.1.3".into()),
             &git,
-            &v012,
-            "covers version 0.1.1 only",
+            &v013,
+            "covers version 0.1.1, 0.1.2 only",
         );
         // A manifest that is not the claimed release.
+        not_reviewed(&edit(&|_| {}), &git, &v013, "not the claimed release");
+        let v012 = Version::new(0, 1, 2);
         not_reviewed(&edit(&|_| {}), &git, &v012, "not the claimed release");
         // Another plugin with the same privileges.
         let mut other: Value = serde_json::from_slice(&edit(&|_| {})).unwrap();
