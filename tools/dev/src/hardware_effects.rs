@@ -1279,8 +1279,20 @@ impl Verdict {
 
 /// A step's result from the owner's answer (`None`: nothing to look at)
 /// and the agent's evidence. The owner's "y" never passes a step alone.
-pub(crate) fn verdict(answer: Option<Answer>, evidence: &Evidence) -> (Verdict, String) {
+/// `auto`: the tool answered (`--mock` without `--interactive`), so no one
+/// looked and the reason does not say anyone confirmed.
+pub(crate) fn verdict(
+    answer: Option<Answer>,
+    evidence: &Evidence,
+    auto: bool,
+) -> (Verdict, String) {
     match (answer, evidence) {
+        (Some(Answer::Yes), Evidence::Matches(_)) if auto => (
+            Verdict::Pass,
+            "the agent's events match (simulated device; the visual check was answered \
+             automatically, no one looked)"
+                .into(),
+        ),
         (Some(Answer::Skip), _) => (Verdict::Inconclusive, "skipped by the owner".into()),
         (Some(Answer::No), _) => (
             Verdict::Fail,
@@ -2282,6 +2294,8 @@ struct StepResult {
     id: &'static str,
     title: &'static str,
     answer: Option<Answer>,
+    /// The tool gave `answer` (`--mock`), not the owner.
+    auto: bool,
     verdict: Verdict,
     reason: String,
     evidence: Vec<String>,
@@ -2386,7 +2400,8 @@ impl Session<'_> {
         answer: Option<Answer>,
         evidence: &Evidence,
     ) {
-        let (verdict, reason) = verdict(answer, evidence);
+        let auto = answer.is_some() && !self.interactive;
+        let (verdict, reason) = verdict(answer, evidence, auto);
         println!("  [{}] {id}: {reason}", verdict.name());
         for line in evidence.lines() {
             println!("      {line}");
@@ -2402,6 +2417,7 @@ impl Session<'_> {
             id,
             title,
             answer,
+            auto,
             verdict,
             reason,
             evidence: evidence.lines().to_vec(),
@@ -2784,9 +2800,11 @@ fn write_report(path: &Path, header: &str, results: &[StepResult]) -> std::io::R
             } else {
                 format!("**{}**", result.verdict.name())
             },
-            result
-                .answer
-                .map_or_else(|| "—".into(), |a| format!("{a:?}").to_lowercase()),
+            match (result.answer, result.auto) {
+                (None, _) => "—".to_owned(),
+                (Some(a), false) => format!("{a:?}").to_lowercase(),
+                (Some(a), true) => format!("{a:?} (auto, simulated)").to_lowercase(),
+            },
             result.reason.replace('|', "\\|")
         );
     }
@@ -3178,17 +3196,33 @@ mod tests {
         let matches = Evidence::Matches(Vec::new());
         let contradicts = Evidence::Contradicts("exit 1".into(), Vec::new());
         assert_eq!(
-            verdict(Some(Answer::Yes), &missing).0,
+            verdict(Some(Answer::Yes), &missing, false).0,
             Verdict::Inconclusive
         );
-        assert_eq!(verdict(Some(Answer::Yes), &contradicts).0, Verdict::Fail);
-        assert_eq!(verdict(Some(Answer::Yes), &matches).0, Verdict::Pass);
-        assert_eq!(verdict(Some(Answer::No), &matches).0, Verdict::Fail);
         assert_eq!(
-            verdict(Some(Answer::Skip), &matches).0,
+            verdict(Some(Answer::Yes), &contradicts, false).0,
+            Verdict::Fail
+        );
+        assert_eq!(verdict(Some(Answer::Yes), &matches, false).0, Verdict::Pass);
+        assert!(
+            verdict(Some(Answer::Yes), &matches, false)
+                .1
+                .contains("owner")
+        );
+        // `--mock`: the tool said "y", nobody looked.
+        let (auto, why) = verdict(Some(Answer::Yes), &matches, true);
+        assert_eq!(auto, Verdict::Pass);
+        assert!(!why.contains("owner"), "{why}");
+        assert!(
+            why.contains("simulated") && why.contains("no one looked"),
+            "{why}"
+        );
+        assert_eq!(verdict(Some(Answer::No), &matches, false).0, Verdict::Fail);
+        assert_eq!(
+            verdict(Some(Answer::Skip), &matches, false).0,
             Verdict::Inconclusive
         );
-        assert_eq!(verdict(None, &matches).0, Verdict::Pass);
+        assert_eq!(verdict(None, &matches, false).0, Verdict::Pass);
     }
 
     #[test]

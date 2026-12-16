@@ -164,6 +164,16 @@ fn prepare(root: &Path, dir: &Path) -> Result<(DatabaseKey, Profile, Profile), S
     Ok((key, a, b))
 }
 
+/// What a passed visual check says: with `--mock` the tool answered, so
+/// nobody confirmed anything.
+fn confirmed(mock: bool) -> String {
+    if mock {
+        "answered automatically (simulated device, no one looked)".into()
+    } else {
+        "confirmed by the owner".into()
+    }
+}
+
 /// Asks a yes/no question; `--mock` answers yes.
 fn confirm(question: &str, mock: bool) -> bool {
     if mock {
@@ -328,7 +338,7 @@ fn run(root: &Path, options: &Options, report: &mut Report) -> Result<(), String
             "Do the keys show A1 … A15 left to right, top to bottom (A1 top left, A5 top right, A15 bottom right), upright and not mirrored?",
             options.mock,
         ) {
-            Outcome::Passed("confirmed".into())
+            Outcome::Passed(confirmed(options.mock))
         } else {
             Outcome::Failed("not as expected".into())
         },
@@ -355,7 +365,10 @@ fn run(root: &Path, options: &Options, report: &mut Report) -> Result<(), String
     report.record(
         "Brightness",
         if brightness_ok {
-            Outcome::Passed("10 %, 100 %, back to 60 %".into())
+            Outcome::Passed(format!(
+                "10 %, 100 %, back to 60 %; {}",
+                confirmed(options.mock)
+            ))
         } else {
             Outcome::Failed("brightness did not follow".into())
         },
@@ -378,7 +391,7 @@ fn run(root: &Path, options: &Options, report: &mut Report) -> Result<(), String
     report.record(
         "Profile switching",
         if switched && back {
-            Outcome::Passed("A → B → A".into())
+            Outcome::Passed(format!("A → B → A; {}", confirmed(options.mock)))
         } else {
             Outcome::Failed("the device did not follow the profile".into())
         },
@@ -446,7 +459,7 @@ fn run(root: &Path, options: &Options, report: &mut Report) -> Result<(), String
     report.record(
         "Keys cleared on stop",
         if confirm("The agent has stopped: are all keys black?", options.mock) {
-            Outcome::Passed("confirmed".into())
+            Outcome::Passed(confirmed(options.mock))
         } else {
             Outcome::Failed("images remained after the agent stopped".into())
         },
@@ -471,11 +484,15 @@ fn run(root: &Path, options: &Options, report: &mut Report) -> Result<(), String
                     options.mock,
                 ) =>
             {
-                Outcome::Passed(if projects {
-                    "layout, project CMR and brightness 60 % restored".into()
-                } else {
-                    "layout and brightness 60 % restored".into()
-                })
+                Outcome::Passed(format!(
+                    "{}; {}",
+                    if projects {
+                        "layout, project CMR and brightness 60 % restored"
+                    } else {
+                        "layout and brightness 60 % restored"
+                    },
+                    confirmed(options.mock)
+                ))
             }
             Ok(_) => Outcome::Failed("images not as expected".into()),
             Err(error) => Outcome::Failed(error),
@@ -558,10 +575,17 @@ pub fn command(root: &Path, args: &[String]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::press_order_problem;
+    use super::{confirmed, press_order_problem};
 
     fn labels(numbers: &[u16]) -> Vec<String> {
         numbers.iter().map(|n| format!("A{n}")).collect()
+    }
+
+    #[test]
+    fn a_simulated_check_never_says_the_owner_confirmed() {
+        assert!(!confirmed(true).contains("owner"));
+        assert!(confirmed(true).contains("simulated"));
+        assert!(confirmed(false).contains("owner"));
     }
 
     #[test]

@@ -68,7 +68,8 @@ without matching agent evidence is INCONCLUSIVE, an "n" is FAIL.
   `deckpilot-hardware-test`, a throwaway database). The user's database,
   profiles and credential store entries are never opened. The directory is
   deleted and made again only when it is empty or carries the marker file
-  `.deckpilot-hardware-qa` (or is from a run before it); a tool refuses the
+  `.deckpilot-hardware-qa`; a directory with DeckPilot data but no marker
+  (another checkout's `.dev/data`, say) is refused, not deleted. A tool refuses the
   user's DeckPilot data directory, the development session's `.dev/data`,
   the home directory, the checkout and any directory that contains one of
   them, also through `..`. No `DECKPILOT_*` variable of the shell reaches
@@ -83,8 +84,8 @@ without matching agent evidence is INCONCLUSIVE, an "n" is FAIL.
   has none. The device keeps the last brightness until the next program
   sets it; DeckPilot sets its own when it starts.
 - **Cleanup.** When the tool ends, fails, panics or is stopped with
-  Ctrl+C, the agent is shut down: it clears its keys and releases the HID
-  handle; one that has not stopped after 10 s is killed. Ctrl+C exits with
+  Ctrl+C, `SIGTERM` or `SIGHUP` (a closed terminal), the agent is shut down: it clears its keys and releases the HID
+  handle; one that has not stopped after 10 s is killed. Ctrl+C and the signals exit with
   130 and writes no report (the events so far stay). Killing the tool with
   `SIGKILL` leaves the agent running: stop it with `kill <pid>`.
 - **Terminal sessions** (`hardware-effects`) run `/bin/sh -c 'sleep …'` in
