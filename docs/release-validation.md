@@ -131,6 +131,10 @@ stopped, asking where only a person can judge. It refuses to start while
 other programs may hold the device (quit `make up` and the Elgato app first)
 and writes `report.md`. `--mock` runs it against a simulated MK.2 to check
 the procedure itself (CI does this on Linux); that is not a hardware test.
+`deckpilot-dev hardware-effects` does the same for gestures, Run in terminal
+and its key effects. [Physical hardware QA](hardware-qa.md) has the plan's
+steps (H01–H12), how both tools isolate and clean up, and how to read their
+reports.
 
 The same steps by hand, with DeckPilot installed (or `make up` with
 `--devices none`):
@@ -149,8 +153,8 @@ The same steps by hand, with DeckPilot installed (or `make up` with
 | 10 | Lock DeckPilot (Settings → Security → Lock now) | Keys show "Locked" and run nothing; unlocking restores them |
 | 11 | Sleep the computer with auto-lock "when the computer sleeps" | After waking, the device shows "Locked" |
 
-Record the DeckPilot version, operating system, MK.2 firmware/serial and the
-result of each step. Hardware has **not** been tested by the project yet.
+Record the DeckPilot version, operating system, MK.2 firmware, the serial
+as the tools write it (hashed, `sn:…`) and the result of each step. Hardware has **not** been tested by the project yet.
 
 ### Physical MK.2 checklist
 

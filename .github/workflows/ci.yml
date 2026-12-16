@@ -213,6 +213,12 @@ jobs:
       - name: Hardware test procedure (simulated device)
         if: runner.os == 'Linux'
         run: cargo run --locked -p deckpilot-dev -- hardware-test --mock --dir "$RUNNER_TEMP/hardware-test"
+      # The same for the key effects procedure (gestures, Run in terminal,
+      # its effects): checks the procedure and its evidence (not hardware).
+      - name: Hardware effects procedure (simulated device)
+        if: runner.os == 'Linux'
+        timeout-minutes: 5
+        run: cargo run --locked -p deckpilot-dev -- hardware-effects --mock --dir "$RUNNER_TEMP/hardware-effects"
       # The agent embeds an Info.plist so that code signing uses a fixed
       # identifier; its Keychain access across updates depends on it.
       - name: The agent keeps a fixed code signing identifier

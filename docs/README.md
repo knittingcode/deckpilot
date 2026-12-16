@@ -107,6 +107,9 @@ led to it; where the code differs, the code and the tests win.
   and publication.
 - [Release validation](release-validation.md): how a release candidate is
   validated, with the evidence to collect.
+- [Physical hardware QA](hardware-qa.md): `deckpilot-dev hardware-test` and
+  `hardware-effects` on a Stream Deck MK.2: the plan's steps, isolation and
+  cleanup, and how to read their reports.
 - [Release readiness](release-readiness.md): whether a version is ready to
   be published, and what is known about the current one.
 - [MVP acceptance](mvp-acceptance.md): the repeatable macOS acceptance run
