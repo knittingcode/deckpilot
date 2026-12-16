@@ -637,7 +637,7 @@ impl Orphan {
     /// The script: starts the orphan, writes its pid to `pid_file`, prints
     /// the shell's pid (the session's process group) and the orphan's
     /// group, then runs `then`. Before it prints the orphan's command, it
-    /// waits (up to 5 s) until `nohup` has started `sleep` in its place:
+    /// waits (at most 500 tries 10 ms apart) until `nohup` has started `sleep` in its place:
     /// right after `&` the pid can still be the forked shell (a run
     /// on a slow macOS runner printed `/bin/sh -c …`).
     fn script(&self, pid_file: &std::path::Path, then: &str) -> String {
