@@ -490,16 +490,39 @@ fn stop(child: &mut Child, tree: &dyn ProcessTree, grace: Duration) -> io::Resul
 
 /// Whether the program exited, without reaping it: until it is reaped its
 /// id (and its process group's) stays its own. `block` waits for the exit.
+///
+/// A stopped program has not exited: macOS reports a stop (and a
+/// continue) to `WEXITED` too, without `WSTOPPED`. Such a report is taken
+/// with a wait that has no `WEXITED`, so it never reaps; the next wait
+/// then sees the next change. Linux never reports them here.
 #[cfg(unix)]
 fn exited(child: &Child, block: bool) -> io::Result<bool> {
     use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+    let pid = Pid::from_child(child);
     let mut options = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
     if !block {
         options |= WaitIdOptions::NOHANG;
     }
     loop {
-        match waitid(WaitId::Pid(Pid::from_child(child)), options) {
-            Ok(status) => return Ok(block || status.is_some()),
+        match waitid(WaitId::Pid(pid), options) {
+            Ok(Some(status)) if status.exited() || status.killed() || status.dumped() => {
+                return Ok(true);
+            }
+            Ok(None) if !block => return Ok(false),
+            // A stop or continue (or, blocking, nothing: not expected).
+            Ok(_) => {
+                let taken = waitid(
+                    WaitId::Pid(pid),
+                    WaitIdOptions::STOPPED | WaitIdOptions::CONTINUED | WaitIdOptions::NOHANG,
+                );
+                if !block {
+                    return Ok(false);
+                }
+                // Waits again; never spins when nothing was taken.
+                if !matches!(taken, Ok(Some(_))) {
+                    std::thread::sleep(POLL);
+                }
+            }
             Err(rustix::io::Errno::INTR) => {}
             Err(error) => return Err(error.into()),
         }
@@ -930,6 +953,251 @@ mod tests {
         assert!(matches!(result, Err(ProcessError::Spawn(_))), "{result:?}");
         std::thread::sleep(Duration::from_millis(100));
         assert!(!marker.exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Whether `pid` is stopped (`ps` state `T`).
+    fn stopped(pid: i32) -> bool {
+        Command::new("ps")
+            .args(["-o", "stat=", "-p", &pid.to_string()])
+            .output()
+            .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim().starts_with('T'))
+    }
+
+    fn signal(pid: i32, signal: rustix::process::Signal) {
+        if let Some(pid) = rustix::process::Pid::from_raw(pid) {
+            let _ = rustix::process::kill_process(pid, signal);
+        }
+    }
+
+    /// Waits until the program whose pid is the last line of `pids` (of
+    /// `count`) is stopped; all pids.
+    fn until_stopped(pids: &Path, count: usize) -> Vec<i32> {
+        let all = read_pids(pids, count);
+        let leader = all[count - 1];
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !stopped(leader) {
+            assert!(!gone(leader), "{leader} ended instead of staying stopped");
+            assert!(Instant::now() < deadline, "{leader} never stopped");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        all
+    }
+
+    /// A token that ends a run that would otherwise hang (a stopped
+    /// program nobody continues) as a timeout, so a broken test fails
+    /// instead of blocking.
+    fn backstop() -> CancellationToken {
+        CancellationToken::new().child_with_deadline(Instant::now() + Duration::from_secs(30))
+    }
+
+    /// Cancels its token when dropped, also when its thread panics: a
+    /// stopped program is never left waiting.
+    struct CancelOnDrop(CancellationToken);
+
+    impl Drop for CancelOnDrop {
+        fn drop(&mut self) {
+            self.0.cancel();
+        }
+    }
+
+    /// How a stopped and continued run went.
+    struct StopRun {
+        result: Result<ProcessOutput, ProcessError>,
+        /// The program was seen stopped before it was continued.
+        was_stopped: bool,
+        elapsed: Duration,
+    }
+
+    /// How long a program is kept stopped.
+    const STOPPED_FOR: Duration = Duration::from_secs(1);
+
+    /// Runs `script` (it writes its pid to the file `$1`). With `stop`, it
+    /// is stopped from outside, and it waits for the file `$1.go` before
+    /// it ends, which is written only while it is stopped. Without, it
+    /// stops itself. Once seen stopped, it is continued after
+    /// [`STOPPED_FOR`]. Nothing is signalled once the run ended (the pid
+    /// may then be another process's).
+    fn stopped_and_continued(script: &str, stop: bool) -> StopRun {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        let dir = scratch(if stop { "stop-outside" } else { "stop-self" });
+        let pid_file = dir.join("pid");
+        let go = dir.join("pid.go");
+        let mut command = sh(script);
+        command.args(["sh", &pid_file.display().to_string()]);
+        let done = std::sync::Arc::new(AtomicBool::new(false));
+        let continuer = {
+            let done = done.clone();
+            let pid_file = pid_file.clone();
+            std::thread::spawn(move || {
+                let pid = read_pids(&pid_file, 1)[0];
+                if stop && !done.load(SeqCst) {
+                    signal(pid, rustix::process::Signal::STOP);
+                }
+                let deadline = Instant::now() + Duration::from_secs(10);
+                while !stopped(pid) {
+                    if done.load(SeqCst) || Instant::now() >= deadline {
+                        // Not seen stopped: let the program end.
+                        let _ = std::fs::write(&go, "");
+                        return false;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                if stop {
+                    std::fs::write(&go, "").unwrap();
+                }
+                std::thread::sleep(STOPPED_FOR);
+                if !done.load(SeqCst) {
+                    signal(pid, rustix::process::Signal::CONT);
+                }
+                true
+            })
+        };
+        let begun = Instant::now();
+        let result = run(command, Some(&backstop()), ProcessLimits::default());
+        let elapsed = begun.elapsed();
+        done.store(true, SeqCst);
+        let was_stopped = continuer.join().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        StopRun {
+            result,
+            was_stopped,
+            elapsed,
+        }
+    }
+
+    /// A program that stops itself (as under job control) is not taken
+    /// for ended: once continued it finishes with its output.
+    #[test]
+    fn a_program_that_stops_itself_continues_and_finishes() {
+        let run = stopped_and_continued("echo $$ > \"$1\"; kill -STOP $$; echo after", false);
+        assert!(
+            run.was_stopped,
+            "the program was not seen stopped: it ended, or never stopped"
+        );
+        let output = run.result.unwrap();
+        assert_eq!(output.code, Some(0), "{output:?}");
+        assert_eq!(output.stdout, "after\n");
+        assert!(run.elapsed >= STOPPED_FOR, "{:?}", run.elapsed);
+    }
+
+    /// A program stopped from outside (as by a debugger or `kill -STOP`)
+    /// is not taken for ended either.
+    #[test]
+    fn a_program_stopped_from_outside_continues_and_finishes() {
+        let run = stopped_and_continued(
+            "echo $$ > \"$1\"; while [ ! -e \"$1.go\" ]; do sleep 0.02; done; echo after; exit 4",
+            true,
+        );
+        assert!(
+            run.was_stopped,
+            "the program was not seen stopped: it ended, or never stopped"
+        );
+        let output = run.result.unwrap();
+        assert_eq!(output.code, Some(4), "{output:?}");
+        assert_eq!(output.stdout, "after\n");
+        assert!(run.elapsed >= STOPPED_FOR, "{:?}", run.elapsed);
+    }
+
+    /// A stopped program and what it started, cancelled: the whole group
+    /// ends (a stopped process takes `SIGTERM` only once continued, so
+    /// this is the forced end) and the run reports the cancel.
+    #[test]
+    fn a_stopped_program_is_cancelled_with_its_descendants() {
+        let dir = scratch("stopped-cancel");
+        let pids = dir.join("pids");
+        let script = format!(
+            "trap '' TERM; sleep 300 & echo $! >> '{pids}'; echo $$ >> '{pids}'; \
+             kill -STOP $$; echo after",
+            pids = pids.display()
+        );
+        let token = CancellationToken::new();
+        let canceller = {
+            // Cancels also when the program is not seen stopped.
+            let cancel = CancelOnDrop(token.clone());
+            let pids = pids.clone();
+            std::thread::spawn(move || {
+                let all = until_stopped(&pids, 2);
+                std::thread::sleep(Duration::from_millis(300));
+                drop(cancel);
+                all
+            })
+        };
+        let limits = ProcessLimits {
+            grace: Duration::from_millis(300),
+            ..ProcessLimits::default()
+        };
+        let begun = Instant::now();
+        let result = run(sh(&script), Some(&token), limits);
+        let all = canceller.join().unwrap();
+        assert!(matches!(result, Err(ProcessError::Cancelled)), "{result:?}");
+        assert!(begun.elapsed() < Duration::from_secs(10));
+        assert_all_gone(&all);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_stopped_program_times_out() {
+        let token = CancellationToken::new()
+            .child_with_deadline(Instant::now() + Duration::from_millis(500));
+        let limits = ProcessLimits {
+            grace: Duration::from_millis(200),
+            ..ProcessLimits::default()
+        };
+        let begun = Instant::now();
+        let result = run(sh("kill -STOP $$; echo after"), Some(&token), limits);
+        assert!(matches!(result, Err(ProcessError::TimedOut)), "{result:?}");
+        let elapsed = begun.elapsed();
+        assert!(
+            elapsed >= Duration::from_millis(500) && elapsed < Duration::from_secs(5),
+            "{elapsed:?}"
+        );
+    }
+
+    /// Exits, also by a signal and also of a stopped program, are seen at
+    /// once.
+    #[test]
+    fn exits_and_kills_are_seen_promptly() {
+        let begun = Instant::now();
+        let output = run(sh("exit 3"), None, ProcessLimits::default()).unwrap();
+        assert_eq!(output.code, Some(3));
+        let output = run(sh("kill -KILL $$"), None, ProcessLimits::default()).unwrap();
+        assert_eq!(output.code, None, "{output:?}");
+        assert!(
+            begun.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            begun.elapsed()
+        );
+
+        let dir = scratch("stopped-killed");
+        let pids = dir.join("pids");
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let killer = {
+            let pids = pids.clone();
+            let done = done.clone();
+            std::thread::spawn(move || {
+                let pid = until_stopped(&pids, 1)[0];
+                let killed = Instant::now();
+                // While the run goes on, the program is not reaped: the
+                // pid is still its own.
+                if !done.load(std::sync::atomic::Ordering::SeqCst) {
+                    signal(pid, rustix::process::Signal::KILL);
+                }
+                killed
+            })
+        };
+        let script = format!("echo $$ >> '{}'; kill -STOP $$; echo after", pids.display());
+        let output = run(sh(&script), Some(&backstop()), ProcessLimits::default());
+        done.store(true, std::sync::atomic::Ordering::SeqCst);
+        let output = output.unwrap();
+        let kill_sent = killer.join().unwrap();
+        assert_eq!(output.code, None, "{output:?}");
+        assert_eq!(output.stdout, "");
+        assert!(
+            kill_sent.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            kill_sent.elapsed()
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
