@@ -271,6 +271,7 @@ fn start_agent_with_handle(
         cancel_grace,
     } = extras;
     let lock = InstanceLock::acquire_waiting(&paths.lock_file, LOCK_WAIT)?;
+    endpoint_released(&paths);
     let options = AgentOptions {
         paths,
         backend: Box::new(mock.clone()),
@@ -1588,6 +1589,17 @@ async fn stop_agent(paths: &AgentPaths, (task, stop): Running) {
         .unwrap()
         .unwrap();
     drop(stop);
+}
+
+/// Waits until the endpoint of an agent stopped on these paths is gone, so
+/// that the next agent creates it at once instead of depending on its 5 s
+/// retry (on Windows the stopped agent's pipe closes a moment after it
+/// stopped, later on a loaded runner; issue #730).
+fn endpoint_released(paths: &AgentPaths) {
+    assert!(
+        paths.endpoint().wait_released(TIMEOUT),
+        "the endpoint of the agent stopped before is still there after {TIMEOUT:?}"
+    );
 }
 
 async fn agent_key(paths: &AgentPaths) -> DatabaseKey {
