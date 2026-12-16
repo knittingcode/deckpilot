@@ -39,10 +39,13 @@
 //! - `tool`: what this tool did (step markers, answers, simulated input,
 //!   the cancel it sent, process checks).
 //!
-//! A physical device reports neither its writes nor its input times: the
-//! HID driver (`crates/deckpilot-hid`) and `crates/deckpilot-device` log
-//! nothing, so frames, write rates and input latency are measured with
-//! `--mock` only. Serials are hashed, terminal arguments other than the
+//! A physical device reports neither its writes nor its input times, so
+//! the tool turns on the agent's own counters (`DECKPILOT_PERF_STATS`,
+//! `apps/agent/src/perf.rs`): one `agentPerf` event a second with the
+//! agent-side times of input reads, dispatch, actions, frames and device
+//! writes. Polled frames and the latency of simulated input exist with
+//! `--mock` only; when the device shows an image is never measured.
+//! Serials are hashed, terminal arguments other than the
 //! test's own are replaced by their count, and no key or password is
 //! written. The first line of `events.jsonl` is the run (`kind: "run"`:
 //! run id, report format, wall-clock start); isolation, cleanup and
@@ -117,6 +120,11 @@ const TERMINAL_KEYS: [TerminalKey; 4] = [OK, FAIL, LONG, OVERLAP];
 /// plan (`docs/hardware-qa.md`): H01 (detection), H04 (rendering), H09
 /// (reconnect) and H10 (restart) are `hardware-test`'s.
 const STEPS: [&str; 8] = ["H02", "H03", "H05", "H06", "H07", "H08", "H12", "H11"];
+
+/// The agent's performance counters (`apps/agent/src/perf.rs`): on, and
+/// the run id their lines carry.
+const PERF_STATS_ENV: &str = "DECKPILOT_PERF_STATS";
+const PERF_RUN_ENV: &str = "DECKPILOT_PERF_RUN";
 
 /// What `ps` shows for K5's program while it runs.
 const LONG_PROCESS: &str = "sleep 60";
@@ -284,6 +292,20 @@ pub(crate) enum Ev {
         key: Option<u16>,
         gesture: String,
     },
+    /// One window of the agent's performance counters
+    /// (`DECKPILOT_PERF_STATS`, `apps/agent/src/perf.rs`): agent-side
+    /// counts and timings, never per event. `window_end_t_ms` places the
+    /// window's end on this tool's `t_ms` through the wall clock
+    /// (`unix_ms`), so to within the clocks' drift.
+    AgentPerf {
+        seq: u64,
+        uptime_ms: u64,
+        unix_ms: u64,
+        window_ms: u64,
+        window_end_t_ms: Option<u64>,
+        counts: BTreeMap<String, u64>,
+        timings: BTreeMap<String, PerfTiming>,
+    },
     Log {
         level: String,
         line: String,
@@ -305,6 +327,15 @@ pub(crate) enum Ev {
     Error {
         message: String,
     },
+}
+
+/// A timing of one [`Ev::AgentPerf`] window, in microseconds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub(crate) struct PerfTiming {
+    pub n: u64,
+    pub p50_us: u64,
+    pub p95_us: u64,
+    pub max_us: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -942,8 +973,67 @@ pub(crate) fn classify_log_line(line: &str, serials: &[String]) -> Option<Ev> {
     })
 }
 
+/// A line of the agent's performance counters for the run `run`, as an
+/// [`Ev::AgentPerf`] (`started_unix_ms`: this tool's start, to place the
+/// window on its `t_ms`). Lines of another run, or that do not parse, are
+/// `None`.
+pub(crate) fn parse_perf_line(line: &str, run: &str, started_unix_ms: u64) -> Option<Ev> {
+    let fields = line.split_once("deckpilot_agent::perf: perf ")?.1.trim();
+    let mut values: BTreeMap<&str, &str> = BTreeMap::new();
+    for field in fields.split_whitespace() {
+        let (key, value) = field.split_once('=')?;
+        values.insert(key, value);
+    }
+    if values.get("run") != Some(&run) {
+        return None;
+    }
+    let number = |key: &str| values.get(key)?.parse::<u64>().ok();
+    let (seq, uptime_ms, unix_ms, window_ms) = (
+        number("seq")?,
+        number("uptime_ms")?,
+        number("unix_ms")?,
+        number("window_ms")?,
+    );
+    let mut counts = BTreeMap::new();
+    let mut timings = BTreeMap::new();
+    for (key, value) in &values {
+        if matches!(*key, "run" | "seq" | "uptime_ms" | "unix_ms" | "window_ms") {
+            continue;
+        }
+        if let Ok(n) = value.parse::<u64>() {
+            counts.insert((*key).to_owned(), n);
+        } else if let Some(timing) = parse_perf_timing(value) {
+            timings.insert((*key).to_owned(), timing);
+        }
+    }
+    Some(Ev::AgentPerf {
+        seq,
+        uptime_ms,
+        unix_ms,
+        window_ms,
+        window_end_t_ms: unix_ms.checked_sub(started_unix_ms),
+        counts,
+        timings,
+    })
+}
+
+/// `n:3,p50:120us,p95:300us,max:400us`; `-` (no sample) is `None`.
+fn parse_perf_timing(value: &str) -> Option<PerfTiming> {
+    let mut parts: BTreeMap<&str, u64> = BTreeMap::new();
+    for part in value.split(',') {
+        let (key, number) = part.split_once(':')?;
+        parts.insert(key, number.trim_end_matches("us").parse().ok()?);
+    }
+    Some(PerfTiming {
+        n: *parts.get("n")?,
+        p50_us: *parts.get("p50")?,
+        p95_us: *parts.get("p95")?,
+        max_us: *parts.get("max")?,
+    })
+}
+
 /// Follows `agent-output.log` (the agent's stderr) until stopped.
-fn spawn_log_tail(rec: Arc<Recorder>, path: PathBuf) -> std::thread::JoinHandle<()> {
+fn spawn_log_tail(rec: Arc<Recorder>, path: PathBuf, run: Run) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         let mut position = 0;
         let mut partial = String::new();
@@ -958,7 +1048,9 @@ fn spawn_log_tail(rec: Arc<Recorder>, path: PathBuf) -> std::thread::JoinHandle<
                     partial.push_str(&String::from_utf8_lossy(&bytes));
                     while let Some(end) = partial.find('\n') {
                         let line: String = partial.drain(..=end).collect();
-                        if let Some(ev) = classify_log_line(&line, &qa::known_serials()) {
+                        if let Some(ev) = parse_perf_line(&line, &run.id, run.started_unix_ms) {
+                            rec.push(Source::AgentLog, ev);
+                        } else if let Some(ev) = classify_log_line(&line, &qa::known_serials()) {
                             rec.push(Source::AgentLog, ev);
                         }
                     }
@@ -1783,6 +1875,150 @@ pub(crate) fn flash_writes(recs: &[Rec]) -> Vec<(u16, u8, u64)> {
         .collect()
 }
 
+/// One agent-side timing over every window of a run: the windows'
+/// median 50th percentile, their worst 95th percentile and the maximum.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct AgentTiming {
+    pub n: u64,
+    pub p50_us: u64,
+    pub worst_p95_us: u64,
+    pub max_us: u64,
+}
+
+/// The agent's performance counters over a run ([`Ev::AgentPerf`]).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct AgentSide {
+    pub windows: usize,
+    pub window_ms: u64,
+    pub totals: BTreeMap<String, u64>,
+    /// The most of a count in one window, per second.
+    pub peaks_per_second: BTreeMap<String, u64>,
+    pub timings: BTreeMap<String, AgentTiming>,
+}
+
+/// What the agent's counters say about the run; `None` without any.
+pub(crate) fn agent_side(recs: &[Rec]) -> Option<AgentSide> {
+    let mut side = AgentSide::default();
+    let mut p50s: BTreeMap<String, Vec<u64>> = BTreeMap::new();
+    for rec in recs {
+        let Ev::AgentPerf {
+            window_ms,
+            counts,
+            timings,
+            ..
+        } = &rec.ev
+        else {
+            continue;
+        };
+        side.windows += 1;
+        side.window_ms = *window_ms;
+        for (name, n) in counts {
+            *side.totals.entry(name.clone()).or_default() += n;
+            let per_second = n * 1000 / (*window_ms).max(1);
+            let peak = side.peaks_per_second.entry(name.clone()).or_default();
+            *peak = (*peak).max(per_second);
+        }
+        for (name, timing) in timings {
+            let entry = side.timings.entry(name.clone()).or_insert(AgentTiming {
+                n: 0,
+                p50_us: 0,
+                worst_p95_us: 0,
+                max_us: 0,
+            });
+            entry.n += timing.n;
+            entry.worst_p95_us = entry.worst_p95_us.max(timing.p95_us);
+            entry.max_us = entry.max_us.max(timing.max_us);
+            p50s.entry(name.clone()).or_default().push(timing.p50_us);
+        }
+    }
+    if side.windows == 0 {
+        return None;
+    }
+    for (name, mut values) in p50s {
+        values.sort_unstable();
+        if let Some(timing) = side.timings.get_mut(&name) {
+            timing.p50_us = values[values.len() / 2];
+        }
+    }
+    Some(side)
+}
+
+/// Microseconds as `µs` below a millisecond, else as `ms` with one decimal.
+fn ms(us: u64) -> String {
+    if us < 1000 {
+        format!("{us} µs")
+    } else {
+        format!("{}.{} ms", us / 1000, (us % 1000) / 100)
+    }
+}
+
+/// What each timing of the agent measures, in the order they are shown.
+const AGENT_TIMINGS: [(&str, &str); 8] = [
+    ("input_queue", "HID read → service task"),
+    ("dispatch", "input (or recognised gesture) → dispatch"),
+    (
+        "gesture",
+        "first press → gesture dispatched (includes the gesture windows)",
+    ),
+    ("action", "dispatch → action done (in place) or handed off"),
+    ("detached", "plugin action on its own thread"),
+    ("frame_lag", "effect/title frame due → animator awake (lag)"),
+    ("image_queue", "encode and queue key images"),
+    ("flush", "driver flush: USB writes of the queued images"),
+];
+
+/// The evidence lines of the agent's counters.
+fn agent_side_lines(side: &AgentSide) -> Vec<String> {
+    let mut lines = vec![format!(
+        "agent-side counters (DECKPILOT_PERF_STATS, agent-log): {} windows of {} ms",
+        side.windows, side.window_ms
+    )];
+    for (name, what) in AGENT_TIMINGS {
+        if let Some(t) = side.timings.get(name) {
+            lines.push(format!(
+                "agent-side {name} ({what}): n={} p50={} worst p95={} max={}",
+                t.n,
+                ms(t.p50_us),
+                ms(t.worst_p95_us),
+                ms(t.max_us)
+            ));
+        }
+    }
+    let total = |name: &str| side.totals.get(name).copied().unwrap_or(0);
+    let peak = |name: &str| side.peaks_per_second.get(name).copied().unwrap_or(0);
+    lines.push(format!(
+        "agent-side device writes: {} images in {} flushes, at most {} images and {} flushes a second; \
+         {} brightness writes; {} inputs read; {} timer frames",
+        total("images"),
+        total("flushes"),
+        peak("images"),
+        peak("flushes"),
+        total("brightness"),
+        total("inputs"),
+        total("frames"),
+    ));
+    lines
+}
+
+/// Why the agent's counters break an H11 limit, if they do.
+fn agent_side_problem(side: &AgentSide) -> Option<String> {
+    let peak = side.peaks_per_second.get("images").copied().unwrap_or(0);
+    if peak > MAX_WRITES_PER_SECOND {
+        return Some(format!(
+            "agent-side: {peak} key images written in one second (> {MAX_WRITES_PER_SECOND})"
+        ));
+    }
+    let p50 = |name: &str| side.timings.get(name).map_or(0, |t| t.p50_us);
+    let latency_ms = (p50("dispatch") + p50("action")) / 1000;
+    (latency_ms > MAX_MEDIAN_LATENCY_MS).then(|| {
+        format!("agent-side: median dispatch + action {latency_ms} ms > {MAX_MEDIAN_LATENCY_MS} ms")
+    })
+}
+
+/// What no tool measures, written under every H11.
+const NOT_MEASURED: &str = "not measured: when the device showed an image (photons) or when a \
+     key was physically pressed; every time above is agent-side (the agent's and this tool's clocks)";
+
 /// H11 from every event of the session and the CPU/RSS samples.
 pub(crate) fn performance(recs: &[Rec], samples: &[(u64, f64, u64)], mock: bool) -> Evidence {
     let mut evidence = Vec::new();
@@ -1821,7 +2057,14 @@ pub(crate) fn performance(recs: &[Rec], samples: &[(u64, f64, u64)], mock: bool)
             ));
         }
     }
+    let side = agent_side(recs);
+    if let Some(side) = &side {
+        evidence.extend(agent_side_lines(side));
+    } else {
+        evidence.push("agent-side counters: none (the agent did not log any)".into());
+    }
     if samples.is_empty() {
+        evidence.push(NOT_MEASURED.into());
         return Evidence::Missing("no CPU/RSS sample of the agent".into(), evidence);
     }
     #[expect(clippy::cast_precision_loss, reason = "a few hundred samples")]
@@ -1833,13 +2076,21 @@ pub(crate) fn performance(recs: &[Rec], samples: &[(u64, f64, u64)], mock: bool)
         samples.len(),
         max_rss / 1024
     ));
+    evidence.push(NOT_MEASURED.into());
+    if let Some(problem) = side.as_ref().and_then(agent_side_problem) {
+        return Evidence::Contradicts(problem, evidence);
+    }
     if !mock {
-        return Evidence::Missing(
-            "a physical device reports neither input times, frames nor USB writes (no IPC event, \
-             no log line in deckpilot-device or deckpilot-hid); only CPU/RSS were measured"
-                .into(),
-            evidence,
-        );
+        return match side {
+            Some(_) => Evidence::Matches(evidence),
+            None => Evidence::Missing(
+                "no agent-side counters (an agent without DECKPILOT_PERF_STATS support?): a \
+                 physical device reports neither input times, frames nor USB writes; only \
+                 CPU/RSS were measured"
+                    .into(),
+                evidence,
+            ),
+        };
     }
     let (Some(latency), Some(means)) = (latency, means) else {
         return Evidence::Missing("no input latency or pulse frames observed".into(), evidence);
@@ -2444,14 +2695,21 @@ impl Session<'_> {
     }
 
     fn h11(&mut self) {
-        let (id, title) = ("H11", "Latency, frames, writes, CPU and memory");
+        let (id, title) = (
+            "H11",
+            "Latency, frames, writes, CPU and memory (agent-side)",
+        );
         self.begin(
             id,
             title,
             "Nothing to press: the tool evaluates the whole session.",
             "Input handled quickly, pulse frames at most every 100 ms, at most 60 writes a second, \
-             modest CPU (mock only for latency, frames and writes).",
+             modest CPU. Agent-side only: the frames and the latency of the simulated device \
+             with --mock, the agent's own counters on hardware; nothing measures the display.",
         );
+        // The agent's last window of counters is logged up to a second
+        // after it ends.
+        std::thread::sleep(Duration::from_millis(1300));
         let samples = self.rec.metrics.lock().expect("metrics").clone();
         let evidence = performance(&self.rec.since(0), &samples, self.mock);
         self.record(id, title, None, &evidence);
@@ -2473,8 +2731,11 @@ const EVIDENCE_SOURCES: &str = "\
   (deckpilot_agent::service::gestures: the gesture recognised on a key), `terminal session \
   started/ended/stopped by the user` (deckpilot_agent::terminal), `key feedback of a terminal \
   session` (deckpilot_agent::effects), warnings and errors. The agent takes `--log-level`, not \
-  `RUST_LOG`; `deckpilot-device` and `deckpilot-hid` log nothing, so no log line shows device \
-  writes or input times.
+  `RUST_LOG`. `agentPerf`: the agent's counters (`DECKPILOT_PERF_STATS=1`, \
+  `deckpilot_agent::perf`), one window a second of agent-side counts and timings: HID reads to \
+  the service task, dispatch, actions, gestures, frame lag, image encoding, flushes (the USB \
+  writes) and writes a second. Agent-side only: when the device showed an image is not \
+  measured.
 - `mock-device` (`--mock` only): every image the simulated MK.2's keys got (`inspectMockDevice`, \
   polled every 20 ms): effect frames, their intervals and the write rate.
 - `tool`: step markers, answers, simulated input (`--mock`), K6's `terminateTerminal` of K5's \
@@ -2625,7 +2886,7 @@ fn run(
         })
     };
     let mut threads = vec![
-        spawn_log_tail(rec.clone(), dir.join("agent-output.log")),
+        spawn_log_tail(rec.clone(), dir.join("agent-output.log"), run.clone()),
         spawn_metrics(rec.clone(), agent.pid(), dir.join("metrics.tsv")),
     ];
     if mock {
@@ -2706,6 +2967,7 @@ fn run(
 pub fn command(root: &Path, args: &[String]) -> Result<(), String> {
     let flag = |name: &str| args.iter().any(|a| a == name);
     let mock = flag("--mock");
+    let run_info = Run::new();
     let options = Options {
         dir: qa::option(args, "--dir")
             .map_or_else(|| root.join(".dev/hardware-effects"), PathBuf::from),
@@ -2725,7 +2987,12 @@ pub fn command(root: &Path, args: &[String]) -> Result<(), String> {
             binary: qa::agent_binary(root, qa::option(args, "--agent"))?,
             mock,
             args: vec!["--log-level".into(), "debug".into()],
-            env: Vec::new(),
+            // The agent's own counters (`apps/agent/src/perf.rs`), one
+            // line a second, tagged with this run.
+            env: vec![
+                (PERF_STATS_ENV.into(), "1".into()),
+                (PERF_RUN_ENV.into(), run_info.id.clone()),
+            ],
         },
     };
     if let Some(unknown) = options
@@ -2739,7 +3006,6 @@ pub fn command(root: &Path, args: &[String]) -> Result<(), String> {
         ));
     }
     qa::check_device_owner(mock, flag("--force"))?;
-    let run_info = Run::new();
     println!("run {} (report format {})", run_info.id, qa::REPORT_FORMAT);
     let cleanup = qa::Cleanup::install(&options.dir);
     let mut results = Vec::new();
@@ -3175,6 +3441,129 @@ mod tests {
             Evidence::Missing(..)
         ));
         assert!(matches!(performance(&[], &[], true), Evidence::Missing(..)));
+    }
+
+    /// A line the agent logged in a `--mock` run (`apps/agent/src/perf.rs`).
+    const PERF_LINE: &str = "2026-12-16T06:46:47.712200Z  INFO deckpilot_agent::perf: perf \
+        run=0112af71b75a seq=2 uptime_ms=2010 unix_ms=1797403607712 window_ms=1000 inputs=3 \
+        input_queue=n:3,p50:22us,p95:22us,max:28us dispatch=n:2,p50:27us,p95:27us,max:2231us \
+        gesture=n:2,p50:137762us,p95:137762us,max:367267us action=n:2,p50:611us,p95:611us,max:850us \
+        detached=- frames=0 frame_lag=- images=0 image_queue=- flushes=0 flush=- brightness=0";
+
+    fn perf(t: u64, images: u64, dispatch_p50_us: u64) -> Rec {
+        let timing = |p50_us| PerfTiming {
+            n: 2,
+            p50_us,
+            p95_us: p50_us * 2,
+            max_us: p50_us * 3,
+        };
+        rec(
+            t,
+            Ev::AgentPerf {
+                seq: t / 1000,
+                uptime_ms: t,
+                unix_ms: 1_000_000 + t,
+                window_ms: 1000,
+                window_end_t_ms: Some(t),
+                counts: [
+                    ("images".to_owned(), images),
+                    ("flushes".to_owned(), images),
+                ]
+                .into_iter()
+                .collect(),
+                timings: [
+                    ("dispatch".to_owned(), timing(dispatch_p50_us)),
+                    ("action".to_owned(), timing(500)),
+                    ("flush".to_owned(), timing(300)),
+                ]
+                .into_iter()
+                .collect(),
+            },
+        )
+    }
+
+    #[test]
+    fn agent_perf_lines_of_this_run_are_parsed() {
+        let Some(Ev::AgentPerf {
+            seq,
+            uptime_ms,
+            window_ms,
+            window_end_t_ms,
+            counts,
+            timings,
+            ..
+        }) = parse_perf_line(PERF_LINE, "0112af71b75a", 1_797_403_600_000)
+        else {
+            panic!("not parsed");
+        };
+        assert_eq!((seq, uptime_ms, window_ms), (2, 2010, 1000));
+        assert_eq!(window_end_t_ms, Some(7712), "placed on the tool's clock");
+        assert_eq!(counts.get("inputs"), Some(&3));
+        assert_eq!(counts.get("images"), Some(&0));
+        assert_eq!(
+            timings.get("dispatch"),
+            Some(&PerfTiming {
+                n: 2,
+                p50_us: 27,
+                p95_us: 27,
+                max_us: 2231
+            })
+        );
+        assert!(!timings.contains_key("flush"), "`-`: no sample");
+        assert_eq!(parse_perf_line(PERF_LINE, "another-run", 0), None);
+        assert_eq!(
+            parse_perf_line(
+                "INFO deckpilot_agent::perf: performance counters on run=x",
+                "x",
+                0
+            ),
+            None
+        );
+        // Not a log line of interest otherwise.
+        assert_eq!(classify_log_line(PERF_LINE, &[]), None);
+    }
+
+    #[test]
+    fn agent_side_counters_decide_h11_on_hardware() {
+        let samples = [(1000, 2.5, 40_000), (2000, 3.5, 41_000)];
+        let recs = vec![perf(1000, 12, 400), perf(2000, 30, 600), perf(3000, 8, 500)];
+        let side = agent_side(&recs).unwrap();
+        assert_eq!(side.windows, 3);
+        assert_eq!(side.totals.get("images"), Some(&50));
+        assert_eq!(side.peaks_per_second.get("images"), Some(&30));
+        let dispatch = side.timings.get("dispatch").unwrap();
+        assert_eq!(
+            (dispatch.n, dispatch.p50_us),
+            (6, 500),
+            "median of the windows"
+        );
+        assert_eq!((dispatch.worst_p95_us, dispatch.max_us), (1200, 1800));
+
+        let evidence = performance(&recs, &samples, false);
+        let Evidence::Matches(lines) = &evidence else {
+            panic!("{evidence:?}");
+        };
+        assert!(
+            lines.iter().any(|l| l.starts_with("agent-side flush")),
+            "{lines:?}"
+        );
+        assert!(
+            lines.iter().any(|l| l.contains("photons")),
+            "says what is not measured: {lines:?}"
+        );
+
+        // Too many writes in a second: a contradiction, on hardware too.
+        let busy = vec![perf(1000, 75, 400)];
+        assert!(matches!(
+            performance(&busy, &samples, false),
+            Evidence::Contradicts(why, _) if why.contains("75 key images")
+        ));
+        // A slow dispatch.
+        let slow = vec![perf(1000, 5, 300_000)];
+        assert!(matches!(
+            performance(&slow, &samples, false),
+            Evidence::Contradicts(why, _) if why.contains("dispatch + action")
+        ));
     }
 
     #[test]

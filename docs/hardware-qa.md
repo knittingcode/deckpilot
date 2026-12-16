@@ -137,7 +137,7 @@ against the others; `source` says who saw it:
 | ------ | ------ |
 | `tool` | `run` (first line: `run`, `tool`, `format`, `started_unix_ms`), `step` (start and verdict), `answer`, `simulatedInput` (`--mock`), `cancelRequested`, `processCheck` |
 | `ipc` | the agent's event stream: `state`, `device`, `action` (each probe press), `terminalStarted`, `terminalExited`, `keyEffect`, `keyEffectCleared`, `keyEffectExpired`, workflow events, `error` |
-| `agent-log` | `gesture` (recognised by the agent), `log` (terminal sessions, key feedback, warnings and errors; redacted) |
+| `agent-log` | `gesture` (recognised by the agent), `log` (terminal sessions, key feedback, warnings and errors; redacted), `agentPerf` (one window of the [agent-side counters](#agent-side-counters)) |
 | `mock-device` | `frame` (`--mock` only): images a simulated key got since the last poll (every 20 ms) |
 
 `metrics.tsv` has the agent's CPU and resident memory, sampled with `ps`
@@ -156,17 +156,72 @@ context warning.)
 All numbers are **agent-side**: they are what the agent and this tool
 observe on the computer. Nothing measures when the device actually shows
 an image (photons) or when a key was physically pressed: display latency
-on the device is **not measured** by either tool.
+on the device is **not measured** by either tool, and H11 says so in its
+evidence.
 
 | Measurement | Simulated MK.2 | Physical MK.2 |
 | ----------- | -------------- | ------------- |
 | Input → action (tool sends input, the action's `actionCompleted` arrives) | yes | no (the press time is unknown) |
-| Effect frame intervals, images per flash, writes per second | yes (polled every 20 ms, ±20 ms) | no |
-| Agent CPU and memory (`ps`) | yes | yes |
+| Effect frame intervals, images per flash (polled every 20 ms, ±20 ms) | yes | no |
+| HID read → service task, dispatch, action, gesture times (agent counters) | yes | yes |
+| Frame scheduling lag, image encoding, flush (USB write) times, writes per second (agent counters) | yes | yes |
+| Agent CPU and memory (`ps`, `metrics.tsv`) | yes | yes |
 
-On a physical device H11 is therefore INCONCLUSIVE: the HID driver
-(`crates/deckpilot-hid`) and `crates/deckpilot-device` report neither input
-times nor writes.
+H11 passes when the agent wrote at most 60 key images in any second, the
+median dispatch plus action time is at most 250 ms and, with `--mock`, the
+polled pulse frames are at least 90 ms apart on average. On hardware it is
+INCONCLUSIVE without agent counters (an agent built before them).
+
+## Agent-side counters
+
+`hardware-effects` starts its agent with `DECKPILOT_PERF_STATS=1` and
+`DECKPILOT_PERF_RUN=<run id>`. Any agent can be started so, also a
+release build and also for `hardware-test` or a session by hand:
+
+```sh
+DECKPILOT_PERF_STATS=1 DECKPILOT_PERF_RUN=manual-1 deckpilot-agent --headless
+```
+
+`1` gives one window a second; a number from 100 to 60000 is the window
+in milliseconds. Off (the default) every hook costs one relaxed atomic
+load and reads no clock. On, the agent logs one `INFO` line per window in
+which anything happened, target `deckpilot_agent::perf`, never one per
+event, so a busy device does not flood the log:
+
+```
+INFO deckpilot_agent::perf: perf run=0123456789ab seq=2 uptime_ms=2010 unix_ms=… window_ms=1000
+  inputs=3 input_queue=n:3,p50:22us,p95:22us,max:28us dispatch=n:2,p50:27us,p95:27us,max:2231us
+  gesture=… action=… detached=- frames=0 frame_lag=- images=0 image_queue=- flushes=0 flush=- brightness=0
+```
+
+(one line in the log; wrapped here). A timing is `n` (count), the 50th and
+95th percentile and the maximum, in microseconds, of up to 4096 samples a
+window (beyond that only `n` and `max` grow); `-` is no sample.
+
+| Field | Measures |
+| ----- | -------- |
+| `inputs` | inputs the device threads read from the HID driver |
+| `input_queue` | from the HID read returning to the service task taking the input |
+| `dispatch` | from an input (its read) or a recognised gesture (an input or a passed deadline) to its dispatch |
+| `gesture` | from a sequence's first press to the dispatch of its gesture; includes the double-click window and a long press's hold |
+| `action` | the binding's run on the service task: an action in place from dispatch to done; a plugin action, workflow or terminal session until it was handed off |
+| `detached` | a plugin action's run on its own thread |
+| `frames`, `frame_lag` | key effect and scrolling title frames sent on the animator's timer, and how late it woke for them |
+| `images`, `image_queue` | key images handed to the driver, and encoding and queueing them |
+| `flushes`, `flush` | the driver's flushes of queued images: the USB writes on a Stream Deck |
+| `brightness` | brightness writes |
+
+Correlation: `run` ties the lines to the tool's run (the tool ignores
+others), `seq` and `uptime_ms` (monotonic, since the counters started)
+order the windows, and `unix_ms` (the window's end, wall clock) places
+them on the tool's `t_ms` (`window_end_t_ms` in `events.jsonl`, to within
+the drift between the clocks). Individual presses are not correlated with
+individual writes: the unit is the window. The lines hold no serial, name
+or path. The counters live in `apps/agent/src/perf.rs`; the hooks are in
+the agent's device thread (`devices.rs`, around every call into the
+driver, which is how the HID driver's reads and writes are timed without
+logging in `crates/deckpilot-hid`), the service task (`service.rs`,
+`service/gestures.rs`) and the animator (`animation.rs`).
 
 ## Before sharing evidence
 
@@ -175,4 +230,5 @@ times nor writes.
 - `grep -rn "$HOME" <dir>` and a search for the device's serial find
   nothing.
 - A PASS that only a simulated device could produce is not reported as a
-  physical result.
+  physical result, and no agent-side number is reported as display
+  latency.

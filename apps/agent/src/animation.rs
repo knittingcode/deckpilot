@@ -430,7 +430,8 @@ fn run(inbox: &mpsc::Receiver<Message>, sink: &FrameSink, clock: &MarqueeClock) 
     let mut scheduler = AnimationScheduler::default();
     let mut epoch = 0;
     loop {
-        let message = match scheduler.next_due() {
+        let due = scheduler.next_due();
+        let message = match due {
             None => inbox
                 .recv()
                 .map_err(|_| mpsc::RecvTimeoutError::Disconnected),
@@ -448,8 +449,16 @@ fn run(inbox: &mpsc::Receiver<Message>, sink: &FrameSink, clock: &MarqueeClock) 
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => return,
         }
-        let frames = scheduler.due(clock());
+        let now = clock();
+        let frames = scheduler.due(now);
         if !frames.is_empty() {
+            // Frames on their timer: how late the thread woke for them.
+            if crate::perf::enabled()
+                && let Some(due) = due.filter(|due| *due <= now)
+            {
+                crate::perf::time(crate::perf::Timing::FrameLag, now.saturating_sub(due));
+                crate::perf::count(crate::perf::Count::Frames, frames.len());
+            }
             sink(epoch, frames);
         }
     }

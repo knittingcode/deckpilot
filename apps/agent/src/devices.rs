@@ -205,6 +205,7 @@ fn io_loop(
         match handle.read_input(timeout) {
             Ok(events) => {
                 let at = clock();
+                crate::perf::count(crate::perf::Count::Inputs, events.len());
                 for (control, input) in events {
                     let device = handle.id().clone();
                     let signal = DeviceSignal::Input {
@@ -253,7 +254,10 @@ fn io_loop(
                         Ok(())
                     }
                 }
-                Ok(IoCommand::Brightness(percent)) => handle.set_brightness(percent),
+                Ok(IoCommand::Brightness(percent)) => {
+                    crate::perf::count(crate::perf::Count::Brightness, 1);
+                    handle.set_brightness(percent)
+                }
                 Ok(IoCommand::Close { blank }) => {
                     let images = blank.into_iter().map(|control| (control, None)).collect();
                     // Best effort: the device may already be gone.
@@ -294,17 +298,28 @@ fn coalesce(
     }
 }
 
+/// Queues `images` and flushes them: the driver's writes to the device.
+/// Timed for [`crate::perf`] when it is on: queueing (encoding the images)
+/// and the flush (the USB writes) apart.
 fn apply_images(
     handle: &mut dyn DeviceHandle,
     images: Vec<(ControlId, Option<Frame>)>,
 ) -> Result<(), DeviceError> {
+    use crate::perf::{Count, Timing};
+    crate::perf::count(Count::Images, images.len());
+    let queued = crate::perf::start();
     for (control, frame) in images {
         match frame {
             Some(frame) => handle.set_image(control, &frame)?,
             None => handle.clear_image(control)?,
         }
     }
-    handle.flush()
+    crate::perf::since(Timing::ImageQueue, queued);
+    let flushed = crate::perf::start();
+    let result = handle.flush();
+    crate::perf::since(Timing::Flush, flushed);
+    crate::perf::count(Count::Flushes, 1);
+    result
 }
 
 #[cfg(test)]
@@ -433,6 +448,48 @@ mod tests {
             Some(&Frame::filled(72, 72, [2, 2, 2]))
         );
         assert!(io.close(Vec::new(), CLOSE_TIMEOUT));
+    }
+
+    #[test]
+    fn the_performance_counters_see_reads_writes_and_flushes() {
+        use crate::perf::{Count, Timing};
+        let perf = crate::perf::testing::on();
+        let mut mock = MockBackend::new();
+        let id = mock.plug(&models::stream_deck_mk2(), "A1");
+        let (signals, mut received) = tokio::sync::mpsc::unbounded_channel();
+        let io =
+            DeviceIo::spawn(1, mock.open(&id).unwrap(), signals, Arc::new(Instant::now)).unwrap();
+        let key = |index| ControlId::Key { index };
+        io.set_images(vec![
+            (key(0), Some(Frame::filled(72, 72, [9, 9, 9]))),
+            (key(1), None),
+        ]);
+        io.set_brightness(40);
+        mock.tap(&id, key(3));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut inputs = 0;
+        while inputs < 2 && Instant::now() < deadline {
+            if let Ok(DeviceSignal::Input { .. }) = received.try_recv() {
+                inputs += 1;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(mock.wait_for(&id, Duration::from_secs(10), |frames, _| {
+            frames.contains_key(&key(0))
+        }));
+        assert!(io.close(Vec::new(), CLOSE_TIMEOUT));
+        let line = perf.taken();
+        drop(perf);
+        // Other tests may have added to them meanwhile.
+        assert!(line.count(Count::Inputs) >= 2, "{line}");
+        assert!(line.count(Count::Images) >= 2, "{line}");
+        assert!(line.count(Count::Flushes) >= 1, "{line}");
+        assert!(line.count(Count::Brightness) >= 1, "{line}");
+        assert!(
+            line.timing(Timing::Flush).is_some_and(|t| t.n >= 1),
+            "{line}"
+        );
+        assert!(line.timing(Timing::ImageQueue).is_some(), "{line}");
     }
 
     #[test]

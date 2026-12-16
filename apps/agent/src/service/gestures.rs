@@ -49,6 +49,7 @@ use deckpilot_ipc::SecurityState;
 use tracing::{debug, warn};
 
 use super::Agent;
+use crate::perf::Timing;
 
 /// Signals taken off the channel before a deadline is handled; the rest
 /// waits for the next loop turn, which keeps the loop responsive.
@@ -265,11 +266,15 @@ impl Agent {
                     device,
                     control,
                     input,
+                    at,
                     ..
                 } => {
+                    crate::perf::since_instant(Timing::Dispatch, at);
+                    let ran = crate::perf::start();
                     self.with_folder_scope(&device, |agent| {
                         agent.dispatch_edge(&device, control, input, lane.edge_origin());
                     });
+                    crate::perf::since(Timing::Action, ran);
                     match input {
                         ControlInput::Press => dispatched.push(Trigger::Press),
                         ControlInput::Release => dispatched.push(Trigger::Release),
@@ -277,10 +282,14 @@ impl Agent {
                     }
                 }
                 GestureOutput::Fired(fired) => {
+                    crate::perf::since_instant(Timing::Dispatch, fired.at);
+                    crate::perf::since_instant(Timing::Gesture, fired.pressed_at);
                     let device = fired.device.clone();
+                    let ran = crate::perf::start();
                     let dispatched_gesture = self.with_folder_scope(&device, |agent| {
                         agent.dispatch_gesture(&fired, lane.gesture_origin())
                     });
+                    crate::perf::since(Timing::Action, ran);
                     if dispatched_gesture {
                         dispatched.push(Trigger::from(fired.gesture));
                     }
