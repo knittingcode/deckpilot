@@ -2690,6 +2690,7 @@ impl Agent {
                 let hold = hold.clone();
                 let calls = calls.clone();
                 move || {
+                    let started = crate::perf::start();
                     let result =
                         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run.run()))
                             .unwrap_or_else(|_| {
@@ -2698,6 +2699,7 @@ impl Agent {
                                     "the action failed inside DeckPilot",
                                 ))
                             });
+                    crate::perf::since(crate::perf::Timing::Detached, started);
                     running.fetch_sub(1, Ordering::SeqCst);
                     let _ = commands.send(Command::DetachedFinished {
                         action,
@@ -2830,7 +2832,10 @@ impl Agent {
                 control,
                 input,
                 at,
-            } => self.handle_input(session, &device, control, input, at),
+            } => {
+                crate::perf::since_instant(crate::perf::Timing::InputQueue, at);
+                self.handle_input(session, &device, control, input, at);
+            }
             DeviceSignal::Closed {
                 session,
                 device,

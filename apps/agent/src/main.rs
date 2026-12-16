@@ -86,7 +86,11 @@ Environment:
   DECKPILOT_PLUGIN_HOST, DECKPILOT_BUNDLED_PLUGINS, DECKPILOT_PLUGIN_REGISTRY,
   DECKPILOT_PLUGIN_REGISTRY_URL, DECKPILOT_PLUGIN_REGISTRY_RELEASES_URL,
   DECKPILOT_PLUGIN_REGISTRY_ROOTS
-                        Like the plugin options";
+                        Like the plugin options
+  DECKPILOT_PERF_STATS  1 (or a window of 100-60000 ms): log one summary of
+                        input, dispatch, action, frame and device write times
+                        and counts per second (docs/hardware-qa.md); off by
+                        default. DECKPILOT_PERF_RUN names the run in them";
 
 struct Args {
     headless: bool,
@@ -435,6 +439,8 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // Off unless DECKPILOT_PERF_STATS asks for them (hardware QA).
+    deckpilot_agent::perf::start_from_env();
     let options = default_options(paths, &args.mock_models, args.usb);
     #[cfg(feature = "test-hooks")]
     if args.calls_mock.is_some() && !args.headless {
