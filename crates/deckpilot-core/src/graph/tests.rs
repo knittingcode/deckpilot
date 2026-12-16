@@ -315,6 +315,18 @@ impl Fixture {
         workflow: WorkflowId,
         cancel: &CancellationToken,
     ) -> (GraphReport, Vec<ExecutionEvent>, ActiveProjectContext) {
+        self.run_watched(workflow, cancel, &|_| {})
+    }
+
+    /// Like [`Fixture::run_with`], with `watch` seeing each event before it
+    /// is collected, on the thread that sent it: a slow watcher holds that
+    /// thread there, as a slow UI would.
+    fn run_watched(
+        &self,
+        workflow: WorkflowId,
+        cancel: &CancellationToken,
+        watch: &(dyn Fn(&ExecutionEvent) + Sync),
+    ) -> (GraphReport, Vec<ExecutionEvent>, ActiveProjectContext) {
         let events = Mutex::new(Vec::new());
         let mut context = ActiveProjectContext::new(&self.profile);
         let report = self
@@ -325,7 +337,10 @@ impl Fixture {
                 &mut context,
                 workflow,
                 cancel,
-                &|event| events.lock().unwrap().push(event),
+                &|event| {
+                    watch(&event);
+                    events.lock().unwrap().push(event);
+                },
             )
             .unwrap();
         (report, events.into_inner().unwrap(), context)
@@ -568,21 +583,7 @@ fn parallel_branches_beyond_the_limit_wait_for_a_free_slot() {
 
     // Never more than `max_parallel` (4) branches at once.
     let limit = ExecutionLimits::default().max_parallel;
-    let mut running = 0usize;
-    let mut most = 0usize;
-    for event in &events {
-        match event {
-            ExecutionEvent::NodeStarted { node } if names.contains(&node.as_str()) => {
-                running += 1;
-                most = most.max(running);
-            }
-            ExecutionEvent::NodeFinished { report } if names.contains(&report.node.as_str()) => {
-                running -= 1;
-            }
-            _ => {}
-        }
-    }
-    assert_eq!(most, limit, "{events:?}");
+    assert_eq!(most_running(&events, &names), limit, "{events:?}");
     assert_eq!(f.most_at_once(), limit);
     // Every branch ran exactly once, and the Join after all of them.
     let mut ran = f.ran();
@@ -592,6 +593,76 @@ fn parallel_branches_beyond_the_limit_wait_for_a_free_slot() {
     let order: Vec<_> = report.nodes.iter().map(|r| r.node.as_str()).collect();
     assert_eq!(order.last(), Some(&"join"));
     assert_eq!(order.iter().filter(|n| **n == "join").count(), 1);
+}
+
+/// The most of `nodes` the events show running at once: started and not
+/// finished yet.
+fn most_running(events: &[ExecutionEvent], nodes: &[&str]) -> usize {
+    let mut running = 0usize;
+    let mut most = 0usize;
+    for event in events {
+        match event {
+            ExecutionEvent::NodeStarted { node } if nodes.contains(&node.as_str()) => {
+                running += 1;
+                most = most.max(running);
+            }
+            ExecutionEvent::NodeFinished { report } if nodes.contains(&report.node.as_str()) => {
+                running -= 1;
+            }
+            _ => {}
+        }
+    }
+    most
+}
+
+#[test]
+fn the_events_never_show_more_nodes_running_than_the_limit() {
+    // Six branches, at most four at once. The first four finish together;
+    // whoever watches the events is slow to take each `NodeFinished`, as a
+    // busy UI may be. Meanwhile the other three of the first four are done:
+    // their threads must not start b5 and b6 before their own
+    // `NodeFinished` was sent, or the events show five running.
+    let mut f = Fixture::new();
+    let names = ["b1", "b2", "b3", "b4", "b5", "b6"];
+    let mut nodes = vec![
+        node("start", NodeKind::Trigger),
+        node("fork", NodeKind::Parallel),
+        node("join", NodeKind::Join),
+    ];
+    let mut edges = vec![edge("start", Port::Out, "fork")];
+    for (index, name) in names.into_iter().enumerate() {
+        let probe = if index < 4 {
+            f.probe(
+                name,
+                &[
+                    ("meet", ParameterValue::Text("first four".into())),
+                    ("meet_count", ParameterValue::Integer(4)),
+                ],
+            )
+        } else {
+            f.probe(name, &[])
+        };
+        nodes.push(action(name, probe));
+        edges.push(edge("fork", Port::Out, name));
+        edges.push(edge(name, Port::Out, "join"));
+    }
+    let workflow = f.workflow(graph(nodes, edges));
+    assert!(f.issues(workflow).is_empty(), "{:?}", f.issues(workflow));
+    let slow_to_finish = |event: &ExecutionEvent| {
+        if let ExecutionEvent::NodeFinished { report } = event
+            && names.contains(&report.node.as_str())
+        {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let (report, events, _) = f.run_watched(workflow, &CancellationToken::new(), &slow_to_finish);
+    assert_eq!(report.status, RunStatus::Succeeded, "{events:?}");
+    let limit = ExecutionLimits::default().max_parallel;
+    assert_eq!(most_running(&events, &names), limit, "{events:?}");
+    assert_eq!(f.most_at_once(), limit);
+    let mut ran = f.ran();
+    ran.sort_unstable();
+    assert_eq!(ran, names);
 }
 
 fn select_project(f: &mut Fixture, name: &str, key: &str) -> crate::ActionInstanceId {

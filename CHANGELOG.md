@@ -25,6 +25,12 @@ released either. 0.6.0 is the first version intended for publication.
 
 ### Fixed
 
+- A workflow run never shows more steps running at once than it runs.
+  When several parallel branches ended together, the next ones could be
+  reported started before all the ended ones were reported finished, so
+  a run's progress briefly showed five steps running where at most four
+  run at a time. A branch's place is now given to the next one only once
+  its end was reported (#729).
 - A key effect's flashes are all drawn on a busy machine. When the
   device's animation thread got a new effect late, the phases already
   over were skipped: a five-flash result showed three flashes when the
