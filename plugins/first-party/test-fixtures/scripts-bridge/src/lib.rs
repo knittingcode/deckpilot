@@ -1,7 +1,7 @@
 //! TEST FIXTURE, never shipped: a stand-in for the Scripts plugin
-//! (`deckpilot.scripts` 0.1.0) for the agent's plugin API 1.14
-//! compatibility tests (`apps/agent/tests/plugins_scripts.rs`) until
-//! Scripts 0.1.0 is released and bundled. It has no JavaScript runtime: a
+//! (`deckpilot.scripts` 0.1.1, the bundled release) for the agent's plugin
+//! API 1.14 compatibility tests (`apps/agent/tests/plugins_scripts.rs`),
+//! written before Scripts 0.1.0 was released and bundled. It has no JavaScript runtime: a
 //! script's source is the list of Scripts host bridge requests to send,
 //! verbatim (`docs/scripts-bridge.md`), so the tests decide exactly what
 //! reaches the agent.
@@ -23,7 +23,7 @@
 //!
 //! Its definition is the plugin's (`official/scripts/src/lib.rs` of
 //! knittingcode/deckpilot-plugins); the tests stage it with the files
-//! DeckPilot's privileged policy reviewed for 0.1.0.
+//! DeckPilot's privileged policy reviewed for 0.1.1 (its contract).
 #![deny(unsafe_code)]
 
 use deckpilot_plugin_sdk::prelude::*;

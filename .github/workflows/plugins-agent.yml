@@ -248,7 +248,7 @@ jobs:
       - name: Projects acceptance
         if: steps.paths.outputs.run != 'false'
         run: cargo test -p deckpilot-agent --features plugins --test projects_acceptance --locked -- --nocapture
-      # Plugin API 1.14 (docs/scripts-bridge.md): Scripts 0.1.0 staged as its
+      # Plugin API 1.14 (docs/scripts-bridge.md): Scripts 0.1.1 staged as its
       # privileged policy reviewed it, over the test fixture that sends the
       # bridge requests a script lists; grants, an untrusted script, the
       # call budget, the time limit, a confirmation in the app's dialog,
