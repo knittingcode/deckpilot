@@ -186,7 +186,16 @@ files (its contract `plugins/first-party/contracts/deckpilot.scripts/`
 since 0.1.0 is bundled) also hold `vendored-c.json`, the hashes of the C code its module
 links (the `rquickjs` crates, the QuickJS-NG commit and wasi-libc's
 `libc.a`, verified in deckpilot-plugins
-`docs/scripts-supply-chain-review.md`); the files but the module of a version
+`docs/scripts-supply-chain-review.md`); and the next patch version of each
+bundled release, a dependency-only rebuild with other locked crates
+(`serde_json` 1.0.157 and `serde` 1.0.230 for RUSTSEC-2026-0649, -0650 and
+-0659 and the yanked serde 1.0.229, knittingcode/deckpilot-plugins#129):
+Docker 0.1.2, Git 0.1.2, Projects 0.3.1, Scripts 0.1.1, Workflows 0.1.2 and
+Workspace 0.1.2, each with exactly the `permissions` and constructs of the
+bundled version, and reviewed files that are the bundled contract with only
+`version` changed (Scripts 0.1.1's `vendored-c.json` is 0.1.0's, byte for
+byte: the lock change touches neither rquickjs, QuickJS-NG nor wasi-libc);
+the files but the module of a version
 reviewed before its release are kept, shaped like a contract, in
 `crates/deckpilot-plugin-registry/publisher/reviewed/<id>-<version>/`
 until its release is locked and its contract replaces them), its exact `permissions` (JSON
@@ -209,7 +218,11 @@ construct well-formed, and `tools` process execution only for `deckpilot.git`
 sources of the bundled plugins in `plugins/first-party/` and to the
 reviewed files of a version not yet released: changing a
 plugin's privileges fails CI until the record, and with it the review,
-changes.
+changes. `the_patch_versions_are_the_bundled_releases_rebuilt` and
+`the_patch_versions_ship_the_bundled_releases_files` hold each patch
+version's entry to the bundled version's (the same permissions and
+constructs) and its reviewed files to the bundled contract (only the
+`version` line of `manifest.json` differs).
 
 **The gate.** `PrivilegedGate::compiled()` is `Closed` unless
 `PRIVILEGED_GATE_OPEN` is `true` **and** the compiled policy is valid and

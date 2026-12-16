@@ -1719,11 +1719,13 @@ fn the_opening_path_needs_the_review_two_keys_and_exactly_the_policy() {
             .iter_mut()
             .find(|p| p.id.as_str() == WORKFLOWS)
             .unwrap();
-        w.version = v("0.1.2");
+        w.version = v("0.1.3");
     });
+    // Its 0.1.1 entry now says 0.1.3; the reviewed patch version 0.1.2 is
+    // still listed.
     not_reviewed(
         gated(pinned(), other_version).verify(&delivery(&expected, &both)),
-        "covers version 0.1.2 only",
+        "covers version 0.1.3, 0.1.2 only",
     );
     // A plugin the policy does not list.
     let without = reviewed(|p| p.plugins.retain(|p| p.id.as_str() != WORKFLOWS));
@@ -2141,9 +2143,9 @@ fn a_reviewed_artifact_updates_the_bundled_copy_under_the_store_s_consent_rules(
         signed_as(&second, GIT, &next, "0.1.2"),
     ];
     let host = host();
+    // The compiled policy reviews 0.1.2, the dependency-only patch version.
     let next_gate = reviewed(|p| {
-        let g = p.plugins.iter_mut().find(|p| p.id.as_str() == GIT).unwrap();
-        g.version = v("0.1.2");
+        assert!(p.plugin(&pid(GIT), &v("0.1.2")).is_some());
     });
     let official = env
         .official_with(keys(&[&env.key, &second], 2, &[]), Vec::new())

@@ -190,6 +190,15 @@ released either. 0.6.0 is the first version intended for publication.
 - serde_json 1.0.157 (was 1.0.154) in the app, the agent and the plugin
   runtime, which fixes RUSTSEC-2026-0649, RUSTSEC-2026-0650 (parsing a
   deeply nested value could overflow the stack) and RUSTSEC-2026-0659.
+- The reviewed privileged policy lists the next patch version of each
+  privileged official plugin: Docker 0.1.2, Git 0.1.2, Projects 0.3.1,
+  Scripts 0.1.1, Workflows 0.1.2 and Workspace 0.1.2. They are the bundled
+  versions rebuilt with serde_json 1.0.157 and serde 1.0.230 (the same
+  advisories, and the yanked serde 1.0.229, in the plugins' own lock file),
+  with exactly the same permissions and privileged constructs; their
+  release files but the module are kept for review in
+  `crates/deckpilot-plugin-registry/publisher/reviewed/`. Nothing is
+  bundled or released by this, and no plugin gains a permission.
 
 ## [0.22.1] - 2026-12-05
 

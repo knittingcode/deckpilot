@@ -46,11 +46,13 @@ fn first_party() -> PathBuf {
 }
 
 /// Every privileged plugin at a version the policy reviewed, with the
-/// directory of what its release ships but the module (its contract): the
-/// five bundled at 0.1.1, and Scripts 0.1.0 (plugin API 1.14). Every id of
+/// directory of what its release ships but the module: the five bundled at
+/// 0.1.1 and Scripts 0.1.0 (plugin API 1.14) from their contracts, and the
+/// dependency-only patch version of each bundled release
+/// ([`PATCH_VERSIONS`]) from its reviewed files. Every id of
 /// [`PRIVILEGED_PLUGIN_IDS`] is here.
 fn reviewed_releases() -> Vec<(&'static str, &'static str, PathBuf)> {
-    let all: Vec<(&'static str, &'static str, PathBuf)> = PRIVILEGED_PLUGIN_IDS
+    let mut all: Vec<(&'static str, &'static str, PathBuf)> = PRIVILEGED_PLUGIN_IDS
         .iter()
         .map(|&plugin| {
             let version = if plugin == "deckpilot.scripts" {
@@ -62,7 +64,28 @@ fn reviewed_releases() -> Vec<(&'static str, &'static str, PathBuf)> {
         })
         .collect();
     assert_eq!(all.len(), PRIVILEGED_PLUGIN_IDS.len());
+    for (plugin, _, next) in PATCH_VERSIONS {
+        all.push((plugin, next, reviewed_dir(plugin, next)));
+    }
     all
+}
+
+/// The patch version reviewed before its release for each privileged
+/// plugin: (id, bundled version, next version). Each is the bundled release
+/// rebuilt with other locked dependencies only.
+const PATCH_VERSIONS: [(&str, &str, &str); 6] = [
+    ("deckpilot.docker", "0.1.1", "0.1.2"),
+    ("deckpilot.git", "0.1.1", "0.1.2"),
+    ("deckpilot.projects", "0.3.0", "0.3.1"),
+    ("deckpilot.scripts", "0.1.0", "0.1.1"),
+    ("deckpilot.workflows", "0.1.1", "0.1.2"),
+    ("deckpilot.workspace", "0.1.1", "0.1.2"),
+];
+
+/// What a version reviewed before its release ships but the module
+/// (`publisher/reviewed/<id>-<version>/`).
+fn reviewed_dir(plugin: &str, version: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("publisher/reviewed/{plugin}-{version}"))
 }
 
 /// The compiled policy with an approved review (the review is the test's).
@@ -89,11 +112,22 @@ fn host() -> HostEnvironment {
     }
 }
 
-/// A host `plugin`'s reviewed release is compatible with: the bundled ones
-/// need plugin API 1.9 ([`host`]); Scripts 0.1.0 needs DeckPilot 0.16 and
-/// plugin API 1.14.
-fn host_for(plugin: &str) -> HostEnvironment {
-    if plugin == "deckpilot.scripts" {
+/// A host `plugin`'s reviewed release at `version` is compatible with: the
+/// bundled 0.1.1 releases need plugin API 1.9 ([`host`]); Scripts 0.1.0
+/// needs DeckPilot 0.16 and plugin API 1.14; the patch versions
+/// ([`PATCH_VERSIONS`]; Projects 0.3.1 needs plugin API 1.13) are checked
+/// on DeckPilot 0.22.1, plugin API 1.15.
+fn host_for(plugin: &str, version: &str) -> HostEnvironment {
+    if PATCH_VERSIONS
+        .iter()
+        .any(|&(id, _, next)| id == plugin && next == version)
+    {
+        HostEnvironment {
+            app_version: v("0.22.1"),
+            plugin_api: ApiLevel::new(1, 15),
+            platform: Platform::Macos,
+        }
+    } else if plugin == "deckpilot.scripts" {
         HostEnvironment {
             app_version: v("0.16.0"),
             plugin_api: ApiLevel::new(1, 14),
@@ -338,7 +372,7 @@ fn this_build_s_gate_opens_only_with_the_approved_review() {
             PrivilegedGate::compiled(),
             None,
             &[],
-            &host_for(plugin),
+            &host_for(plugin, version),
         );
         if approved {
             packaged.unwrap();
@@ -365,7 +399,7 @@ fn the_compiled_gate_refuses_what_the_record_does_not_list() {
     let a = ThrowawayKey::generate();
     let b = ThrowawayKey::generate();
     let cases: [(&str, &str, &str, Box<dyn Fn(&mut Value)>); 6] = [
-        ("another version", "workflows", "0.1.2", Box::new(|_| {})),
+        ("another version", "workflows", "0.1.3", Box::new(|_| {})),
         (
             "a broader permission",
             "projects",
@@ -524,7 +558,7 @@ fn release_sign_and_verify_refuse_every_privileged_plugin_while_closed() {
             PrivilegedGate::Closed,
             None,
             &[],
-            &host_for(plugin),
+            &host_for(plugin, version),
         );
         assert!(
             matches!(result, Err(PublisherError::PrivilegedGateClosed { .. })),
@@ -534,6 +568,58 @@ fn release_sign_and_verify_refuse_every_privileged_plugin_while_closed() {
 }
 
 // --------------------------------------------------------------- open
+
+/// The reviewed files of each patch version ([`PATCH_VERSIONS`]) are the
+/// bundled release's contract, byte for byte (`LICENSE`, locales, assets
+/// and, for Scripts, `vendored-c.json`), but `manifest.json`, whose only
+/// difference is the `version` line.
+#[test]
+fn the_patch_versions_ship_the_bundled_releases_files() {
+    fn files(base: &Path) -> Vec<String> {
+        walk(base)
+            .iter()
+            .map(|p| {
+                p.strip_prefix(base)
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .replace('\\', "/")
+            })
+            .collect()
+    }
+    for (plugin, bundled, next) in PATCH_VERSIONS {
+        let contract = first_party().join(plugin);
+        let reviewed = reviewed_dir(plugin, next);
+        assert_eq!(files(&reviewed), files(&contract), "{plugin} {next}");
+        for rel in files(&contract) {
+            let ours = std::fs::read(reviewed.join(&rel)).unwrap();
+            let theirs = std::fs::read(contract.join(&rel)).unwrap();
+            if rel != "manifest.json" {
+                assert!(ours == theirs, "{plugin} {next}: {rel} differs");
+                continue;
+            }
+            let (ours, theirs) = (
+                String::from_utf8(ours).unwrap(),
+                String::from_utf8(theirs).unwrap(),
+            );
+            let changed: Vec<(&str, &str)> = ours
+                .lines()
+                .zip(theirs.lines())
+                .filter(|(a, b)| a != b)
+                .collect();
+            assert_eq!(ours.lines().count(), theirs.lines().count(), "{plugin}");
+            assert_eq!(
+                changed,
+                [(
+                    format!("  \"version\": \"{next}\",").as_str(),
+                    format!("  \"version\": \"{bundled}\",").as_str()
+                )],
+                "{plugin} {next}: only the version differs"
+            );
+            assert_eq!(ours.ends_with('\n'), theirs.ends_with('\n'), "{plugin}");
+        }
+    }
+}
 
 /// The accepted case: each reviewed plugin, exactly as reviewed, packaged,
 /// preflighted, signed by two distinct keys and verified with the gate
@@ -562,7 +648,7 @@ fn the_open_gate_admits_exactly_the_reviewed_releases() {
             open(),
             None,
             &[],
-            &host_for(plugin),
+            &host_for(plugin, version),
         )
         .unwrap_or_else(|e| panic!("{plugin}: {e}"));
         assert_eq!(verified.signers().len(), 2);
@@ -730,9 +816,9 @@ fn the_open_gate_refuses_anything_but_the_record() {
         (
             "another version",
             "workspace",
-            "0.1.2",
+            "0.1.3",
             Box::new(|_| {}),
-            "covers version 0.1.1 only",
+            "covers version 0.1.1, 0.1.2 only",
         ),
     ];
     for (what, name, version, edit, text) in cases {

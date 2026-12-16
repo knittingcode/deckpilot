@@ -3,9 +3,9 @@
   "privilegedPolicyVersion": 1,
   "review": {
     "reviewer": "Independent security review (sprint review process, not the implementer), under the single-maintainer model",
-    "date": "2026-12-02",
+    "date": "2026-12-16",
     "outcome": "approved",
-    "record": "knittingcode/deckpilot#557, review of head cd4bf91d214c3a7bb53a513e1da3cea998b5e370: https://github.com/knittingcode/deckpilot/pull/557#issuecomment-7292078869 (the per-version policy and the deckpilot.projects 0.2.0 entry); the entries of 2026-11-21: docs/marketplace/reviews/2026-11-21-privileged-gate-review.md; docs/marketplace/publisher-review-request.md#sign-off; knittingcode/deckpilot#584, review and security sign-off of the deckpilot.projects 0.3.0 entry at head cf3354c5c3d0633ec3af22e921ff1e846b7a8f00: https://github.com/knittingcode/deckpilot/pull/584#issuecomment-7305210706; knittingcode/deckpilot#576, review and security sign-off of the deckpilot.scripts 0.1.0 entry (`scripts` with fs, process and shell, `hostViews`; its reviewed files and vendored-c.json) at head 85245e97e9e3c0d98eacbcf58a01ff23d5b9a80d: https://github.com/knittingcode/deckpilot/pull/576#issuecomment-7337925581"
+    "record": "knittingcode/deckpilot#557, review of head cd4bf91d214c3a7bb53a513e1da3cea998b5e370: https://github.com/knittingcode/deckpilot/pull/557#issuecomment-7292078869 (the per-version policy and the deckpilot.projects 0.2.0 entry); the entries of 2026-11-21: docs/marketplace/reviews/2026-11-21-privileged-gate-review.md; docs/marketplace/publisher-review-request.md#sign-off; knittingcode/deckpilot#584, review and security sign-off of the deckpilot.projects 0.3.0 entry at head cf3354c5c3d0633ec3af22e921ff1e846b7a8f00: https://github.com/knittingcode/deckpilot/pull/584#issuecomment-7305210706; knittingcode/deckpilot#576, review and security sign-off of the deckpilot.scripts 0.1.0 entry (`scripts` with fs, process and shell, `hostViews`; its reviewed files and vendored-c.json) at head 85245e97e9e3c0d98eacbcf58a01ff23d5b9a80d: https://github.com/knittingcode/deckpilot/pull/576#issuecomment-7337925581; knittingcode/deckpilot#735, review and security sign-off of the dependency-only patch entries deckpilot.docker 0.1.2, deckpilot.git 0.1.2, deckpilot.projects 0.3.1, deckpilot.scripts 0.1.1, deckpilot.workflows 0.1.2 and deckpilot.workspace 0.1.2 (same permissions and constructs as the bundled versions; their reviewed files; Scripts vendored-c.json unchanged) at head 11d60febf080e2e65e13dcca0e2242f21eec4f91: https://github.com/knittingcode/deckpilot/pull/735#issuecomment-7784366695"
   },
   "minThreshold": 2,
   "plugins": [
@@ -154,8 +154,274 @@
       ]
     },
     {
+      "id": "deckpilot.docker",
+      "version": "0.1.2",
+      "permissions": [
+        {
+          "kind": "tools",
+          "tools": [
+            {
+              "executable": "docker",
+              "subcommands": [
+                {
+                  "name": "context show"
+                },
+                {
+                  "name": "version",
+                  "options": ["--format"]
+                },
+                {
+                  "name": "compose version",
+                  "options": ["--short"]
+                },
+                {
+                  "name": "ps",
+                  "options": ["--no-trunc", "--format", "--all", "--filter"]
+                },
+                {
+                  "name": "compose ps",
+                  "options": ["--format", "--all"]
+                },
+                {
+                  "name": "compose logs",
+                  "options": ["--tail", "--since", "--no-color"]
+                },
+                {
+                  "name": "logs",
+                  "options": ["--tail", "--since"]
+                },
+                {
+                  "name": "compose up",
+                  "options": ["--detach"]
+                },
+                {
+                  "name": "compose down",
+                  "options": ["--remove-orphans"]
+                },
+                {
+                  "name": "compose restart"
+                }
+              ],
+              "modify": true
+            }
+          ],
+          "justification": "t:permissions.tools"
+        },
+        {
+          "kind": "resources",
+          "justification": "t:permissions.resources"
+        },
+        {
+          "kind": "profile",
+          "read": ["project"],
+          "justification": "t:permissions.profile"
+        },
+        {
+          "kind": "device",
+          "state": true,
+          "justification": "t:permissions.device"
+        }
+      ],
+      "constructs": [
+        {
+          "path": "permissions[0]",
+          "what": "the `tools` permission"
+        },
+        {
+          "path": "permissions[1]",
+          "what": "the `resources` permission"
+        },
+        {
+          "path": "contributes.actions[0].parameters[1].kind",
+          "what": "a `resource` parameter",
+          "value": {
+            "type": "resource",
+            "kinds": ["dockerEnvironment", "directory"]
+          }
+        },
+        {
+          "path": "contributes.actions[1].parameters[3].kind",
+          "what": "a `resource` parameter",
+          "value": {
+            "type": "resource",
+            "kinds": ["dockerEnvironment", "directory"]
+          }
+        },
+        {
+          "path": "contributes.actions[2].parameters[0].kind",
+          "what": "a `resource` parameter",
+          "value": {
+            "type": "resource",
+            "kinds": ["directory", "file", "dockerEnvironment"]
+          }
+        },
+        {
+          "path": "contributes.actions[3].parameters[0].kind",
+          "what": "a `resource` parameter",
+          "value": {
+            "type": "resource",
+            "kinds": ["directory", "file", "dockerEnvironment"]
+          }
+        },
+        {
+          "path": "contributes.actions[4].parameters[0].kind",
+          "what": "a `resource` parameter",
+          "value": {
+            "type": "resource",
+            "kinds": ["directory", "file", "dockerEnvironment"]
+          }
+        },
+        {
+          "path": "contributes.actions[5].parameters[0].kind",
+          "what": "a `resource` parameter",
+          "value": {
+            "type": "resource",
+            "kinds": ["directory", "file", "dockerEnvironment"]
+          }
+        },
+        {
+          "path": "contributes.actions[6].parameters[4].kind",
+          "what": "a `resource` parameter",
+          "value": {
+            "type": "resource",
+            "kinds": ["directory", "file", "dockerEnvironment"]
+          }
+        },
+        {
+          "path": "contributes.actions[6].parameters[8].kind",
+          "what": "a `resource` parameter",
+          "value": {
+            "type": "resource",
+            "kinds": ["dockerEnvironment", "directory"]
+          }
+        }
+      ]
+    },
+    {
       "id": "deckpilot.git",
       "version": "0.1.1",
+      "permissions": [
+        {
+          "kind": "tools",
+          "tools": [
+            {
+              "executable": "git",
+              "subcommands": [
+                {
+                  "name": "status",
+                  "options": ["--porcelain=v2", "--branch", "-z", "--untracked-files"]
+                },
+                {
+                  "name": "log",
+                  "options": ["-1", "--no-show-signature", "--format"]
+                },
+                {
+                  "name": "config",
+                  "options": ["--get"]
+                },
+                {
+                  "name": "remote"
+                },
+                {
+                  "name": "rev-parse",
+                  "options": ["--verify", "-q"]
+                },
+                {
+                  "name": "ls-remote"
+                }
+              ],
+              "network": true
+            }
+          ],
+          "justification": "t:permissions.tools"
+        },
+        {
+          "kind": "resources",
+          "paths": true,
+          "open": true,
+          "justification": "t:permissions.resources"
+        },
+        {
+          "kind": "profile",
+          "read": ["project"],
+          "justification": "t:permissions.profile"
+        },
+        {
+          "kind": "device",
+          "state": true,
+          "justification": "t:permissions.device"
+        }
+      ],
+      "constructs": [
+        {
+          "path": "permissions[0]",
+          "what": "the `tools` permission"
+        },
+        {
+          "path": "permissions[1]",
+          "what": "the `resources` permission"
+        },
+        {
+          "path": "contributes.actions[0].parameters[0].kind",
+          "what": "a `resource` parameter",
+          "value": {
+            "type": "resource",
+            "kinds": ["directory"]
+          }
+        },
+        {
+          "path": "contributes.actions[1].parameters[0].kind",
+          "what": "a `resource` parameter",
+          "value": {
+            "type": "resource",
+            "kinds": ["directory"]
+          }
+        },
+        {
+          "path": "contributes.actions[2].parameters[0].kind",
+          "what": "a `resource` parameter",
+          "value": {
+            "type": "resource",
+            "kinds": ["directory"]
+          }
+        },
+        {
+          "path": "contributes.actions[3].parameters[0].kind",
+          "what": "a `resource` parameter",
+          "value": {
+            "type": "resource",
+            "kinds": ["directory"]
+          }
+        },
+        {
+          "path": "contributes.actions[4].parameters[0].kind",
+          "what": "a `resource` parameter",
+          "value": {
+            "type": "resource",
+            "kinds": ["directory"]
+          }
+        },
+        {
+          "path": "contributes.actions[5].parameters[0].kind",
+          "what": "a `resource` parameter",
+          "value": {
+            "type": "resource",
+            "kinds": ["directory"]
+          }
+        },
+        {
+          "path": "contributes.actions[5].parameters[2].kind",
+          "what": "a `resource` parameter",
+          "value": {
+            "type": "resource",
+            "kinds": ["application"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "deckpilot.git",
+      "version": "0.1.2",
       "permissions": [
         {
           "kind": "tools",
@@ -564,8 +830,159 @@
       ]
     },
     {
+      "id": "deckpilot.projects",
+      "version": "0.3.1",
+      "permissions": [
+        {
+          "kind": "projectContext",
+          "select": true,
+          "justification": "t:permissions.projectContext"
+        },
+        {
+          "kind": "resources",
+          "paths": true,
+          "open": true,
+          "justification": "t:permissions.resourcesOpen"
+        },
+        {
+          "kind": "profile",
+          "read": ["project"],
+          "justification": "t:permissions.profile"
+        },
+        {
+          "kind": "hostViews",
+          "justification": "t:permissions.hostViews"
+        }
+      ],
+      "constructs": [
+        {
+          "path": "permissions[0]",
+          "what": "the `projectContext` permission"
+        },
+        {
+          "path": "permissions[1]",
+          "what": "the `resources` permission"
+        },
+        {
+          "path": "permissions[3]",
+          "what": "the `hostViews` permission"
+        },
+        {
+          "path": "contributes.actions[0].node.changesContext",
+          "what": "`node.changesContext`",
+          "value": true
+        },
+        {
+          "path": "contributes.actions[1].node.changesContext",
+          "what": "`node.changesContext`",
+          "value": true
+        },
+        {
+          "path": "contributes.actions[6].node.changesContext",
+          "what": "`node.changesContext`",
+          "value": true
+        },
+        {
+          "path": "contributes.actions[7].node.changesContext",
+          "what": "`node.changesContext`",
+          "value": true
+        },
+        {
+          "path": "contributes.variables[0].source",
+          "what": "the host source `host:project.id`",
+          "value": "host:project.id"
+        },
+        {
+          "path": "contributes.variables[1].source",
+          "what": "the host source `host:project.key`",
+          "value": "host:project.key"
+        },
+        {
+          "path": "contributes.variables[2].source",
+          "what": "the host source `host:project.name`",
+          "value": "host:project.name"
+        },
+        {
+          "path": "contributes.variables[3].source",
+          "what": "the host source `host:project.repositories`",
+          "value": "host:project.repositories"
+        },
+        {
+          "path": "contributes.variables[4].source",
+          "what": "the host source `host:project.repository`",
+          "value": "host:project.repository"
+        },
+        {
+          "path": "contributes.views[0].kind",
+          "what": "the `projects` view",
+          "value": "projects"
+        },
+        {
+          "path": "contributes.statusItems",
+          "what": "`statusItems`",
+          "value": ["activeProject"]
+        },
+        {
+          "path": "contributes.dashboardCards",
+          "what": "`dashboardCards`",
+          "value": ["activeProject"]
+        }
+      ]
+    },
+    {
       "id": "deckpilot.scripts",
       "version": "0.1.0",
+      "permissions": [
+        {
+          "kind": "scripts",
+          "fs": true,
+          "process": true,
+          "shell": true,
+          "justification": "t:permissions.scripts"
+        },
+        {
+          "kind": "hostViews",
+          "justification": "t:permissions.hostViews"
+        }
+      ],
+      "constructs": [
+        {
+          "path": "permissions[0]",
+          "what": "the `scripts` permission"
+        },
+        {
+          "path": "permissions[1]",
+          "what": "the `hostViews` permission"
+        },
+        {
+          "path": "contributes.actions[0].parameters[0].kind",
+          "what": "a `script` parameter",
+          "value": {
+            "type": "script"
+          }
+        },
+        {
+          "path": "contributes.views[0].kind",
+          "what": "the `scripts` view",
+          "value": "scripts"
+        },
+        {
+          "path": "runtime.limits",
+          "what": "`runtime.limits`",
+          "value": {
+            "continuousMs": 2000
+          }
+        },
+        {
+          "path": "runtime.hostCalls",
+          "what": "`runtime.hostCalls`",
+          "value": 4096
+        }
+      ]
+    },
+    {
+      "id": "deckpilot.scripts",
+      "version": "0.1.1",
       "permissions": [
         {
           "kind": "scripts",
@@ -636,8 +1053,94 @@
       ]
     },
     {
+      "id": "deckpilot.workflows",
+      "version": "0.1.2",
+      "permissions": [
+        {
+          "kind": "hostViews",
+          "justification": "t:permissions.hostViews"
+        }
+      ],
+      "constructs": [
+        {
+          "path": "permissions[0]",
+          "what": "the `hostViews` permission"
+        },
+        {
+          "path": "contributes.views[0].kind",
+          "what": "the `workflows` view",
+          "value": "workflows"
+        }
+      ]
+    },
+    {
       "id": "deckpilot.workspace",
       "version": "0.1.1",
+      "permissions": [
+        {
+          "kind": "resources",
+          "open": true,
+          "paths": true,
+          "justification": "t:permissions.resources"
+        },
+        {
+          "kind": "openUrl",
+          "hosts": [],
+          "fromParams": true,
+          "justification": "t:permissions.openUrl"
+        },
+        {
+          "kind": "profile",
+          "read": ["project"],
+          "justification": "t:permissions.profile"
+        }
+      ],
+      "constructs": [
+        {
+          "path": "permissions[0]",
+          "what": "the `resources` permission"
+        },
+        {
+          "path": "permissions[1].fromParams",
+          "what": "`openUrl.fromParams`"
+        },
+        {
+          "path": "contributes.actions[0].parameters[0].kind",
+          "what": "a `resource` parameter",
+          "value": {
+            "type": "resource",
+            "kinds": ["application"]
+          }
+        },
+        {
+          "path": "contributes.actions[0].parameters[2].kind",
+          "what": "a `resource` parameter",
+          "value": {
+            "type": "resource",
+            "kinds": ["directory", "file"]
+          }
+        },
+        {
+          "path": "contributes.actions[1].parameters[1].kind",
+          "what": "a `resource` parameter",
+          "value": {
+            "type": "resource",
+            "kinds": ["application"]
+          }
+        },
+        {
+          "path": "contributes.actions[2].parameters[5].kind",
+          "what": "a `resource` parameter",
+          "value": {
+            "type": "resource",
+            "kinds": ["application"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "deckpilot.workspace",
+      "version": "0.1.2",
       "permissions": [
         {
           "kind": "resources",
