@@ -35,7 +35,7 @@ use std::sync::mpsc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use deckpilot_core::key_effects::{Overlay, ScheduledEffect, drawn, top};
+use deckpilot_core::key_effects::{EffectInstanceId, Overlay, ScheduledEffect, drawn, top};
 use deckpilot_device::{ControlId, Frame};
 use deckpilot_render::{Icons, Marquee};
 
@@ -137,6 +137,10 @@ pub struct AnimationScheduler {
     /// The pulse interval for the current list (stretched by the budget).
     effect_interval_ms: u32,
     cache: VecDeque<((ControlId, Overlay), Frame)>,
+    /// The effects with an end this scheduler was handed, and when they
+    /// end: one handed again (its page shown again) is not late. Kept
+    /// until [`MAX_EFFECT_LAG`] after their end.
+    seen: BTreeMap<EffectInstanceId, Duration>,
     stats: AnimationStats,
 }
 
@@ -156,6 +160,7 @@ impl AnimationScheduler {
             budget: budget.max(1),
             effect_interval_ms: effect_interval_ms.max(1),
             cache: VecDeque::new(),
+            seen: BTreeMap::new(),
             stats: AnimationStats::default(),
         }
     }
@@ -163,10 +168,15 @@ impl AnimationScheduler {
     /// Animates exactly `keys` from `now`; a key whose title does not
     /// scroll and that has no effect is left out. A title that scrolled
     /// with the same face and size keeps its place in the cycle; effects
-    /// keep their own start. Every key's current frame is sent again
-    /// (frames of the list before may have been dropped).
+    /// keep their own start. An effect with an end handed for the first
+    /// time after it started (the list came late: a loaded machine) puts
+    /// its key's effects behind by that delay, at most [`MAX_EFFECT_LAG`],
+    /// so none of its phases is skipped. Every key's current frame is sent
+    /// again (frames of the list before may have been dropped).
     pub fn set(&mut self, keys: Vec<AnimatedKey>, icons: Icons, now: Duration) {
         let mut previous = std::mem::take(&mut self.slots);
+        self.seen
+            .retain(|_, ends| ends.saturating_add(MAX_EFFECT_LAG) > now);
         for key in keys {
             let marquee = match &key.base {
                 Base::Marquee(title) => {
@@ -182,11 +192,17 @@ impl AnimationScheduler {
                 .as_ref()
                 .filter(|old| old.key.base == key.base && old.marquee == marquee)
                 .map_or(now, |old| old.started);
-            // The same effects keep the time they lost.
+            // The same effects keep the time they lost; other effects
+            // start from the delay of the newest one handed late (#727).
             let lag = old
                 .as_ref()
                 .filter(|old| old.key.effects == key.effects)
-                .map_or(Duration::ZERO, |old| old.lag);
+                .map_or_else(|| self.late_by(&key.effects, now), |old| old.lag);
+            for effect in &key.effects {
+                if let Some(ends) = effect.ends {
+                    self.seen.insert(effect.instance, ends);
+                }
+            }
             if old.is_none_or(|old| old.key.base != key.base) {
                 self.cache
                     .retain(|((control, _), _)| *control != key.control);
@@ -209,6 +225,17 @@ impl AnimationScheduler {
         }
         self.icons = icons;
         self.effect_interval_ms = self.budgeted_interval();
+    }
+
+    /// How late `effects` were handed: the time since the newest one with
+    /// an end not handed before started, at most [`MAX_EFFECT_LAG`].
+    fn late_by(&self, effects: &[ScheduledEffect], now: Duration) -> Duration {
+        effects
+            .iter()
+            .filter(|effect| effect.ends.is_some() && !self.seen.contains_key(&effect.instance))
+            .map(|effect| now.saturating_sub(effect.started))
+            .min()
+            .map_or(Duration::ZERO, |late| late.min(MAX_EFFECT_LAG))
     }
 
     /// The pulse interval within the device's write budget.
@@ -238,6 +265,7 @@ impl AnimationScheduler {
     pub fn clear(&mut self) {
         self.slots.clear();
         self.cache.clear();
+        self.seen.clear();
     }
 
     pub fn is_empty(&self) -> bool {

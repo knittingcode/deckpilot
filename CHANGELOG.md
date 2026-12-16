@@ -17,6 +17,12 @@ released either. 0.6.0 is the first version intended for publication.
 
 ### Fixed
 
+- A key effect's flashes are all drawn on a busy machine. When the
+  device's animation thread got a new effect late, the phases already
+  over were skipped: a five-flash result showed three flashes when the
+  effect reached the thread half a second late, one after a second. The
+  effect now starts from its first phase, that much later (at most 2 s),
+  as a late flash edge already did (#727).
 - On macOS, a program run by a workflow step (**Run Command**,
   `system.run-command`, or a plugin's or Scripts' `process.run` /
   `shell.run`) that was stopped for a moment, by a debugger, `kill -STOP`
