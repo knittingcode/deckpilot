@@ -228,6 +228,25 @@ upgrade).
   the rules. Every other export keeps its version (8 and older still
   import).
 
+The next release bundles the dependency-only security rebuilds of all
+eleven official plugins (knittingcode/deckpilot-plugins#129: `serde_json`
+1.0.157 for RUSTSEC-2026-0649, -0650 and -0659, `serde` 1.0.230 for the
+yanked 1.0.229): Docker 0.1.2, Git 0.1.2, GitHub 0.2.2, GitLab 0.1.3, Jira
+0.1.3, Key Effects 0.1.1, Notifications 0.1.3, Projects 0.3.1, Scripts
+0.1.1, Workflows 0.1.2 and Workspace 0.1.2, each from its signed release
+(tag `deckpilot.<name>--v<version>`, `plugins/first-party/artifacts.json`).
+Same ids, classes, permissions, constructs, `engines` (plugin API 1.15
+covers every one) and contract files but the `version` line; only the
+modules' bytes differ. The six privileged ones are admitted by their
+reviewed policy entries (#735), whose reviewed files are now their
+contracts. An installed copy follows the app at the next start like any
+newer bundled release (`Seeded::Updated`): enabled plugins stay enabled
+with their grants as the user decided them, nothing new is asked for, a
+plugin the user turned off or removed stays so. No IPC, schema, export,
+workflow file or plugin API change comes with it; going back to 0.22.1
+keeps the newer copy (a bundled version is never replaced by a lower one)
+and needs no restore.
+
 0.22.1 is a patch release of 0.22.0 with no migration: IPC protocol 28,
 configuration database schema 22 and plugin store schema 7, export
 payload 10 and the workflow file of format 1, all unchanged. Plugin API

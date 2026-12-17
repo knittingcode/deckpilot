@@ -1,4 +1,4 @@
-//! The released Scripts plugin (`deckpilot.scripts` 0.1.0) as the release
+//! The released Scripts plugin (`deckpilot.scripts` 0.1.1) as the release
 //! bundles it: the signed artifact `plugins/first-party/artifacts.json`
 //! locks, verified with the pinned publisher keys and unpacked
 //! (`support/official.rs`), class `default` (`bundled.json`), with its own

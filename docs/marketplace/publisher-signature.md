@@ -192,10 +192,15 @@ bundled release, a dependency-only rebuild with other locked crates
 -0659 and the yanked serde 1.0.229, knittingcode/deckpilot-plugins#129):
 Docker 0.1.2, Git 0.1.2, Projects 0.3.1, Scripts 0.1.1, Workflows 0.1.2 and
 Workspace 0.1.2, each with exactly the `permissions` and constructs of the
-bundled version, and reviewed files that are the bundled contract with only
-`version` changed (Scripts 0.1.1's `vendored-c.json` is 0.1.0's, byte for
-byte: the lock change touches neither rquickjs, QuickJS-NG nor wasi-libc);
-the files but the module of a version
+version bundled before it, and reviewed files that were that contract with
+only `version` changed (Scripts 0.1.1's `vendored-c.json` is 0.1.0's, byte
+for byte: the lock change touches neither rquickjs, QuickJS-NG nor
+wasi-libc). These six are the versions DeckPilot bundles now (with the
+dependency-only rebuilds of the five unprivileged plugins: GitHub 0.2.2,
+GitLab 0.1.3, Jira 0.1.3, Key Effects 0.1.1 and Notifications 0.1.3),
+and their reviewed files moved to their contracts when their releases
+were locked. The earlier entries stay, so a copy of an earlier release
+is still recognised. In general, the files but the module of a version
 reviewed before its release are kept, shaped like a contract, in
 `crates/deckpilot-plugin-registry/publisher/reviewed/<id>-<version>/`
 until its release is locked and its contract replaces them), its exact `permissions` (JSON

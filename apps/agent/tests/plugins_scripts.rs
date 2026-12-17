@@ -1,9 +1,9 @@
 //! Plugin API 1.14 compatibility: the Scripts plugin (`deckpilot.scripts`
-//! 0.1.0) at the agent's `PLUGIN_API` 1.14, through the real agent and the
+//! 0.1.1, the bundled release) at the agent's `PLUGIN_API` 1.14, through the real agent and the
 //! real sandboxed host (feature `plugins`; `docs/scripts-bridge.md`).
 //!
-//! Scripts 0.1.0 is staged as the privileged policy reviewed it and as it
-//! was released: its contract
+//! Scripts 0.1.1 (0.1.0's dependency-only rebuild) is staged as the
+//! privileged policy reviewed it and as it was released: its contract
 //! (`plugins/first-party/contracts/deckpilot.scripts/`: manifest, LICENSE,
 //! locales, icon) over the module of the test fixture
 //! `plugins/first-party/test-fixtures/scripts-bridge`, which has no
@@ -68,8 +68,8 @@ fn runtime() -> PathBuf {
     first_party::repo().join("plugins/runtime")
 }
 
-/// The files the privileged policy reviewed for Scripts 0.1.0, its
-/// release's (the contract).
+/// The files the privileged policy reviewed for Scripts 0.1.1 (and 0.1.0
+/// before it), the bundled release's (the contract).
 fn reviewed() -> PathBuf {
     first_party::repo().join("plugins/first-party/contracts/deckpilot.scripts")
 }

@@ -1,7 +1,7 @@
 //! TEST FIXTURE, never shipped: a stand-in for the Scripts plugin
-//! (`deckpilot.scripts` 0.1.0) for the agent's plugin API 1.14
-//! compatibility tests (`apps/agent/tests/plugins_scripts.rs`) until
-//! Scripts 0.1.0 is released and bundled. It has no JavaScript runtime: a
+//! (`deckpilot.scripts` 0.1.1, the bundled release) for the agent's plugin
+//! API 1.14 compatibility tests (`apps/agent/tests/plugins_scripts.rs`),
+//! written before Scripts 0.1.0 was released and bundled. It has no JavaScript runtime: a
 //! script's source is the list of Scripts host bridge requests to send,
 //! verbatim (`docs/scripts-bridge.md`), so the tests decide exactly what
 //! reaches the agent.
@@ -23,7 +23,7 @@
 //!
 //! Its definition is the plugin's (`official/scripts/src/lib.rs` of
 //! knittingcode/deckpilot-plugins); the tests stage it with the files
-//! DeckPilot's privileged policy reviewed for 0.1.0.
+//! DeckPilot's privileged policy reviewed for 0.1.1 (its contract).
 #![deny(unsafe_code)]
 
 use deckpilot_plugin_sdk::prelude::*;
@@ -31,7 +31,7 @@ use serde_json::{Value, json};
 
 /// The plugin's definition; must equal the reviewed `manifest.json`.
 pub fn plugin() -> Plugin {
-    Plugin::new("deckpilot.scripts", "0.1.0")
+    Plugin::new("deckpilot.scripts", "0.1.1")
         .action(
             Action::new("run", run)
                 .param(Param::text("script").required().max_length(64))
@@ -167,8 +167,8 @@ mod tests {
 
     use super::*;
 
-    /// The manifest DeckPilot's privileged policy reviewed for 0.1.0, its
-    /// release's (the contract).
+    /// The manifest DeckPilot's privileged policy reviewed for 0.1.0 and its
+    /// dependency-only rebuild 0.1.1, the bundled release's (the contract).
     const MANIFEST: &str = include_str!("../../../contracts/deckpilot.scripts/manifest.json");
 
     /// The same actions and parameter keys as the reviewed manifest (the
@@ -180,7 +180,7 @@ mod tests {
         let manifest: Value = serde_json::from_str(MANIFEST).unwrap();
         let descriptor = serde_json::to_value(plugin().descriptor()).unwrap();
         assert_eq!(manifest["id"], "deckpilot.scripts");
-        assert_eq!(manifest["version"], "0.1.0");
+        assert_eq!(manifest["version"], "0.1.1");
         let keys = |actions: &Value, field: &str| -> Vec<(String, Vec<String>)> {
             actions
                 .as_array()

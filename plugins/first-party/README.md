@@ -271,6 +271,32 @@ bytes), `plugin.wasm` sha256
 by both pinned publisher keys. Seeded on every computer, disabled until the
 user consents to its medium-tier `keyEffects` permission (scope `layout`).
 
+Then the **dependency-only security rebuild of all eleven**
+(knittingcode/deckpilot-plugins#129: `serde_json` 1.0.157 for
+RUSTSEC-2026-0649, -0650 and -0659, `serde` 1.0.230 for the yanked
+1.0.229). Same ids, classes, permissions and contract files but the
+`version` line; each new version replaces the bundled one (tag
+`deckpilot.<name>--v<version>`). The package and module values are those
+of the two independent builds A and B of that change's CI, which were
+byte-identical; the published packages must match them before the lock
+is merged. The privileged six are admitted by their reviewed policy
+entries; their reviewed files (`publisher/reviewed/<id>-<version>/` in the
+registry crate) became their contracts.
+
+| Plugin | Version | Package sha256 | Size (bytes) | `plugin.wasm` sha256 | Privileged |
+| --- | --- | --- | --- | --- | --- |
+| `deckpilot.docker` | 0.1.2 | `2d6875fb24d97005360953f16aaea5a45fd2cc49ae576a5343b76378750f632f` | 137,657 | `312c24e9ca93c9325b588cf8fc900bc9e8e71752fd2d590ef6007091817006e2` | reviewed policy |
+| `deckpilot.git` | 0.1.2 | `125749d9c04a29f33388511baf96d2517d75fdc7f9cdf9a0cb76de044f8cdacf` | 127,179 | `9a92305ff4db219d4c9ecd71d77af33542856dda4bbeffa4902122da4d76ea52` | reviewed policy |
+| `deckpilot.github` | 0.2.2 | `f9eacce922d5d048116f16ec9220881d93d34bd9c5e73d18bc8deaf7bb9f194c` | 121,242 | `dc067b4af60ed36fb8a31036b2ac46c3e4a922a2adf35952b564f7aba6912347` | none |
+| `deckpilot.gitlab` | 0.1.3 | `4929c324184aa497488beb4778b586caff866911b9c049e5bdde87ca4a815745` | 126,268 | `35af0c93561ff0560e83966364f2f4b007422e9362d535ff6271e791633b467e` | none |
+| `deckpilot.jira` | 0.1.3 | `1f2baff8de3dcb9272a35fcbd2959f98e1aea74679ef8a83d98b0dff5ae00b85` | 117,603 | `0fffbd324ef998d6469717d760973de328b8e180952130401dd2d4423f1ab572` | none |
+| `deckpilot.key-effects` | 0.1.1 | `c0fa8f6d386e7c1df445b440edebdf1b77cd3555fde4be46d7a8771ee1f10f01` | 101,719 | `060e35ee78b9a12a3892d7754352844ebb5637caf8d0f871725e8b641944808a` | none |
+| `deckpilot.notifications` | 0.1.3 | `b85bdff5598ade3419f6cd52c2f450e780869e4af921835576ca13bdfc9c8f5f` | 94,113 | `12320cb950dcc09facbc1f6abfa7f89565e54955683497fd8dbe3304a1dbb220` | none |
+| `deckpilot.projects` | 0.3.1 | `2fa9d7ba8aa20e96ebf391fe523d4274c107b3f41cbf6675ed2c75633d082662` | 120,266 | `204c96ca23c4cd85fc4e3b1f5de1048a1912c676722672549b382a55d85bb612` | reviewed policy |
+| `deckpilot.scripts` | 0.1.1 | `aca8f355c9de345a622d069256ce4ca14913e4eca6af1277724b2449ffa366b1` | 481,017 | `3f071c3a256afba73e77fd8d8e154c52085462534aa271df13bbdf942dd1408d` | reviewed policy |
+| `deckpilot.workflows` | 0.1.2 | `cf5222a0ddcd23161de2d5c0cf41066b7f2310cf9c1d27516cad4970f79bd1c5` | 80,743 | `1154f7bbe56d6da13b33d864115ad37e7b4d9b8e85d2edab845d82eeccae24a2` | reviewed policy |
+| `deckpilot.workspace` | 0.1.2 | `06306818bc61bee99b673b00b8c26a050b5a3ddcdab201c171ef4e581d762994` | 112,140 | `b024e307c336f27f031bf50629a9c8c592432dd38cdff997ccbc438957bc8ecf` | reviewed policy |
+
 The agent tests run these files too (`apps/agent/tests/support/official.rs`:
 `build.sh` verifies and unpacks them, CI stages them once per job in
 `DECKPILOT_E2E_OFFICIAL_PLUGINS`), and the upgrade from the copies v0.10.0

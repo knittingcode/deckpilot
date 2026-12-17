@@ -1844,7 +1844,7 @@ fn the_compiled_gate_refuses_every_registry_delivery_of_a_privileged_plugin() {
     assert_eq!(official.gate, compiled_gate());
     for name in ["git", "docker", "projects", "workflows", "workspace"] {
         let plugin = format!("deckpilot.{name}");
-        // The contract of Projects is the bundled 0.3.0; its reviewed 0.1.1
+        // The contract of Projects is the bundled 0.3.1; its reviewed 0.1.1
         // is that without what 0.2.0 and 0.3.0 added.
         let package = raw_package(&real_files(name, "0.1.1", |manifest| {
             if name == "projects" {
@@ -2364,9 +2364,10 @@ fn community_with_privileged_constructs_is_refused(community: &str) {
 }
 
 /// The Projects manifest of an earlier reviewed version, from the contract
-/// of the bundled 0.3.0: 0.2.0 had neither `open-repository` (plugin API
-/// 1.13) nor its error codes, and `resources` without `open`; 0.1.1 had
-/// neither variable of plugin API 1.12's host sources either.
+/// of the bundled 0.3.1 (0.3.0 differs only in `version`): 0.2.0 had
+/// neither `open-repository` (plugin API 1.13) nor its error codes, and
+/// `resources` without `open`; 0.1.1 had neither variable of plugin API
+/// 1.12's host sources either.
 fn projects_as_of(manifest: &mut serde_json::Value, version: &str) {
     if !matches!(version, "0.1.1" | "0.2.0") {
         return;

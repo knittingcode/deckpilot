@@ -12,7 +12,7 @@
         "en": "Docker",
         "pl": "Docker"
       },
-      "version": "0.1.1"
+      "version": "0.1.2"
     },
     {
       "class": "migration",
@@ -25,7 +25,7 @@
         "en": "Git",
         "pl": "Git"
       },
-      "version": "0.1.1"
+      "version": "0.1.2"
     },
     {
       "class": "migration",
@@ -38,7 +38,7 @@
         "en": "GitHub",
         "pl": "GitHub"
       },
-      "version": "0.2.1"
+      "version": "0.2.2"
     },
     {
       "class": "migration",
@@ -51,7 +51,7 @@
         "en": "GitLab",
         "pl": "GitLab"
       },
-      "version": "0.1.2"
+      "version": "0.1.3"
     },
     {
       "class": "migration",
@@ -64,7 +64,7 @@
         "en": "Jira",
         "pl": "Jira"
       },
-      "version": "0.1.2"
+      "version": "0.1.3"
     },
     {
       "class": "default",
@@ -77,7 +77,7 @@
         "en": "Key Effects",
         "pl": "Efekty klawiszy"
       },
-      "version": "0.1.0"
+      "version": "0.1.1"
     },
     {
       "class": "default",
@@ -90,7 +90,7 @@
         "en": "Notifications",
         "pl": "Notifications"
       },
-      "version": "0.1.2"
+      "version": "0.1.3"
     },
     {
       "class": "migration",
@@ -103,7 +103,7 @@
         "en": "Projects",
         "pl": "Projekty"
       },
-      "version": "0.3.0"
+      "version": "0.3.1"
     },
     {
       "class": "default",
@@ -116,7 +116,7 @@
         "en": "Scripts",
         "pl": "Skrypty"
       },
-      "version": "0.1.0"
+      "version": "0.1.1"
     },
     {
       "class": "default",
@@ -129,7 +129,7 @@
         "en": "Workflows",
         "pl": "Przepływy pracy"
       },
-      "version": "0.1.1"
+      "version": "0.1.2"
     },
     {
       "class": "migration",
@@ -142,7 +142,7 @@
         "en": "Workspace",
         "pl": "Obszar roboczy"
       },
-      "version": "0.1.1"
+      "version": "0.1.2"
     }
   ],
   "databaseSchema": 22,
