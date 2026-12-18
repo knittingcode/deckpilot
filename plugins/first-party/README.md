@@ -227,11 +227,15 @@ plugins/first-party/test-build.sh target/first-party-artifacts-test target/debug
 
 ### The switch (2026-11-21)
 
-All nine bundled plugins come from their signed releases (`bundled.json`
-lists each with `"source": "artifact"`, `artifacts.json` locks each with
-both production key ids, `BDCDC80985EB60B5` and `8C3C4E42700FA702`):
+On 2026-11-21 all nine plugins bundled at the time switched to their signed
+releases (`bundled.json` lists each with `"source": "artifact"`,
+`artifacts.json` locks each with both production key ids,
+`BDCDC80985EB60B5` and `8C3C4E42700FA702`). The table records the versions
+of that switch, not the current ones: the eleven plugins bundled today and
+their versions are in `bundled.json` and in the table of the security
+rebuild below.
 
-| Plugin | Version (source build it replaces) | Class | Privileged |
+| Plugin | Version at the switch (source build it replaced) | Class | Privileged |
 | --- | --- | --- | --- |
 | `deckpilot.docker` | 0.1.1 (0.1.0) | `migration` | reviewed policy |
 | `deckpilot.git` | 0.1.1 (0.1.0) | `migration` | reviewed policy |
@@ -278,8 +282,9 @@ RUSTSEC-2026-0649, -0650 and -0659, `serde` 1.0.230 for the yanked
 `version` line; each new version replaces the bundled one (tag
 `deckpilot.<name>--v<version>`). The package and module values are those
 of the two independent builds A and B of that change's CI, which were
-byte-identical; the published packages must match them before the lock
-is merged. The privileged six are admitted by their reviewed policy
+byte-identical. The eleven releases were published on 2026-12-17 (tags at
+deckpilot-plugins `94d8ea8b`), and each published package matched these
+values byte for byte (sha256 and size) before the lock was merged (#738). The privileged six are admitted by their reviewed policy
 entries; their reviewed files (`publisher/reviewed/<id>-<version>/` in the
 registry crate) became their contracts.
 
