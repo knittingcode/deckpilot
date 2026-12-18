@@ -232,8 +232,8 @@ releases (`bundled.json` lists each with `"source": "artifact"`,
 `artifacts.json` locks each with both production key ids,
 `BDCDC80985EB60B5` and `8C3C4E42700FA702`). The table records the versions
 of that switch, not the current ones: the eleven plugins bundled today and
-their versions are in `bundled.json` and in the table of the security
-rebuild below.
+their versions are in `bundled.json` and in the security-rebuild table
+below.
 
 | Plugin | Version at the switch (source build it replaced) | Class | Privileged |
 | --- | --- | --- | --- |
@@ -282,11 +282,12 @@ RUSTSEC-2026-0649, -0650 and -0659, `serde` 1.0.230 for the yanked
 `version` line; each new version replaces the bundled one (tag
 `deckpilot.<name>--v<version>`). The package and module values are those
 of the two independent builds A and B of that change's CI, which were
-byte-identical. The eleven releases were published on 2026-12-17 (tags at
-deckpilot-plugins `94d8ea8b`), and each published package matched these
-values byte for byte (sha256 and size) before the lock was merged (#738). The privileged six are admitted by their reviewed policy
-entries; their reviewed files (`publisher/reviewed/<id>-<version>/` in the
-registry crate) became their contracts.
+byte-identical. The eleven releases were published on 2026-12-17 (tags
+at deckpilot-plugins `94d8ea8b`), and each published package matched
+these values byte for byte (sha256 and size) before the lock was merged
+(#738). The privileged six are admitted by their reviewed policy
+entries; their reviewed files (`publisher/reviewed/<id>-<version>/` in
+the registry crate) became their contracts.
 
 | Plugin | Version | Package sha256 | Size (bytes) | `plugin.wasm` sha256 | Privileged |
 | --- | --- | --- | --- | --- | --- |
