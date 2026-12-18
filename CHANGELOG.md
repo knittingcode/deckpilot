@@ -15,6 +15,22 @@ released either. 0.6.0 is the first version intended for publication.
 
 ## [Unreleased]
 
+## [0.22.2] - 2026-12-18
+
+**Before you upgrade.** 0.22.2 is a patch release of 0.22.1. There is no
+database migration (schema 22 stays), and the plugin store (schema 7),
+export payloads (10) and the workflow file format (1) are unchanged.
+Upgrading from 0.22.0 or 0.22.1 needs no backup and no step of its own;
+upgrading from an older version is the upgrade of 0.22.0
+(`docs/compatibility.md`).
+
+- The app and the agent still speak IPC protocol 28.
+- Plugin API unchanged (1.15). The eleven bundled plugins are their
+  security rebuilds (see Security): same actions, settings and
+  permissions, updated at the first start with grants and on or off state
+  kept.
+- Terminal sessions on Windows stay off, as in 0.22.1.
+
 ### Added
 
 - `DECKPILOT_PERF_STATS=1` starts the agent with performance counters for
