@@ -15,6 +15,8 @@ released either. 0.6.0 is the first version intended for publication.
 
 ## [Unreleased]
 
+## [0.22.2] - 2026-12-18
+
 ### Added
 
 - `DECKPILOT_PERF_STATS=1` starts the agent with performance counters for
