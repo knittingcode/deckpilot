@@ -3920,6 +3920,311 @@
           }
         }
       ]
+    },
+    {
+      "release": "0.22.2",
+      "platform": "macos",
+      "source": "plugins/first-party/build.sh at the release commit",
+      "plugins": [
+        {
+          "id": "deckpilot.docker",
+          "version": "0.1.2",
+          "files": {
+            "LICENSE": {
+              "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+              "size": 11358
+            },
+            "assets/icon-128.png": {
+              "sha256": "4f9545efb6fe2535409c8fec9aa609c1b9a8cc0fed2c816b2ed9ce604894268a",
+              "size": 448
+            },
+            "locales/en.json": {
+              "sha256": "80963c7f16488ebf1abe1d5aeb09567e97b2b681a32c414cdbca9127b8032ca4",
+              "size": 7383
+            },
+            "locales/pl.json": {
+              "sha256": "6be1313c83d7a56c7a0ca9bb5226bebedb0c7481a2e7722febee836c3bf3c9d5",
+              "size": 7571
+            },
+            "manifest.json": {
+              "sha256": "0f3f6b89a55a7b24fe9a9fafd9219a3c2ae420132bbbdc8d43d29dd174fbfc15",
+              "size": 25778
+            },
+            "plugin.wasm": {
+              "sha256": "312c24e9ca93c9325b588cf8fc900bc9e8e71752fd2d590ef6007091817006e2",
+              "size": 367024
+            }
+          }
+        },
+        {
+          "id": "deckpilot.git",
+          "version": "0.1.2",
+          "files": {
+            "LICENSE": {
+              "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+              "size": 11358
+            },
+            "assets/icon-128.png": {
+              "sha256": "2315be2c007e7a0b8bafb358574b44ddb610a27317a3f2559721e0d57ad6991c",
+              "size": 553
+            },
+            "locales/en.json": {
+              "sha256": "58b3f9933cf3b6d725e9ad42191f3047e6c6da2c551a8cbc52097a760fd21c83",
+              "size": 5555
+            },
+            "locales/pl.json": {
+              "sha256": "c827774a320de1b469811714354ffc09d59eeabbc05bdc40a001a0d63e49b69d",
+              "size": 5985
+            },
+            "manifest.json": {
+              "sha256": "adbf5dee8ae358c52c5dd2201bcd6422d12b1286a8e251ffe2fca49b4478b94c",
+              "size": 20275
+            },
+            "plugin.wasm": {
+              "sha256": "9a92305ff4db219d4c9ecd71d77af33542856dda4bbeffa4902122da4d76ea52",
+              "size": 346443
+            }
+          }
+        },
+        {
+          "id": "deckpilot.github",
+          "version": "0.2.2",
+          "files": {
+            "LICENSE": {
+              "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+              "size": 11358
+            },
+            "assets/icon-128.png": {
+              "sha256": "71bbc3b30bb606f478b660eb467179c6edf7fe07a89247108a1a5637406f2182",
+              "size": 604
+            },
+            "manifest.json": {
+              "sha256": "9e1d3fb5a8da476e9fa9fec93c746802a6be6ac3a1aa23c89a77600e37627d65",
+              "size": 14241
+            },
+            "plugin.wasm": {
+              "sha256": "dc067b4af60ed36fb8a31036b2ac46c3e4a922a2adf35952b564f7aba6912347",
+              "size": 320392
+            }
+          }
+        },
+        {
+          "id": "deckpilot.gitlab",
+          "version": "0.1.3",
+          "files": {
+            "LICENSE": {
+              "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+              "size": 11358
+            },
+            "assets/icon-128.png": {
+              "sha256": "9d2933996589db073f93ad5b9a65451b1c071437b7bb180a727272a21366d158",
+              "size": 4189
+            },
+            "manifest.json": {
+              "sha256": "c70a82ed6498b8a6540359b594587e457b8e8df1324348f66d398df690ca8ded",
+              "size": 14607
+            },
+            "plugin.wasm": {
+              "sha256": "35af0c93561ff0560e83966364f2f4b007422e9362d535ff6271e791633b467e",
+              "size": 322079
+            }
+          }
+        },
+        {
+          "id": "deckpilot.jira",
+          "version": "0.1.3",
+          "files": {
+            "LICENSE": {
+              "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+              "size": 11358
+            },
+            "assets/icon-128.png": {
+              "sha256": "d3c3d4aa2340c7d6761c521e7570dfaec03df2369efb38cf47280cb056295b04",
+              "size": 4144
+            },
+            "manifest.json": {
+              "sha256": "3c7bc6d6d459e43933ab23027bcd07fb48c932c75884a152c0675232c9f0f86b",
+              "size": 10459
+            },
+            "plugin.wasm": {
+              "sha256": "0fffbd324ef998d6469717d760973de328b8e180952130401dd2d4423f1ab572",
+              "size": 302698
+            }
+          }
+        },
+        {
+          "id": "deckpilot.key-effects",
+          "version": "0.1.1",
+          "files": {
+            "LICENSE": {
+              "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+              "size": 11358
+            },
+            "assets/icon-128.png": {
+              "sha256": "32827ecfb0ce969f3eaf8228b8e146c153bddc8cadfa3fd0d48d927318cb5168",
+              "size": 2758
+            },
+            "locales/en.json": {
+              "sha256": "a7a5906d3a6aabfe6680235206dc3dd7b494882a44f1e1ba285ed294ebac9b8c",
+              "size": 4786
+            },
+            "locales/pl.json": {
+              "sha256": "e1207c831296f98932b69b50a33d78c78b20f2c4e2dd32d23edbf52bc9d12978",
+              "size": 5096
+            },
+            "manifest.json": {
+              "sha256": "31ad3e11ed92def77e688eb95f14fc63a41def5f23051f236e8190fce3ddd7c7",
+              "size": 12979
+            },
+            "plugin.wasm": {
+              "sha256": "060e35ee78b9a12a3892d7754352844ebb5637caf8d0f871725e8b641944808a",
+              "size": 257671
+            }
+          }
+        },
+        {
+          "id": "deckpilot.notifications",
+          "version": "0.1.3",
+          "files": {
+            "LICENSE": {
+              "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+              "size": 11358
+            },
+            "assets/icon-128.png": {
+              "sha256": "ff054792b14c9564df6641ec69a06e3e839594d3c6174d99ffa060082dcc2262",
+              "size": 673
+            },
+            "manifest.json": {
+              "sha256": "81368ffd35bc6ad0be3a34694bcd565170f8724ff0f3c39a3e3e1444c13dbe3f",
+              "size": 7036
+            },
+            "plugin.wasm": {
+              "sha256": "12320cb950dcc09facbc1f6abfa7f89565e54955683497fd8dbe3304a1dbb220",
+              "size": 253481
+            }
+          }
+        },
+        {
+          "id": "deckpilot.projects",
+          "version": "0.3.1",
+          "files": {
+            "LICENSE": {
+              "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+              "size": 11358
+            },
+            "assets/icon-128.png": {
+              "sha256": "49851aec475d0695ac607234688f0e2cc5724f65d1cd3bc992e4aa4ab49955ab",
+              "size": 302
+            },
+            "locales/en.json": {
+              "sha256": "16ba04dbc1a06a3c8cb73b763082e50c89a3e855cbb66cc70568609f9227189b",
+              "size": 6342
+            },
+            "locales/pl.json": {
+              "sha256": "d88854f5cc85efab3fcc4a5dbb3fd80533379fbc780a709ba2204c4be44015f0",
+              "size": 6316
+            },
+            "manifest.json": {
+              "sha256": "f1068a6a71d7257556b65617dc2ccc1cbb72274afe5693396757fec69f59225e",
+              "size": 20889
+            },
+            "plugin.wasm": {
+              "sha256": "204c96ca23c4cd85fc4e3b1f5de1048a1912c676722672549b382a55d85bb612",
+              "size": 316969
+            }
+          }
+        },
+        {
+          "id": "deckpilot.scripts",
+          "version": "0.1.1",
+          "files": {
+            "LICENSE": {
+              "sha256": "2a1fd099cc6995ed28a58461c74716f6915d715f40bc87b6667be351d31ff844",
+              "size": 24061
+            },
+            "assets/icon-128.png": {
+              "sha256": "794af2522e9a3cf425b4d2c0b25a68d6f230400e36b9ac0ae3135132b4d06b2a",
+              "size": 446
+            },
+            "locales/en.json": {
+              "sha256": "71ee8b601c945788a4fe70f8447dd8b636705264a9b6da1c08fa554b346d147d",
+              "size": 1222
+            },
+            "locales/pl.json": {
+              "sha256": "06c5398f83dcb72059ba8b1efdc352dd3bcd9f61c3d7d304c5216f026eccdf4e",
+              "size": 1326
+            },
+            "manifest.json": {
+              "sha256": "f6ddd3ae52fab58a9809106e3d8b015835a1e7a1232b3a955e0f86ca272c7ea8",
+              "size": 3578
+            },
+            "plugin.wasm": {
+              "sha256": "3f071c3a256afba73e77fd8d8e154c52085462534aa271df13bbdf942dd1408d",
+              "size": 1285691
+            }
+          }
+        },
+        {
+          "id": "deckpilot.workflows",
+          "version": "0.1.2",
+          "files": {
+            "LICENSE": {
+              "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+              "size": 11358
+            },
+            "assets/icon-128.png": {
+              "sha256": "794af2522e9a3cf425b4d2c0b25a68d6f230400e36b9ac0ae3135132b4d06b2a",
+              "size": 446
+            },
+            "locales/en.json": {
+              "sha256": "5e0e6c5d47382f21953253aac4a9deee53ba370ca70aeaed6199e21ef2f7d580",
+              "size": 387
+            },
+            "locales/pl.json": {
+              "sha256": "14eadef9d00967b2b98d22de69de0e86f20fff0bfcbe99cbbf5501e98ba21bb4",
+              "size": 437
+            },
+            "manifest.json": {
+              "sha256": "b2ccb57a7355c2dbc65041b461ee835dfc32098ef5b9113356159add257c4f78",
+              "size": 1272
+            },
+            "plugin.wasm": {
+              "sha256": "1154f7bbe56d6da13b33d864115ad37e7b4d9b8e85d2edab845d82eeccae24a2",
+              "size": 215006
+            }
+          }
+        },
+        {
+          "id": "deckpilot.workspace",
+          "version": "0.1.2",
+          "files": {
+            "LICENSE": {
+              "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+              "size": 11358
+            },
+            "assets/icon-128.png": {
+              "sha256": "59aa58d6fd992f8526110b2cabf0557794c4e6300c167fe6dff48a9587f81411",
+              "size": 412
+            },
+            "locales/en.json": {
+              "sha256": "cbc20d2d69079086d27f642c0791b5c5cd1e57d6dfc0d218dc0257913acb047d",
+              "size": 5001
+            },
+            "locales/pl.json": {
+              "sha256": "2f91213333910519af8a0ac30af709293815aba49418de2d2185af9d929fa2fe",
+              "size": 5184
+            },
+            "manifest.json": {
+              "sha256": "55c331fe5ca747d5f86458e5cb8062784d9b761006e59efceafe67b8209fcde4",
+              "size": 10230
+            },
+            "plugin.wasm": {
+              "sha256": "b024e307c336f27f031bf50629a9c8c592432dd38cdff997ccbc438957bc8ecf",
+              "size": 296328
+            }
+          }
+        }
+      ]
     }
   ]
 }

@@ -600,6 +600,47 @@ Record the OS version, package and result of each check in the release's
 validation notes. Check 6 can only run after publication; every other
 check can run on the release-candidate packages before the tag.
 
+## 4k. Checks for 0.22.2 (security rebuilds of the bundled plugins, workflow, terminal, Scripts, Key Effects)
+
+0.22.2 bundles the security rebuilds of the eleven official plugins
+(Docker 0.1.2, Git 0.1.2, GitHub 0.2.2, GitLab 0.1.3, Jira 0.1.3, Key
+Effects 0.1.1, Notifications 0.1.3, Projects 0.3.1, Scripts 0.1.1,
+Workflows 0.1.2, Workspace 0.1.2; `plugins/first-party/artifacts.json`),
+moves the plugin runtime to Wasmtime 50.0.5 and the app, the agent and
+the plugin runtime to serde_json 1.0.157 and serde 1.0.230, and fixes workflow node threads, terminal process
+groups, stopped programs on macOS, Scripts steps in workflows and late key
+effects (CHANGELOG). No migration, IPC protocol 28, schema 22, export
+payload 10, plugin API 1.15, all as in 0.22.1. The fixes are covered by
+automated tests; the checks below are the manual ones.
+
+**Physical validation on a Stream Deck MK.2 is still pending
+([#650](https://github.com/knittingcode/deckpilot/issues/650)) and is not
+claimed for this release**; section 4i's checks 1 to 5 still apply.
+**None of the checks below has been performed yet**; check 6 needs a
+**physical Stream Deck**. Section 4f (Windows terminal sessions) still
+does not apply. Use the packages of the release-candidate commit (the
+*Packaging* workflow's artifacts of that commit on `main`; unsigned on
+Windows and Linux, like the release's) and a fresh test user or a backup
+of the data folder.
+
+| # | Platform | Setup | Steps | Expected |
+| - | -------- | ----- | ----- | -------- |
+| 1 | Any, upgrade | 0.22.1, configured; GitHub and Scripts turned on with their grants, Docker turned off | Install 0.22.2; open Settings › Plugins | No migration and no new backup; the eleven bundled plugins at the versions above; GitHub and Scripts still on with the same grants, Docker still off; nothing new is asked for |
+| 2 | Any, fresh install | 0.22.2 on a new user | Open Settings › Plugins | The eleven bundled plugins at the versions above, the default ones seeded as in 0.22.1 (Key Effects and Scripts turned off until consent) |
+| 3 | Any | 0.22.2, a workflow with two Sub-workflow nodes in parallel branches, each running four parallel *Delay* steps | Run it and watch the run | Never more than four steps shown running at once; the run ends |
+| 4 | macOS, Linux | 0.22.2; a key *Run in terminal* running `sh -c 'nohup sleep 600 >/dev/null 2>&1 </dev/null & sleep 1'` | Press the key, wait for the session to end; look for `sleep 600` (`pgrep -f "sleep 600"`) | No `sleep 600` left running |
+| 5 | Any | 0.22.2; a project A and a project B; a workflow with a Scripts step that lists the project's repositories after a 10 s *Delay* | Start it with A active, switch to B during the delay | The Scripts step lists A's repositories |
+| 6 | Any, physical Stream Deck MK.2 | 0.22.2, Key Effects on; a key whose workflow ends with a five-flash result | Press the key while the machine is busy (a build running) | Five flashes on the device, and the app's mirror shows the key's pulse again after the flash |
+| 7 | macOS | 0.22.2; *Use smart quotes and dashes* on | Type `echo "x"` into *Run in terminal* › Arguments, save, reopen | The quotes stay straight |
+| 8 | Any | 0.22.2 in Polish | Open Settings, the Action Library and the Variables page | Built-in modules and their actions in Polish; `workflow.state` and `workflow.revision` named *Run state* and *Workflow revision*, not *Run id* |
+| 9 | Any | 0.22.2, no network at start | Start DeckPilot, open the Marketplace, connect the network | The Marketplace says the registry cannot be reached and when it tries again, then shows the verified registry (seq 5 or later) without Retry |
+| 10 | macOS, signed in-app update | 0.22.1 from its release, configured | After 0.22.2 is published: Check for updates, install | No keychain prompt; same configuration; app and agent at 0.22.2; plugins as in check 1 |
+| 11 | Windows 11 | 0.22.2; a key *Run in terminal* with System program `C:\Windows\System32\cmd.exe` | Press the key | Refused as in 0.22.1: terminal sessions are not available on Windows yet; nothing starts |
+
+Record the OS version, package and result of each check in the release's
+validation notes. Check 10 can only run after publication; every other
+check can run on the release-candidate packages before the tag.
+
 ## Results for 0.5.0
 
 | Area | Result | How |

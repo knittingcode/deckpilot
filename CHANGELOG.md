@@ -15,15 +15,21 @@ released either. 0.6.0 is the first version intended for publication.
 
 ## [Unreleased]
 
-### Security
+## [0.22.2] - 2026-12-19
 
-- The plugin sandbox uses Wasmtime 50.0.5 (was 50.0.4), which fixes
-  RUSTSEC-2026-0691, RUSTSEC-2026-0692 and RUSTSEC-2026-0693 (Wasmtime's
-  advisories of 2026-12-17). DeckPilot's engine was not exposed to them:
-  it is built without async support, without the Winch compiler and
-  without garbage collection, and each plugin runs in its own sandboxed
-  host process. serde 1.0.230 replaces the yanked 1.0.229 in the app and
-  the plugin runtime.
+**Before you upgrade.** 0.22.2 is a patch release of 0.22.1. There is no
+database migration (schema 22 stays), and the plugin store (schema 7),
+export payloads (10) and the workflow file format (1) are unchanged.
+Upgrading from 0.22.0 or 0.22.1 needs no backup and no step of its own;
+upgrading from an older version is the upgrade of 0.22.0
+(`docs/compatibility.md`).
+
+- The app and the agent still speak IPC protocol 28.
+- Plugin API unchanged (1.15). The eleven bundled plugins are their
+  security rebuilds (see Security): same actions, settings and
+  permissions, updated at the first start with grants and on or off state
+  kept.
+- Terminal sessions on Windows stay off, as in 0.22.1.
 
 ### Added
 
@@ -193,13 +199,18 @@ released either. 0.6.0 is the first version intended for publication.
 
 ### Security
 
-- The plugin sandbox uses Wasmtime 50.0.4 (was 50.0.2), which fixes the
+- The plugin sandbox uses Wasmtime 50.0.5 (was 50.0.2), which fixes the
   Wasmtime advisories RUSTSEC-2026-0633 to 0644 and 0646 to 0648 (fixed in
-  Wasmtime's releases of 2026-12-04). Each plugin still runs in its own
-  sandboxed host process.
+  Wasmtime's releases of 2026-12-04) and RUSTSEC-2026-0691 to 0693 (of
+  2026-12-17). DeckPilot's engine was not exposed to the last three: it is
+  built without async support, without the Winch compiler and without
+  garbage collection. Each plugin still runs in its own sandboxed host
+  process.
 - serde_json 1.0.157 (was 1.0.154) in the app, the agent and the plugin
   runtime, which fixes RUSTSEC-2026-0649, RUSTSEC-2026-0650 (parsing a
   deeply nested value could overflow the stack) and RUSTSEC-2026-0659.
+- serde 1.0.230 replaces the yanked 1.0.229 in the app, the agent and the
+  plugin runtime.
 - The reviewed privileged policy lists the next patch version of each
   privileged official plugin: Docker 0.1.2, Git 0.1.2, Projects 0.3.1,
   Scripts 0.1.1, Workflows 0.1.2 and Workspace 0.1.2. They are the earlier
