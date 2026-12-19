@@ -15,6 +15,16 @@ released either. 0.6.0 is the first version intended for publication.
 
 ## [Unreleased]
 
+### Security
+
+- The plugin sandbox uses Wasmtime 50.0.5 (was 50.0.4), which fixes
+  RUSTSEC-2026-0691, RUSTSEC-2026-0692 and RUSTSEC-2026-0693 (Wasmtime's
+  advisories of 2026-12-17). DeckPilot's engine was not exposed to them:
+  it is built without async support, without the Winch compiler and
+  without garbage collection, and each plugin runs in its own sandboxed
+  host process. serde 1.0.230 replaces the yanked 1.0.229 in the app and
+  the plugin runtime.
+
 ### Added
 
 - `DECKPILOT_PERF_STATS=1` starts the agent with performance counters for
