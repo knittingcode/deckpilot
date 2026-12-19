@@ -232,9 +232,9 @@ upgrade).
 0.22.2 is a patch release of 0.22.1 with no migration: IPC protocol 28,
 configuration database schema 22 and plugin store schema 7, export
 payload 10 and the workflow file of format 1, all unchanged. Plugin API
-1.15, unchanged. Its other changes (CHANGELOG; among them Wasmtime 50.0.4
-and serde_json 1.0.157 in the app, the agent and the plugin runtime)
-touch no format. It bundles the dependency-only security rebuilds of all
+1.15, unchanged. Its other changes (CHANGELOG; among them Wasmtime 50.0.5
+in the plugin runtime, serde_json 1.0.157 and serde 1.0.230 in the app,
+the agent and the plugin runtime) touch no format. It bundles the dependency-only security rebuilds of all
 eleven official plugins (knittingcode/deckpilot-plugins#129: `serde_json`
 1.0.157 for RUSTSEC-2026-0649, -0650 and -0659, `serde` 1.0.230 for the
 yanked 1.0.229): Docker 0.1.2, Git 0.1.2, GitHub 0.2.2, GitLab 0.1.3, Jira

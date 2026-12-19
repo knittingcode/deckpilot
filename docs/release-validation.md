@@ -606,8 +606,8 @@ check can run on the release-candidate packages before the tag.
 (Docker 0.1.2, Git 0.1.2, GitHub 0.2.2, GitLab 0.1.3, Jira 0.1.3, Key
 Effects 0.1.1, Notifications 0.1.3, Projects 0.3.1, Scripts 0.1.1,
 Workflows 0.1.2, Workspace 0.1.2; `plugins/first-party/artifacts.json`),
-moves the app, the agent and the plugin runtime to Wasmtime 50.0.4 and
-serde_json 1.0.157, and fixes workflow node threads, terminal process
+moves the plugin runtime to Wasmtime 50.0.5 and the app, the agent and
+the plugin runtime to serde_json 1.0.157 and serde 1.0.230, and fixes workflow node threads, terminal process
 groups, stopped programs on macOS, Scripts steps in workflows and late key
 effects (CHANGELOG). No migration, IPC protocol 28, schema 22, export
 payload 10, plugin API 1.15, all as in 0.22.1. The fixes are covered by
