@@ -425,6 +425,15 @@ jobs:
   # the release workflow does (agent built in a bash step with Strawberry
   # Perl for OpenSSL), with updater signatures from a throwaway key, and
   # checks their contents. Not code-signed; nothing is published.
+  #
+  # Duration (docs/development.md, "Runs and caches"): 30-53 minutes with
+  # the cache of main, 60-61 with no cache at all. The release links (fat
+  # LTO, one codegen unit) of the agent and the app take 10-22
+  # minutes each whatever the cache holds. A run that reaches the timeout
+  # was slowed by its runner: compare its uncached deckpilot-registry
+  # build ("Finished `dev` profile" in "Build and stage the plugin
+  # runtime", 1-1.5 minutes normally) and run it again; do not raise the
+  # timeout.
   package-windows:
     name: Package check (Windows installers)
     needs: changes

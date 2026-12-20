@@ -355,6 +355,33 @@ Runs and caches:
   `RUST*`, `CC*`, `CFLAGS*`, `CXX*` and `CMAKE*` variable. Otherwise the
   restore misses. It should also run on the same runner label, because the
   key does not include the image version.
+- `Package check (Windows installers)` has a timeout of 105 minutes. In
+  the 41 successful runs from 2026-12-15 to 2026-12-20 it took 30–53
+  minutes with the cache of `main`, and 60 and 61 minutes in the two runs
+  that found no cache at all (49792385115, 50540424062). Per step: the
+  plugin runtime 3–9 minutes, the agent 8–22, the installers 10–19, the
+  package checks 5–9. The two release builds dominate and no cache
+  shortens their last part: the release profile links with fat LTO and
+  one codegen unit, so the final `deckpilot-agent` crate (with the
+  `plugins` feature, Wasmtime and Cranelift) and the final
+  `deckpilot-desktop` crate take 10–22 minutes each, whatever was
+  restored.
+- The `deckpilot-registry` debug build in the plugin runtime step (the
+  tool for `release verify` of the bundled plugin artifacts, built in
+  `plugins/runtime/target`, which is never cached) does the same work in
+  every run and takes 1–1.5 minutes on a normal runner, so it shows the
+  runner's speed. The one run that reached the timeout (49845994028,
+  2026-12-16) had restored the cache with a full match, yet took 5 m 59 s
+  for it, 17 m 30 s for the plugin host and 58 m 50 s for the agent; the
+  next run (49869070273) restored the same cache entry and took 1 m 29 s,
+  4 m 21 s and 12 m 46 s for the same builds. That runner was about four
+  times slower; on the same day another Windows run of this job ended
+  with "The hosted runner lost communication with the server"
+  (49799390829). When the job reaches its timeout, check that build's
+  time and run the job again rather than raising the timeout. Saving the
+  cache on failure would not have helped: rust-cache saves nothing after a
+  full-match restore ("Cache up-to-date."), and a cancelled run leaves the
+  entry it restored in place for the next one.
 - CI builds with `CARGO_PROFILE_DEV_DEBUG=line-tables-only` (and the same for
   the test profile): backtraces keep file and line numbers, while builds,
   links and caches are smaller. `rust-cache` already sets
