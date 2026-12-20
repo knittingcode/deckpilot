@@ -442,8 +442,11 @@ tools/ci/merge-gate.sh 742 --head <sha> --wait 90 --evidence-file review.md --me
   all check runs of all check suites (paginated), the check suites
   themselves (a workflow that has not finished, even between two dependent
   jobs, is still running) and the commit statuses, plus the required
-  checks of the branch rules, where one that has not reported counts as
-  missing.
+  checks of the branch rulesets, where one that has not reported counts as
+  missing. A head on which no check run and no commit status has reported
+  at all counts as missing too. Classic branch protection is not read
+  (`main` has none; GitHub would still enforce its required checks at
+  merge).
 - Pending or missing checks are waited for, at most `--wait` minutes,
   polling every 60 seconds. Running out of time ends with "not mergeable:
   timed out". A timeout, an unknown or unparseable result, and an API
@@ -467,7 +470,10 @@ tools/ci/merge-gate.sh 742 --head <sha> --wait 90 --evidence-file review.md --me
 
 **Infrastructure failures.** An optional check that failed because of the
 infrastructure, not the change, may be allowed with
-`--allow-infra '<check name>=<reason>'`. Before using it, read the job's
+`--allow-infra '<check name>=<reason>'`; it applies only to a
+conclusion of `failure`, `timed_out`, `cancelled` or `startup_failure`,
+never to `action_required`, `stale`, a status `error`, an unknown result
+or a check that has not finished. Before using it, read the job's
 log and name the cause and its evidence in the reason, with a link to the
 log line or the outage, e.g.
 `--allow-infra 'Package install (...)=Docker Hub HTTP 502 pulling fedora:42, https://github.com/knittingcode/deckpilot/actions/runs/<run>/job/<job>'`.

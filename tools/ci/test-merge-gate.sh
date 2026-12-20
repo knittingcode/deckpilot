@@ -343,6 +343,49 @@ setup
 runs "Frontend|completed|skipped" "Rust (ubuntu-latest)|completed|success" > "$FIX/runs-p1"
 gate 1 "required skipped: blocked" "${m[@]}"
 
+# Nothing has reported at all, and the rules require nothing: not a pass.
+setup
+echo '{"total_count":0,"check_runs":[]}' > "$FIX/runs-p1"
+echo '{"total_count":0,"check_suites":[]}' > "$FIX/suites-p1"
+echo '[]' > "$FIX/rules"
+POLL=60 gate 1 "nothing reported, no rules: blocked" "${m[@]}" --wait 1 --merge --evidence-file "$FIX/evidence.md"
+expect_in "$FIX/out" "nothing reported, no rules: timed out" "not mergeable: timed out"
+expect_in "$FIX/out" "nothing reported, no rules: says so" "(no check run or commit status has reported)"
+expect_log no "nothing reported, no rules: no merge" "pr merge"
+# A commit status alone is a report.
+echo '{"total_count":1,"statuses":[{"context":"ci/external","state":"success"}]}' > "$FIX/status-p1"
+gate 0 "only a commit status reported, no rules: mergeable" "${m[@]}"
+
+# An allowance covers failure, timed_out, cancelled and startup_failure only.
+for c in failure timed_out cancelled startup_failure; do
+  setup
+  runs "Frontend|completed|success" "Rust (ubuntu-latest)|completed|success" \
+    "$infra_name|completed|$c" > "$FIX/runs-p1"
+  gate 0 "allowance on optional $c: allowed" "${m[@]}" \
+    --allow-infra "$infra_name=outage, https://example.invalid/log"
+done
+for c in action_required stale something_new; do
+  setup
+  runs "Frontend|completed|success" "Rust (ubuntu-latest)|completed|success" \
+    "$infra_name|completed|$c" > "$FIX/runs-p1"
+  gate 1 "allowance on optional $c: blocked" "${m[@]}" \
+    --allow-infra "$infra_name=outage, https://example.invalid/log"
+done
+setup
+runs "Frontend|completed|success" "Rust (ubuntu-latest)|completed|success" \
+  "$infra_name|completed|" > "$FIX/runs-p1"
+gate 1 "allowance on a completed run without a conclusion: blocked" "${m[@]}" \
+  --allow-infra "$infra_name=outage, https://example.invalid/log"
+runs "Frontend|completed|success" "Rust (ubuntu-latest)|completed|success" \
+  "$infra_name|in_progress|" > "$FIX/runs-p1"
+gate 1 "allowance on a pending check: still waited for, timed out" "${m[@]}" \
+  --allow-infra "$infra_name=outage, https://example.invalid/log"
+expect_in "$FIX/out" "allowance on a pending check: timed out" "not mergeable: timed out"
+setup
+echo '{"total_count":1,"statuses":[{"context":"ci/external","state":"error"}]}' > "$FIX/status-p1"
+gate 1 "allowance on a commit status error: blocked" "${m[@]}" \
+  --allow-infra "ci/external=outage, https://example.invalid/log"
+
 # Required commit statuses (no app; empty fields must not shift the row).
 setup
 jq '.[1].parameters.required_status_checks += [{"context":"ci/external"}]' "$FIX/rules" > "$FIX/rules.tmp" \

@@ -15,7 +15,9 @@
 #   (one that has not completed is still running: a workflow between two
 #   dependent jobs, or one whose jobs have not started yet), and every
 #   commit status;
-# - the required status checks of the base branch's rules. A required check
+# - the required status checks of the base branch's rules (rulesets only:
+#   classic branch protection is not read; main has none, and GitHub still
+#   enforces classic required checks at merge). A required check
 #   that has not reported yet counts as missing, i.e. pending.
 #
 # Each check is classified: success, neutral, skipped, pending (queued,
@@ -31,10 +33,14 @@
 #   something changed and blocks.
 # - pending or missing: waited for, polling every GATE_POLL_SECONDS (60),
 #   at most --wait minutes (default 0: no waiting). Running out of time is
-#   "not mergeable: timed out", never success.
+#   "not mergeable: timed out", never success. A head on which no check
+#   run and no commit status has reported at all counts as missing too,
+#   even when the rules require nothing.
 # - blocking: not mergeable, unless the check is not required and is named
 #   by --allow-infra with a reason that names the infrastructure cause and
-#   links its evidence (an https:// URL, e.g. the failing job's log). Only
+#   links its evidence (an https:// URL, e.g. the failing job's log), and
+#   only when its conclusion is failure, timed_out, cancelled or
+#   startup_failure (never action_required, stale, error or unknown). Only
 #   for infrastructure failures (registry or mirror outages, runner loss),
 #   never for code or test failures. An allowed check is printed and, with
 #   --merge, recorded in the pull request.
@@ -377,6 +383,12 @@ evaluate() {
     verdict=$(classify "$class" "$required" "$name")
     printf '%s\037%s\037%s\037%s\037%s\037%s\n' "$verdict" "$class" "$required" "$kind" "$name" "$link" >> "$work/rows.tsv"
   done < "$work/checks.tsv"
+  # Nothing at all has reported (no check run, no commit status): not a
+  # pass, even when the rules require nothing. Waited for like a missing
+  # check, so a commit whose workflows have not started yet times out.
+  if ! cut -d "$us" -f 1 "$work/checks.tsv" | grep -qE '^(check|status)$'; then
+    printf 'wait\037missing\037no\037none\037(no check run or commit status has reported)\037\n' >> "$work/rows.tsv"
+  fi
   # Required checks that have not reported at all.
   while IFS="$us" read -r ctx int; do
     [ -n "$ctx" ] || continue
@@ -423,9 +435,9 @@ classify() {
       if [ "$required" = yes ]; then echo block; else echo listed; fi
       ;;
     pending | missing) echo wait ;;
-    *)
-      # failure, timed_out, cancelled, action_required, startup_failure,
-      # stale, error, unknown.
+    failure | timed_out | cancelled | startup_failure)
+      # Only these can be infrastructure failures, and only on an optional
+      # check.
       if [ "$required" = no ]; then
         i=0
         while [ "$i" -lt "${#allow_names[@]}" ]; do
@@ -436,6 +448,10 @@ classify() {
           i=$((i + 1))
         done
       fi
+      echo block
+      ;;
+    *)
+      # action_required, stale, a status error, unknown: never allowed.
       echo block
       ;;
   esac
