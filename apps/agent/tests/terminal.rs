@@ -1523,6 +1523,165 @@ async fn what_a_workflow_node_passes_to_a_shell() {
     );
 }
 
+/// Issue #697 (the security review of #687): the opt-in that refusal names
+/// works from a workflow node, end to end. A shell in both *Allowed
+/// executables* and *Shells that may receive values from variables*,
+/// written as the node's Program, with a shared variable templated into the
+/// node's Arguments: the run starts that shell and the variable's value
+/// arrives as one whole argument. The opt-in never reaches a workflow
+/// variable or another step's value: those stay refused with the shell
+/// opted in, and nothing starts for them.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::too_many_lines)] // One fixture, then the refusal and the run.
+async fn an_opted_in_shell_written_in_a_node_receives_a_shared_variable() {
+    use deckpilot_core::graph::{ValueKind, WorkflowVariable};
+    use deckpilot_core::variables::{
+        ScopeKey, VariableDefinition, VariableKey, VariableScope, VariableType, VariableValue,
+    };
+    use deckpilot_core::{ActionParameters, ParameterValue};
+    use deckpilot_modules::terminal;
+    use serde_json::{Value, json};
+
+    let dir = TempDir::new("deckpilot-terminal-node-opt-in");
+    let mut profile = Profile::new("Work");
+    let instance = support::registry()
+        .create_instance(
+            "Run in terminal",
+            terminal::run_id(),
+            &ActionParameters::new(),
+        )
+        .unwrap();
+    let action = instance.id;
+    profile.actions.push(instance);
+    let text = |value: &str| json!({"type": "text", "value": value});
+    let template = |value: &str| json!({"type": "template", "value": value});
+    let mut workflow = |name: &str, overrides: Value| {
+        let mut workflow = support::graph_workflow(
+            name,
+            support::graph(
+                &json!([
+                    {"id": "start", "type": "trigger"},
+                    {"id": "remember", "type": "setVariable", "values": {
+                        "script": {"type": "template", "template": "echo from-a-step"},
+                    }},
+                    {"id": "run", "type": "action", "action": action,
+                     "overrides": overrides},
+                ]),
+                &json!([
+                    {"from": "start", "to": "remember"},
+                    {"from": "remember", "to": "run"},
+                ]),
+            ),
+        );
+        workflow.variables = vec![WorkflowVariable::new("script", ValueKind::Text)];
+        let id = workflow.id;
+        profile.workflows.push(workflow);
+        id
+    };
+    // The Program written in the node (Value for this node), never a
+    // literal of the action itself, which has no parameters.
+    let shared_template = workflow(
+        "A shared variable written into the Arguments",
+        json!({"program": text("/bin/sh"), "arguments": template("-c\n{{ shared.qa.script }}")}),
+    );
+    let step_template = workflow(
+        "A workflow variable written into the Arguments",
+        json!({"program": text("/bin/sh"), "arguments": template("-c\n{{ steps.vars.output.script }}")}),
+    );
+    // /bin/sh in both allow-lists: the user's explicit opt-in.
+    let settings = (
+        terminal::module_id(),
+        ActionParameters::new()
+            .with(terminal::ALLOW_SESSIONS, ParameterValue::Boolean(true))
+            .with(
+                terminal::ALLOWED_EXECUTABLES,
+                ParameterValue::Text("/bin/sh".into()),
+            )
+            .with(
+                terminal::VARIABLE_SHELLS,
+                ParameterValue::Text("/bin/sh".into()),
+            ),
+    );
+    let (paths, key) = support::data_dir(&dir, &profile, &[settings]);
+    let store = support::open_store(&paths, &key);
+    let variable = VariableKey::new("qa.script").unwrap();
+    store
+        .save_shared_variable(&VariableDefinition::new(
+            variable.clone(),
+            VariableType::String,
+            &[VariableScope::Global],
+        ))
+        .unwrap();
+    // One argument with spaces and a quote: it must arrive whole, as `-c`'s
+    // script, never split into several arguments. It waits for a line so
+    // the session is still there when the test attaches.
+    store
+        .set_shared_variable_value(
+            &variable,
+            &ScopeKey::Global,
+            &VariableValue::String(
+                "printf 'opted-in:%s\\n' 'one whole argument'; read answer; echo \"done:$answer\""
+                    .into(),
+            ),
+        )
+        .unwrap();
+    drop(store);
+    let mock = MockBackend::new();
+    let agent = TestAgent::start_unlocked(&paths, &key, &mock, None).await;
+    let mut client = agent.client().await;
+    let run = async |workflow| {
+        let started = agent.start_workflow(workflow).await.unwrap();
+        let record = agent.wait_finished(started.id).await;
+        record
+            .nodes
+            .iter()
+            .find(|n| n.node.as_str() == "run")
+            .cloned()
+            .unwrap_or_else(|| panic!("{record:#?}"))
+    };
+
+    // The opt-in does not reach another step's value.
+    let node = run(step_template).await;
+    let error = node.error.clone().unwrap_or_else(|| panic!("{node:#?}"));
+    assert_eq!(
+        error.action_code.as_deref(),
+        Some(terminal::codes::SHELL_INTERPOLATION),
+        "{error:?}"
+    );
+    let Response::TerminalSessions { sessions } =
+        client.request(Request::ListTerminals).await.unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(sessions, Vec::new(), "nothing started");
+
+    // A shared variable does: the opted-in shell runs its value.
+    let node = run(shared_template).await;
+    assert!(node.error.is_none(), "{node:#?}");
+    let Response::TerminalSessions { sessions } =
+        client.request(Request::ListTerminals).await.unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(sessions.len(), 1, "{sessions:?}");
+    assert_eq!(sessions[0].program, "/bin/sh");
+    let id = sessions[0].id;
+    attach(&mut client, id).await;
+    let mut seen = Seen::default();
+    until_text(&mut client, id, &mut seen, "opted-in:one whole argument").await;
+    ok(
+        &mut client,
+        Request::TerminalInput {
+            session: id,
+            data: "yes\r".into(),
+        },
+    )
+    .await;
+    until_text(&mut client, id, &mut seen, "done:yes").await;
+    assert_eq!(until_exit(&mut client, id, &mut seen).await.code, Some(0));
+}
+
 /// The 0.19.1 review's M2: a value of a sensitive text variable never
 /// becomes an argument of a program, whether a key's action templates it
 /// into Arguments or a workflow node maps it there. Refused before

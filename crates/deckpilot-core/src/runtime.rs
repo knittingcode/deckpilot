@@ -1044,7 +1044,10 @@ impl Engine {
                           keys: &crate::graph::executor::NodeKeys<'_>| {
             let overrides = (!overrides.is_empty()).then_some(overrides);
             // The run's node outputs so far, for `steps.` references in the
-            // instance's own parameters; mapped values arrive as literals.
+            // instance's own parameters. Mapped values arrive resolved, as
+            // values without `{{ }}`, but `keys` names them: they are
+            // re-marked `Provenance::Mapped` (and values written in the
+            // node itself `Provenance::Node`), never taken for `Literal`.
             self.execute_with_outputs(
                 profile,
                 machine,
