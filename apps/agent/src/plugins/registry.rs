@@ -654,29 +654,26 @@ impl Registry {
     /// failed refresh plans a retry).
     fn plan_renewal(&mut self, now: chrono::DateTime<Utc>) {
         self.renew_at = match self.client.freshness(now) {
-            Freshness::Fresh => self.stale_at(now).and_then(|at| renewal(at, now)),
+            Freshness::Fresh => self.stale_at().and_then(|at| renewal(at, now)),
             _ => None,
         };
     }
 
-    /// When (on the wall clock, read at `now`) the client counts the
-    /// verified state stale, exactly as [`RegistryClient::freshness`]
-    /// does: the timestamp's expiry (and the index's, where the policy
-    /// enforces it) plus the clock skew, earlier by as much as the stored
-    /// clock floor is ahead of `now`.
-    fn stale_at(&self, now: chrono::DateTime<Utc>) -> Option<chrono::DateTime<Utc>> {
-        let state = self.client.state();
+    /// When the client counts the verified state stale: the timestamp's
+    /// expiry (and the index's, where the policy enforces it) plus the
+    /// clock skew. [`RegistryClient::freshness`] compares that with the
+    /// later of the clock and the stored clock floor; a floor ahead of the
+    /// clock never makes it stale sooner on the clock (a floor past this
+    /// moment already counts as stale), so the floor plays no part here.
+    fn stale_at(&self) -> Option<chrono::DateTime<Utc>> {
         let policy = self.client.policy();
-        let mut expires = state.timestamp.as_ref()?.expires;
+        let mut expires = self.client.state().timestamp.as_ref()?.expires;
         if policy.enforce_index_expiry
             && let Some(index) = self.client.index()
         {
             expires = expires.min(index.expires);
         }
-        let ahead = state.clock_floor.map_or(chrono::Duration::zero(), |floor| {
-            (floor - now).max(chrono::Duration::zero())
-        });
-        Some(expires + policy.clock_skew - ahead)
+        Some(expires + policy.clock_skew)
     }
 
     /// When the registry is due to be tried again by itself, or renewed

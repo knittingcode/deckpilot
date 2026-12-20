@@ -1146,3 +1146,58 @@ fn only_a_budget_that_ran_out_after_an_answer_is_too_slow() {
     ));
     assert!(!silent.too_slow());
 }
+
+/// Delta review of #749: a clock floor ahead of the clock (the clock went
+/// forward, then was set right) does not bring the stale moment closer,
+/// so renewals are not planned every few seconds; once the state really
+/// turns stale the retries still take over.
+#[test]
+fn a_clock_floor_ahead_of_the_clock_does_not_hurry_renewals() {
+    use crate::plugins::registry_retry::MIN_RENEW_WAIT;
+    let site = Site::new("renewal-floor");
+    let today = (Utc::now() - t0()).num_days();
+    site.publish(today);
+    let server = HttpsServer::start(&site.work());
+    let mut registry = background_registry(&site, &server);
+    assert!(matches!(registry.refresh(), Ok(Refresh::Updated { .. })));
+    let expires = registry
+        .client()
+        .state()
+        .timestamp
+        .as_ref()
+        .unwrap()
+        .expires;
+    let skew = registry.client().policy().clock_skew;
+    // Verified once while the clock was two minutes short of the stale
+    // moment: the floor is there now.
+    registry.set_clock_offset(expires + skew - chrono::Duration::minutes(2) - Utc::now());
+    assert!(matches!(
+        registry.refresh_in_background(),
+        Ok(Refresh::Unchanged { .. })
+    ));
+    let floor = registry.client().state().clock_floor.unwrap();
+    assert!(
+        floor >= expires + skew - chrono::Duration::minutes(3),
+        "{floor}"
+    );
+    // The clock set right again, the registry unreachable: still fresh,
+    // and the renewal is planned by the clock, not by the floor.
+    registry.set_clock_offset(chrono::Duration::zero());
+    server.set_offline(true);
+    let now = Utc::now();
+    assert!(matches!(
+        registry.refresh_in_background(),
+        Ok(Refresh::Offline(Freshness::Fresh))
+    ));
+    let renew = registry.renew_at().expect("a renewal is planned");
+    let floor_wait = chrono::Duration::from_std(MIN_RENEW_WAIT).unwrap();
+    assert!(renew - now >= floor_wait, "{renew} is too soon after {now}");
+    // Once it really is stale: the retries take over.
+    registry.set_clock_offset(expires + skew + chrono::Duration::seconds(1) - Utc::now());
+    assert!(matches!(
+        registry.refresh_in_background(),
+        Ok(Refresh::Offline(Freshness::Stale(_)))
+    ));
+    assert_eq!(registry.renew_at(), None);
+    assert!(registry.status().next_attempt.is_some());
+}
