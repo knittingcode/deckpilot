@@ -15,8 +15,9 @@ use std::time::{Duration, Instant};
 use deckpilot_plugin_abi::describe::PluginDescriptor;
 use deckpilot_plugin_abi::frame::{FrameError, read_frame, write_frame};
 use deckpilot_plugin_abi::limits::{
-    MAX_FRAME_TO_SUPERVISOR, MAX_HOST_CALL_REPLY, MAX_HOST_CALLS_PER_INVOCATION, MAX_LOAD_FRAME,
-    MAX_MODULE_BYTES, MAX_SCRIPT_HOST_CALLS, MAX_SCRIPT_POLLS, MAX_STATE_HOST_CALLS,
+    MAX_FATAL_DETAIL, MAX_FRAME_TO_SUPERVISOR, MAX_HOST_CALL_REPLY, MAX_HOST_CALLS_PER_INVOCATION,
+    MAX_LOAD_FRAME, MAX_MODULE_BYTES, MAX_SCRIPT_HOST_CALLS, MAX_SCRIPT_POLLS,
+    MAX_STATE_HOST_CALLS,
 };
 use deckpilot_plugin_abi::protocol::{
     Enforcement, FatalReason, GuestLimits, PROTOCOL_VERSION, SandboxReport, ToHost, ToSupervisor,
@@ -380,6 +381,46 @@ fn action_calls(limits: &GuestLimits) -> u32 {
     }
 }
 
+/// A `fatal` message's `detail` as the supervisor keeps it: at most
+/// [`MAX_FATAL_DETAIL`] characters (cut on a character boundary, the last
+/// one replaced by `…` when cut), line breaks and tabs as spaces, and every
+/// other control character (C0, DEL, C1) and every bidirectional or line
+/// separator formatting character as U+FFFD. An honest host already sends at
+/// most that many characters, but the host is assumed compromised (design
+/// §4.4): it could otherwise put a whole frame (256 KiB), including action
+/// parameters it was given, or terminal escape sequences into the agent's
+/// logs and the user's message (#688).
+fn fatal_detail(detail: &str) -> String {
+    let mut shown = String::with_capacity(detail.len().min(MAX_FATAL_DETAIL));
+    for (n, c) in detail.chars().enumerate() {
+        if n == MAX_FATAL_DETAIL {
+            shown.pop();
+            shown.push('\u{2026}');
+            break;
+        }
+        shown.push(match c {
+            '\t' | '\n' | '\r' => ' ',
+            c if c.is_control() || is_layout_control(c) => '\u{FFFD}',
+            c => c,
+        });
+    }
+    shown
+}
+
+/// Formatting characters that reorder or break the text around them where
+/// it is shown: the bidirectional marks, embeddings, overrides and isolates
+/// (Unicode `Bidi_Control`) and the line and paragraph separators.
+fn is_layout_control(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061C}'
+            | '\u{200E}'
+            | '\u{200F}'
+            | '\u{2028}'..='\u{202E}'
+            | '\u{2066}'..='\u{2069}'
+    )
+}
+
 /// A running host. Dropping it kills the process.
 pub struct PluginHost {
     child: HostProcess,
@@ -547,7 +588,7 @@ impl PluginHost {
             Recv::Msg(ToSupervisor::Fatal { reason, detail }) => {
                 let status = self.reap();
                 Err(HostError::LoadFailed {
-                    detail: format!("{reason:?}: {detail}"),
+                    detail: format!("{reason:?}: {}", fatal_detail(&detail)),
                     status,
                 })
             }
@@ -815,7 +856,7 @@ impl PluginHost {
                 Recv::Msg(ToSupervisor::Fatal { reason, detail }) => {
                     let status = self.reap();
                     return Err(HostError::Crashed {
-                        fatal: Some((reason, detail)),
+                        fatal: Some((reason, fatal_detail(&detail))),
                         status,
                     });
                 }
@@ -962,5 +1003,64 @@ fn kind(m: &ToSupervisor) -> &'static str {
         ToSupervisor::Result { .. } => "result",
         ToSupervisor::StateResult { .. } => "stateResult",
         ToSupervisor::Fatal { .. } => "fatal",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fatal_detail_keeps_a_short_clean_detail() {
+        assert_eq!(fatal_detail("trap: unreachable"), "trap: unreachable");
+        assert_eq!(fatal_detail(""), "");
+        let full = "a".repeat(MAX_FATAL_DETAIL);
+        assert_eq!(fatal_detail(&full), full);
+    }
+
+    #[test]
+    fn fatal_detail_is_cut_to_the_cap_on_a_character_boundary() {
+        // Two-, three- and four-byte characters, so that a byte cut would
+        // split one.
+        for c in ['a', 'ż', '€', '🦀'] {
+            let long: String = std::iter::repeat_n(c, MAX_FATAL_DETAIL * 3).collect();
+            let shown = fatal_detail(&long);
+            assert_eq!(shown.chars().count(), MAX_FATAL_DETAIL, "{c}");
+            assert!(shown.ends_with('\u{2026}'), "{c}");
+            assert!(
+                shown
+                    .chars()
+                    .take(MAX_FATAL_DETAIL - 1)
+                    .all(|shown| shown == c),
+                "{c}"
+            );
+        }
+        let over = "b".repeat(MAX_FATAL_DETAIL + 1);
+        let shown = fatal_detail(&over);
+        assert_eq!(shown.chars().count(), MAX_FATAL_DETAIL);
+        assert_eq!(
+            shown,
+            format!("{}\u{2026}", "b".repeat(MAX_FATAL_DETAIL - 1))
+        );
+    }
+
+    #[test]
+    fn fatal_detail_has_no_control_characters() {
+        let hostile = "a\nb\r\nc\td\u{1b}[31mred\u{1b}]0;title\u{7}\u{0}\u{7f}\u{85}\u{9b}x\
+                       \u{202e}rtl\u{2066}iso\u{2069}\u{200f}\u{2028}\u{2029}\u{61c}";
+        let shown = fatal_detail(hostile);
+        assert!(
+            !shown
+                .chars()
+                .any(|c| c.is_control() || is_layout_control(c)),
+            "{shown:?}"
+        );
+        assert_eq!(
+            shown,
+            "a b  c d\u{FFFD}[31mred\u{FFFD}]0;title\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}x\
+             \u{FFFD}rtl\u{FFFD}iso\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}"
+        );
+        // Ordinary non-ASCII text stays.
+        assert_eq!(fatal_detail("zażółć € 🦀"), "zażółć € 🦀");
     }
 }

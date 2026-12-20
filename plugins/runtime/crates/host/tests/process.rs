@@ -782,6 +782,35 @@ fn a_malformed_frame_is_not_repeated_in_the_fatal_detail() {
     }
 }
 
+/// A `load` whose module is not valid base64 fails in the protocol's own
+/// `base64_bytes` deserializer (a custom serde error, not one of serde's
+/// provided ones); its detail stays the quiet fallback and never repeats
+/// the module text (#688).
+#[test]
+fn an_invalid_base64_module_is_not_repeated_in_the_fatal_detail() {
+    let load = serde_json::to_string(&ToHost::Load {
+        abi_version: 1,
+        module: vec![0, 97, 115, 109],
+        limits: GuestLimits::default(),
+    })
+    .unwrap();
+    assert!(load.contains(r#""module":"AGFzbQ==""#), "{load}");
+    let body = load.replace("AGFzbQ==", "SYNTH-SECRET-B64-7!");
+    let (code, fatal) = fatal_after(&frame(body.as_bytes()), false);
+    assert_eq!(code, Some(exit_code::PROTOCOL_VIOLATION), "{body}");
+    let (reason, detail) = fatal.unwrap_or_else(|| panic!("no fatal for {body}"));
+    assert_eq!(reason, FatalReason::ProtocolViolation);
+    assert!(!detail.contains("SYNTH-SECRET"), "{detail}");
+    assert!(!detail.contains("Invalid"), "{detail}");
+    assert_eq!(
+        detail,
+        format!(
+            "malformed frame: it does not have the message's shape ({} bytes)",
+            body.len()
+        )
+    );
+}
+
 #[test]
 fn unknown_arguments_are_refused() {
     let status = Command::new(HOST)

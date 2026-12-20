@@ -145,9 +145,14 @@ and names the files; a new version, or the same files, pass. It runs in
 `deckpilot-dev package`) and in the bundle dry run of the *Plugins in the
 agent* workflow, and its cases are in
 `tools/release-pipeline/test-bundled-plugins.sh`. Only `macos` has
-recorded pins so far (0.9.0, from the published app); a platform without
-any passes with a note, and the macOS checks catch a source change for
-every platform.
+recorded pins so far (every release since 0.9.0, from the published app
+or the release commit); a platform without any passes with a note, and
+the macOS checks catch a source change for every platform. The limit
+that remains: a same-version rebuild whose files differ only on Linux or
+Windows (a platform-specific toolchain or build difference that leaves
+the macOS bytes alone) is caught only once that platform's pins are
+recorded (`--platform linux`, `--platform windows`, from the published
+`.deb` and MSI; [docs/releasing.md](../../docs/releasing.md)).
 
 Release preparation appends the release's pins
 ([docs/releasing.md](../../docs/releasing.md), "Version management"):

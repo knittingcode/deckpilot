@@ -67,6 +67,10 @@ pub const MAX_CREDENTIAL_KEY: usize = 32;
 pub const MAX_DESCRIPTOR: usize = 64 << 10;
 /// One log line (design §5.2).
 pub const MAX_LOG_LEN: usize = 2 << 10;
+/// Characters of a `fatal` message's `detail`: the host sends at most this
+/// many, and the supervisor cuts and cleans whatever arrives to at most this
+/// many before anyone logs or shows it (#688).
+pub const MAX_FATAL_DETAIL: usize = 512;
 /// Notification title and body (design §5.2).
 pub const MAX_NOTIFY_TITLE: usize = 64;
 /// Notification body (design §5.2).
