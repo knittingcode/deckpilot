@@ -902,3 +902,164 @@ fn a_background_attempt_is_bounded_in_time_and_verifies_the_same() {
         "{result:?}"
     );
 }
+
+/// A registry served by `server` from `site`, signed today, with small
+/// background bounds so the tests stay short: 1.2 s in all normally,
+/// 6 s on a slow link, and a retry schedule whose only wait is its cap.
+fn background_registry(site: &Site, server: &HttpsServer) -> crate::plugins::registry::Registry {
+    use crate::plugins::registry::{Bound, Registry};
+    use crate::plugins::registry_retry::Backoff;
+    use deckpilot_plugin_registry::roots::RootsSource;
+    let config = HttpsConfig::new(
+        &server.url("site/"),
+        Some(&server.url("releases/")),
+        TlsRoots::Only(vec![server.ca_pem.clone()]),
+    )
+    .unwrap();
+    Registry::open_https(
+        config,
+        &RootsSource::File(site.work().join("roots.json")),
+        &site.scratch.0.join("state"),
+    )
+    .unwrap()
+    .with_background(
+        Bound {
+            per_document: Duration::from_millis(1000),
+            total: Duration::from_millis(1200),
+        },
+        Bound {
+            per_document: Duration::from_secs(3),
+            total: Duration::from_secs(6),
+        },
+        Backoff::fixed(vec![Duration::from_millis(10)]).unwrap(),
+    )
+}
+
+/// Issue #696: on a high-latency link the documents of a background
+/// attempt arrive, but not all of them within its bound. The next attempt
+/// at the capped wait gets the longer bound and verifies, with the same
+/// verification; a registry that does not answer at all keeps the short
+/// bound.
+#[test]
+fn a_slow_link_verifies_by_itself_with_the_longer_bound() {
+    let site = Site::new("slow-link");
+    site.publish((Utc::now() - t0()).num_days());
+    let server = HttpsServer::start(&site.work());
+    let mut registry = background_registry(&site, &server);
+    // Each answer takes 400 ms: the first document fits the 1.2 s, the
+    // rest do not.
+    server.set_latency(Duration::from_millis(400));
+    let started = std::time::Instant::now();
+    assert_eq!(
+        registry.refresh_in_background(),
+        Ok(Refresh::Offline(Freshness::NeverVerified))
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "the short bound: {:?}",
+        started.elapsed()
+    );
+    assert!(registry.retry_due().is_some());
+    // The next attempt is the same refresh, given longer: verified.
+    let requests = server.log().len();
+    assert!(matches!(
+        registry.refresh_in_background(),
+        Ok(Refresh::Updated { .. })
+    ));
+    assert!(server.log().len() > requests);
+    assert_eq!(registry.client().freshness(Utc::now()), Freshness::Fresh);
+    // Verified: nothing is retried (a renewal before expiry only).
+    assert!(registry.renew_at().is_some());
+}
+
+#[test]
+fn a_registry_that_never_answers_keeps_the_short_bound() {
+    let site = Site::new("no-answer");
+    site.publish((Utc::now() - t0()).num_days());
+    let server = HttpsServer::start(&site.work());
+    let mut registry = background_registry(&site, &server);
+    // The first document never comes within its bound: not slow, just
+    // unreachable.
+    server.set_latency(Duration::from_secs(4));
+    for _ in 0..2 {
+        let started = std::time::Instant::now();
+        assert_eq!(
+            registry.refresh_in_background(),
+            Ok(Refresh::Offline(Freshness::NeverVerified))
+        );
+        assert!(
+            started.elapsed() < Duration::from_millis(2500),
+            "the short bound: {:?}",
+            started.elapsed()
+        );
+    }
+}
+
+/// Issue #696: a fresh verified state is refreshed before it expires, by
+/// the same background attempt, without anything asking for it.
+#[test]
+fn a_fresh_registry_is_renewed_before_it_expires() {
+    use crate::plugins::registry_retry::{MIN_RENEW_WAIT, RENEW_LEAD};
+    let site = Site::new("renewal");
+    // Signed four days ago (the timestamp is valid seven days): two to
+    // three days left.
+    let today = (Utc::now() - t0()).num_days();
+    site.publish(today - 4);
+    let server = HttpsServer::start(&site.work());
+    let mut registry = background_registry(&site, &server);
+    assert_eq!(registry.renew_at(), None);
+    assert!(matches!(registry.refresh(), Ok(Refresh::Updated { .. })));
+    let timestamp = registry
+        .client()
+        .state()
+        .timestamp
+        .as_ref()
+        .unwrap()
+        .expires;
+    let expires = timestamp.min(registry.client().index().unwrap().expires);
+    let renew = registry.renew_at().expect("a renewal is planned");
+    let lead = chrono::Duration::from_std(RENEW_LEAD).unwrap();
+    assert_eq!(renew, expires - lead);
+    // The worker waits for it (looked at again within minutes), but no
+    // retry is planned.
+    assert!(registry.retry_due().is_some());
+    assert_eq!(registry.status().next_attempt, None);
+    // The renewal: a newer timestamp, still fresh, the next one planned.
+    site.publish(today);
+    assert!(matches!(
+        registry.refresh_in_background(),
+        Ok(Refresh::Updated { .. })
+    ));
+    let later = registry.renew_at().unwrap();
+    assert!(later > renew, "{later} <= {renew}");
+    // Unreachable while fresh: still fresh, no retry, the renewal planned
+    // again (not sooner than five minutes).
+    server.set_offline(true);
+    let before = Utc::now();
+    assert!(matches!(
+        registry.refresh_in_background(),
+        Ok(Refresh::Offline(Freshness::Fresh))
+    ));
+    assert_eq!(registry.status().next_attempt, None);
+    let again = registry.renew_at().unwrap();
+    assert!(again >= before + chrono::Duration::from_std(MIN_RENEW_WAIT).unwrap());
+}
+
+/// Issue #696: a prefetch that runs out of time says so as a prefetch,
+/// not as a background attempt (it also runs after a manual refresh).
+#[test]
+fn a_spent_prefetch_says_it_is_a_prefetch() {
+    let site = Site::new("prefetch-wording");
+    let server = HttpsServer::start(&site.work());
+    let source = source(&server);
+    let spent = source.with_timeout_within(Duration::from_secs(1), Duration::ZERO);
+    let before = server.log().len();
+    match spent.fetch("timestamp.json", 1024) {
+        Err(FetchError::Unavailable(why)) => {
+            assert!(why.contains("prefetch"), "{why}");
+            assert!(!why.contains("background attempt"), "{why}");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(server.log().len(), before);
+}

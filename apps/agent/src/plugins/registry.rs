@@ -33,7 +33,8 @@
 //! A refresh that could not reach the registry or was refused while the
 //! verified state cannot be used for installs is tried again by the plugin
 //! worker on a bounded backoff (`registry_retry.rs`); it is this same
-//! refresh, and the status says when (`nextAttempt`).
+//! refresh, and the status says when (`nextAttempt`). A fresh verified
+//! state is renewed the same way before it expires.
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -54,7 +55,7 @@ use tracing::{debug, info, warn};
 
 use super::PluginSettings;
 use super::fetch::{DownloadError, HttpsConfig, HttpsSource, TlsRoots};
-use super::registry_retry::{Backoff, Retry};
+use super::registry_retry::{Backoff, Retry, renew_due, renewal};
 use super::storefront::{Current, Storefronts};
 
 /// The official registry site (GitHub Pages of `knittingcode/deckpilot-plugins`,
@@ -70,6 +71,15 @@ pub(super) const BACKGROUND_DOCUMENT_TIMEOUT: Duration = Duration::from_secs(4);
 /// icon prefetch is a third turn within the prefetch budget (5 s). Each
 /// turn stays below the 10 s a key state waits.
 pub(super) const BACKGROUND_BUDGET: Duration = Duration::from_secs(6);
+/// Longest one document may take in an attempt on a slow link
+/// (`registry_retry.rs`: the registry answered, but too slowly for
+/// [`BACKGROUND_BUDGET`]).
+pub(super) const SLOW_DOCUMENT_TIMEOUT: Duration = Duration::from_secs(8);
+/// Longest all documents of an attempt on a slow link may take together.
+/// Longer than a key state waits, so it is given at most once per capped
+/// wait (5 min), and only after an attempt saw the registry answer; a
+/// manual Retry already waits up to 30 s per document.
+pub(super) const SLOW_BUDGET: Duration = Duration::from_secs(16);
 
 /// Largest package read (the package limit).
 const MAX_PACKAGE_READ: u64 = deckpilot_plugin_manifest::MAX_PACKAGE_BYTES;
@@ -102,12 +112,30 @@ fn fetch_retrying(
     }
 }
 
+/// How long a background attempt's documents may take.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Bound {
+    pub per_document: Duration,
+    pub total: Duration,
+}
+
+impl Bound {
+    pub const BACKGROUND: Self = Self {
+        per_document: BACKGROUND_DOCUMENT_TIMEOUT,
+        total: BACKGROUND_BUDGET,
+    };
+    pub const SLOW: Self = Self {
+        per_document: SLOW_DOCUMENT_TIMEOUT,
+        total: SLOW_BUDGET,
+    };
+}
+
 /// A background attempt's bounded view of an https source (`None`: the
 /// source as it is).
-fn bounded(source: &Source, background: bool) -> Option<super::fetch::BudgetSource<'_>> {
-    match source {
-        Source::Https(https) if background => {
-            Some(https.with_budget(BACKGROUND_DOCUMENT_TIMEOUT, BACKGROUND_BUDGET))
+fn bounded(source: &Source, bound: Option<Bound>) -> Option<super::fetch::BudgetSource<'_>> {
+    match (source, bound) {
+        (Source::Https(https), Some(bound)) => {
+            Some(https.with_budget(bound.per_document, bound.total))
         }
         _ => None,
     }
@@ -225,6 +253,11 @@ pub(super) struct Registry {
     /// The verified refresh whose storefront a background attempt left
     /// for a later turn of the worker.
     storefront_due: Option<Refresh>,
+    /// When the fresh verified state is refreshed before it expires
+    /// (wall clock; `registry_retry.rs`).
+    renew_at: Option<chrono::DateTime<Utc>>,
+    /// The bounds of a background attempt, normal and on a slow link.
+    bounds: (Bound, Bound),
 }
 
 impl std::fmt::Debug for Registry {
@@ -322,6 +355,8 @@ impl Registry {
             retry: Retry::new(Backoff::configured()),
             last_failure: None,
             storefront_due: None,
+            renew_at: None,
+            bounds: (Bound::BACKGROUND, Bound::SLOW),
         }
         .with_cached_storefront())
     }
@@ -344,6 +379,8 @@ impl Registry {
             retry: Retry::new(Backoff::configured()),
             last_failure: None,
             storefront_due: None,
+            renew_at: None,
+            bounds: (Bound::BACKGROUND, Bound::SLOW),
         }
         .with_cached_storefront())
     }
@@ -411,9 +448,11 @@ impl Registry {
     /// The background attempt (`registry_retry.rs`): the same refresh and
     /// verification, with each document within
     /// [`BACKGROUND_DOCUMENT_TIMEOUT`] and the whole check within
-    /// [`BACKGROUND_BUDGET`], so a network that drops packets holds the
-    /// plugin worker (and the plugin actions and key states queued behind
-    /// it) only that long. The storefront is left for a later turn
+    /// [`BACKGROUND_BUDGET`] (on a slow link, at most once per capped
+    /// wait: [`SLOW_DOCUMENT_TIMEOUT`] and [`SLOW_BUDGET`]), so a network
+    /// that drops packets holds the plugin worker (and the plugin actions
+    /// and key states queued behind it) only that long. It also renews a
+    /// fresh verified state before it expires. The storefront is left for a later turn
     /// ([`Self::sync_deferred_storefront`]).
     pub fn refresh_in_background(&mut self) -> Result<Refresh, RegistryError> {
         self.refresh_with(true)
@@ -424,14 +463,22 @@ impl Registry {
             let _ = https.take_unavailable();
         }
         self.retry_details.store(true, Ordering::Relaxed);
+        let bound = background.then(|| self.background_bound());
         self.retry.started();
-        let result = {
-            let budget = bounded(&self.source, background);
+        self.renew_at = None;
+        let (result, too_slow) = {
+            let budget = bounded(&self.source, bound);
             let documents: &dyn RegistrySource = match &budget {
                 Some(budget) => budget,
                 None => self.source.documents(),
             };
-            self.client.refresh(documents, Utc::now())
+            let result = self.client.refresh(documents, Utc::now());
+            (
+                result,
+                budget
+                    .as_ref()
+                    .is_some_and(super::fetch::BudgetSource::too_slow),
+            )
         };
         // The storefront of whatever the client now trusts; it cannot
         // change `result`. In the background it is a later turn of the
@@ -448,24 +495,7 @@ impl Registry {
         }
         // Why it failed: the document and what went wrong, for the log (no
         // URL), and as shown in the status (unreachable only).
-        let unreachable = match (&result, &self.source) {
-            (Ok(Refresh::Offline(_)), Source::Https(https)) => {
-                Some(https.take_unavailable().map_or_else(
-                    || {
-                        (
-                            "the registry could not be reached".to_owned(),
-                            "the registry could not be reached".to_owned(),
-                        )
-                    },
-                    |u| (format!("{}: {}", u.document, u.why), u.to_string()),
-                ))
-            }
-            (Ok(Refresh::Offline(_)), Source::Directory { .. }) => {
-                let why = "the registry directory could not be read".to_owned();
-                Some((why.clone(), why))
-            }
-            _ => None,
-        };
+        let unreachable = self.unreachable(&result);
         let failures = self.retry.failures();
         let was_at_cap = self.retry.at_cap();
         // Tried again by itself while what it has cannot be used for
@@ -475,6 +505,10 @@ impl Registry {
             result,
             Ok(Refresh::Updated { .. } | Refresh::Unchanged { .. })
         );
+        if background {
+            self.retry.background_ended(failed && too_slow);
+        }
+        self.plan_renewal(Utc::now());
         let retry_in = self
             .retry
             .after_refresh(failed && freshness != Freshness::Fresh, Instant::now());
@@ -513,11 +547,11 @@ impl Registry {
                 warn!(%origin, error = %e, ?retry_in_s, "the plugin registry was refused");
             }
             (_, Some(why)) if retry_in.is_some() && !repeated => {
-                warn!(%origin, %why, ?freshness, ?retry_in_s, background,
+                warn!(%origin, %why, ?freshness, ?retry_in_s, background, slow = too_slow,
                     "the plugin registry could not be reached; it is tried again by itself");
             }
             (_, Some(why)) if retry_in.is_some() => {
-                info!(%origin, %why, ?freshness, ?retry_in_s, background,
+                info!(%origin, %why, ?freshness, ?retry_in_s, background, slow = too_slow,
                     "the plugin registry could still not be reached; it is tried again by itself");
             }
             (_, Some(why)) => {
@@ -527,6 +561,45 @@ impl Registry {
             _ => {}
         }
         result
+    }
+
+    /// Why `result` could not reach the registry, if it could not: for
+    /// the log (the document and what went wrong, no URL), and as shown
+    /// in the status.
+    fn unreachable(&self, result: &Result<Refresh, RegistryError>) -> Option<(String, String)> {
+        match (result, &self.source) {
+            (Ok(Refresh::Offline(_)), Source::Https(https)) => {
+                Some(https.take_unavailable().map_or_else(
+                    || {
+                        (
+                            "the registry could not be reached".to_owned(),
+                            "the registry could not be reached".to_owned(),
+                        )
+                    },
+                    |u| (format!("{}: {}", u.document, u.why), u.to_string()),
+                ))
+            }
+            (Ok(Refresh::Offline(_)), Source::Directory { .. }) => {
+                let why = "the registry directory could not be read".to_owned();
+                Some((why.clone(), why))
+            }
+            _ => None,
+        }
+    }
+
+    /// The bound of the background attempt about to run: the longer one
+    /// on a slow link, at most once per capped wait (`registry_retry.rs`).
+    fn background_bound(&self) -> Bound {
+        if self.retry.extended() {
+            debug!(origin = %self.origin(), bound_s = self.bounds.1.total.as_secs_f32(),
+                "the plugin registry answered slowly; this attempt gets longer");
+            self.bounds.1
+        } else {
+            if self.retry.failures() == 0 {
+                debug!(origin = %self.origin(), "renewing the plugin registry before it expires");
+            }
+            self.bounds.0
+        }
     }
 
     /// Whether a background refresh left its storefront for a later turn.
@@ -541,7 +614,7 @@ impl Registry {
         let Some(refresh) = self.storefront_due.take() else {
             return false;
         };
-        let budget = bounded(&self.source, true);
+        let budget = bounded(&self.source, Some(self.bounds.0));
         let documents: &dyn RegistrySource = match &budget {
             Some(budget) => budget,
             None => self.source.documents(),
@@ -558,6 +631,7 @@ impl Registry {
         let retry_in = self
             .retry
             .after_refresh(freshness != Freshness::Fresh, Instant::now());
+        self.plan_renewal(Utc::now());
         warn!(origin = %self.origin(), ?freshness, retry_in_s = ?retry_in.map(|w| w.as_secs_f32()),
             "a plugin registry refresh failed unexpectedly");
     }
@@ -571,9 +645,52 @@ impl Registry {
         }
     }
 
-    /// When the registry is due to be tried again by itself, if it is.
+    /// Plans the refresh before a fresh verified state expires (none
+    /// while it is not fresh: then a failed refresh plans a retry).
+    fn plan_renewal(&mut self, now: chrono::DateTime<Utc>) {
+        self.renew_at = match self.client.freshness(now) {
+            Freshness::Fresh => self.fresh_until().and_then(|until| renewal(until, now)),
+            _ => None,
+        };
+    }
+
+    /// When the verified state stops being fresh: the earlier of the
+    /// timestamp's and the index's expiry (the client allows a little
+    /// clock skew beyond it, so this is never late).
+    fn fresh_until(&self) -> Option<chrono::DateTime<Utc>> {
+        let timestamp = self.client.state().timestamp.as_ref()?.expires;
+        Some(
+            self.client
+                .index()
+                .map_or(timestamp, |index| timestamp.min(index.expires)),
+        )
+    }
+
+    /// When the registry is due to be tried again by itself, or renewed
+    /// before it expires, if it is.
     pub fn retry_due(&self) -> Option<Instant> {
-        self.retry.due()
+        let renew = self
+            .renew_at
+            .map(|at| renew_due(at, Instant::now(), Utc::now()));
+        match (self.retry.due(), renew) {
+            (Some(retry), Some(renew)) => Some(retry.min(renew)),
+            (retry, renew) => retry.or(renew),
+        }
+    }
+
+    /// When the fresh verified state is renewed (wall clock), if planned.
+    #[cfg(test)]
+    pub fn renew_at(&self) -> Option<chrono::DateTime<Utc>> {
+        self.renew_at
+    }
+
+    /// Other bounds for background attempts and another retry schedule
+    /// (tests).
+    #[cfg(test)]
+    pub fn with_background(mut self, normal: Bound, slow: Bound, backoff: Backoff) -> Self {
+        self.bounds = (normal, slow);
+        self.retry = Retry::new(backoff);
+        self
     }
 
     pub fn status(&self) -> RegistryStatus {

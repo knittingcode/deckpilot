@@ -51,6 +51,8 @@ struct State {
     /// Requests read and not yet answered, and the most at any time.
     in_flight: usize,
     max_in_flight: usize,
+    /// Every answer waits this long first (a high-latency link).
+    latency: Duration,
 }
 
 /// A running server; stopped when dropped.
@@ -155,13 +157,18 @@ fn serve(
         .and_then(|line| line.split(' ').nth(1))
         .unwrap_or("/")
         .to_owned();
-    let (route, file) = {
+    let (route, file, latency) = {
         let mut state = state.lock().unwrap();
         state.log.push(path.clone());
         state.in_flight += 1;
         state.max_in_flight = state.max_in_flight.max(state.in_flight);
-        (state.routes.get(&path).cloned(), below(&state.root, &path))
+        (
+            state.routes.get(&path).cloned(),
+            below(&state.root, &path),
+            state.latency,
+        )
     };
+    std::thread::sleep(latency);
     let file = file.and_then(|f| std::fs::read(f).ok());
     let mut answer = Vec::new();
     match route {
@@ -307,6 +314,11 @@ impl HttpsServer {
     /// While offline every connection is closed at once.
     pub fn set_offline(&self, offline: bool) {
         self.state.lock().unwrap().offline = offline;
+    }
+
+    /// Every answer waits `latency` first (zero: none).
+    pub fn set_latency(&self, latency: Duration) {
+        self.state.lock().unwrap().latency = latency;
     }
 
     /// Every requested path so far.

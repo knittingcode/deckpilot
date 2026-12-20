@@ -481,9 +481,23 @@ never counts, and no key is ever taken from the network.
   fetch included) are later turns of the worker, queued behind the plugin
   actions and key states waiting meanwhile. No turn holds the worker
   longer than that, so a network that drops packets or a slow storefront
-  never delays a queued key state past its 10 s. The worker runs one refresh at a time, so a Retry while
+  never delays a queued key state past its 10 s. One exception, for
+  high-latency links: an attempt that saw the registry answer (a document
+  arrived) but gave up a later one only because its 6 s ran out marks the
+  link as slow, and once the waits reached 5 min the next attempt gets
+  8 s per document and 16 s for the check (at most once per capped wait;
+  a registry that does not answer at all keeps the short bound, and a
+  manual Retry waits up to 30 s per document anyway). The worker runs one refresh at a time, so a Retry while
   a background attempt runs waits for it and never overlaps it. A fresh
-  verified state is not retried. `registry.nextAttempt` (RFC 3339,
+  verified state is not retried, but it is renewed before it expires: the
+  same bounded background attempt is planned half its time left before
+  the earlier of the timestamp's and the index's expiry, at most a day
+  before it and never sooner than 5 min after the last refresh (planned
+  on the wall clock and looked at again every 5 min, so a sleep never
+  puts it off). A renewal that cannot reach the registry leaves the state
+  fresh and is planned again, closer to the expiry; once the state is
+  stale, the retries take over. A renewal is not a retry and is not
+  reported in `nextAttempt`. `registry.nextAttempt` (RFC 3339,
   additive) says when the next attempt is due, and the Marketplace reads
   again then. Locking the configuration or stopping the agent ends the
   wait at once. Each unreachable or refused refresh is logged with the
