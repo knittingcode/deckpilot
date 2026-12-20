@@ -267,6 +267,38 @@ fn sensitive_values_are_never_shown() {
     );
     assert!(shown.is_success(), "{}", shown.message);
     assert_eq!(notifier.shown()[0].body, "status 200");
+
+    // A summary that shows nothing (only on failure, nothing failed) is
+    // not refused: nothing of the value is shown.
+    let provenance = Provenances::from_entries([("details".to_owned(), Provenance::Template)])
+        .with_interpolation(
+            "details",
+            Interpolation {
+                sensitive: true,
+                ..Interpolation::default()
+            },
+        );
+    let token = CancellationToken::new();
+    let progress = |_: Progress| {};
+    let control = ExecutionControl::new(&token, &progress).with_summary(RunSummary {
+        succeeded: 2,
+        ..RunSummary::default()
+    });
+    let context = ExecutionContext::new(&profile, None, &machine)
+        .with_notifier(&notifier)
+        .with_control(&control)
+        .with_provenance(&provenance);
+    let quiet = run(
+        WORKFLOW_SUMMARY,
+        &ActionParameters::new(),
+        &ActionParameters::new()
+            .with("details", text(secret))
+            .with("onlyOnFailure", ParameterValue::Boolean(true)),
+        &context,
+    );
+    assert!(quiet.is_success(), "{}", quiet.message);
+    assert_eq!(quiet.data["shown"], "false");
+    assert_eq!(notifier.shown().len(), 1);
 }
 
 /// An action with a private-data output (like an HTTP response `body` or

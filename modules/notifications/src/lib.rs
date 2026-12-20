@@ -82,6 +82,33 @@ pub fn no_sensitive_text(context: &ExecutionContext<'_>) -> Result<(), ActionRes
     }
 }
 
+/// Whether a `workflow-summary` (`summary`) shows nothing: `onlyOnFailure`
+/// and nothing failed so far.
+pub fn summary_shows_nothing(
+    parameters: &ActionParameters,
+    context: &ExecutionContext<'_>,
+) -> bool {
+    context.run_summary().is_some_and(|r| r.failed == 0)
+        && parameters.boolean("onlyOnFailure").unwrap_or(false)
+}
+
+/// [`no_sensitive_text`] for a notification that is shown: a
+/// `workflow-summary` (`summary`) that shows nothing is not refused.
+///
+/// # Errors
+///
+/// As [`no_sensitive_text`].
+pub fn no_sensitive_text_shown(
+    summary: bool,
+    parameters: &ActionParameters,
+    context: &ExecutionContext<'_>,
+) -> Result<(), ActionResult> {
+    if summary && summary_shows_nothing(parameters, context) {
+        return Ok(());
+    }
+    no_sensitive_text(context)
+}
+
 /// # Panics
 ///
 /// Never: the identifier is a valid constant.
@@ -415,7 +442,7 @@ impl ActionHandler for Notify {
         parameters: &ActionParameters,
         context: &ExecutionContext<'_>,
     ) -> ActionResult {
-        if let Err(refused) = no_sensitive_text(context) {
+        if let Err(refused) = no_sensitive_text_shown(self.summary, parameters, context) {
             return refused;
         }
         let (title, body, severity, summary) = if self.summary {
@@ -424,9 +451,7 @@ impl ActionHandler for Notify {
                 .and_then(|r| r.workflow)
                 .and_then(|id| context.profile().ok().and_then(|p| p.workflow(id)))
                 .map(|w| w.name.clone());
-            if run.is_some_and(|r| r.failed == 0)
-                && parameters.boolean("onlyOnFailure").unwrap_or(false)
-            {
+            if summary_shows_nothing(parameters, context) {
                 return ActionResult::success("nothing failed, so no summary was shown")
                     .with_data("shown", "false")
                     .with_data("desktop", "false")

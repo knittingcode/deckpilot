@@ -321,14 +321,19 @@ are deleted with it when the run ends or its profile is deleted.
 **Private data** (a Run Command's `stdout` and `stderr`, an HTTP `body`
 and `value`, the Website action's `fullUrl`) is kept in the snapshot only
 while a node still to run may read it (`steps.<node>.output.<key>` anywhere
-in that node's settings, `WorkflowGraph::readers`); the node reports in
+in that node's settings or in the parameters of its saved action, or, for
+a Transition node, in the workflow's transition conditions;
+`WorkflowGraph::readers`); the node reports in
 the snapshot never keep it, nor do the outputs once every node reading it
 has run. A checkpoint (what Back restores) keeps it on the same rule for
 the state it holds. The engine leaves it out of every snapshot it hands
 the agent (pauses and the `EffectJournal` checkpoints), so encrypted
 migration backups, which copy `workflow_waiting_runs`, hold no more than
 that (#692). A snapshot stored by an earlier version keeps what it holds
-until the run continues, ends or expires. Execution
+until the run continues, ends or expires. *Known gaps:* private data a Set
+variable node copied into a (sensitive) run variable stays with the run's
+variables; a Sub-workflow's or Loop's outputs and the start node's inputs
+are not private data and are kept as they are. Execution
 history and events never contain them: a question's or checklist's
 outputs are not declared action outputs, so `safe_report` drops them.
 Listing and answering are limited to the active profile and to the

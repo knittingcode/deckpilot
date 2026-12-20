@@ -900,7 +900,35 @@ fn absolute_urls_in_any_header_are_shown_by_their_site() {
         ),
         ("x https://[bad/SYNTH-SECRET-D", "x [redacted]"),
         ("1://not-a-scheme", "1://not-a-scheme"),
+        // Characters of more than one byte before and around a URL.
+        (
+            "ż→https://h.example.test/SYNTH-SECRET-E ö",
+            "ż→https://h.example.test/… ö",
+        ),
+        (
+            "żhttps://h.example.test/SYNTH-SECRET-F",
+            "żhttps://h.example.test/…",
+        ),
     ] {
         assert_eq!(absolute_urls_shown(value), shown, "{value}");
+    }
+    // A header named as a URL: a relative reference, with or without a
+    // leading `/`, is resolved and shown by its site; a count is not.
+    let base = reqwest::Url::parse("https://api.example.test/v1/items").unwrap();
+    for (name, value, shown) in [
+        (
+            "X-Redirect-To",
+            "next?code=SYNTH-SECRET-G",
+            "https://api.example.test/…",
+        ),
+        (
+            "X-Next-Url",
+            "../page#SYNTH-SECRET-H",
+            "https://api.example.test/…",
+        ),
+        ("X-Link-Count", "3", "3"),
+        ("X-Request-Id", "abc/SYNTH-def", "abc/SYNTH-def"),
+    ] {
+        assert_eq!(shown_header(name, value, &base), shown, "{name}: {value}");
     }
 }

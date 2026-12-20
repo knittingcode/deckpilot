@@ -154,8 +154,12 @@ The request goes to the whole URL. The `url` output is the final origin
 `Content-Location`, `Link` and `Refresh` headers in `headers` are shown the
 same way. So are, in any other header, a relative reference when the
 header's name says it is a URL (it contains `location`, `redirect`, `url`,
-`uri` or `link`: `X-Redirect-To`, `X-Original-URL`) and every absolute
-URL (`scheme://…`) in its value; one that does not parse is `[redacted]`. The Website action's message is shown the same way. Its `url`
+`uri` or `link`: `X-Redirect-To`, `X-Original-URL`) and its value is one
+word with a `/`, `?`, `#`, `=`, `&` or `.` in it (`/next?code=…`,
+`next?code=…`), and every absolute URL (`scheme://…`) in its value; one
+that does not parse is `[redacted]`. The rule goes by the header's name
+and value, so a URL in a header named otherwise and written without a
+scheme is kept as it is. The Website action's message is shown the same way. Its `url`
 output is the origin, and `fullUrl`\* is the address it opened, for later
 nodes.
 
@@ -253,9 +257,16 @@ variable, answer or workflow input, a secret, or private data such as an
 HTTP `body` or `value`, a command's `stdout` or the Website action's
 `fullUrl`, whole or in a template — is refused before anything is shown
 (`notification-sensitive-value`, whether or not the node is critical);
-the refusal names the parameter, never the value. The bundled plugin's
+the refusal names the parameter, never the value. A `workflow-summary`
+that shows nothing (`onlyOnFailure` and nothing failed) is not refused.
+This is a change: a key, sequence or workflow node that showed a
+sensitive shared variable or another sensitive value in a notification
+now fails instead. There is no opt-in yet: it would need a parameter in
+the bundled plugin's contract (a plugin release). The bundled plugin's
 actions are checked the same way by the agent before the plugin runs, as
-the plugin never learns where a value came from. Show a value that is not
+the plugin never learns where a value came from. Other plugins with the
+`notifications` permission are not checked this way (a follow-up of
+#692). Show a value that is not
 sensitive instead (a status, a count, the Website `url`, which is only the
 site).
 

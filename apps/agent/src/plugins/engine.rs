@@ -722,8 +722,14 @@ impl PluginActionHandler {
         // actions: they refuse a sensitive value in what they show as the
         // built-in does (#692), checked here since the plugin never learns
         // where a value came from.
+        // A summary that shows nothing (`onlyOnFailure`, nothing failed)
+        // is not refused, as in the built-in.
         if shows_notifications(&self.definition.id)
-            && let Err(refused) = deckpilot_modules::notifications::no_sensitive_text(context)
+            && let Err(refused) = deckpilot_modules::notifications::no_sensitive_text_shown(
+                self.action == "workflow-summary",
+                parameters,
+                context,
+            )
         {
             return refused;
         }
@@ -1540,6 +1546,31 @@ mod tests {
                 "{id} {key}"
             );
         }
+        // A summary that shows nothing (only on failure, nothing failed)
+        // is not refused, as in the built-in.
+        let token = deckpilot_core::CancellationToken::new();
+        let progress = |_: deckpilot_core::Progress| {};
+        let control = deckpilot_core::ExecutionControl::new(&token, &progress).with_summary(
+            deckpilot_core::RunSummary {
+                succeeded: 2,
+                ..deckpilot_core::RunSummary::default()
+            },
+        );
+        let provenances = Provenances::from_entries([("details".to_owned(), Provenance::Template)])
+            .with_interpolation(
+                "details",
+                Interpolation {
+                    sensitive: true,
+                    ..Interpolation::default()
+                },
+            );
+        let quiet = handler("workflow-summary").run(
+            &ActionParameters::new()
+                .with("details", ParameterValue::Text("SYNTH-SECRET-VALUE".into()))
+                .with("onlyOnFailure", ParameterValue::Boolean(true)),
+            &base.with_control(&control).with_provenance(&provenances),
+        );
+        assert_eq!(quiet.code.as_deref(), Some("plugin-unavailable"));
         assert!(shows_notifications(&handler("show").definition.id));
         assert!(!shows_notifications(
             &ActionTypeId::new("deckpilot.docker.status").unwrap()

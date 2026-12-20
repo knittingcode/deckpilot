@@ -2838,7 +2838,7 @@ impl Executor<'_> {
     /// Everything else, and private data a later node reads, is kept as it
     /// is: the run continues as it would have.
     fn forget_unread_private_data(&self, snapshot: &mut RunSnapshot) {
-        let readers = self.graph.readers();
+        let readers = self.graph.readers(self.profile, self.workflow);
         let private = |node: &NodeId, key: &str| {
             super::private_data_output(
                 self.graph,

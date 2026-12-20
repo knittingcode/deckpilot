@@ -691,7 +691,8 @@ const URL_HEADER_WORDS: [&str; 5] = ["location", "redirect", "url", "uri", "link
 /// resolved against `base`) are shown by their scheme, host and port only:
 /// a presigned link or an OAuth code travels in them (#661). So is any
 /// other header's value that is a relative reference when its name says
-/// it is a URL ([`URL_HEADER_WORDS`]), and every absolute URL
+/// it is a URL ([`URL_HEADER_WORDS`], [`looks_like_a_reference`]), and
+/// every absolute URL
 /// (`scheme://…`) in any other header (#692).
 fn shown_header(name: &str, value: &str, base: &reqwest::Url) -> String {
     let shown = |reference: &str| {
@@ -723,12 +724,23 @@ fn shown_header(name: &str, value: &str, base: &reqwest::Url) -> String {
             None => value.to_owned(),
         },
         _ if URL_HEADER_WORDS.iter().any(|word| name.contains(word))
-            && value.trim_start().starts_with(['/', '?']) =>
+            && !value.contains("://")
+            && looks_like_a_reference(value) =>
         {
             shown(value)
         }
         _ => absolute_urls_shown(value),
     }
+}
+
+/// Whether `value`, in a header named as a URL, is a relative reference
+/// (`/next?code=…`, `next?code=…`, `../a#b`): one word with a path, query,
+/// fragment or parameter in it. A count or a flag (`3`, `true`) is not.
+fn looks_like_a_reference(value: &str) -> bool {
+    let value = value.trim();
+    !value.is_empty()
+        && !value.contains(char::is_whitespace)
+        && value.contains(['/', '?', '#', '=', '&', '.'])
 }
 
 /// `value` with each absolute URL in it (`scheme://…`, up to a space, a
@@ -742,8 +754,10 @@ fn absolute_urls_shown(value: &str) -> String {
         // The scheme: letters, digits, `+`, `-` and `.` before `://`,
         // starting with a letter.
         let scheme_start = rest[..at]
-            .rfind(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')))
-            .map_or(0, |i| i + 1);
+            .char_indices()
+            .rev()
+            .find(|(_, c)| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')))
+            .map_or(0, |(i, c)| i + c.len_utf8());
         let scheme = &rest[scheme_start..at];
         if !scheme.starts_with(|c: char| c.is_ascii_alphabetic()) {
             out.push_str(&rest[..at + 3]);

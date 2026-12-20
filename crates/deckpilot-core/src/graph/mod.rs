@@ -739,16 +739,39 @@ impl WorkflowGraph {
     /// The nodes that may read each node output, by every
     /// `steps.<node>.output.<key>` anywhere in a node's settings (a
     /// template, a whole-value reference, a condition, a source of
-    /// options) and every `{ "node", "output" }` reference. It looks at
-    /// the node's stored form rather than at each kind of node, so a new
-    /// place that holds a reference is never missed; it may name more than
-    /// is read, never less. A paused run keeps private data a node still
-    /// to run reads, and only that (#692).
-    pub(crate) fn readers(&self) -> BTreeMap<Reference, std::collections::BTreeSet<NodeId>> {
+    /// options) and every `{ "node", "output" }` reference — and, for an
+    /// action node, in the parameters of its saved action in `profile`,
+    /// which may reference `steps.…` themselves, and for a Transition node
+    /// in the conditions of `owner`'s state transitions. It looks at the
+    /// stored form rather than at each kind of node, so a new place that holds a
+    /// reference is never missed; it may name more than is read, never
+    /// less. A paused run keeps private data a node still to run reads,
+    /// and only that (#692).
+    pub(crate) fn readers(
+        &self,
+        profile: &crate::Profile,
+        owner: WorkflowId,
+    ) -> BTreeMap<Reference, std::collections::BTreeSet<NodeId>> {
         let mut readers: BTreeMap<Reference, std::collections::BTreeSet<NodeId>> = BTreeMap::new();
+        // A Transition node checks the `when` of the workflow's transitions.
+        let mut by_transitions = Vec::new();
+        if let Some(states) = profile.workflow(owner).and_then(|w| w.states.as_ref())
+            && let Ok(json) = serde_json::to_value(states)
+        {
+            references_in_json(&json, &mut by_transitions);
+        }
         for node in &self.nodes {
             let mut found = Vec::new();
+            if matches!(node.kind, NodeKind::Transition { .. }) {
+                found.extend(by_transitions.iter().cloned());
+            }
             if let Ok(json) = serde_json::to_value(&node.kind) {
+                references_in_json(&json, &mut found);
+            }
+            if let NodeKind::Action { action, .. } = &node.kind
+                && let Some(instance) = profile.action(*action)
+                && let Ok(json) = serde_json::to_value(&instance.parameters)
+            {
                 references_in_json(&json, &mut found);
             }
             for reference in found {
