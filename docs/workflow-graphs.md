@@ -166,7 +166,8 @@ profile once:
   template, or referenced (`steps.…`) in the action's own parameters, it
   keeps its flag like a sensitive variable does: the node's
   report leaves it out, and an action that never passes a sensitive value
-  to a program (`terminal.run`: `terminal-sensitive-value`) refuses it.
+  to a program (`terminal.run`: `terminal-sensitive-value`) or never shows
+  one (`notifications.*`: `notification-sensitive-value`) refuses it.
   History and live events keep only a Sub-workflow
   or Outputs node's non-sensitive declared outputs, and never the inputs a
   start node received.
@@ -316,7 +317,18 @@ it again (the user's explicit choice), *Mark as done* continues through
 (Before graph format 2 the nodes run since the pause ran again.)
 
 **Safety.** Answers stay in the paused run's row (encrypted database) and
-are deleted with it when the run ends or its profile is deleted. Execution
+are deleted with it when the run ends or its profile is deleted.
+**Private data** (a Run Command's `stdout` and `stderr`, an HTTP `body`
+and `value`, the Website action's `fullUrl`) is kept in the snapshot only
+while a node still to run may read it (`steps.<node>.output.<key>` anywhere
+in that node's settings, `WorkflowGraph::readers`); the node reports in
+the snapshot never keep it, nor do the outputs once every node reading it
+has run. A checkpoint (what Back restores) keeps it on the same rule for
+the state it holds. The engine leaves it out of every snapshot it hands
+the agent (pauses and the `EffectJournal` checkpoints), so encrypted
+migration backups, which copy `workflow_waiting_runs`, hold no more than
+that (#692). A snapshot stored by an earlier version keeps what it holds
+until the run continues, ends or expires. Execution
 history and events never contain them: a question's or checklist's
 outputs are not declared action outputs, so `safe_report` drops them.
 Listing and answering are limited to the active profile and to the

@@ -201,3 +201,238 @@ fn the_node_contract() {
         assert!(node.outputs.iter().all(|o| !o.sensitive));
     }
 }
+
+/// A sensitive value in a notification's title or text is refused with
+/// `notification-sensitive-value`, by both actions; nothing is shown and
+/// the refusal does not repeat the value. A value from an earlier node
+/// that is not sensitive is shown as before (#692).
+#[test]
+fn sensitive_values_are_never_shown() {
+    use deckpilot_core::resolution::{Interpolation, Provenance, Provenances};
+    let profile = Profile::new("Work");
+    let machine = MachineConfig::new(Os::current());
+    let notifier = RecordingNotifier::new();
+    let secret = "SYNTH-SECRET-BODY";
+    for (kind, key) in [
+        (SHOW, "title"),
+        (SHOW, "body"),
+        (WORKFLOW_SUMMARY, "title"),
+        (WORKFLOW_SUMMARY, "details"),
+    ] {
+        let provenance = Provenances::from_entries([(key.to_owned(), Provenance::Template)])
+            .with_interpolation(
+                key,
+                Interpolation {
+                    sensitive: true,
+                    node_output: true,
+                    ..Interpolation::default()
+                },
+            );
+        let context = ExecutionContext::new(&profile, None, &machine)
+            .with_notifier(&notifier)
+            .with_provenance(&provenance);
+        let result = run(
+            kind,
+            &ActionParameters::new(),
+            &show("Deploy").with(key, text(secret)),
+            &context,
+        );
+        assert_eq!(
+            result.code.as_deref(),
+            Some(codes::SENSITIVE_VALUE),
+            "{kind} {key}: {}",
+            result.message
+        );
+        assert!(!format!("{result:?}").contains(secret), "{result:?}");
+    }
+    assert!(notifier.shown().is_empty(), "{:?}", notifier.shown());
+
+    // An earlier node's output that is not sensitive.
+    let provenance = Provenances::from_entries([("body".to_owned(), Provenance::Template)])
+        .with_interpolation(
+            "body",
+            Interpolation {
+                node_output: true,
+                ..Interpolation::default()
+            },
+        );
+    let context = ExecutionContext::new(&profile, None, &machine)
+        .with_notifier(&notifier)
+        .with_provenance(&provenance);
+    let shown = run(
+        SHOW,
+        &ActionParameters::new(),
+        &show("Deploy").with("body", text("status 200")),
+        &context,
+    );
+    assert!(shown.is_success(), "{}", shown.message);
+    assert_eq!(notifier.shown()[0].body, "status 200");
+}
+
+/// An action with a private-data output (like an HTTP response `body` or
+/// the Website action's `fullUrl`) and one that is not sensitive.
+#[derive(Debug)]
+struct Fetch(ActionType);
+
+impl ActionHandler for Fetch {
+    fn definition(&self) -> &ActionType {
+        &self.0
+    }
+
+    fn execute(&self, _: &ActionParameters, _: &ExecutionContext<'_>) -> ActionResult {
+        ActionResult::success("fetched")
+            .with_data("body", "SYNTH-SECRET-RESPONSE")
+            .with_data("status", "200")
+    }
+}
+
+fn fetch_type() -> ActionType {
+    ActionType {
+        editor_navigation: None,
+        title: None,
+        id: id("test.fetch"),
+        name: "Fetch".into(),
+        description: String::new(),
+        category: "Test".into(),
+        parameters: Vec::new(),
+        requires_project: false,
+        deprecated: false,
+        controls: None,
+        contexts: None,
+        node: NodeSpec {
+            outputs: vec![
+                OutputSpec::new("body", "Body", ValueKind::Text).private_data(),
+                OutputSpec::new("status", "Status", ValueKind::Text),
+            ],
+            effect: ActionEffect::ReadOnly,
+            ..NodeSpec::default()
+        },
+    }
+}
+
+/// In a workflow: a node that maps private data into a notification fails
+/// with `notification-sensitive-value` and shows nothing, and history and
+/// live events never carry the value; a node mapping a value that is not
+/// sensitive shows it (#692).
+#[test]
+#[allow(clippy::too_many_lines)] // The workflow is built in place.
+fn a_workflow_never_shows_private_data_in_a_notification() {
+    use deckpilot_core::graph::RunStatus;
+    use deckpilot_core::graph::{
+        Edge, ErrorPolicy, GRAPH_VERSION, Mapping, Node, NodeId, NodeKind, Port, Position,
+        WorkflowGraph,
+    };
+    use deckpilot_core::{ActionRegistry, ActiveProjectContext, Engine};
+
+    let mut registry = ActionRegistry::default();
+    registry.register(Box::new(Fetch(fetch_type()))).unwrap();
+    for handler in handlers_with(&ActionParameters::new()) {
+        registry.register(handler).unwrap();
+    }
+    let mut profile = Profile::new("Work");
+    let mut instance = |name: &str, kind: &str, parameters: ActionParameters| {
+        let instance = registry
+            .create_instance(name, id(kind), &parameters)
+            .unwrap();
+        let id = instance.id;
+        profile.actions.push(instance);
+        id
+    };
+    let fetch = instance("Fetch", "test.fetch", ActionParameters::new());
+    let leak = instance("Leak", SHOW, show("Fetched"));
+    let fine = instance("Fine", SHOW, show("Fetched"));
+    let node_id = |text: &str| NodeId::new(text).unwrap();
+    let action = |name: &str, action, mappings| Node {
+        id: node_id(name),
+        kind: NodeKind::Action {
+            confirm: None,
+            action,
+            overrides: ActionParameters::new(),
+            mappings,
+            policy: ErrorPolicy::default(),
+        },
+        label: String::new(),
+        position: Position::default(),
+    };
+    let body = |template: &str| {
+        BTreeMap::from([(
+            "body".to_owned(),
+            Mapping::Template {
+                template: template.into(),
+            },
+        )])
+    };
+    let mut workflow = Workflow::new("Fetch and tell");
+    workflow.graph = Some(WorkflowGraph {
+        version: GRAPH_VERSION,
+        nodes: vec![
+            Node {
+                id: node_id("start"),
+                kind: NodeKind::Trigger,
+                label: String::new(),
+                position: Position::default(),
+            },
+            action("fetch", fetch, BTreeMap::new()),
+            action("leak", leak, body("Got: {{ steps.fetch.output.body }}")),
+            action("fine", fine, body("Status {{ steps.fetch.output.status }}")),
+        ],
+        edges: vec![
+            Edge {
+                from: node_id("start"),
+                port: Port::Out,
+                to: node_id("fetch"),
+            },
+            Edge {
+                from: node_id("fetch"),
+                port: Port::Out,
+                to: node_id("fine"),
+            },
+            Edge {
+                from: node_id("fine"),
+                port: Port::Out,
+                to: node_id("leak"),
+            },
+        ],
+    });
+    let workflow_id = workflow.id;
+    profile.workflows.push(workflow);
+    let notifier = std::sync::Arc::new(RecordingNotifier::new());
+    let engine = Engine::new(registry).with_notifier(notifier.clone());
+    let events = std::sync::Mutex::new(Vec::new());
+    let mut context = ActiveProjectContext::new(&profile);
+    let report = engine
+        .run_graph(
+            &profile,
+            &MachineConfig::new(Os::current()),
+            &mut context,
+            workflow_id,
+            &CancellationToken::new(),
+            &|event| events.lock().unwrap().push(event),
+        )
+        .unwrap();
+
+    assert_eq!(report.status, RunStatus::Failed, "{report:?}");
+    let leaked = report.node(&node_id("leak")).unwrap();
+    assert_eq!(
+        leaked.error.as_ref().and_then(|e| e.action_code.as_deref()),
+        Some(codes::SENSITIVE_VALUE),
+        "{leaked:?}"
+    );
+    let shown = notifier.shown();
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert_eq!(shown[0].body, "Status 200");
+    assert!(!format!("{shown:?}").contains("SYNTH-SECRET"));
+    let safe: Vec<_> = report
+        .nodes
+        .iter()
+        .map(|node| deckpilot_core::safe_report(node, &profile, engine.registry()))
+        .collect();
+    assert!(!format!("{safe:?}").contains("SYNTH-SECRET"), "{safe:?}");
+    for event in events.into_inner().unwrap() {
+        let live = format!(
+            "{:?}",
+            deckpilot_core::safe_event(event, &profile, engine.registry())
+        );
+        assert!(!live.contains("SYNTH-SECRET"), "{live}");
+    }
+}

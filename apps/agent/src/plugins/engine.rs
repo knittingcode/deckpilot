@@ -718,6 +718,15 @@ impl PluginActionHandler {
                 ),
             );
         }
+        // The bundled Notifications plugin runs the `notifications.*`
+        // actions: they refuse a sensitive value in what they show as the
+        // built-in does (#692), checked here since the plugin never learns
+        // where a value came from.
+        if shows_notifications(&self.definition.id)
+            && let Err(refused) = deckpilot_modules::notifications::no_sensitive_text(context)
+        {
+            return refused;
+        }
         let params = match params(parameters) {
             Ok(params) => params,
             Err(problem) => return ActionResult::error("invalid-parameters", problem),
@@ -807,6 +816,15 @@ impl PluginActionHandler {
             Err(EngineFailure { code, message }) => ActionResult::error(code, message),
         }
     }
+}
+
+/// Whether `action` is one the bundled Notifications plugin runs for the
+/// built-in `notifications` actions (the targets of their aliases).
+fn shows_notifications(action: &ActionTypeId) -> bool {
+    deckpilot_core::ACTION_ALIASES.iter().any(|alias| {
+        alias.module == deckpilot_modules::notifications::MODULE_ID
+            && alias.target == action.as_str()
+    })
 }
 
 /// `result` with the run's new project as its `ContextEffect` when the
@@ -1450,6 +1468,82 @@ mod tests {
                 "{provenance:?}"
             );
         }
+    }
+
+    /// The bundled Notifications plugin (its frozen contract) never gets a
+    /// sensitive value to show: the host refuses it as the built-in does
+    /// (`notification-sensitive-value`, #692) before the plugin runs, for
+    /// both actions and every shown text; a value that is not sensitive
+    /// passes the check (here the worker is gone). Another plugin's action
+    /// is not affected.
+    #[test]
+    fn the_notifications_plugin_never_shows_a_sensitive_value() {
+        use deckpilot_core::resolution::{Interpolation, Provenance, Provenances};
+        use deckpilot_core::{MachineConfig, ParameterValue, Profile};
+        use deckpilot_modules::notifications::codes::SENSITIVE_VALUE;
+        let manifest = deckpilot_plugin_manifest::Manifest::from_json(include_str!(
+            "../../../../plugins/first-party/contracts/deckpilot.notifications/manifest.json"
+        ))
+        .unwrap();
+        let handler = |id: &str| {
+            let action = manifest
+                .contributes
+                .actions()
+                .iter()
+                .find(|a| a.id == id)
+                .unwrap();
+            PluginActionHandler::new(
+                manifest.id.as_str(),
+                action,
+                super::super::worker::Invoker::detached(),
+            )
+            .unwrap()
+        };
+        let profile = Profile::new("P");
+        let machine = MachineConfig::new(deckpilot_core::Os::Linux);
+        let base = ExecutionContext::new(&profile, None, &machine);
+        let code = |id: &str, key: &str, sensitive: bool| {
+            let parameters = ActionParameters::new()
+                .with("title", ParameterValue::Text("Deploy".into()))
+                .with(key, ParameterValue::Text("SYNTH-SECRET-VALUE".into()));
+            let provenances = Provenances::from_entries([(key.to_owned(), Provenance::Template)])
+                .with_interpolation(
+                    key,
+                    Interpolation {
+                        sensitive,
+                        node_output: true,
+                        ..Interpolation::default()
+                    },
+                );
+            let result = handler(id).run(&parameters, &base.with_provenance(&provenances));
+            assert!(
+                !result.message.contains("SYNTH-SECRET"),
+                "{}",
+                result.message
+            );
+            result.code
+        };
+        for (id, key) in [
+            ("show", "title"),
+            ("show", "body"),
+            ("workflow-summary", "title"),
+            ("workflow-summary", "details"),
+        ] {
+            assert_eq!(
+                code(id, key, true).as_deref(),
+                Some(SENSITIVE_VALUE),
+                "{id} {key}"
+            );
+            assert_eq!(
+                code(id, key, false).as_deref(),
+                Some("plugin-unavailable"),
+                "{id} {key}"
+            );
+        }
+        assert!(shows_notifications(&handler("show").definition.id));
+        assert!(!shows_notifications(
+            &ActionTypeId::new("deckpilot.docker.status").unwrap()
+        ));
     }
 
     /// A `connection` written as it is in a workflow node (the editor's

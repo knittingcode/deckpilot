@@ -736,6 +736,31 @@ impl WorkflowGraph {
         self.nodes.iter().find(|n| &n.id == id)
     }
 
+    /// The nodes that may read each node output, by every
+    /// `steps.<node>.output.<key>` anywhere in a node's settings (a
+    /// template, a whole-value reference, a condition, a source of
+    /// options) and every `{ "node", "output" }` reference. It looks at
+    /// the node's stored form rather than at each kind of node, so a new
+    /// place that holds a reference is never missed; it may name more than
+    /// is read, never less. A paused run keeps private data a node still
+    /// to run reads, and only that (#692).
+    pub(crate) fn readers(&self) -> BTreeMap<Reference, std::collections::BTreeSet<NodeId>> {
+        let mut readers: BTreeMap<Reference, std::collections::BTreeSet<NodeId>> = BTreeMap::new();
+        for node in &self.nodes {
+            let mut found = Vec::new();
+            if let Ok(json) = serde_json::to_value(&node.kind) {
+                references_in_json(&json, &mut found);
+            }
+            for reference in found {
+                readers
+                    .entry(reference)
+                    .or_default()
+                    .insert(node.id.clone());
+            }
+        }
+        readers
+    }
+
     /// Whether a run of the graph can pause for the user, time or an
     /// event (interactive nodes, Run Command, confirmations, failures that
     /// ask; [`NodeKind::may_pause`]).
@@ -862,6 +887,59 @@ pub enum Sensitivity {
     /// read from it when it says so (a Dynamic Choice's
     /// `showsSensitiveSource`).
     PrivateData,
+}
+
+/// Every node output reference in `json` ([`WorkflowGraph::readers`]).
+fn references_in_json(json: &serde_json::Value, found: &mut Vec<Reference>) {
+    match json {
+        serde_json::Value::String(text) => references_in_text(text, found),
+        serde_json::Value::Array(items) => {
+            for item in items {
+                references_in_json(item, found);
+            }
+        }
+        serde_json::Value::Object(members) => {
+            if let (Some(serde_json::Value::String(node)), Some(serde_json::Value::String(output))) =
+                (members.get("node"), members.get("output"))
+                && let Ok(node) = NodeId::new(node.clone())
+            {
+                found.push(Reference {
+                    node,
+                    output: output.clone(),
+                });
+            }
+            for member in members.values() {
+                references_in_json(member, found);
+            }
+        }
+        serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {}
+    }
+}
+
+/// Every `steps.<node>.output.<key>` in `text`, wherever it stands.
+fn references_in_text(text: &str, found: &mut Vec<Reference>) {
+    const ROOT: &str = "steps.";
+    let mut rest = text;
+    while let Some(at) = rest.find(ROOT) {
+        rest = &rest[at + ROOT.len()..];
+        let node_end = rest
+            .find(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'))
+            .unwrap_or(rest.len());
+        let Some(key) = rest[node_end..].strip_prefix(".output.") else {
+            continue;
+        };
+        let key_end = key
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .unwrap_or(key.len());
+        if key_end > 0
+            && let Ok(node) = NodeId::new(&rest[..node_end])
+        {
+            found.push(Reference {
+                node,
+                output: key[..key_end].to_owned(),
+            });
+        }
+    }
 }
 
 /// Whether `reference` names an output that is sensitive as private data

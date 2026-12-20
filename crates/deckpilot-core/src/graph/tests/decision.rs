@@ -2065,3 +2065,178 @@ fn a_working_folder_that_resolves_to_nothing_never_becomes_the_home_folder() {
         assert_eq!(calls[0].working_directory.as_deref(), Some(expected));
     }
 }
+
+/// A paused run's snapshot — stored until the run ends, and copied by
+/// encrypted migration backups — keeps private data (a command's
+/// `stdout`) only while a node still to run reads it; its node reports
+/// never keep it. The run continues as before (#692).
+#[test]
+#[allow(clippy::too_many_lines)] // Three scenarios on the same graph.
+fn paused_runs_keep_only_the_private_data_a_later_node_reads() {
+    const SECRET: &str = "SYNTH-SECRET-STDOUT";
+    // `start → secret → ask (yes) → after`, `after` reading the stdout
+    // or not.
+    let workflow = |f: &mut Fixture, reads: bool| {
+        let message = if reads {
+            "{{ steps.secret.output.stdout }}"
+        } else {
+            "plain"
+        };
+        let probe = f.probe("after", &[]);
+        f.workflow(graph(
+            vec![
+                node("start", NodeKind::Trigger),
+                node("secret", command("bonprix\ntoken")),
+                node("ask", question("Go on?", AnswerSpec::YesNo)),
+                mapped(action("after", probe), "message", message),
+            ],
+            vec![
+                edge("start", Port::Out, "secret"),
+                edge("secret", Port::Out, "ask"),
+                edge("ask", Port::True, "after"),
+            ],
+        ))
+    };
+    let json = |snapshot: &RunSnapshot| serde_json::to_string(snapshot).unwrap();
+
+    // Nothing reads it after the pause: not stored at all; what is not
+    // private stays.
+    let runner = Arc::new(ScriptedRunner::new(vec![finished_with(SECRET, 0)]));
+    let mut f = decision_fixture(&runner);
+    let unread = workflow(&mut f, false);
+    let report = step(&f, unread, None, &[], &Invocation::default());
+    // The run itself had it.
+    assert_eq!(output(&report, "secret", "stdout"), Some(SECRET));
+    let snapshot = paused(&report);
+    assert!(!json(&snapshot).contains(SECRET), "{}", json(&snapshot));
+    assert_eq!(
+        snapshot.outputs[&n("secret")]
+            .get("exitCode")
+            .map(String::as_str),
+        Some("0")
+    );
+    let report = step(
+        &f,
+        unread,
+        Some(&snapshot),
+        &[("ask", Answer::YesNo { value: true })],
+        &Invocation::default(),
+    );
+    assert_eq!(report.status, RunStatus::Succeeded, "{:#?}", report.nodes);
+    assert_eq!(f.log.lock().unwrap().as_slice(), ["plain"]);
+
+    // A later node reads it: kept in the outputs it reads from, never in
+    // the reports, and that node still gets it.
+    let runner = Arc::new(ScriptedRunner::new(vec![finished_with(SECRET, 0)]));
+    let mut f = decision_fixture(&runner);
+    let read = workflow(&mut f, true);
+    let snapshot = paused(&step(&f, read, None, &[], &Invocation::default()));
+    assert_eq!(
+        snapshot.outputs[&n("secret")]
+            .get("stdout")
+            .map(String::as_str),
+        Some(SECRET)
+    );
+    for report in &snapshot.reports {
+        assert!(!format!("{report:?}").contains(SECRET), "{report:?}");
+    }
+    let report = step(
+        &f,
+        read,
+        Some(&snapshot),
+        &[("ask", Answer::YesNo { value: true })],
+        &Invocation::default(),
+    );
+    assert_eq!(report.status, RunStatus::Succeeded, "{:#?}", report.nodes);
+    assert_eq!(f.log.lock().unwrap().as_slice(), [SECRET]);
+
+    // Once every node that reads it has run, the next pause forgets it;
+    // the checkpoint taken before the reader ran keeps it, since going
+    // back asks that node again.
+    let runner = Arc::new(ScriptedRunner::new(vec![finished_with(TASKS, 0)]));
+    let mut f = decision_fixture(&runner);
+    let meeting = after_meeting(&mut f);
+    let snapshot = paused(&step(&f, meeting, None, &[], &Invocation::default()));
+    assert_eq!(waiting(&snapshot), ["task"]);
+    assert!(snapshot.outputs[&n("list_tasks")].contains_key("stdout"));
+    let snapshot = paused(&step(
+        &f,
+        meeting,
+        Some(&snapshot),
+        &[("task", choose("BP-1256"))],
+        &Invocation::default(),
+    ));
+    assert_eq!(waiting(&snapshot), ["minutes"]);
+    assert!(!snapshot.outputs[&n("list_tasks")].contains_key("stdout"));
+    assert!(snapshot.outputs[&n("list_tasks")].contains_key("exitCode"));
+    let before_task = snapshot
+        .checkpoints
+        .iter()
+        .find(|c| c.node == n("task"))
+        .unwrap();
+    assert!(before_task.outputs[&n("list_tasks")].contains_key("stdout"));
+    let before_minutes = snapshot
+        .checkpoints
+        .iter()
+        .find(|c| c.node == n("minutes"))
+        .unwrap();
+    assert!(!before_minutes.outputs[&n("list_tasks")].contains_key("stdout"));
+    // It still finishes as before.
+    let report = step(
+        &f,
+        meeting,
+        Some(&snapshot),
+        &[("minutes", Answer::Number { value: 30 })],
+        &Invocation::default(),
+    );
+    assert_eq!(report.status, RunStatus::Succeeded, "{:#?}", report.nodes);
+    assert_eq!(
+        output(&report, "url", "url"),
+        Some("https://jira.example.test/browse/BP-1256")
+    );
+}
+
+/// Every place a node holds a reference names it as a reader: templates,
+/// whole-value references, conditions, sources of options (#692).
+#[test]
+fn readers_are_found_wherever_a_node_holds_a_reference() {
+    let mut f = Fixture::new();
+    let probe = f.probe("p", &[]);
+    let g = graph(
+        vec![
+            node("start", NodeKind::Trigger),
+            mapped(
+                action("templated", probe),
+                "message",
+                "a {{steps.one.output.body}} b {{ steps.two.output.stdout }}",
+            ),
+            node(
+                "branch",
+                NodeKind::Condition {
+                    predicate: Predicate::NotEmpty {
+                        reference: Reference {
+                            node: n("three"),
+                            output: "value".into(),
+                        },
+                    },
+                },
+            ),
+            node("choice", task_choice("steps.four.output.stdout")),
+        ],
+        Vec::new(),
+    );
+    let readers = g.readers();
+    let of = |node: &str, output: &str| {
+        readers
+            .get(&Reference {
+                node: n(node),
+                output: output.into(),
+            })
+            .map(|nodes| nodes.iter().map(NodeId::as_str).collect::<Vec<_>>())
+    };
+    assert_eq!(of("one", "body"), Some(vec!["templated"]));
+    assert_eq!(of("two", "stdout"), Some(vec!["templated"]));
+    assert_eq!(of("three", "value"), Some(vec!["branch"]));
+    assert_eq!(of("four", "stdout"), Some(vec!["choice"]));
+    assert_eq!(of("one", "stdout"), None);
+}
