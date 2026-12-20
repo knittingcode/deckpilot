@@ -71,6 +71,9 @@ expect "dev_tools=false keystore=false packaging=false release_manifest=true upg
 expect "dev_tools=true keystore=false packaging=false release_manifest=false upgrade=false" tools/dev/worktree-maintenance.sh
 expect "dev_tools=true keystore=false packaging=false release_manifest=false upgrade=false" tools/dev/tests/target-slot.test.sh
 expect "$none" tools/dev/Cargo.toml
+expect "dev_tools=true keystore=false packaging=false release_manifest=true upgrade=false" tools/ci/merge-gate.sh
+expect "dev_tools=true keystore=false packaging=false release_manifest=true upgrade=false" tools/ci/test-merge-gate.sh
+expect "dev_tools=false keystore=false packaging=false release_manifest=true upgrade=false" tools/ci/merge-gate.sh.orig
 # The upgrade from the latest release: storage and its migrations, the
 # updater, the baseline release, the helpers and download it uses.
 up="dev_tools=false keystore=false packaging=false release_manifest=false upgrade=true"

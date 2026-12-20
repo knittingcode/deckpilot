@@ -50,8 +50,9 @@ pattern() {
     # drives the agents with, and the check itself. Changes that affect
     # bundling run it too (group `packaging`).
     upgrade) echo '^crates/deckpilot-storage/|^crates/deckpilot-update/|^apps/desktop/src-tauri/src/updates|^tools/release-pipeline/compat-baseline$|^tools/compat/schema-of\.sh$|^tools/dev/src/|^crates/deckpilot-ipc/|^apps/agent/src/service/security\.rs$|^\.github/updater\.pub$|^tools/release-smoke/(download|common)\.sh$' ;;
-    # The worktree and build cache scripts of tools/dev and their tests.
-    dev_tools) echo '^tools/dev/[^/]+\.sh$|^tools/dev/tests/|^\.github/workflows/ci\.yml$' ;;
+    # The worktree and build cache scripts of tools/dev and their tests,
+    # and the maintainer's merge gate (tools/ci/merge-gate.sh) and its test.
+    dev_tools) echo '^tools/dev/[^/]+\.sh$|^tools/dev/tests/|^tools/ci/(test-)?merge-gate\.sh$|^\.github/workflows/ci\.yml$' ;;
   esac
 }
 

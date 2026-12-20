@@ -376,8 +376,9 @@ jobs:
         if: runner.os != 'Linux'
         run: cargo test -p deckpilot-keystore --locked -- --nocapture
 
-  # The worktree maintenance and build cache scripts of tools/dev, with the
-  # shells developers run them in: bash 3.2 (/bin/bash on macOS) and bash 5
+  # The worktree maintenance and build cache scripts of tools/dev and the
+  # maintainer's merge gate (tools/ci/merge-gate.sh), with the shells
+  # developers run them in: bash 3.2 (/bin/bash on macOS) and bash 5
   # (Linux). Optional, not a required check.
   dev-tools:
     name: Dev tooling scripts (${{ matrix.os }})
@@ -395,7 +396,7 @@ jobs:
           persist-credentials: false
       - name: Scripts pass shellcheck
         if: runner.os == 'Linux'
-        run: shellcheck tools/dev/*.sh tools/dev/tests/*.sh
+        run: shellcheck tools/dev/*.sh tools/dev/tests/*.sh tools/ci/merge-gate.sh tools/ci/test-merge-gate.sh
       - name: Worktree maintenance (throwaway repository)
         run: /bin/bash --version | head -n 1 && /bin/bash tools/dev/tests/worktree-maintenance.test.sh
       # Includes two concurrent builds of a tiny crate outside the
@@ -404,6 +405,9 @@ jobs:
         env:
           CARGO_INCREMENTAL: "0"
         run: /bin/bash tools/dev/tests/target-slot.test.sh
+      # Against a stand-in gh with fixture answers; no GitHub access.
+      - name: Merge gate (stand-in gh)
+        run: /bin/bash --version | head -n 1 && /bin/bash tools/ci/test-merge-gate.sh
 
   # The release assembles latest.json from per-build fragments; release.yml
   # only runs on a tag, so the assembly is tested here with fake packages
