@@ -74,12 +74,11 @@ pub(super) const BACKGROUND_BUDGET: Duration = Duration::from_secs(6);
 /// Longest one document may take in an attempt on a slow link
 /// (`registry_retry.rs`: the registry answered, but too slowly for
 /// [`BACKGROUND_BUDGET`]).
-pub(super) const SLOW_DOCUMENT_TIMEOUT: Duration = Duration::from_secs(8);
-/// Longest all documents of an attempt on a slow link may take together.
-/// Longer than a key state waits, so it is given at most once per capped
-/// wait (5 min), and only after an attempt saw the registry answer; a
-/// manual Retry already waits up to 30 s per document.
-pub(super) const SLOW_BUDGET: Duration = Duration::from_secs(16);
+pub(super) const SLOW_DOCUMENT_TIMEOUT: Duration = Duration::from_secs(5);
+/// Longest all documents of an attempt on a slow link may take together:
+/// still below the 10 s a key state waits, and given at most once per
+/// capped wait (5 min), only after an attempt saw the registry answer.
+pub(super) const SLOW_BUDGET: Duration = Duration::from_secs(9);
 
 /// Largest package read (the package limit).
 const MAX_PACKAGE_READ: u64 = deckpilot_plugin_manifest::MAX_PACKAGE_BYTES;
@@ -258,6 +257,8 @@ pub(super) struct Registry {
     renew_at: Option<chrono::DateTime<Utc>>,
     /// The bounds of a background attempt, normal and on a slow link.
     bounds: (Bound, Bound),
+    /// Added to the wall clock (tests only ever set it).
+    clock_offset: chrono::Duration,
 }
 
 impl std::fmt::Debug for Registry {
@@ -357,6 +358,7 @@ impl Registry {
             storefront_due: None,
             renew_at: None,
             bounds: (Bound::BACKGROUND, Bound::SLOW),
+            clock_offset: chrono::Duration::zero(),
         }
         .with_cached_storefront())
     }
@@ -381,6 +383,7 @@ impl Registry {
             storefront_due: None,
             renew_at: None,
             bounds: (Bound::BACKGROUND, Bound::SLOW),
+            clock_offset: chrono::Duration::zero(),
         }
         .with_cached_storefront())
     }
@@ -464,6 +467,7 @@ impl Registry {
         }
         self.retry_details.store(true, Ordering::Relaxed);
         let bound = background.then(|| self.background_bound());
+        let now = self.now();
         self.retry.started();
         self.renew_at = None;
         let (result, too_slow) = {
@@ -472,7 +476,7 @@ impl Registry {
                 Some(budget) => budget,
                 None => self.source.documents(),
             };
-            let result = self.client.refresh(documents, Utc::now());
+            let result = self.client.refresh(documents, now);
             (
                 result,
                 budget
@@ -500,7 +504,7 @@ impl Registry {
         let was_at_cap = self.retry.at_cap();
         // Tried again by itself while what it has cannot be used for
         // installs: never verified, or stale.
-        let freshness = self.client.freshness(Utc::now());
+        let freshness = self.client.freshness(self.now());
         let failed = !matches!(
             result,
             Ok(Refresh::Updated { .. } | Refresh::Unchanged { .. })
@@ -508,7 +512,7 @@ impl Registry {
         if background {
             self.retry.background_ended(failed && too_slow);
         }
-        self.plan_renewal(Utc::now());
+        self.plan_renewal(self.now());
         let retry_in = self
             .retry
             .after_refresh(failed && freshness != Freshness::Fresh, Instant::now());
@@ -627,11 +631,11 @@ impl Registry {
     /// unknown, so it counts as a failure and the next attempt is
     /// planned, unless the verified state is usable. Says so in the log.
     pub fn refresh_aborted(&mut self) {
-        let freshness = self.client.freshness(Utc::now());
+        let freshness = self.client.freshness(self.now());
         let retry_in = self
             .retry
             .after_refresh(freshness != Freshness::Fresh, Instant::now());
-        self.plan_renewal(Utc::now());
+        self.plan_renewal(self.now());
         warn!(origin = %self.origin(), ?freshness, retry_in_s = ?retry_in.map(|w| w.as_secs_f32()),
             "a plugin registry refresh failed unexpectedly");
     }
@@ -645,25 +649,34 @@ impl Registry {
         }
     }
 
-    /// Plans the refresh before a fresh verified state expires (none
-    /// while it is not fresh: then a failed refresh plans a retry).
+    /// Plans the refresh before a fresh verified state turns stale, at
+    /// the latest the moment it does (none while it is not fresh: then a
+    /// failed refresh plans a retry).
     fn plan_renewal(&mut self, now: chrono::DateTime<Utc>) {
         self.renew_at = match self.client.freshness(now) {
-            Freshness::Fresh => self.fresh_until().and_then(|until| renewal(until, now)),
+            Freshness::Fresh => self.stale_at(now).and_then(|at| renewal(at, now)),
             _ => None,
         };
     }
 
-    /// When the verified state stops being fresh: the earlier of the
-    /// timestamp's and the index's expiry (the client allows a little
-    /// clock skew beyond it, so this is never late).
-    fn fresh_until(&self) -> Option<chrono::DateTime<Utc>> {
-        let timestamp = self.client.state().timestamp.as_ref()?.expires;
-        Some(
-            self.client
-                .index()
-                .map_or(timestamp, |index| timestamp.min(index.expires)),
-        )
+    /// When (on the wall clock, read at `now`) the client counts the
+    /// verified state stale, exactly as [`RegistryClient::freshness`]
+    /// does: the timestamp's expiry (and the index's, where the policy
+    /// enforces it) plus the clock skew, earlier by as much as the stored
+    /// clock floor is ahead of `now`.
+    fn stale_at(&self, now: chrono::DateTime<Utc>) -> Option<chrono::DateTime<Utc>> {
+        let state = self.client.state();
+        let policy = self.client.policy();
+        let mut expires = state.timestamp.as_ref()?.expires;
+        if policy.enforce_index_expiry
+            && let Some(index) = self.client.index()
+        {
+            expires = expires.min(index.expires);
+        }
+        let ahead = state.clock_floor.map_or(chrono::Duration::zero(), |floor| {
+            (floor - now).max(chrono::Duration::zero())
+        });
+        Some(expires + policy.clock_skew - ahead)
     }
 
     /// When the registry is due to be tried again by itself, or renewed
@@ -671,11 +684,22 @@ impl Registry {
     pub fn retry_due(&self) -> Option<Instant> {
         let renew = self
             .renew_at
-            .map(|at| renew_due(at, Instant::now(), Utc::now()));
+            .map(|at| renew_due(at, Instant::now(), self.now()));
         match (self.retry.due(), renew) {
             (Some(retry), Some(renew)) => Some(retry.min(renew)),
             (retry, renew) => retry.or(renew),
         }
+    }
+
+    /// The wall clock the registry's refreshes and plans go by.
+    fn now(&self) -> chrono::DateTime<Utc> {
+        Utc::now() + self.clock_offset
+    }
+
+    /// Moves this registry's wall clock by `offset` (tests).
+    #[cfg(test)]
+    pub fn set_clock_offset(&mut self, offset: chrono::Duration) {
+        self.clock_offset = offset;
     }
 
     /// When the fresh verified state is renewed (wall clock), if planned.
@@ -694,7 +718,7 @@ impl Registry {
     }
 
     pub fn status(&self) -> RegistryStatus {
-        let freshness = self.client.freshness(Utc::now());
+        let freshness = self.client.freshness(self.now());
         RegistryStatus {
             source: self.name.clone(),
             freshness: match freshness {
@@ -726,7 +750,7 @@ impl Registry {
             // never shows a past or far-away time.
             next_attempt: self
                 .retry
-                .next_attempt(Instant::now(), Utc::now())
+                .next_attempt(Instant::now(), self.now())
                 .map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
             storefront_problem: self
                 .storefront

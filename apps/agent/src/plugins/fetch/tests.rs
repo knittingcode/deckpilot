@@ -1016,10 +1016,12 @@ fn a_fresh_registry_is_renewed_before_it_expires() {
         .as_ref()
         .unwrap()
         .expires;
-    let expires = timestamp.min(registry.client().index().unwrap().expires);
+    // Stale at the timestamp's expiry plus the client's clock skew (the
+    // index's expiry is not enforced by default).
+    let stale_at = timestamp + registry.client().policy().clock_skew;
     let renew = registry.renew_at().expect("a renewal is planned");
     let lead = chrono::Duration::from_std(RENEW_LEAD).unwrap();
-    assert_eq!(renew, expires - lead);
+    assert_eq!(renew, stale_at - lead);
     // The worker waits for it (looked at again within minutes), but no
     // retry is planned.
     assert!(registry.retry_due().is_some());
@@ -1062,4 +1064,85 @@ fn a_spent_prefetch_says_it_is_a_prefetch() {
         other => panic!("{other:?}"),
     }
     assert_eq!(server.log().len(), before);
+}
+
+/// Review of #749: renewals that keep failing must not leave nothing
+/// planned. Inside the clock skew after the expiry the state is still
+/// fresh; the renewal planned then is the moment it turns stale, and that
+/// attempt, unreachable too, finds it stale and plans a retry.
+#[test]
+fn renewals_that_keep_failing_hand_over_to_the_retries() {
+    let site = Site::new("renewal-skew");
+    let today = (Utc::now() - t0()).num_days();
+    site.publish(today);
+    let server = HttpsServer::start(&site.work());
+    let mut registry = background_registry(&site, &server);
+    assert!(matches!(registry.refresh(), Ok(Refresh::Updated { .. })));
+    let expires = registry
+        .client()
+        .state()
+        .timestamp
+        .as_ref()
+        .unwrap()
+        .expires;
+    let skew = registry.client().policy().clock_skew;
+    server.set_offline(true);
+    // Two minutes after the expiry, inside the skew: still fresh.
+    registry.set_clock_offset(expires + chrono::Duration::minutes(2) - Utc::now());
+    assert!(matches!(
+        registry.refresh_in_background(),
+        Ok(Refresh::Offline(Freshness::Fresh))
+    ));
+    let renew = registry
+        .renew_at()
+        .expect("a renewal is still planned inside the skew");
+    assert!(renew <= expires + skew, "{renew}");
+    assert!(registry.retry_due().is_some());
+    // That attempt, unreachable as well, finds the state stale: the
+    // retries take over (shown as `nextAttempt`).
+    registry.set_clock_offset(expires + skew + chrono::Duration::seconds(1) - Utc::now());
+    assert!(matches!(
+        registry.refresh_in_background(),
+        Ok(Refresh::Offline(Freshness::Stale(_)))
+    ));
+    assert_eq!(registry.renew_at(), None);
+    assert!(registry.retry_due().is_some());
+    assert!(registry.status().next_attempt.is_some());
+}
+
+/// The slow-link mark (#696): set only when a document arrived and a
+/// later one was cut off by what was left of the total budget, not by
+/// its own bound, and not when nothing arrived.
+#[test]
+fn only_a_budget_that_ran_out_after_an_answer_is_too_slow() {
+    let site = Site::new("too-slow");
+    let server = HttpsServer::start(&site.work());
+    let source = source(&server);
+    server.route("/site/v1/slow.json", Route::Delayed(Duration::from_secs(3)));
+    // Arrived, then cut off by the total budget (1 s) well before the
+    // document's own bound (5 s): too slow.
+    let budget = source.with_budget(Duration::from_secs(5), Duration::from_secs(1));
+    assert!(budget.fetch("timestamp.json", 4096).is_ok());
+    assert!(!budget.too_slow());
+    assert!(matches!(
+        budget.fetch("slow.json", 4096),
+        Err(FetchError::Unavailable(_))
+    ));
+    assert!(budget.too_slow());
+    // Arrived, then cut off by the document's own bound (0.5 s) with
+    // plenty of budget left: not slow, that document did not answer.
+    let bound = source.with_budget(Duration::from_millis(500), Duration::from_secs(10));
+    assert!(bound.fetch("timestamp.json", 4096).is_ok());
+    assert!(matches!(
+        bound.fetch("slow.json", 4096),
+        Err(FetchError::Unavailable(_))
+    ));
+    assert!(!bound.too_slow());
+    // Nothing arrived before the budget ran out: unreachable, not slow.
+    let silent = source.with_budget(Duration::from_secs(5), Duration::from_secs(1));
+    assert!(matches!(
+        silent.fetch("slow.json", 4096),
+        Err(FetchError::Unavailable(_))
+    ));
+    assert!(!silent.too_slow());
 }

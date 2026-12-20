@@ -9,23 +9,28 @@
 //! agents that lost the network together do not come back together. The
 //! first successful refresh ends it, whoever asked for it; a refresh that
 //! fails again (a manual one too) moves to the next step. While the
-//! verified state is fresh nothing is retried: it stays usable, and the
-//! next refresh happens on demand as before.
+//! verified state is fresh nothing is retried: it stays usable, refreshes
+//! happen on demand as before, and one renewal is planned before it turns
+//! stale (below).
 //!
 //! A background attempt is bounded in time (`registry.rs`). One that
 //! found the registry answering but too slowly for that bound (a document
-//! arrived, a later one was given up only because the time ran out)
+//! arrived or was answered "not found", and a later one was given up only
+//! because the total time ran out)
 //! marks the link as slow: once the waits reached their last step, the
 //! next attempt gets the longer [`super::registry::SLOW_BUDGET`], so a
 //! high-latency link can still verify by itself, at most once per capped
 //! wait. A registry that does not answer at all keeps the short bound.
 //!
 //! While the verified state is fresh, one refresh is planned before it
-//! expires ([`renewal`]), so a registry that is not visited for days does
-//! not turn stale only because time passed. It is the same background
-//! attempt; if it cannot reach the registry the state stays fresh until
-//! it expires, renewals come closer together, and once it is stale the
-//! retries above take over.
+//! turns stale ([`renewal`]), so a registry that is not visited for days
+//! does not turn stale only because time passed. It is the same background
+//! attempt (always with the short bound: a renewal follows a refresh that
+//! left the state usable, which clears the slow mark). If it cannot reach
+//! the registry, the state stays fresh, renewals come closer together, and
+//! the last one is planned for the moment the state turns stale (its
+//! expiry plus the client's clock skew), so that attempt finds it stale and
+//! the retries above take over: something is always planned.
 //!
 //! A retry or renewal is the same
 //! [`super::registry::Registry::refresh`] as every other: the same
@@ -61,18 +66,21 @@ pub(super) const MIN_RENEW_WAIT: Duration = Duration::from_secs(5 * 60);
 /// while the computer sleeps.
 pub(super) const RENEW_RECHECK: Duration = Duration::from_secs(5 * 60);
 
-/// When to refresh a verified state that is fresh until `expires`, at
-/// `now`: half its time left before it expires, but at most
-/// [`RENEW_LEAD`] before, and never sooner than [`MIN_RENEW_WAIT`] from
-/// now. `None` once it expired (the retries take over).
-pub(super) fn renewal(expires: DateTime<Utc>, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
-    let left = (expires - now)
+/// When to refresh a verified state that is fresh until `stale_at` (the
+/// moment the client counts it stale, clock skew included), at `now`:
+/// half its time left before then, but at most [`RENEW_LEAD`] before, and
+/// never sooner than [`MIN_RENEW_WAIT`] from now, except that it is never
+/// later than `stale_at` itself. An attempt then finds the state stale and
+/// plans a retry if it fails. `None` only once it is stale already (then
+/// a failed refresh plans the retry).
+pub(super) fn renewal(stale_at: DateTime<Utc>, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    let left = (stale_at - now)
         .to_std()
         .ok()
         .filter(|left| !left.is_zero())?;
     let lead = chrono::Duration::from_std(RENEW_LEAD.min(left / 2)).ok()?;
     let soonest = now + chrono::Duration::from_std(MIN_RENEW_WAIT).ok()?;
-    Some((expires - lead).max(soonest))
+    Some((stale_at - lead).max(soonest).min(stale_at))
 }
 
 /// The monotonic instant the worker waits for to renew at `at` (wall
@@ -196,7 +204,8 @@ impl Retry {
 
     /// Whether the next background attempt gets the longer bound: the
     /// link was slow, and the waits reached their last step (so it is at
-    /// most once per capped wait).
+    /// most once per capped wait). Never for a renewal: a refresh that
+    /// leaves the state usable plans no retry and clears the mark.
     pub fn extended(&self) -> bool {
         self.slow && self.at_cap()
     }
@@ -361,7 +370,7 @@ mod tests {
         let now: DateTime<Utc> = "2026-12-01T00:00:00Z".parse().unwrap();
         let days = |d: i64| now + chrono::Duration::days(d);
         let minutes = |m: i64| now + chrono::Duration::minutes(m);
-        // A week left: a day before it expires.
+        // A week left: a day before it turns stale.
         assert_eq!(renewal(days(7), now), Some(days(6)));
         // Twelve hours left: half of it.
         assert_eq!(
@@ -370,25 +379,33 @@ mod tests {
         );
         // Six minutes left: not sooner than five minutes from now.
         assert_eq!(renewal(minutes(6), now), Some(minutes(5)));
-        assert_eq!(renewal(minutes(2), now), Some(minutes(5)));
-        // Expired (or expiring now): none, the retries take over.
+        // Two minutes left (inside the clock skew after the expiry): the
+        // moment it turns stale, never nothing.
+        assert_eq!(renewal(minutes(2), now), Some(minutes(2)));
+        // Stale already: none, a failed refresh plans the retry.
         assert_eq!(renewal(now, now), None);
         assert_eq!(renewal(days(-1), now), None);
-        // The renewal comes closer while it fails: each time half the
-        // time left, until the five-minute floor.
+        // Renewals that keep failing come closer (each half the time
+        // left, at least five minutes apart) and the last one is the
+        // moment it turns stale: something is planned until then.
+        let stale_at = days(1);
         let mut at = now;
-        let expires = days(1);
         let mut waits = Vec::new();
-        while let Some(next) = renewal(expires, at) {
-            if next >= expires {
-                break;
-            }
+        loop {
+            let next = renewal(stale_at, at).expect("planned while fresh");
+            assert!(next > at && next <= stale_at, "{next}");
             waits.push(next - at);
             at = next;
+            if at == stale_at {
+                break;
+            }
         }
-        assert!(waits.windows(2).all(|w| w[1] <= w[0]), "{waits:?}");
-        assert!(waits.iter().all(|w| *w >= chrono::Duration::minutes(5)));
-        assert!(expires - at <= chrono::Duration::minutes(10), "{at}");
+        let floor = chrono::Duration::minutes(5);
+        let (last, before) = waits.split_last().unwrap();
+        assert!(before.windows(2).all(|w| w[1] <= w[0]), "{waits:?}");
+        assert!(before.iter().all(|w| *w >= floor), "{waits:?}");
+        assert!(*last <= chrono::Duration::minutes(10), "{waits:?}");
+        assert_eq!(renewal(stale_at, at), None);
     }
 
     #[test]
