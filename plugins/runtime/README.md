@@ -190,6 +190,19 @@ deadline no queued frame is read (`crates/supervisor/tests/fake_host.rs`,
   anything but `full`. The host is killed before `load` (`SandboxMissing`),
   on every spawn including restarts (`crates/supervisor/tests/fake_host.rs`,
   `full_sandbox_can_be_required`).
+- A host's `fatal` detail is cut and cleaned by the supervisor too, not
+  only by the honest host (#688): at most `MAX_FATAL_DETAIL` (512)
+  characters, cut on a character boundary with `…` as the last one, line
+  breaks and tabs as spaces, every other control character and every
+  bidirectional or line separator formatting character as U+FFFD, before
+  it reaches `HostError` (`LoadFailed`, `Crashed`), the agent's log or the
+  user's message. No protocol change: a compromised host can still send up
+  to a frame (256 KiB), and only those first characters are kept
+  (`crates/supervisor/tests/fake_host.rs`,
+  `hostile_fatal_details_are_capped_and_cleaned`). The host itself reports
+  a frame it cannot read by kind, position and size, never by content,
+  including a module that is not valid base64
+  (`crates/host/tests/process.rs`).
 
 ## OS sandbox
 

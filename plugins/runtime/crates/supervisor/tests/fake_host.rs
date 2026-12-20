@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use deckpilot_plugin_abi::frame::{read_frame, write_frame};
+use deckpilot_plugin_abi::limits::MAX_FATAL_DETAIL;
 use deckpilot_plugin_abi::protocol::{
     Enforcement, FatalReason, SandboxReport, ToHost, ToSupervisor,
 };
@@ -99,6 +100,21 @@ fn log_request() -> CapabilityRequest {
     serde_json::from_value(json!({"op": "log", "args": {"level": "info", "message": "m"}})).unwrap()
 }
 
+/// A `fatal` detail far over the honest host's 512 characters, as a
+/// compromised host could send it (#688): terminal escapes, line breaks, a
+/// right-to-left override, multi-byte characters across the cut and, past
+/// the cut, a synthetic secret filling the rest of a large frame.
+fn hostile_detail() -> String {
+    let mut d = String::from("\u{1b}[2J\u{1b}]0;owned\u{7}line\nbreak\r\u{202e}gnp.exe\u{0}\u{9b}");
+    while d.chars().count() < 520 {
+        d.push('\u{017c}');
+    }
+    while d.len() < 200 << 10 {
+        d.push_str("SYNTH-SECRET-FATAL-7 ");
+    }
+    d
+}
+
 fn sleep_forever() -> ! {
     loop {
         std::thread::sleep(Duration::from_secs(3600));
@@ -149,6 +165,15 @@ fn fake(script: &str) {
             ready(Enforcement::Full, 1);
             let _ = recv();
             std::process::exit(7)
+        }
+        "hostile-fatal-on-load" => {
+            ready(Enforcement::Full, 1);
+            let _ = recv();
+            out_frame(&ToSupervisor::Fatal {
+                reason: FatalReason::LoadFailed,
+                detail: hostile_detail(),
+            });
+            std::process::exit(4)
         }
         "fatal-on-load" => {
             ready(Enforcement::Full, 1);
@@ -226,6 +251,13 @@ fn fake(script: &str) {
                 ),
                 "invalid-outcome" => result(id, ActionOutcome::failed("Not A Code", "x")),
                 "exit-42" => std::process::exit(42),
+                "hostile-fatal" => {
+                    out_frame(&ToSupervisor::Fatal {
+                        reason: FatalReason::Trap,
+                        detail: hostile_detail(),
+                    });
+                    std::process::exit(10)
+                }
                 // Answers the first invocation after 300 ms, then hangs.
                 "slow-then-hang" => {
                     std::thread::sleep(Duration::from_millis(300));
@@ -585,6 +617,53 @@ fn invalid_outcomes_are_replaced() {
     assert!(h.is_running());
 }
 
+/// A compromised host's `fatal` detail is cut to `MAX_FATAL_DETAIL`
+/// characters and has no control characters by the time the supervisor
+/// hands it on, at load and during an action (#688).
+fn hostile_fatal_details_are_capped_and_cleaned() {
+    fn check(what: &str, detail: &str, shown: &str) {
+        assert!(
+            detail.chars().count() <= MAX_FATAL_DETAIL,
+            "{what}: {} chars",
+            detail.chars().count()
+        );
+        assert!(!detail.contains("SYNTH-SECRET"), "{what}: {detail:?}");
+        assert!(!shown.contains("SYNTH-SECRET"), "{what}: {shown}");
+        for c in ['\u{1b}', '\u{7}', '\n', '\r', '\u{0}', '\u{9b}', '\u{202e}'] {
+            assert!(!detail.contains(c), "{what}: {c:?} in {detail:?}");
+            assert!(!shown.contains(c), "{what}: {c:?} in {shown}");
+        }
+        assert!(detail.contains("[2J"), "{what}: {detail:?}");
+        assert!(detail.contains("line break"), "{what}: {detail:?}");
+        assert!(detail.ends_with("\u{017c}\u{2026}"), "{what}: {detail:?}");
+    }
+    match spawn("hostile-fatal-on-load") {
+        Err(e @ HostError::LoadFailed { .. }) => {
+            let HostError::LoadFailed { detail, .. } = &e else {
+                unreachable!()
+            };
+            let detail = detail.strip_prefix("LoadFailed: ").expect(detail);
+            check("load", detail, &e.to_string());
+        }
+        other => panic!("{other:?}"),
+    }
+    match invoke("hostile-fatal").0 {
+        Err(e @ HostError::Crashed { .. }) => {
+            let HostError::Crashed {
+                fatal: Some((reason, detail)),
+                status,
+            } = &e
+            else {
+                panic!("{e:?}")
+            };
+            assert_eq!(*reason, FatalReason::Trap);
+            assert_eq!(status.and_then(|s| s.code()), Some(10));
+            check("invoke", detail, &e.to_string());
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
 fn crash_reports_exit_status() {
     let (r, _, _h) = invoke("exit-42");
     match r {
@@ -739,6 +818,10 @@ fn main() {
         (
             "invalid_outcomes_are_replaced",
             invalid_outcomes_are_replaced,
+        ),
+        (
+            "hostile_fatal_details_are_capped_and_cleaned",
+            hostile_fatal_details_are_capped_and_cleaned,
         ),
         ("crash_reports_exit_status", crash_reports_exit_status),
         (

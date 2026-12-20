@@ -6,7 +6,9 @@ use std::io::{Read, Write};
 use std::rc::Rc;
 
 use deckpilot_plugin_abi::frame::{FrameError, read_frame, write_frame};
-use deckpilot_plugin_abi::limits::{MAX_FRAME_TO_HOST, MAX_FRAME_TO_SUPERVISOR, MAX_LOAD_FRAME};
+use deckpilot_plugin_abi::limits::{
+    MAX_FATAL_DETAIL, MAX_FRAME_TO_HOST, MAX_FRAME_TO_SUPERVISOR, MAX_LOAD_FRAME,
+};
 use deckpilot_plugin_abi::protocol::{
     FatalReason, PROTOCOL_VERSION, SandboxReport, ToHost, ToSupervisor, exit_code,
 };
@@ -104,7 +106,7 @@ pub fn run<R: Read + 'static, W: Write + 'static>(
     if let Exit::Fatal(reason, detail) = &exit {
         let _ = channel.borrow_mut().send(&ToSupervisor::Fatal {
             reason: *reason,
-            detail: detail.chars().take(512).collect(),
+            detail: detail.chars().take(MAX_FATAL_DETAIL).collect(),
         });
     }
     exit
