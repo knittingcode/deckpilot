@@ -33,6 +33,7 @@
 //! nothing behind; the store then stages and installs the verified bytes.
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use deckpilot_plugin_manifest::{MAX_PACKAGE_BYTES, PackageDigest};
@@ -566,17 +567,21 @@ impl HttpsSource {
             source: self,
             per_document,
             deadline: std::time::Instant::now() + budget,
+            arrived: AtomicUsize::new(0),
+            ran_out: AtomicBool::new(false),
         }
     }
 
     /// `path` below the documents within `timeout`; with `record`, an
-    /// unreachable answer is kept for [`Self::take_unavailable`].
+    /// unreachable answer is kept for [`Self::take_unavailable`]. A zero
+    /// `timeout` asks nothing and is unavailable as `spent` says.
     fn document(
         &self,
         path: &str,
         max_bytes: usize,
         timeout: Duration,
         record: bool,
+        spent: &str,
     ) -> Result<Vec<u8>, FetchError> {
         let relative = plain_path(path)
             .ok_or_else(|| FetchError::Refused(format!("`{path}` is not a registry path")))?;
@@ -586,9 +591,7 @@ impl HttpsSource {
             .map_err(|e| FetchError::Refused(format!("{path}: {e}")))?;
         let limit = u64::try_from(max_bytes).unwrap_or(u64::MAX);
         let result = if timeout.is_zero() {
-            Err(FetchError::Unavailable(
-                "no time left in this background attempt".to_owned(),
-            ))
+            Err(FetchError::Unavailable(spent.to_owned()))
         } else {
             self.get(&url, limit, Redirects::SameOrigin, timeout)
         };
@@ -612,9 +615,16 @@ impl RegistrySource for TimedSource<'_> {
             .deadline
             .saturating_duration_since(std::time::Instant::now());
         let timeout = self.timeout.min(left);
-        self.source.document(path, max_bytes, timeout, false)
+        self.source
+            .document(path, max_bytes, timeout, false, PREFETCH_SPENT)
     }
 }
+
+/// Why a document of a background attempt was not asked for.
+const BACKGROUND_SPENT: &str = "no time left in this background attempt";
+/// Why an image of a storefront prefetch (after any refresh) was not
+/// asked for.
+const PREFETCH_SPENT: &str = "no time left in this prefetch";
 
 /// An [`HttpsSource`] bounded for one background attempt
 /// ([`HttpsSource::with_budget`]).
@@ -622,21 +632,53 @@ pub(super) struct BudgetSource<'a> {
     source: &'a HttpsSource,
     per_document: Duration,
     deadline: std::time::Instant,
+    /// Documents that arrived within the budget.
+    arrived: AtomicUsize,
+    /// Whether a document was given up because the budget (not its own
+    /// bound, not the network) ran out.
+    ran_out: AtomicBool,
+}
+
+impl BudgetSource<'_> {
+    /// Whether the registry answered but too slowly for this budget: at
+    /// least one document arrived (or was answered "not found"), and a later one was given up only
+    /// because the budget ran out. A registry that never answers (no
+    /// route, a dropped connection, every document timing out) is not
+    /// slow, it is unreachable.
+    pub(super) fn too_slow(&self) -> bool {
+        self.arrived.load(Ordering::Relaxed) > 0 && self.ran_out.load(Ordering::Relaxed)
+    }
 }
 
 impl RegistrySource for BudgetSource<'_> {
     fn fetch(&self, path: &str, max_bytes: usize) -> Result<Vec<u8>, FetchError> {
-        let left = self
-            .deadline
-            .saturating_duration_since(std::time::Instant::now());
-        self.source
-            .document(path, max_bytes, self.per_document.min(left), true)
+        let started = std::time::Instant::now();
+        let left = self.deadline.saturating_duration_since(started);
+        let timeout = self.per_document.min(left);
+        let result = self
+            .source
+            .document(path, max_bytes, timeout, true, BACKGROUND_SPENT);
+        match &result {
+            // An answer, a "not found" too (a key set not published yet).
+            Ok(_) | Err(FetchError::NotFound) => {
+                self.arrived.fetch_add(1, Ordering::Relaxed);
+            }
+            // Cut short by what was left of the budget, and it took all
+            // of that: the budget, not the document's bound, ended it.
+            Err(FetchError::Unavailable(_))
+                if timeout < self.per_document && started.elapsed() >= timeout =>
+            {
+                self.ran_out.store(true, Ordering::Relaxed);
+            }
+            Err(_) => {}
+        }
+        result
     }
 }
 
 impl RegistrySource for HttpsSource {
     fn fetch(&self, path: &str, max_bytes: usize) -> Result<Vec<u8>, FetchError> {
-        self.document(path, max_bytes, DOCUMENT_TIMEOUT, true)
+        self.document(path, max_bytes, DOCUMENT_TIMEOUT, true, "no time left")
     }
 }
 
