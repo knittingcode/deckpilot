@@ -2799,7 +2799,7 @@ impl Executor<'_> {
 
     /// A snapshot of the run as it is now (paused or not).
     fn snapshot_of(&self, state: &RunState) -> RunSnapshot {
-        RunSnapshot {
+        let mut snapshot = RunSnapshot {
             version: SNAPSHOT_VERSION,
             elapsed_ms: ms(state.start),
             initial: state.initial.clone(),
@@ -2819,6 +2819,59 @@ impl Executor<'_> {
                 .services
                 .test
                 .map(|mode| super::test_mode::TestRun { mode: mode.clone() }),
+        };
+        self.forget_unread_private_data(&mut snapshot);
+        snapshot
+    }
+
+    /// Leaves out of `snapshot` — which the agent stores until the run
+    /// ends, and encrypted migration backups copy — the private data
+    /// ([`super::Sensitivity::PrivateData`]: a response body, a command's
+    /// output, a Website `fullUrl`) that nothing still needs (#692):
+    ///
+    /// * the node reports never keep it: what is shown and stored of them
+    ///   ([`crate::history::safe_report`]) leaves it out anyway;
+    /// * a node's outputs, and each checkpoint's, keep it only while a node
+    ///   that may read it ([`WorkflowGraph::readers`]) has not run in that
+    ///   state; a node that has run never runs again from it.
+    ///
+    /// Everything else, and private data a later node reads, is kept as it
+    /// is: the run continues as it would have.
+    fn forget_unread_private_data(&self, snapshot: &mut RunSnapshot) {
+        let readers = self.graph.readers(self.profile, self.workflow);
+        let private = |node: &NodeId, key: &str| {
+            super::private_data_output(
+                self.graph,
+                self.profile,
+                self.registry,
+                &super::Reference {
+                    node: node.clone(),
+                    output: key.to_owned(),
+                },
+            )
+        };
+        let forget = |outputs: &mut Outputs, taken: &BTreeMap<NodeId, BTreeSet<Port>>| {
+            for (node, values) in outputs.iter_mut() {
+                values.retain(|key, _| {
+                    !private(node, key)
+                        || readers
+                            .get(&super::Reference {
+                                node: node.clone(),
+                                output: key.clone(),
+                            })
+                            .is_some_and(|nodes| nodes.iter().any(|n| !taken.contains_key(n)))
+                });
+            }
+        };
+        forget(&mut snapshot.outputs, &snapshot.taken);
+        for report in &mut snapshot.reports {
+            report.output.retain(|key, _| !private(&report.node, key));
+        }
+        for checkpoint in &mut snapshot.checkpoints {
+            forget(&mut checkpoint.outputs, &checkpoint.taken);
+            for report in &mut checkpoint.reports {
+                report.output.retain(|key, _| !private(&report.node, key));
+            }
         }
     }
 

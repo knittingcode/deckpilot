@@ -80,6 +80,11 @@ fn respond(mut stream: TcpStream, seen: &Seen, port: u16) {
                 "Link: <https://cdn.example.test/SYNTH-SECRET-LINK>; rel=\"next\", </SYNTH-SECRET-REL>; rel=\"prev\"".into(),
                 "Refresh: 0; url=https://cdn.example.test/SYNTH-SECRET-REFRESH".into(),
                 "X-Request-Id: 42".into(),
+                "X-Redirect-To: /after?code=SYNTH-SECRET-XREDIRECT".into(),
+                "X-Upstream: via https://up.example.test:8443/SYNTH-SECRET-UPSTREAM?t=1 (cached)"
+                    .into(),
+                "X-Original-URL: https://cdn.example.test/SYNTH-SECRET-ORIGINAL".into(),
+                "Server: example/1.0 (+/docs)".into(),
             ],
             Vec::new(),
         ),
@@ -844,7 +849,9 @@ fn path_secrets_are_sent_but_never_shown() {
 
 /// URL-valued response headers (`Location`, `Content-Location`, `Link`,
 /// `Refresh`) are kept like any URL shown: scheme, host and port only. A
-/// presigned link or an OAuth code travels in them (#661).
+/// presigned link or an OAuth code travels in them (#661). So are a
+/// relative URL in another header named as one (`X-Redirect-To`) and an
+/// absolute URL in any header (#692).
 #[test]
 fn url_headers_are_kept_without_path_or_query() {
     let server = server();
@@ -865,7 +872,63 @@ fn url_headers_are_kept_without_path_or_query() {
         format!("link: <https://cdn.example.test/…>; rel=\"next\", <{local}>; rel=\"prev\""),
         "refresh: 0; url=https://cdn.example.test/…".to_owned(),
         "x-request-id: 42".to_owned(),
+        // #692: a relative URL in a header named as one, and an absolute
+        // URL in any header; other values as they are.
+        format!("x-redirect-to: {local}"),
+        "x-upstream: via https://up.example.test:8443/… (cached)".to_owned(),
+        "x-original-url: https://cdn.example.test/…".to_owned(),
+        "server: example/1.0 (+/docs)".to_owned(),
     ] {
         assert!(headers.lines().any(|l| l == line), "{line} in {headers}");
+    }
+}
+
+/// Absolute URLs anywhere in a header's value are shown by scheme, host
+/// and port; one that does not parse is redacted; text that only looks
+/// like a scheme is left alone (#692).
+#[test]
+fn absolute_urls_in_any_header_are_shown_by_their_site() {
+    for (value, shown) in [
+        ("plain value", "plain value"),
+        (
+            "a https://h.example.test/SYNTH-SECRET-A?x=1 b",
+            "a https://h.example.test/… b",
+        ),
+        (
+            "<https://h.example.test/SYNTH-SECRET-B>, \"http://127.0.0.1:81/SYNTH-SECRET-C\"",
+            "<https://h.example.test/…>, \"http://127.0.0.1:81/…\"",
+        ),
+        ("x https://[bad/SYNTH-SECRET-D", "x [redacted]"),
+        ("1://not-a-scheme", "1://not-a-scheme"),
+        // Characters of more than one byte before and around a URL.
+        (
+            "ż→https://h.example.test/SYNTH-SECRET-E ö",
+            "ż→https://h.example.test/… ö",
+        ),
+        (
+            "żhttps://h.example.test/SYNTH-SECRET-F",
+            "żhttps://h.example.test/…",
+        ),
+    ] {
+        assert_eq!(absolute_urls_shown(value), shown, "{value}");
+    }
+    // A header named as a URL: a relative reference, with or without a
+    // leading `/`, is resolved and shown by its site; a count is not.
+    let base = reqwest::Url::parse("https://api.example.test/v1/items").unwrap();
+    for (name, value, shown) in [
+        (
+            "X-Redirect-To",
+            "next?code=SYNTH-SECRET-G",
+            "https://api.example.test/…",
+        ),
+        (
+            "X-Next-Url",
+            "../page#SYNTH-SECRET-H",
+            "https://api.example.test/…",
+        ),
+        ("X-Link-Count", "3", "3"),
+        ("X-Request-Id", "abc/SYNTH-def", "abc/SYNTH-def"),
+    ] {
+        assert_eq!(shown_header(name, value, &base), shown, "{name}: {value}");
     }
 }

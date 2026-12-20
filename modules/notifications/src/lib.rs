@@ -7,6 +7,14 @@
 //! unless the node says it is critical. Notifications contain only what
 //! the workflow puts in them; `workflow-summary` reports node counts and
 //! the ids of failed nodes, never messages or outputs.
+//!
+//! **Privacy.** A sensitive value (a sensitive variable, answer or input,
+//! a secret, or private data such as an HTTP response body, a command's
+//! output or the Website action's `fullUrl`) in the title or text is
+//! refused (`notification-sensitive-value`, [`no_sensitive_text`]): a
+//! desktop notification stays in the operating system's notification
+//! history, out of reach of DeckPilot's redaction. The same check guards
+//! the bundled `deckpilot.notifications` plugin, in the agent.
 
 use std::collections::BTreeMap;
 
@@ -35,6 +43,70 @@ const SEVERITIES: [&str; 4] = ["info", "success", "warning", "error"];
 pub mod codes {
     /// A critical notification could not be shown.
     pub const NOT_SHOWN: &str = "notification-not-shown";
+    /// A sensitive value would be shown in a notification.
+    pub const SENSITIVE_VALUE: &str = "notification-sensitive-value";
+}
+
+/// The parameters of `notifications.show` and
+/// `notifications.workflow-summary` whose text is shown.
+pub const SHOWN_TEXT: [&str; 3] = ["title", "body", "details"];
+
+/// No sensitive value — a sensitive variable, answer or input, a secret,
+/// or private data a program or service returned (a response body, a
+/// command's output, a Website `fullUrl`) — goes into a notification's
+/// title or text ([`SHOWN_TEXT`]): what is shown on the desktop stays in
+/// the operating system's notification history, which DeckPilot cannot
+/// redact. Nothing of the value is said. Used by this module's actions and,
+/// in the agent, before the bundled `deckpilot.notifications` plugin runs
+/// them (#692).
+///
+/// # Errors
+///
+/// The refusal, `notification-sensitive-value`, naming the parameter.
+pub fn no_sensitive_text(context: &ExecutionContext<'_>) -> Result<(), ActionResult> {
+    let Some(provenance) = context.provenance() else {
+        return Ok(());
+    };
+    match SHOWN_TEXT
+        .iter()
+        .find(|key| provenance.interpolation(key).is_some_and(|i| i.sensitive))
+    {
+        Some(key) => Err(ActionResult::error(
+            codes::SENSITIVE_VALUE,
+            format!(
+                "`{key}` takes a sensitive value, which is never shown in a notification; \
+                 show a value that is not sensitive instead"
+            ),
+        )),
+        None => Ok(()),
+    }
+}
+
+/// Whether a `workflow-summary` (`summary`) shows nothing: `onlyOnFailure`
+/// and nothing failed so far.
+pub fn summary_shows_nothing(
+    parameters: &ActionParameters,
+    context: &ExecutionContext<'_>,
+) -> bool {
+    context.run_summary().is_some_and(|r| r.failed == 0)
+        && parameters.boolean("onlyOnFailure").unwrap_or(false)
+}
+
+/// [`no_sensitive_text`] for a notification that is shown: a
+/// `workflow-summary` (`summary`) that shows nothing is not refused.
+///
+/// # Errors
+///
+/// As [`no_sensitive_text`].
+pub fn no_sensitive_text_shown(
+    summary: bool,
+    parameters: &ActionParameters,
+    context: &ExecutionContext<'_>,
+) -> Result<(), ActionResult> {
+    if summary && summary_shows_nothing(parameters, context) {
+        return Ok(());
+    }
+    no_sensitive_text(context)
 }
 
 /// # Panics
@@ -370,15 +442,16 @@ impl ActionHandler for Notify {
         parameters: &ActionParameters,
         context: &ExecutionContext<'_>,
     ) -> ActionResult {
+        if let Err(refused) = no_sensitive_text_shown(self.summary, parameters, context) {
+            return refused;
+        }
         let (title, body, severity, summary) = if self.summary {
             let run = context.run_summary();
             let workflow = run
                 .and_then(|r| r.workflow)
                 .and_then(|id| context.profile().ok().and_then(|p| p.workflow(id)))
                 .map(|w| w.name.clone());
-            if run.is_some_and(|r| r.failed == 0)
-                && parameters.boolean("onlyOnFailure").unwrap_or(false)
-            {
+            if summary_shows_nothing(parameters, context) {
                 return ActionResult::success("nothing failed, so no summary was shown")
                     .with_data("shown", "false")
                     .with_data("desktop", "false")

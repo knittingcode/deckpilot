@@ -682,16 +682,25 @@ fn url_origin(url: &reqwest::Url) -> String {
     deckpilot_core::paths::url_origin(url)
 }
 
+/// Words in a header's name that say its value may be a URL, relative
+/// ones included (`X-Redirect-To`, `X-Original-URL`, `X-Accel-Redirect`).
+const URL_HEADER_WORDS: [&str; 5] = ["location", "redirect", "url", "uri", "link"];
+
 /// A response header's value as kept in the `headers` output. The URLs of
 /// `Location`, `Content-Location`, `Link` and `Refresh` (relative ones
 /// resolved against `base`) are shown by their scheme, host and port only:
-/// a presigned link or an OAuth code travels in them (#661).
+/// a presigned link or an OAuth code travels in them (#661). So is any
+/// other header's value that is a relative reference when its name says
+/// it is a URL ([`URL_HEADER_WORDS`], [`looks_like_a_reference`]), and
+/// every absolute URL
+/// (`scheme://…`) in any other header (#692).
 fn shown_header(name: &str, value: &str, base: &reqwest::Url) -> String {
     let shown = |reference: &str| {
         base.join(reference.trim())
             .map_or_else(|_| "[redacted]".to_owned(), |url| policy::shown_url(&url))
     };
-    match name.to_ascii_lowercase().as_str() {
+    let name = name.to_ascii_lowercase();
+    match name.as_str() {
         "location" | "content-location" => shown(value),
         "link" => {
             // `<uri>; params, <uri>; params`: each URI between `<` and `>`.
@@ -714,8 +723,58 @@ fn shown_header(name: &str, value: &str, base: &reqwest::Url) -> String {
             Some(at) => format!("{}{}", &value[..at + 4], shown(&value[at + 4..])),
             None => value.to_owned(),
         },
-        _ => value.to_owned(),
+        _ if URL_HEADER_WORDS.iter().any(|word| name.contains(word))
+            && !value.contains("://")
+            && looks_like_a_reference(value) =>
+        {
+            shown(value)
+        }
+        _ => absolute_urls_shown(value),
     }
+}
+
+/// Whether `value`, in a header named as a URL, is a relative reference
+/// (`/next?code=…`, `next?code=…`, `../a#b`): one word with a path, query,
+/// fragment or parameter in it. A count or a flag (`3`, `true`) is not.
+fn looks_like_a_reference(value: &str) -> bool {
+    let value = value.trim();
+    !value.is_empty()
+        && !value.contains(char::is_whitespace)
+        && value.contains(['/', '?', '#', '=', '&', '.'])
+}
+
+/// `value` with each absolute URL in it (`scheme://…`, up to a space, a
+/// quote or an angle bracket) shown by its scheme, host and port only;
+/// one that does not parse is `[redacted]`. Nothing else changes.
+fn absolute_urls_shown(value: &str) -> String {
+    let ends = |c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | '`');
+    let mut out = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(at) = rest.find("://") {
+        // The scheme: letters, digits, `+`, `-` and `.` before `://`,
+        // starting with a letter.
+        let scheme_start = rest[..at]
+            .char_indices()
+            .rev()
+            .find(|(_, c)| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')))
+            .map_or(0, |(i, c)| i + c.len_utf8());
+        let scheme = &rest[scheme_start..at];
+        if !scheme.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            out.push_str(&rest[..at + 3]);
+            rest = &rest[at + 3..];
+            continue;
+        }
+        let end = rest[at + 3..].find(ends).map_or(rest.len(), |i| at + 3 + i);
+        out.push_str(&rest[..scheme_start]);
+        let url = &rest[scheme_start..end];
+        out.push_str(
+            &reqwest::Url::parse(url)
+                .map_or_else(|_| "[redacted]".to_owned(), |url| policy::shown_url(&url)),
+        );
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
 }
 
 #[cfg(test)]
