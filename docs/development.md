@@ -459,7 +459,11 @@ tools/ci/merge-gate.sh 742 --head <sha> --wait 90 --evidence-file review.md --me
 - `--merge` requires `--evidence-file`, the review evidence. Before
   merging, the gate posts a comment on the pull request with the verdict
   table, the head commit, the allowed infrastructure failures with their
-  reasons, and the evidence.
+  reasons, and the evidence (check names, links and reasons as code
+  spans, so they cannot render as links or mention anyone). If the merge
+  is then not performed (the head or a check changed, or GitHub refused
+  it), the gate posts a follow-up comment with the reason and exits
+  non-zero.
 
 **Infrastructure failures.** An optional check that failed because of the
 infrastructure, not the change, may be allowed with

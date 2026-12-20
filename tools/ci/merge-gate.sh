@@ -39,7 +39,8 @@
 #   never for code or test failures. An allowed check is printed and, with
 #   --merge, recorded in the pull request.
 #
-# Every API call is tried GATE_API_ATTEMPTS times (3), with
+# Every API call (the branch rules with per_page=100, refused when a full
+# page could hide more) is tried GATE_API_ATTEMPTS times (3), with
 # GATE_RETRY_SECONDS (5) times the attempt number between tries; a call that
 # still fails, or an answer that is not the expected JSON, ends the gate
 # with "not mergeable" (fail closed).
@@ -49,7 +50,10 @@
 # verdict table, the head commit, the allowed infrastructure failures and
 # their reasons and the evidence, then checks the pull request and every
 # check of its head once more and squash-merges with --match-head-commit,
-# so GitHub itself refuses the merge if the head moved in between.
+# so GitHub itself refuses the merge if the head moved in between. If the
+# merge is not performed after the record was posted, a follow-up comment
+# says why (best effort). Check names, links and reasons appear in the
+# record as code spans, so they cannot render as links or mentions.
 #
 # Exit status: 0 mergeable (dry run) or merged; 1 not mergeable or an
 # error; 2 usage.
@@ -65,8 +69,17 @@ die() {
   echo "merge-gate: $*" >&2
   exit 1
 }
+# After the record is posted, a refusal is also posted (best effort), so
+# the record never stands alone for a merge that did not happen.
+recorded=false
 not_mergeable() {
   echo "not mergeable: $*" >&2
+  if [ "$recorded" = true ]; then
+    recorded=false
+    printf 'Merge gate: merge not performed: %s\n' "$*" > "$work/refusal.md" \
+      && gh pr comment "$pr" --repo "$repo" --body-file "$work/refusal.md" > /dev/null \
+      || echo "merge-gate: the follow-up comment could not be posted" >&2
+  fi
   exit 1
 }
 
@@ -164,6 +177,11 @@ case "$wait_minutes" in
     exit 2
     ;;
 esac
+[ "${#wait_minutes}" -le 4 ] || {
+  echo "merge-gate: --wait takes at most 9999 minutes" >&2
+  exit 2
+}
+wait_minutes=$((10#$wait_minutes))
 if [ "$merge" = true ]; then
   [ -n "$evidence_file" ] || {
     echo "merge-gate: --merge requires --evidence-file (the review evidence)" >&2
@@ -183,6 +201,29 @@ command -v jq > /dev/null || die "jq is not installed"
 attempts="${GATE_API_ATTEMPTS:-3}"
 retry_seconds="${GATE_RETRY_SECONDS:-5}"
 poll_seconds="${GATE_POLL_SECONDS:-60}"
+# number <name> <value> <minimum>: a whole number of at most 6 digits.
+number() {
+  case "$2" in
+    '' | *[!0-9]*)
+      echo "merge-gate: $1 must be a whole number, not '$2'" >&2
+      exit 2
+      ;;
+  esac
+  if [ "${#2}" -gt 6 ] || [ "$2" -lt "$3" ]; then
+    echo "merge-gate: $1 must be a whole number from $3 to 999999, not '$2'" >&2
+    exit 2
+  fi
+}
+number GATE_API_ATTEMPTS "$attempts" 1
+number GATE_RETRY_SECONDS "$retry_seconds" 0
+number GATE_POLL_SECONDS "$poll_seconds" 0
+# Decimal, also with leading zeros (08 is not octal here).
+attempts=$((10#$attempts))
+retry_seconds=$((10#$retry_seconds))
+poll_seconds=$((10#$poll_seconds))
+# The field separator of the row files: the ASCII unit separator, not a
+# tab, which `read` would merge with an empty neighbouring field.
+us=$(printf '\037')
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/merge-gate.XXXXXX")
 trap 'rm -rf "$work"' EXIT
@@ -272,8 +313,11 @@ evaluate() {
     || not_mergeable "the check suites could not be read"
   fetch_pages "repos/$repo/commits/$head/status" statuses "$work/statuses.json" \
     || not_mergeable "the commit statuses could not be read"
-  api "repos/$repo/rules/branches/$base" "$work/rules.json" 'type=="array"' \
+  api "repos/$repo/rules/branches/$base?per_page=100" "$work/rules.json" 'type=="array"' \
     || not_mergeable "the rules of $base could not be read"
+  # A full page could hide more rules: not a complete answer.
+  [ "$(jq 'length' "$work/rules.json")" -lt 100 ] \
+    || not_mergeable "the rules of $base have 100 or more entries (more than one page)"
 
   # One row per check: kind, class, app id, name, link.
   jq -r -n \
@@ -287,7 +331,7 @@ evaluate() {
                       "action_required","startup_failure","stale")) then $c else "unknown" end
       elif (.status // "" | IN("queued","in_progress","waiting","requested","pending")) then "pending"
       else "unknown" end;
-    def clean: tostring | gsub("[\t\n\r]"; " ");
+    def clean: tostring | gsub("[\t\n\r\u001f]"; " ");
     ($runs[0][] | ["check", run_class, (.app.id // "" | tostring), (.name // "?" | clean),
                    (.html_url // .details_url // "" | clean)]),
     ($suites[0][]
@@ -306,12 +350,13 @@ evaluate() {
         (.state as $s | if $s == "success" then "success" elif $s == "pending" then "pending"
          elif $s == "failure" then "failure" elif $s == "error" then "error" else "unknown" end),
         "", (.context // "?" | clean), (.target_url // "" | clean)])
-    | @tsv' > "$work/checks.tsv" || not_mergeable "the checks could not be parsed"
+    | map(tostring | gsub("\u001f"; " ")) | join("\u001f")' > "$work/checks.tsv" || not_mergeable "the checks could not be parsed"
 
   # The required status checks of the branch's rules: context and app.
   jq -r '.[] | select(.type == "required_status_checks")
          | .parameters.required_status_checks[]
-         | [(.context | gsub("[\t\n\r]"; " ")), (.integration_id // "" | tostring)] | @tsv' \
+         | [(.context | gsub("[\t\n\r\u001f]"; " ")), (.integration_id // "" | tostring)]
+         | join("\u001f")' \
     "$work/rules.json" > "$work/required.tsv" || not_mergeable "the branch rules could not be parsed"
 
   : > "$work/rows.tsv"
@@ -320,34 +365,34 @@ evaluate() {
   allowed_used=""
   local kind class app name link required verdict i ctx int found
   # Rows of the checks that reported.
-  while IFS="$(printf '\t')" read -r kind class app name link; do
+  while IFS="$us" read -r kind class app name link; do
     [ -n "$kind" ] || continue
     required=no
-    while IFS="$(printf '\t')" read -r ctx int; do
+    while IFS="$us" read -r ctx int; do
       [ -n "$ctx" ] || continue
       if [ "$ctx" = "$name" ] && { [ "$kind" = status ] || [ -z "$int" ] || [ "$int" = "$app" ]; }; then
         [ "$kind" = suite ] || required=yes
       fi
     done < "$work/required.tsv"
     verdict=$(classify "$class" "$required" "$name")
-    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$verdict" "$class" "$required" "$kind" "$name" "$link" >> "$work/rows.tsv"
+    printf '%s\037%s\037%s\037%s\037%s\037%s\n' "$verdict" "$class" "$required" "$kind" "$name" "$link" >> "$work/rows.tsv"
   done < "$work/checks.tsv"
   # Required checks that have not reported at all.
-  while IFS="$(printf '\t')" read -r ctx int; do
+  while IFS="$us" read -r ctx int; do
     [ -n "$ctx" ] || continue
     found=no
-    while IFS="$(printf '\t')" read -r kind class app name link; do
+    while IFS="$us" read -r kind class app name link; do
       if [ "$kind" != suite ] && [ "$name" = "$ctx" ] \
         && { [ "$kind" = status ] || [ -z "$int" ] || [ "$int" = "$app" ]; }; then
         found=yes
       fi
     done < "$work/checks.tsv"
     if [ "$found" = no ]; then
-      printf 'wait\tmissing\tyes\trequired\t%s\t\n' "$ctx" >> "$work/rows.tsv"
+      printf 'wait\037missing\037yes\037required\037%s\037\n' "$ctx" >> "$work/rows.tsv"
     fi
   done < "$work/required.tsv"
 
-  while IFS="$(printf '\t')" read -r verdict class required kind name link; do
+  while IFS="$us" read -r verdict class required kind name link; do
     case "$verdict" in
       block) blocked=$((blocked + 1)) ;;
       wait) pending=$((pending + 1)) ;;
@@ -365,7 +410,7 @@ evaluate() {
         ;;
     esac
   done < "$work/rows.tsv"
-  sort -t "$(printf '\t')" -k1,1 -k5,5 "$work/rows.tsv" > "$work/sorted.tsv"
+  sort -t "$us" -k1,1 -k5,5 "$work/rows.tsv" > "$work/sorted.tsv"
   mv "$work/sorted.tsv" "$work/rows.tsv"
 }
 
@@ -396,12 +441,19 @@ classify() {
   esac
 }
 
+# code <text>: a Markdown code span for a table cell, so that a check name,
+# context, link or reason cannot render as a link or mention anyone:
+# backticks become ', pipes are escaped.
+code() {
+  printf "\`%s\`" "$(printf '%s' "$1" | tr '`' "'" | sed 's/|/\\|/g')"
+}
+
 # table: the verdict table as Markdown.
 table() {
   echo "| Verdict | Result | Required | Check |"
   echo "| --- | --- | --- | --- |"
   local verdict class required kind name link label
-  while IFS="$(printf '\t')" read -r verdict class required kind name link; do
+  while IFS="$us" read -r verdict class required kind name link; do
     case "$verdict" in
       ok) label="ok" ;;
       listed) label="ok (listed)" ;;
@@ -409,11 +461,10 @@ table() {
       allowed) label="ALLOWED (infrastructure)" ;;
       *) label="BLOCKS" ;;
     esac
-    name=$(printf '%s' "$name" | sed 's/|/\\|/g')
     if [ -n "$link" ]; then
-      echo "| $label | $class | $required | [$name]($link) |"
+      echo "| $label | $class | $required | $(code "$name") $(code "$link") |"
     else
-      echo "| $label | $class | $required | $name |"
+      echo "| $label | $class | $required | $(code "$name") |"
     fi
   done < "$work/rows.tsv"
 }
@@ -422,7 +473,7 @@ allowed_list() {
   local i
   printf '%s\n' "$allowed_used" | while IFS= read -r i; do
     [ -n "$i" ] || continue
-    printf -- '- %s%s%s: %s\n' '`' "${allow_names[$i]}" '`' "${allow_reasons[$i]}"
+    printf -- '- %s: %s\n' "$(code "${allow_names[$i]}")" "$(code "${allow_reasons[$i]}")"
   done
 }
 
@@ -477,7 +528,8 @@ fi
 {
   echo "### Merge gate"
   echo
-  echo "Head commit: \`$head\` (merged with \`--match-head-commit\`)"
+  echo "Head commit: \`$head\`. Merge requested with \`--match-head-commit $head\`;"
+  echo "if the merge is not performed, a follow-up comment says why."
   echo
   echo "Every check run, check suite and commit status of the head commit:"
   echo
@@ -498,6 +550,7 @@ fi
 [ "$(wc -c < "$work/comment.md")" -le 60000 ] || not_mergeable "the record is longer than 60000 bytes; shorten the evidence file"
 gh pr comment "$pr" --repo "$repo" --body-file "$work/comment.md" > /dev/null \
   || not_mergeable "the record could not be posted"
+recorded=true
 
 # Once more, immediately before merging: the head and every check.
 check_pr
