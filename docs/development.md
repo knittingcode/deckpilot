@@ -385,9 +385,11 @@ The maintainer, who has write access, works on branches of this repository
 with this cycle:
 
 1. Push a feature branch and open a pull request against `main`.
-2. Wait for the required checks; to update a branch, merge `main` into it
+2. Wait for the checks; to update a branch, merge `main` into it
    (no rebase or force-push on shared branches).
-3. Squash-merge: `gh pr merge <number> --squash --delete-branch`.
+3. Squash-merge through the merge gate, never with a bare `gh pr merge`:
+   `tools/ci/merge-gate.sh <number> --head <reviewed sha> --wait 90
+   --evidence-file <review.md> --merge` (see [Merge gate](#merge-gate)).
 4. Check that the remote branch is gone (the repository also deletes head
    branches on merge): `git ls-remote --heads origin <branch>` prints nothing.
 5. Remove the branch's worktree if one was used and nothing in it is
@@ -416,6 +418,73 @@ on `main`, branches of open pull requests, release branches in use, `main`
 and protected branches, and branches of forks are never deleted; tags and
 GitHub Releases are never deleted. Deletion is checked again after every
 merge, and stale branches are reviewed periodically with the same rules.
+
+### Merge gate
+
+`tools/ci/merge-gate.sh` is the maintainer's only merge path, also for
+agents that merge on the maintainer's behalf. The ruleset of `main`
+blocks a merge only on the required checks; a failed optional check, such
+as `Package install (Linux .deb and AppImage on Ubuntu 24.04, .rpm on
+Fedora)`, does not stop `gh pr merge`. The gate does:
+
+```sh
+# Dry run: the verdict table, nothing posted or merged.
+tools/ci/merge-gate.sh 742 --head <sha> --wait 90
+# Record and merge.
+tools/ci/merge-gate.sh 742 --head <sha> --wait 90 --evidence-file review.md --merge
+```
+
+- `--head` is the commit that was reviewed. The gate refuses when the pull
+  request's head is another commit, checks it again immediately before
+  merging, and merges with `gh pr merge --squash --match-head-commit`, so
+  GitHub refuses the merge if the head moved in between.
+- It reads every check of the head commit, not only the required ones:
+  all check runs of all check suites (paginated), the check suites
+  themselves (a workflow that has not finished, even between two dependent
+  jobs, is still running) and the commit statuses, plus the required
+  checks of the branch rulesets, where one that has not reported counts as
+  missing. A head on which no check run and no commit status has reported
+  at all counts as missing too. Classic branch protection is not read
+  (`main` has none; GitHub would still enforce its required checks at
+  merge).
+- Pending or missing checks are waited for, at most `--wait` minutes,
+  polling every 60 seconds. Running out of time ends with "not mergeable:
+  timed out". A timeout, an unknown or unparseable result, and an API
+  call that still fails after three attempts never count as success: the
+  gate fails closed.
+- `failure`, `timed_out`, `cancelled`, `action_required`,
+  `startup_failure`, `stale`, a commit status `error` and anything unknown
+  block. `skipped` and `neutral` are fine and listed, except for a
+  required check: the required checks of this repository never skip
+  (their jobs have no job-level condition; `Plugins in the agent` skips
+  steps and reports success), so a skipped or neutral required check
+  blocks.
+- `--merge` requires `--evidence-file`, the review evidence. Before
+  merging, the gate posts a comment on the pull request with the verdict
+  table, the head commit, the allowed infrastructure failures with their
+  reasons, and the evidence (check names, links and reasons as code
+  spans, so they cannot render as links or mention anyone). If the merge
+  is then not performed (the head or a check changed, or GitHub refused
+  it), the gate posts a follow-up comment with the reason and exits
+  non-zero.
+
+**Infrastructure failures.** An optional check that failed because of the
+infrastructure, not the change, may be allowed with
+`--allow-infra '<check name>=<reason>'`; it applies only to a
+conclusion of `failure`, `timed_out`, `cancelled` or `startup_failure`,
+never to `action_required`, `stale`, a status `error`, an unknown result
+or a check that has not finished. Before using it, read the job's
+log and name the cause and its evidence in the reason, with a link to the
+log line or the outage, e.g.
+`--allow-infra 'Package install (...)=Docker Hub HTTP 502 pulling fedora:42, https://github.com/knittingcode/deckpilot/actions/runs/<run>/job/<job>'`.
+Infrastructure means a registry or package mirror outage, a lost runner, a
+GitHub service incident. A failing build, test, lint or assertion is never
+an infrastructure failure, even when it looks flaky: fix it, or rerun the
+job once and gate on the new result. A required check cannot be allowed,
+and the reason must contain an `https://` link. The allowance is printed
+and recorded in the pull request; rerunning the failed job
+(`gh run rerun --failed <run>`) and gating on the new result is preferred
+whenever time allows.
 
 ### After merges: worktrees
 

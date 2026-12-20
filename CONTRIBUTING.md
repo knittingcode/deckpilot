@@ -112,7 +112,10 @@ change.
 
 ### Review and merging
 
-Only the maintainer merges pull requests, by squash merge, after review.
+Only the maintainer merges pull requests, by squash merge, after review,
+through the merge gate (`tools/ci/merge-gate.sh`; see
+[docs/development.md](docs/development.md#merge-gate)): every check of the
+reviewed commit must have passed, not only the required ones.
 DeckPilot has a single maintainer, so reviews are best effort and may take
 a while; there is no guaranteed response time. The maintainer may ask for
 changes, edit a pull request before merging, or close it if it does not
